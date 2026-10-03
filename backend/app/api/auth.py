@@ -7,6 +7,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.core.security import (
@@ -32,6 +33,7 @@ from app.schemas.auth import (
     UserMeResponse,
 )
 from app.services.auth import AuthService
+from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/auth", tags=["认证"])
@@ -51,6 +53,8 @@ ADMIN_CONSOLE_PERMISSIONS = (
     "workflow:admin",
 )
 
+ldap_authenticator: LdapAuthenticator | None = None
+
 
 @router.post("/login", response_model=TokenResponse)
 async def login(
@@ -59,6 +63,10 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
     user = await AuthService.authenticate(db, data.username, data.password)
+    if user is None and settings.LDAP_ENABLED:
+        identity = await _authenticate_ldap(data.username, data.password)
+        if identity is not None:
+            user = await _find_ldap_user(db, identity)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
 
@@ -75,6 +83,33 @@ async def login(
         access_token=create_access_token(token_data),
         refresh_token=create_refresh_token(token_data),
     )
+
+
+async def _authenticate_ldap(username: str, password: str) -> ExternalIdentity | None:
+    global ldap_authenticator
+    try:
+        if ldap_authenticator is None:
+            ldap_authenticator = LdapAuthenticator(
+                url=settings.LDAP_URL,
+                bind_dn=settings.LDAP_BIND_DN,
+                bind_password=settings.LDAP_BIND_PASSWORD,
+                base_dn=settings.LDAP_BASE_DN,
+                user_filter=settings.LDAP_USER_FILTER,
+                timeout_seconds=settings.LDAP_TIMEOUT_SECONDS,
+            )
+        return await ldap_authenticator.authenticate_async(username, password)
+    except Exception:
+        return None
+
+
+async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User | None:
+    result = await db.execute(
+        select(User)
+        .where(User.tenant_id == settings.LDAP_TENANT_ID)
+        .where(User.is_active.is_(True))
+        .where((User.username == identity.username) | (User.email == identity.email))
+    )
+    return result.scalar_one_or_none()
 
 
 @router.post("/login/2fa", response_model=TokenResponse)

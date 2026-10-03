@@ -9,28 +9,37 @@ type OidcLoginOption = {
   display_name: string;
 };
 
+type OAuth2LoginOption = OidcLoginOption;
+
 export function LoginPage() {
-  const { login, verifyTwoFa, cancelTwoFa, completeOidcTicket, pendingTwoFa, isAuthenticated, api } = useAuth();
+  const {
+    login,
+    verifyTwoFa,
+    cancelTwoFa,
+    completeOidcTicket,
+    completeOAuth2Ticket,
+    pendingTwoFa,
+    isAuthenticated,
+    api
+  } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [oidcOption, setOidcOption] = useState<OidcLoginOption | null>(null);
+  const [oauth2Option, setOauth2Option] = useState<OAuth2LoginOption | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .get<OidcLoginOption>('/api/v1/auth/oidc/login-options')
-      .then((option) => {
-        if (!cancelled) {
-          setOidcOption(option);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setOidcOption({ enabled: false, display_name: '' });
-        }
-      });
+    void Promise.all([
+      api.get<OidcLoginOption>('/api/v1/auth/oidc/login-options').catch(() => ({ enabled: false, display_name: '' })),
+      api.get<OAuth2LoginOption>('/api/v1/auth/oauth2/login-options').catch(() => ({ enabled: false, display_name: '' }))
+    ]).then(([oidc, oauth2]) => {
+      if (!cancelled) {
+        setOidcOption(oidc);
+        setOauth2Option(oauth2);
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -38,9 +47,9 @@ export function LoginPage() {
 
   useEffect(() => {
     const ticket = searchParams.get('ticket');
-    const oidcError = searchParams.get('error');
-    if (oidcError) {
-      setError(oidcError);
+    const authError = searchParams.get('error');
+    if (authError) {
+      setError(authError);
       setSearchParams({}, { replace: true });
       return;
     }
@@ -50,7 +59,9 @@ export function LoginPage() {
     let cancelled = false;
     setLoading(true);
     setError('');
-    completeOidcTicket(ticket)
+    const provider = searchParams.get('provider') === 'oauth2' ? 'oauth2' : 'oidc';
+    const completeTicket = provider === 'oauth2' ? completeOAuth2Ticket : completeOidcTicket;
+    completeTicket(ticket)
       .then((result) => {
         if (cancelled) {
           return;
@@ -74,13 +85,14 @@ export function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [completeOidcTicket, isAuthenticated, navigate, pendingTwoFa, searchParams, setSearchParams]);
+  }, [completeOAuth2Ticket, completeOidcTicket, isAuthenticated, navigate, pendingTwoFa, searchParams, setSearchParams]);
 
   if (isAuthenticated) {
     return <Navigate to="/assets" replace />;
   }
 
   const showOidcButton = Boolean(oidcOption?.enabled && oidcOption.display_name);
+  const showOAuth2Button = Boolean(oauth2Option?.enabled && oauth2Option.display_name);
 
   return (
     <main className="jg-login-page">
@@ -177,6 +189,21 @@ export function LoginPage() {
                 }}
               >
                 {`用 ${oidcOption?.display_name} 登录`}
+              </Button>
+            ) : null}
+            {showOAuth2Button ? (
+              <Button
+                block
+                size="large"
+                className="jg-block"
+                style={{ marginTop: 16 }}
+                loading={loading}
+                aria-label={`用 ${oauth2Option?.display_name} 登录`}
+                onClick={() => {
+                  window.location.assign('/api/v1/auth/oauth2/start?next=/assets');
+                }}
+              >
+                {`用 ${oauth2Option?.display_name} 登录`}
               </Button>
             ) : null}
           </>

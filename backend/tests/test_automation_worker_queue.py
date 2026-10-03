@@ -211,3 +211,32 @@ async def test_automation_job_queue_allows_account_push() -> None:
     assert stream.calls[0][1]["job_type"] == "account.push"
     assert '"account_id":7' in stream.calls[0][1]["payload_json"]
 
+
+@pytest.mark.asyncio
+async def test_automation_job_queue_allows_account_remove() -> None:
+    stream = RecordingRedisStream()
+    queue = AutomationJobQueue(redis=stream)
+    message_id = await queue.enqueue(
+        tenant_id="tenant-a",
+        job_type="account.remove",
+        requested_by="user-1",
+        payload={"account_id": 7},
+    )
+    assert message_id
+    assert stream.calls[0][1]["job_type"] == "account.remove"
+    assert json.loads(stream.calls[0][1]["payload_json"]) == {"account_id": 7}
+
+
+@pytest.mark.asyncio
+async def test_automation_job_queue_allows_account_gather() -> None:
+    stream = RecordingRedisStream()
+    queue = AutomationJobQueue(redis=stream)
+    message_id = await queue.enqueue(
+        tenant_id="tenant-a",
+        job_type="account.gather",
+        requested_by="user-1",
+        payload={"asset_id": 7},
+    )
+    assert message_id
+    assert stream.calls[0][1]["job_type"] == "account.gather"
+    assert json.loads(stream.calls[0][1]["payload_json"]) == {"asset_id": 7}

@@ -1,0 +1,18 @@
+{{- if .Values.graphicalGateway.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "janusgate.graphicalGateway.fullname" . }}
+  labels:
+    {{- include "janusgate.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.graphicalGateway.service.port }}
+      targetPort: guacd
+      protocol: TCP
+      name: guacd
+  selector:
+    app.kubernetes.io/name: {{ include "janusgate.graphicalGateway.fullname" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}

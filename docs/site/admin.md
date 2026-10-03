@@ -10,6 +10,13 @@
 - 管理接口要求当前用户具备对应权限或 `admin`。
 - 普通用户不能审批自己的 JIT 申请，也不能读取他人的申请、grant、会话或审计详情。
 
+### 认证源
+
+- OIDC 和通用 OAuth2 配置只允许 `admin` 访问；Client Secret 只以密文保存，设置接口和页面不回显明文。
+- OAuth2 使用 authorization-code + PKCE；授权状态和登录 ticket 通过 Redis 一次性消费，回调只按当前租户的既有用户邮箱绑定，不自动创建用户。
+- LDAP 登录仅在显式启用 LDAPS 配置后作为本地密码认证失败时的 fallback，服务账号搜索和用户 bind 均有超时，且不自动 provisioning。
+- OAuth2/OIDC 登录完成后复用现有 TOTP challenge；未完成配置或回调校验失败时 fail-closed 返回登录错误。
+
 ## 资产、账号与会话
 
 - 资产页面用于查看平台、资产和 JIT 申请入口。

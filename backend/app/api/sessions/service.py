@@ -22,6 +22,7 @@ from app.core.database import AsyncSessionLocal, ReadAsyncSessionLocal
 from app.models.session import SessionModel
 from app.policy.decision import PolicyDecisionService
 from app.policy.schemas import ApprovalState, PolicyDecisionRequest, ResourceRef, SubjectRef
+from app.services.endpoint_router import SqlAlchemyEndpointRouter
 
 EMPTY_ID = ""
 
@@ -536,6 +537,7 @@ class SessionGatewayService:
         jit_grant_client: JitGrantClient | None = None,
         now: Callable[[], datetime] | None = None,
         session_id_factory: Callable[[], str] | None = None,
+        endpoint_router: SqlAlchemyEndpointRouter | None = None,
     ) -> None:
         self.policy_client = policy_client or DenyAllPolicyClient()
         self.token_store = token_store or EmptyConnectionTokenStore()
@@ -545,6 +547,7 @@ class SessionGatewayService:
         self.jit_grant_client = jit_grant_client or NoopJitGrantClient()
         self.now = now or (lambda: datetime.now(UTC))
         self.session_id_factory = session_id_factory or (lambda: uuid.uuid4().hex)
+        self.endpoint_router = endpoint_router
 
     async def issue_connection_token(
         self,
@@ -572,6 +575,20 @@ class SessionGatewayService:
         )
         grant_expires_at = _comparable_datetime(grant.expires_at, now)
         token_expires_at = min(now + _connection_token_ttl(), grant_expires_at)
+        connector_id = str(getattr(grant, "connector_id", "default-connector"))
+        if self.endpoint_router is not None:
+            try:
+                route = await self.endpoint_router.route(
+                    tenant_id=tenant_id,
+                    asset_id=asset_id,
+                    protocol=protocol,
+                )
+            except Exception as exc:  # noqa: BLE001 - routing must fail closed
+                raise PermissionError("ENDPOINT_ROUTE_UNAVAILABLE") from exc
+            if route.matched:
+                if route.connector_id is None:
+                    raise PermissionError("ENDPOINT_ROUTE_UNAVAILABLE")
+                connector_id = route.connector_id
         issue = await self.token_store.issue(
             ConnectionToken(
                 token_id=EMPTY_ID,
@@ -583,12 +600,74 @@ class SessionGatewayService:
                 action=action,
                 jit_grant_id=jit_grant_id,
                 workflow_request_id=str(getattr(grant, "workflow_request_id", "")),
-                connector_id=str(getattr(grant, "connector_id", "default-connector")),
+                connector_id=connector_id,
                 expires_at=token_expires_at,
             )
         )
         await self._publish_connection_token_issued(issue)
         return issue
+
+    async def authorize_graphical_session(
+        self,
+        *,
+        subject_id: str,
+        subject_group_ids: tuple[str, ...] = (),
+        tenant_id: str = "default",
+        asset_id: str,
+        account_id: str,
+        protocol: str,
+        jit_grant_id: str,
+        client_ip: str = "",
+        client_ip_source: str = "direct",
+    ) -> JitGrantSessionBinding:
+        """复用 JIT + PolicyDecisionService 授权图形会话，不消费普通 token。"""
+
+        now = self.now()
+        binding = await self.jit_grant_client.validate_for_session(
+            jit_grant_id=jit_grant_id,
+            subject_id=subject_id,
+            tenant_id=tenant_id,
+            asset_id=asset_id,
+            account_id=account_id,
+            protocol=protocol,
+            action="session.connect",
+            now=now,
+        )
+        decision = await self.policy_client.evaluate(
+            {
+                "subject": {"id": subject_id, "type": "user", "tenant_id": tenant_id},
+                "action": "session.connect",
+                "resource": {
+                    "id": asset_id,
+                    "type": "asset",
+                    "asset_id": asset_id,
+                    "account_id": account_id,
+                    "protocol": protocol,
+                    "tenant_id": tenant_id,
+                },
+                "context": {
+                    "client_ip": client_ip,
+                    "client_ip_source": client_ip_source,
+                    "account_id": account_id,
+                    "protocol": protocol,
+                    "jit_grant_id": jit_grant_id,
+                    "workflow_request_id": binding.workflow_request_id,
+                    "jit_grant_constraints": binding.constraints,
+                    "group_ids": list(subject_group_ids),
+                },
+                "approval": {
+                    "status": "approved",
+                    "grant_id": binding.jit_grant_id,
+                    "workflow_request_id": binding.workflow_request_id,
+                    "expires_at": binding.expires_at,
+                    "constraints": binding.constraints,
+                },
+                "connector_trusted": True,
+            }
+        )
+        if decision.get("decision") != "allow":
+            raise PermissionError(str(decision.get("reason_code", "POLICY_DENY")))
+        return binding
 
     async def create_session(
         self,

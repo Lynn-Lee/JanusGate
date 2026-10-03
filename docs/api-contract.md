@@ -116,6 +116,8 @@ Approval policy DSL 当前支持 `context_equals`、`context_in`、`context_numb
 - `asset.scan`
 - `credential.rotate`
 - `ansible.playbook`
+- `account.check`
+- `account.change_secret`
 
 ### POST `/api/v1/automation/jobs/asset-scans`
 
@@ -178,6 +180,32 @@ Approval policy DSL 当前支持 `context_equals`、`context_in`、`context_numb
 - API 入队前必须通过当前 actor scope 确认 account 可见；跨租户或跨项目账号返回 `ACCOUNT_NOT_FOUND`。
 - 队列 payload 只包含 account id 和可选 reason，不携带 secret_id、凭据明文、token、私钥或连接串。
 - `credential.rotate` worker handler 会按当前租户确认 active account，创建轮换记录并调用显式改密执行器；执行成功后更新账号 `secret_id` 和轮换记录，执行失败时标记 rotation `failed` 并保留原账号 secret。
+
+### POST `/api/v1/automation/jobs/account-checks`
+
+用途：调度 `account.check` 配置健康检查。worker 只检查当前租户 active account/asset、用户名、协议
+和 secret 引用完整性，不解包 Vault、不建立远端连接；失败写入 `AccountRisk(check_failed)` 和
+脱敏 `AutomationJobRun`。
+
+请求体：`{"account_id": 1}`。队列 payload 只包含 `account_id`，跨租户/不可见账号返回
+`ACCOUNT_NOT_FOUND`，缺少 secret 引用返回 `ACCOUNT_SECRET_REFERENCE_MISSING`。
+
+`account.change_secret` 以同一 JSON-only payload 语义复用 `CredentialRotateWorkerHandler`；
+它只携带 account ID 与可选 reason，改密执行器通过显式 rotator 使用 Vault/连接器边界，不经过 shell。
+
+### POST `/api/v1/automation/jobs/account-gathers`
+
+用途：调度 `account.gather` 远端账号发现。仅允许当前租户 active asset；队列 payload 只包含
+`asset_id`。worker 使用当前资产已批准的 active SSH bootstrap account，远端成功后按用户名去重，
+创建 `status=discovered` 且 `secret_id` 为空的本地记录；不采集远端密码、私钥或 token。未批准主机
+密钥、bootstrap 缺失或远端执行器失败时 fail-closed，不创建新账号并记录 `AccountRisk(gather_failed)`。
+
+### POST `/api/v1/automation/jobs/account-removes`
+
+用途：调度 `account.remove` 远端账号移除。仅允许当前租户 active SSH 账号；队列 payload 只包含
+`account_id`。worker 在解包 Vault 前校验已批准主机密钥，远端移除成功后才把本地账号标记为
+`removed`；未批准主机密钥、非 SSH 账号或未装配远端执行器均 fail-closed，并记录
+`AccountRisk(remove_failed)`，不删除本地记录、不在响应或队列中暴露凭据。
 
 ### POST `/api/v1/automation/jobs/playbooks`
 
@@ -697,6 +725,17 @@ template=soc2-access
 
 鉴权：需要登录态；`admin` 或 `webhooks:read` 权限可访问。响应按 endpoint ID 升序返回 `{items,total}`。
 
+## Phase 6 LDAP 认证源 adapter（#t76）
+
+当前提供 `LdapAuthenticator`：仅允许 `ldaps://`，使用服务账号搜索当前用户名，再用用户密码
+执行二次 bind；LDAP filter 会 escape 用户输入，连接设置网络/操作超时，异常不回显 LDAP 响应或
+用户密码。`POST /api/v1/auth/login` 在本地密码失败且 `LDAP_ENABLED=true` 时使用该 adapter，
+只绑定当前 `LDAP_TENANT_ID` 下已有 active 用户，不自动 provisioning。真实 LDAP 目标联调仍待后续切片。
+
+同时提供 `OAuth2Service` adapter foundation：authorization-code + mandatory PKCE S256、state/next
+参数边界、HTTPS authorization/token/userinfo endpoints、client secret 仅进入 token request body，
+userinfo 只接受 email identity；真实 provider 配置持久化和登录路由接入仍待后续切片。
+
 ## Phase 6 通知渠道扩展 API（#t75）
 
 ### POST `/api/v1/notification-subscriptions/`
@@ -822,7 +861,7 @@ template=soc2-access
 
 - 只允许追加当前租户可见录制；跨租户或不存在录制返回 `404 SESSION_RECORDING_NOT_FOUND`。
 - `output_excerpt` 返回前会脱敏 `token=`、`password=`、`secret=`、`credential=` 赋值片段。
-- 当前切片只保存命令事件和摘要；真实录制对象存储、实时流和回放 UI 后续补齐。
+- 当前接口只保存命令事件和摘要；图形录像对象存储、实时流和回放 manifest 由 #t70 独立契约提供。
 
 ### POST `/api/v1/connectors/{connector_id}/session-recordings/{recording_id}/commands`
 
@@ -882,6 +921,12 @@ template=soc2-access
 - PostgreSQL 环境使用 `to_tsvector('simple', command || ' ' || output_excerpt) @@ plainto_tsquery('simple', query)`，并通过 `ix_session_command_events_search_vector` GIN 索引优化命令与输出摘要全文检索。
 - 非 PostgreSQL 测试环境保留 `ILIKE` fallback，便于 SQLite 单元测试覆盖相同租户隔离与脱敏响应契约。
 - 排序使用 `occurred_at DESC, id DESC`，并声明 `ix_session_command_events_tenant_occurred_id` 支撑同租户倒序读取。
+
+命令检索后端可通过 `COMMAND_SEARCH_BACKEND=database|elasticsearch` 选择。默认 `database`
+沿用上述 PostgreSQL/SQLite 路径；`elasticsearch` 使用 HTTPS + Bearer 调用兼容
+Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租户 `tenant_id` filter，响应结构
+或下游状态异常统一返回 `503 COMMAND_SEARCH_BACKEND_*`，不回显下游响应体。索引名称、HTTPS endpoint
+和 Bearer token 通过配置注入，token 不进入 URL、审计或查询参数。
 
 ## Phase 4 Tenancy API（#t42）
 
@@ -1560,6 +1605,144 @@ template=soc2-access
 | 403 | `JIT_GRANT_PROTOCOL_MISMATCH` | 协议不匹配 |
 | 403 | `JIT_GRANT_ACTION_MISMATCH` | 动作不匹配 |
 
+### POST `/api/v1/sessions/graphical-token`（#t70 控制面）
+
+用途：为 RDP/VNC 图形会话签发短期、一次性 graphical ticket。该接口只完成当前用户的 JIT grant 与 PolicyDecisionService 授权和租约创建；它不会返回目标密码，也不会宣称已经建立 RDP/VNC 连接。真实 WebSocket/gateway 接入由 #t70 后续切片提供。
+
+鉴权：需要登录态；后端使用当前用户 `id`、`tenant_id` 和 `group_ids`，不接受前端传入 subject/tenant。
+
+请求体：
+
+```json
+{
+  "jit_grant_id": "grant-1",
+  "asset_id": "asset-1",
+  "account_id": "Administrator",
+  "protocol": "rdp"
+}
+```
+
+响应 `201`：
+
+```json
+{
+  "lease_id": "glease_xxx",
+  "graphical_ticket": "opaque-one-time-ticket",
+  "expires_at": "2026-09-30T12:25:00+00:00",
+  "workflow_request_id": "wr-1",
+  "asset_id": "asset-1",
+  "account_id": "Administrator",
+  "protocol": "rdp"
+}
+```
+
+安全语义：
+
+- 只允许 `rdp` / `vnc`；其他协议返回 `GRAPHICAL_PROTOCOL_UNSUPPORTED`。
+- JIT grant 必须与当前用户、租户、资产、账号和协议匹配，且 PolicyDecisionService 必须允许；授权失败不创建租约。
+- ticket 明文只在签发响应中出现；数据库只保存 SHA-256 摘要，重复消费、跨租户或过期均 fail-closed。
+- 响应和审计边界不包含 RDP/VNC 密码、Vault secret、Guacamole 原始参数或目标连接串。
+
+### WebSocket `/api/v1/sessions/graphical/{lease_id}/ws?ticket=...`
+
+用途：消费 `graphical-token` 返回的一次性 bearer ticket，把浏览器 Guacamole 流代理到内部 graphical gateway。WebSocket 连接不使用长期 JWT；ticket 本身绑定租户、用户、资产、账号和协议，且只允许消费一次。
+
+握手语义：
+
+1. 服务端按 `lease_id + ticket` 原子 claim；无效、过期或重复 ticket 立即关闭连接。
+2. 浏览器发送的 `select` 协议必须与租约的 `rdp` / `vnc` 一致。
+3. 服务端把浏览器的 `connect` 参数丢弃，使用 Asset/Account/Vault resolver 生成的参数向 guacd 建连；密码不回传浏览器。
+4. guacd 返回 `ready` 后租约进入 `active`；断开、超时或错误进入 `closed` / `failed`。
+
+当前实现已验证 fake WebSocket 与 fake guacd 的协议契约，以及固定 `guacamole/guacd:1.6.0` 的 `select → args` 真实握手；真实 RDP/VNC 目标连接、浏览器图形体验和完整录像链路仍待后续验收。
+
+### GET `/api/v1/session-recordings/{recording_id}/graphical-manifest`
+
+用途：返回同租户、已完成图形录像的脱敏播放 manifest。该接口不直接下载录像、不返回本地文件路径或对象存储长期凭据。
+
+鉴权：需要登录态和 `session-recordings:read` 或 `admin` 权限。
+
+响应 `200`：
+
+```json
+{
+  "recording_id": 7,
+  "tenant_id": "tenant-a",
+  "status": "completed",
+  "storage_uri": "local://tenant-a/graphical/7.guac",
+  "byte_count": 1024,
+  "content_sha256": "sha256-hex",
+  "started_at": "2026-09-30T12:00:00+00:00",
+  "ended_at": "2026-09-30T12:01:00+00:00"
+}
+```
+
+pending/failed/跨租户录像返回 `404`；数据库记录与文件 manifest 的 hash/字节数不一致返回 `409 GRAPHICAL_RECORDING_INTEGRITY_ERROR`。
+
+### GET `/api/v1/session-recordings/{recording_id}/graphical-content`
+
+用途：下载已完成图形录像内容。后端先执行 manifest 租户/状态/hash/字节数校验，再以固定安全文件名 `recording-{recording_id}.guac` 返回 `application/octet-stream`；不返回本地绝对路径或长期对象存储凭据。
+
+鉴权：需要登录态和 `session-recordings:read` 或 `admin` 权限。
+
+pending/failed/跨租户录像返回 `404`；完整性不一致返回 `409 GRAPHICAL_RECORDING_INTEGRITY_ERROR`。
+
+控制台 `/sessions` 已提供按 Recording ID 加载 manifest、展示 hash/字节数并下载 `.guac` 文件的入口；
+这不是浏览器内 Guacamole 图形重放，后者仍待真实客户端链路验收。
+
+## Phase 6 #t78 会话共享与监控联机控制面
+
+本切片提供同租户、指定用户的短期会话分享邀请和 join/leave 账本。当前只建立安全控制面，
+不把原会话的 `connection_url`、`connection_token_id`、目标密码或 connector 凭据复制给观察者；
+实时观察流仍需后续 gateway adapter 接入。
+
+### POST `/api/v1/session-sharing/sessions/{session_id}/shares`
+
+会话所有者，或拥有 `sessions:share` / `admin` 权限的同租户用户，为 active 会话创建分享。
+请求体：
+
+```json
+{"participant_user_id": 2, "expires_in_seconds": 300}
+```
+
+响应只在创建时返回一次 `share_token`；数据库只保存其 SHA-256 摘要。观察者必须是当前租户
+active 用户，跨租户或未知用户返回 `404 SESSION_SHARE_PARTICIPANT_NOT_FOUND`。
+
+### GET `/api/v1/session-sharing/sessions/{session_id}/shares`
+
+返回分享元数据和状态，不返回 token digest 或原始 token。仅会话所有者、`sessions:share` 或
+`admin` 可读取。
+
+### POST `/api/v1/session-sharing/shares/{share_id}/join`
+
+指定观察者使用 `{ "share_token": "..." }` 建立 join 记录。token、租户、参与者、过期时间和
+active 会话必须同时匹配；成功响应只含 `join_id`、会话 ID、参与者 ID、状态和时间戳。
+
+### POST `/api/v1/session-sharing/joins/{join_id}/leave`
+
+观察者离开 join；重复调用保持幂等。分享者撤销接口为
+`POST /api/v1/session-sharing/shares/{share_id}/revoke`，撤销时会结束仍 active 的 join。
+
+分享创建、撤销、加入和离开均追加 `session` 类 hash-chain 审计事件。
+
+### WebSocket `/api/v1/session-sharing/joins/{join_id}/ws?share_token=...`
+
+观察者使用同一个短期 `share_token` 建立只读观察流。服务端再次校验 join、分享状态、租户绑定、
+过期时间和 session active 状态；成功后先发送 `session.observation.ready`，随后推送已脱敏的
+`session.command` 事件。连接不接收 stdin，不返回 connector URL、connection token 或凭据。
+
+观察 broker 默认使用进程内 memory；多副本部署可设置 `SESSION_OBSERVATION_BROKER=redis`，
+通过 Redis pub/sub 使用 `SESSION_OBSERVATION_CHANNEL_PREFIX` 共享事件。broker 故障不会回滚已经
+落库的命令审计事件，但观察 WebSocket 会关闭或发送 keepalive。
+
+### #t78 连接端点与端点路由规则
+
+- `GET/POST /api/v1/endpoints/` 管理当前租户的逻辑端点；创建时只允许绑定当前租户的 active Connector。
+- `GET/POST /api/v1/endpoint-rules/` 管理按 `priority` 升序匹配的协议、资产 ID 和网域 ID 选择器。
+- 签发 connection token 时，命中规则会把 token 绑定到规则端点的 Connector；命中但端点或 Connector 不可用返回 `ENDPOINT_ROUTE_UNAVAILABLE` 并 fail-closed。
+- 没有命中任何规则时保留既有默认 Connector 兼容路径；规则和 Connector 查询始终强制当前租户。
+- API 响应只包含端点/Connector 元数据，不包含 connector token、私钥或目标凭据。
+
 ### POST `/api/v1/sessions/`
 
 前端必须把上一步响应中的 `connection_token` 原样传给会话创建接口，同时继续传同一个 `jit_grant_id`：
@@ -1731,6 +1914,28 @@ janusgate_http_request_duration_seconds_bucket{method="GET",path="/health",statu
 
 当前 #t50 已提供 envelope encryption provider 与本地 AES-GCM KMS adapter。`EnvelopeEncryptedSecretProvider` 每条 secret 生成独立 32 字节 DEK，secret ciphertext 使用 secret id 作为 AAD；DEK 只以 KMS-wrapped 形式随 record 保存，不保存凭据明文。
 
+当前也提供 `VAULT_PROVIDER=http` 的 Vault KV v2 HTTPS adapter：通过 `VAULT_HTTP_ADDR`、
+`VAULT_TOKEN`、`VAULT_KV_MOUNT` 和 `VAULT_KV_PATH_PREFIX` 读取连接器侧 secret。Vault token
+只进 `X-Vault-Token` header，secret ID 不拼接 query，非 HTTPS、缺 token、非 2xx 或 KV 响应结构异常
+均 fail-closed；明文只在 resolver 内存生命周期内存在，不写入 JanusGate 数据库。
+
+真实本地依赖 smoke：`scripts/phase4-vault-http-smoke.sh` 固定 `hashicorp/vault:1.18.5`，
+启动 dev-TLS Vault、写入 KV v2 测试值，再通过 CA 校验的真实 HTTPS 请求读取；该证据不等同于
+生产 Vault 集群、云 KMS/HSM 或 break-glass 现场演练。
+
+`KMS_PROVIDER=external-http` 可装配外部 KMS/HSM gateway：`KMS_HTTP_ADDR` 必须为 HTTPS，
+`KMS_TOKEN` 只进入 Authorization header，`KMS_KEY_ID` 绑定数据密钥；gateway 需要提供
+`POST /wrap` 与 `POST /unwrap` JSON contract。返回数据必须是 32 字节 data key 的 base64，
+非 2xx、无效响应或长度不符均 fail-closed，不把下游响应体或 token 写入日志。
+
+`BreakGlassAccessService` 提供连接器侧紧急访问 guard：actor 必须拥有 `admin` 或
+`vault:break-glass`，审批必须当前有效且 constraints 包含 `break_glass=true` 与目标 secret，
+理由必填，TTL 限制在 30–300 秒。签发结果是一次性 `bg_` opaque token，store 只保存摘要；
+消费会校验 actor/租户、原子取出 token 并只在调用栈内返回明文，同时追加 issued/consumed 审计
+metadata，不记录 token 或 secret 明文。
+`BREAK_GLASS_TOKEN_STORE=redis` 时使用 Redis `GETDEL` 语义跨副本共享并保证单次消费；默认 `memory`
+仅用于单进程开发/测试。
+
 配置：
 
 - `VAULT_LOCAL_KMS_MASTER_KEY`：可选，本地 KMS adapter 的 base64 编码 32 字节 master key。未配置时不会自动启用本地 adapter。
@@ -1740,7 +1945,7 @@ janusgate_http_request_duration_seconds_bucket{method="GET",path="/health",statu
 - `LocalKmsEnvelopeKeyProvider` 只接受 32 字节 master key；长度不匹配 fail-closed 为 `KMS_MASTER_KEY_MUST_BE_32_BYTES`。
 - wrapped DEK 使用带版本前缀的 AES-GCM 格式保存，不等于 DEK 明文或 hex 表示。
 - 错误 master key、损坏 wrapped key 或不支持格式均 fail-closed 为 `KMS_UNWRAP_DENIED`。
-- 真实云 KMS/HSM/Vault adapter、审批后 unwrap 与 break-glass 流程仍是后续切片；新增 API 不得返回 wrapped DEK、plaintext DEK 或凭据明文。
+- 真实云 KMS/HSM 现场联调与 Vault 非 dev 现场联调仍是后续切片；break-glass guard 已提供，但新增 API 仍不得返回 wrapped DEK、plaintext DEK 或凭据明文。
 
 ## Phase 5 Audit Compliance Report（#t54）
 

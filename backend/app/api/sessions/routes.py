@@ -4,11 +4,22 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.service import audit_service
 from app.api.sessions.schemas import (
+    GraphicalSessionTokenRequest,
+    GraphicalSessionTokenResponse,
     SessionCloseRequest,
     SessionConnectionTokenRequest,
     SessionConnectionTokenResponse,
@@ -18,6 +29,7 @@ from app.api.sessions.schemas import (
 )
 from app.api.sessions.service import (
     ConnectionTokenStore,
+    ConnectorDispatchRequest,
     InMemoryConnectionTokenStore,
     PolicyDecisionServiceClient,
     RedisConnectionTokenClient,
@@ -25,11 +37,29 @@ from app.api.sessions.service import (
     SessionGatewayService,
     SqlAlchemySessionStore,
 )
+from app.connectors.asset_vault_resolver import AssetVaultSessionConnectionResolver
+from app.connectors.session_runtime import build_production_session_resolver
 from app.core.config import settings
-from app.core.database import get_db, get_read_db
+from app.core.database import AsyncSessionLocal, get_db, get_read_db
 from app.core.deps import current_user
 from app.core.redis import create_redis_client
+from app.graphical.gateway import GraphicalGatewayError
+from app.graphical.lease import (
+    GRAPHICAL_PROTOCOLS,
+    GraphicalSessionLeaseService,
+)
+from app.graphical.object_storage import (
+    S3CompatibleGraphicalRecordingStore,
+    S3CompatibleObjectStorageClient,
+)
+from app.graphical.proxy import GuacamoleWebSocketProxy
+from app.graphical.recording import (
+    GraphicalRecordingCoordinator,
+    GraphicalRecordingStore,
+    LocalGraphicalRecordingStore,
+)
 from app.policy.decision import PolicyDecisionService
+from app.services.endpoint_router import SqlAlchemyEndpointRouter
 from app.workflows.audit import WorkflowAuditSink
 
 if TYPE_CHECKING:
@@ -45,6 +75,7 @@ _ASSET_CONNECT_DENY_REASONS = frozenset(
         "POLICY_CLIENT_NOT_CONFIGURED",
         "NO_MATCHING_POLICY",
         "COMMAND_POLICY_STORE_UNAVAILABLE",
+        "ENDPOINT_ROUTE_UNAVAILABLE",
     }
 )
 
@@ -143,6 +174,32 @@ _session_gateway_service = SessionGatewayService(
     session_store=SqlAlchemySessionStore(),
     connector_scheduler=_production_connector_scheduler(),
 )
+_endpoint_router = SqlAlchemyEndpointRouter(AsyncSessionLocal)
+_graphical_lease_service = GraphicalSessionLeaseService(AsyncSessionLocal)
+
+
+def _build_graphical_recording_coordinator() -> GraphicalRecordingCoordinator:
+    if settings.GRAPHICAL_RECORDING_STORE == "s3":
+        client = S3CompatibleObjectStorageClient(
+            endpoint=settings.GRAPHICAL_RECORDING_S3_ENDPOINT,
+            region=settings.GRAPHICAL_RECORDING_S3_REGION,
+            access_key=settings.GRAPHICAL_RECORDING_S3_ACCESS_KEY,
+            secret_key=settings.GRAPHICAL_RECORDING_S3_SECRET_KEY,
+            session_token=settings.GRAPHICAL_RECORDING_S3_SESSION_TOKEN,
+            bucket=settings.GRAPHICAL_RECORDING_S3_BUCKET,
+        )
+        store: GraphicalRecordingStore = S3CompatibleGraphicalRecordingStore(
+            client=client,
+            bucket=settings.GRAPHICAL_RECORDING_S3_BUCKET,
+            key_prefix=settings.GRAPHICAL_RECORDING_S3_PREFIX,
+            spool_root=settings.GRAPHICAL_RECORDING_ROOT,
+        )
+    else:
+        store = LocalGraphicalRecordingStore(settings.GRAPHICAL_RECORDING_ROOT)
+    return GraphicalRecordingCoordinator(session_factory=AsyncSessionLocal, store=store)
+
+
+_graphical_recording_coordinator = _build_graphical_recording_coordinator()
 _workflow_audit_sink = WorkflowAuditSink(audit_service)
 _fail_closed_policy_client = PolicyDecisionServiceClient(
     PolicyDecisionService(asset_permissions=[])
@@ -151,6 +208,28 @@ _fail_closed_policy_client = PolicyDecisionServiceClient(
 
 def get_session_revoker() -> SessionGatewayService:
     return _session_gateway_service
+
+
+def get_graphical_lease_service() -> GraphicalSessionLeaseService:
+    return _graphical_lease_service
+
+
+def get_graphical_resolver() -> AssetVaultSessionConnectionResolver:
+    return build_production_session_resolver()
+
+
+def get_graphical_websocket_proxy() -> GuacamoleWebSocketProxy:
+    if not settings.GRAPHICAL_GATEWAY_ENABLED:
+        raise GraphicalGatewayError("GRAPHICAL_GATEWAY_DISABLED")
+    return GuacamoleWebSocketProxy(
+        host=settings.GRAPHICAL_GATEWAY_HOST,
+        port=settings.GRAPHICAL_GATEWAY_PORT,
+        timeout_seconds=settings.GRAPHICAL_GATEWAY_TIMEOUT_SECONDS,
+    )
+
+
+def get_graphical_recording_coordinator() -> GraphicalRecordingCoordinator:
+    return _graphical_recording_coordinator
 
 
 async def get_session_gateway_service(
@@ -189,6 +268,7 @@ def _build_session_gateway_service(
         jit_grant_client=workflow_service,
         now=_session_gateway_service.now,
         session_id_factory=_session_gateway_service.session_id_factory,
+        endpoint_router=_endpoint_router,
     )
 
 
@@ -223,6 +303,185 @@ async def issue_connection_token(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return SessionConnectionTokenResponse.from_issue(issue)
+
+
+@router.post(
+    "/graphical-token",
+    response_model=GraphicalSessionTokenResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def issue_graphical_token(
+    data: GraphicalSessionTokenRequest,
+    user: dict[str, Any] = Depends(current_user),
+    service: SessionGatewayService = Depends(get_session_gateway_service),
+    lease_service: GraphicalSessionLeaseService = Depends(get_graphical_lease_service),
+) -> GraphicalSessionTokenResponse:
+    protocol = data.protocol.lower()
+    if protocol not in GRAPHICAL_PROTOCOLS:
+        raise HTTPException(status_code=400, detail="GRAPHICAL_PROTOCOL_UNSUPPORTED")
+    try:
+        binding = await service.authorize_graphical_session(
+            subject_id=str(user["id"]),
+            subject_group_ids=tuple(str(group_id) for group_id in user.get("group_ids", ())),
+            tenant_id=str(user.get("tenant_id", "default")),
+            asset_id=data.asset_id,
+            account_id=data.account_id,
+            protocol=protocol,
+            jit_grant_id=data.jit_grant_id,
+        )
+        issue = await lease_service.issue(
+            tenant_id=str(user.get("tenant_id", "default")),
+            subject_id=str(user["id"]),
+            asset_id=data.asset_id,
+            account_id=data.account_id,
+            protocol=protocol,
+            ttl_seconds=300,
+        )
+    except PermissionError as exc:
+        _raise_connect_denied(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return GraphicalSessionTokenResponse(
+        lease_id=issue.lease_id,
+        graphical_ticket=issue.ticket,
+        expires_at=issue.expires_at.isoformat(),
+        workflow_request_id=binding.workflow_request_id,
+        asset_id=data.asset_id,
+        account_id=data.account_id,
+        protocol=protocol,
+    )
+
+
+@router.websocket("/graphical/{lease_id}/ws")
+async def graphical_websocket(
+    websocket: WebSocket,
+    lease_id: str,
+    ticket: str = Query(min_length=1),
+    lease_service: GraphicalSessionLeaseService = Depends(get_graphical_lease_service),
+    resolver: AssetVaultSessionConnectionResolver = Depends(get_graphical_resolver),
+    proxy: GuacamoleWebSocketProxy = Depends(get_graphical_websocket_proxy),
+    recording: GraphicalRecordingCoordinator = Depends(get_graphical_recording_coordinator),
+) -> None:
+    """消费 bearer ticket，把浏览器 Guacamole 流代理到内部 guacd。"""
+
+    await websocket.accept()
+    lease = None
+    activated = False
+    recording_id: int | None = None
+    recording_handle = None
+    recording_finished = False
+    try:
+        lease = await lease_service.claim_gateway_ticket(lease_id, ticket)
+        request = ConnectorDispatchRequest(
+            session_id=lease.session_id,
+            connector_id="graphical-gateway",
+            tenant_id=lease.tenant_id,
+            subject_id=lease.subject_id,
+            asset_id=lease.asset_id,
+            account_id=lease.account_id,
+            protocol=lease.protocol,
+        )
+        parameters = await resolver.resolve_graphical(request)
+        recording_id, recording_handle = await recording.begin(
+            tenant_id=lease.tenant_id,
+            session_id=lease.session_id,
+            subject_id=lease.subject_id,
+            asset_id=lease.asset_id,
+            account_id=lease.account_id,
+            protocol=lease.protocol,
+        )
+        await lease_service.attach_recording(
+            lease_id,
+            tenant_id=lease.tenant_id,
+            recording_id=recording_id,
+        )
+
+        async def on_ready(gateway_session_id: str) -> None:
+            nonlocal activated
+            await lease_service.activate(
+                lease_id,
+                tenant_id=lease.tenant_id,
+                gateway_session_id=gateway_session_id,
+            )
+            activated = True
+
+        async def on_server_data(data: bytes) -> None:
+            if recording_handle is not None:
+                await recording.write(recording_handle, data)
+
+        await proxy.run(
+            websocket,
+            protocol=lease.protocol,
+            parameters=parameters,
+            on_ready=on_ready,
+            on_server_data=on_server_data,
+        )
+        if activated:
+            if recording_id is not None and recording_handle is not None:
+                await recording.finalize(
+                    recording_id,
+                    tenant_id=lease.tenant_id,
+                    handle=recording_handle,
+                )
+                recording_finished = True
+            await lease_service.close(lease_id, tenant_id=lease.tenant_id)
+        else:
+            if recording_id is not None and recording_handle is not None:
+                await recording.abort(
+                    recording_id,
+                    tenant_id=lease.tenant_id,
+                    handle=recording_handle,
+                    reason="GRAPHICAL_GATEWAY_NOT_READY",
+                )
+                recording_finished = True
+            await lease_service.fail(
+                lease_id,
+                tenant_id=lease.tenant_id,
+                reason_code="GRAPHICAL_GATEWAY_NOT_READY",
+            )
+    except WebSocketDisconnect:
+        if lease is not None:
+            if (
+                recording_id is not None
+                and recording_handle is not None
+                and not recording_finished
+                and not recording_handle.finalized
+            ):
+                await recording.abort(
+                    recording_id,
+                    tenant_id=lease.tenant_id,
+                    handle=recording_handle,
+                    reason="GRAPHICAL_CLIENT_DISCONNECTED",
+                )
+            if activated:
+                await lease_service.close(lease_id, tenant_id=lease.tenant_id)
+            else:
+                await lease_service.fail(
+                    lease_id,
+                    tenant_id=lease.tenant_id,
+                    reason_code="GRAPHICAL_CLIENT_DISCONNECTED",
+                )
+    except Exception as exc:
+        if lease is not None:
+            if (
+                recording_id is not None
+                and recording_handle is not None
+                and not recording_finished
+                and not recording_handle.finalized
+            ):
+                await recording.abort(
+                    recording_id,
+                    tenant_id=lease.tenant_id,
+                    handle=recording_handle,
+                    reason=getattr(exc, "code", "GRAPHICAL_GATEWAY_FAILED"),
+                )
+            await lease_service.fail(
+                lease_id,
+                tenant_id=lease.tenant_id,
+                reason_code=getattr(exc, "code", "GRAPHICAL_GATEWAY_FAILED"),
+            )
+        if websocket.client_state.name != "DISCONNECTED":
+            await websocket.close(code=1011)
 
 
 @router.get("/", response_model=SessionListResponse)

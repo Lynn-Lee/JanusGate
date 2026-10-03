@@ -13,11 +13,13 @@ from app.api.audits.routes import router as audits_router
 from app.api.auth import router as auth_router
 from app.api.automation import router as automation_router
 from app.api.connectors import router as connectors_router
+from app.api.endpoints import router as endpoints_router
 from app.api.governance import router as governance_router
 from app.api.notification_deliveries import router as notification_deliveries_router
 from app.api.notification_rules import router as notification_rules_router
 from app.api.notification_subscriptions import router as notification_subscriptions_router
 from app.api.session_recordings import router as session_recordings_router
+from app.api.session_sharing import router as session_sharing_router
 from app.api.sessions.routes import router as sessions_router
 from app.api.ssh_certificate_authorities import router as ssh_ca_router
 from app.api.ssh_certificates import router as ssh_certificates_router
@@ -48,6 +50,8 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/auth/me"),
     ("GET", "/automation/jobs/runs"),
     ("GET", "/connectors/"),
+    ("GET", "/endpoints/"),
+    ("GET", "/endpoint-rules/"),
     ("GET", "/governance/labels/"),
     ("GET", "/governance/leak-passwords"),
     ("GET", "/governance/preferences"),
@@ -74,18 +78,38 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/workflows/requests"),
     ("GET", "/workflows/requests/{request_id}"),
     ("GET", "/workflows/ticket-flows"),
+    ("GET", "/api/v1/audits/online-sessions"),
 }
 
-# #t61：审计已持久化，但 AuditService 自管读写会话（独立 append-only 账本），故审计
-# GET 路由不挂请求级 get_db/get_read_db 依赖——从依赖图看仍是「无请求级 DB 依赖」。
+# #t61/#t78：审计已持久化，但 typed audit GET 路由通过 AuditService 自管读写会话
+# （独立 append-only 账本），故这些路由不挂请求级 get_db/get_read_db 依赖。
 AUDIT_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/api/v1/audits/events"),
+    ("GET", "/api/v1/audits/operate-logs"),
+    ("GET", "/api/v1/audits/activity-logs"),
+    ("GET", "/api/v1/audits/file-transfers"),
+    ("GET", "/api/v1/audits/password-changes"),
+    ("GET", "/api/v1/audits/job-logs"),
     ("GET", "/api/v1/audits/reports/compliance"),
     ("GET", "/api/v1/audits/reports/summary"),
 }
 
+# #t70：图形录像 coordinator 自管 session factory 读取同租户 manifest，不挂请求级 DB 依赖。
+GRAPHICAL_RECORDING_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY = {
+    ("GET", "/session-recordings/{recording_id}/graphical-manifest"),
+    ("GET", "/session-recordings/{recording_id}/graphical-content"),
+}
+
+SESSION_SHARING_DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
+    ("GET", "/session-sharing/sessions/{session_id}/shares"),
+    ("GET", "/session-sharing/sessions/{session_id}/joins"),
+}
+
 GET_ROUTE_ROUTING_INVENTORY = (
-    DB_BACKED_GET_ROUTE_ROUTING_INVENTORY | AUDIT_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY
+    DB_BACKED_GET_ROUTE_ROUTING_INVENTORY
+    | AUDIT_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY
+    | GRAPHICAL_RECORDING_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY
+    | SESSION_SHARING_DB_BACKED_GET_ROUTE_ROUTING_INVENTORY
 )
 
 ROUTERS_WITH_GET_ROUTES = [
@@ -97,11 +121,13 @@ ROUTERS_WITH_GET_ROUTES = [
     auth_router,
     automation_router,
     connectors_router,
+    endpoints_router,
     governance_router,
     notification_deliveries_router,
     notification_rules_router,
     notification_subscriptions_router,
     session_recordings_router,
+    session_sharing_router,
     sessions_router,
     ssh_ca_router,
     ssh_certificates_router,

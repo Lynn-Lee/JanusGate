@@ -1,0 +1,43 @@
+{{- if .Values.graphicalGateway.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "janusgate.graphicalGateway.fullname" . }}
+  labels:
+    app.kubernetes.io/name: {{ include "janusgate.graphicalGateway.fullname" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "janusgate.graphicalGateway.fullname" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "janusgate.graphicalGateway.fullname" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      serviceAccountName: {{ include "janusgate.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.graphicalGateway.podSecurityContext | nindent 8 }}
+      containers:
+        - name: guacd
+          image: "{{ .Values.graphicalGateway.image.repository }}:{{ .Values.graphicalGateway.image.tag }}"
+          imagePullPolicy: {{ .Values.graphicalGateway.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.graphicalGateway.securityContext | nindent 12 }}
+          ports:
+            - name: guacd
+              containerPort: {{ .Values.graphicalGateway.service.port }}
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.graphicalGateway.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

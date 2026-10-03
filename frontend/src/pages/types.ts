@@ -120,6 +120,65 @@ export type SessionRecord = {
   audit_event_ids: string[];
 };
 
+export type SessionShare = {
+  share_id: string;
+  session_id: string;
+  participant_user_id: string;
+  status: string;
+  expires_at: string;
+  created_at: string;
+  share_token?: string | null;
+};
+
+export type SessionJoinRecord = {
+  join_id: string;
+  share_id: string;
+  session_id: string;
+  participant_user_id: string;
+  status: string;
+  joined_at: string;
+  left_at: string | null;
+};
+
+export type SessionObservationEvent = {
+  type: string;
+  session_id: string;
+  join_id?: string;
+  sequence?: number;
+  command?: string;
+  output_excerpt?: string;
+  exit_code?: number | null;
+  occurred_at?: string | null;
+};
+
+export type ConnectorSummary = {
+  id: number;
+  name: string;
+  environment: string;
+  status: string;
+};
+
+export type Endpoint = {
+  id: string;
+  name: string;
+  connector_id: number;
+  protocol: string;
+  status: string;
+  created_at: string | null;
+};
+
+export type EndpointRule = {
+  id: string;
+  name: string;
+  endpoint_id: string;
+  priority: number;
+  protocol: string;
+  asset_ids: number[];
+  zone_ids: number[];
+  enabled: boolean;
+  created_at: string | null;
+};
+
 export type SessionCommandEvent = {
   id: number;
   tenant_id: string;
@@ -130,6 +189,17 @@ export type SessionCommandEvent = {
   exit_code: number | null;
   output_excerpt: string;
   occurred_at: string | null;
+};
+
+export type GraphicalRecordingManifest = {
+  recording_id: number;
+  tenant_id: string;
+  status: string;
+  storage_uri: string;
+  byte_count: number;
+  content_sha256: string;
+  started_at: string;
+  ended_at: string;
 };
 
 export type AuditEvent = {

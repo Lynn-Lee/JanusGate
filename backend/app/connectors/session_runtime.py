@@ -230,11 +230,6 @@ class ConnectorSessionRuntime:
     async def _policy_for(self, request: ConnectorDispatchRequest) -> CommandPolicyGuard:
         if self._command_policy is not None:
             return self._command_policy
-        factory = self._session_factory
-        if factory is None:
-            from app.core.database import AsyncSessionLocal
-
-            factory = AsyncSessionLocal
         return await default_command_policy_guard(
             subject=SubjectRef(id=request.subject_id, tenant_id=request.tenant_id),
             resource=ResourceRef(
@@ -242,7 +237,7 @@ class ConnectorSessionRuntime:
             ),
             account_id=request.account_id,
             session_id=request.session_id,
-            session_factory=factory,
+            session_factory=self._session_factory,
         )
 
     async def _open_channel(
@@ -434,20 +429,40 @@ def build_production_session_resolver(
     from app.core.database import AsyncSessionLocal
     from app.vault.provider import (
         AsyncEnvelopeEncryptedSecretProvider,
+        ExternalHttpKmsKeyProvider,
+        KmsKeyProvider,
         LocalKmsEnvelopeKeyProvider,
         SqlAlchemySecretRecordStore,
+        VaultHttpSecretUnwrapper,
     )
 
     factory = session_factory or AsyncSessionLocal
     trust_store = host_keys or HostKeyTrustStore(factory)
     scan = scanner or AsyncScanAdapter()
 
+    if secrets is None and settings.VAULT_PROVIDER == "http":
+        secrets = VaultHttpSecretUnwrapper(
+            address=settings.VAULT_HTTP_ADDR,
+            token=settings.VAULT_TOKEN,
+            mount=settings.VAULT_KV_MOUNT,
+            path_prefix=settings.VAULT_KV_PATH_PREFIX,
+            timeout_seconds=settings.VAULT_HTTP_TIMEOUT_SECONDS,
+        )
     if secrets is None:
-        master_key = settings.VAULT_LOCAL_KMS_MASTER_KEY.strip()
-        if master_key:
-            kms = LocalKmsEnvelopeKeyProvider.from_base64_master_key(master_key)
+        kms: KmsKeyProvider
+        if settings.KMS_PROVIDER == "external-http":
+            kms = ExternalHttpKmsKeyProvider(
+                endpoint=settings.KMS_HTTP_ADDR,
+                token=settings.KMS_TOKEN,
+                key_id=settings.KMS_KEY_ID,
+                timeout_seconds=settings.KMS_HTTP_TIMEOUT_SECONDS,
+            )
         else:
-            kms = LocalKmsEnvelopeKeyProvider(master_key=sha256(settings.SECRET_KEY.encode()).digest())
+            master_key = settings.VAULT_LOCAL_KMS_MASTER_KEY.strip()
+            if master_key:
+                kms = LocalKmsEnvelopeKeyProvider.from_base64_master_key(master_key)
+            else:
+                kms = LocalKmsEnvelopeKeyProvider(master_key=sha256(settings.SECRET_KEY.encode()).digest())
 
         async def _unwrap(secret_id: str) -> str:
             async with factory() as session:
@@ -508,4 +523,3 @@ def build_production_connector_scheduler(
         session_factory=factory,
     )
     return ConnectorRuntimeScheduler(runtime)
-

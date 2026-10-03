@@ -13,6 +13,7 @@ from app.models.asset_tree import AssetPermissionModel, NodeModel
 from app.models.audit import AuditEventModel
 from app.models.automation import AutomationJobRun
 from app.models.connector import Connector
+from app.models.endpoint import EndpointModel, EndpointRuleModel
 from app.models.governance import (
     LeakPassword,
     ReportDefinition,
@@ -22,13 +23,16 @@ from app.models.governance import (
     TenantSettingRevision,
     UserPreference,
 )
+from app.models.graphical import GraphicalSessionLease
 from app.models.host_key import AssetHostKeyModel
 from app.models.job_center import Job, JobExecution, JobPlaybook, JobVariable
+from app.models.oauth2 import OAuth2Provider
 from app.models.oidc import OidcProvider
 from app.models.protocol import PlatformProtocolModel, ProtocolModel
 from app.models.rbac import RoleBindingModel, RoleModel, RoleObjectPermissionModel
 from app.models.session import SessionModel
 from app.models.session_recording import SessionCommandEvent, SessionRecording
+from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.ssh_ca import SshCertificate, SshCertificateAuthority
 from app.models.tenancy import Organization, Project, Team, Tenant
 from app.models.user import ApiKey, User
@@ -68,8 +72,11 @@ __all__ = [
     "CommandGroupModel",
     "ConnectMethodAclModel",
     "Connector",
+    "EndpointModel",
+    "EndpointRuleModel",
     "DataMaskingRuleModel",
     "CredentialRotation",
+    "GraphicalSessionLease",
     "InAppMessage",
     "JitGrantModel",
     "Job",
@@ -83,6 +90,7 @@ __all__ = [
     "NotificationRule",
     "NodeModel",
     "OidcProvider",
+    "OAuth2Provider",
     "NotificationDelivery",
     "SystemMessageSubscription",
     "Organization",
@@ -99,6 +107,8 @@ __all__ = [
     "SessionCommandEvent",
     "SessionModel",
     "SessionRecording",
+    "SessionShare",
+    "SessionJoinRecord",
     "SecretRecordModel",
     "SshCertificate",
     "SshCertificateAuthority",

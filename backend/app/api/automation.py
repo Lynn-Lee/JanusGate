@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.models.account import Account
+from app.models.asset import Asset
 from app.models.automation import AutomationJobRun
 from app.services.automation_worker import AutomationJobQueue, JsonValue, RedisStreamClient
 from app.tenancy.scope import actor_scope_from_user, scoped_select
@@ -46,6 +47,18 @@ class AccountVerifyJobCreate(BaseModel):
 
 class AccountPushJobCreate(BaseModel):
     account_id: int = Field(gt=0)
+
+
+class AccountCheckJobCreate(BaseModel):
+    account_id: int = Field(gt=0)
+
+
+class AccountRemoveJobCreate(BaseModel):
+    account_id: int = Field(gt=0)
+
+
+class AccountGatherJobCreate(BaseModel):
+    asset_id: int = Field(gt=0)
 
 
 class AutomationJobRunResponse(BaseModel):
@@ -157,6 +170,33 @@ async def enqueue_credential_rotation_job(
     return AutomationJobResponse(job_id=job_id, job_type="credential.rotate", status="queued")
 
 
+@router.post(
+    "/account-change-secrets",
+    response_model=AutomationJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def enqueue_account_change_secret_job(
+    data: CredentialRotationJobCreate,
+    db: AsyncSession = Depends(get_db),
+    queue: AutomationJobQueue = Depends(get_automation_job_queue),
+    user: dict[str, Any] = Depends(current_user),
+) -> AutomationJobResponse:
+    """以 #t73 `account.change_secret` 语义复用既有安全轮换执行器。"""
+
+    _require_automation_permission(user, "automation:write")
+    account = await _get_scoped_account(db=db, user=user, account_id=data.account_id)
+    payload: dict[str, int | str] = {"account_id": account.id}
+    if data.reason is not None:
+        payload["reason"] = data.reason
+    job_id = await queue.enqueue(
+        tenant_id=account.tenant_id,
+        requested_by=str(user["id"]),
+        job_type="account.change_secret",
+        payload=payload,
+    )
+    return AutomationJobResponse(job_id=job_id, job_type="account.change_secret", status="queued")
+
+
 
 @router.post(
     "/account-verifies",
@@ -210,6 +250,89 @@ async def enqueue_account_push_job(
         payload={"account_id": account.id},
     )
     return AutomationJobResponse(job_id=job_id, job_type="account.push", status="queued")
+
+
+@router.post(
+    "/account-checks",
+    response_model=AutomationJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def enqueue_account_check_job(
+    data: AccountCheckJobCreate,
+    db: AsyncSession = Depends(get_db),
+    queue: AutomationJobQueue = Depends(get_automation_job_queue),
+    user: dict[str, Any] = Depends(current_user),
+) -> AutomationJobResponse:
+    """手动触发 account.check；载荷仅 account_id，不读取或传递凭据。"""
+
+    _require_automation_permission(user, "automation:write")
+    account = await _get_scoped_account(db=db, user=user, account_id=data.account_id)
+    job_id = await queue.enqueue(
+        tenant_id=account.tenant_id,
+        requested_by=str(user["id"]),
+        job_type="account.check",
+        payload={"account_id": account.id},
+    )
+    return AutomationJobResponse(job_id=job_id, job_type="account.check", status="queued")
+
+
+@router.post(
+    "/account-removes",
+    response_model=AutomationJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def enqueue_account_remove_job(
+    data: AccountRemoveJobCreate,
+    db: AsyncSession = Depends(get_db),
+    queue: AutomationJobQueue = Depends(get_automation_job_queue),
+    user: dict[str, Any] = Depends(current_user),
+) -> AutomationJobResponse:
+    """手动触发 account.remove；仅 SSH active account，载荷只含 account_id。"""
+
+    _require_automation_permission(user, "automation:write")
+    account = await _get_scoped_account(db=db, user=user, account_id=data.account_id)
+    if account.status != "active":
+        raise HTTPException(status_code=400, detail="ACCOUNT_NOT_ACTIVE")
+    if account.protocol.lower() != "ssh":
+        raise HTTPException(status_code=400, detail="仅支持 SSH 账号移除")
+    job_id = await queue.enqueue(
+        tenant_id=account.tenant_id,
+        requested_by=str(user["id"]),
+        job_type="account.remove",
+        payload={"account_id": account.id},
+    )
+    return AutomationJobResponse(job_id=job_id, job_type="account.remove", status="queued")
+
+
+@router.post(
+    "/account-gathers",
+    response_model=AutomationJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def enqueue_account_gather_job(
+    data: AccountGatherJobCreate,
+    db: AsyncSession = Depends(get_db),
+    queue: AutomationJobQueue = Depends(get_automation_job_queue),
+    user: dict[str, Any] = Depends(current_user),
+) -> AutomationJobResponse:
+    """手动触发 account.gather；载荷只包含 asset_id。"""
+
+    _require_automation_permission(user, "automation:write")
+    result = await db.execute(
+        scoped_select(Asset, actor_scope_from_user(user))
+        .where(Asset.id == data.asset_id)
+        .where(Asset.is_active.is_(True))
+    )
+    asset = result.scalar_one_or_none()
+    if asset is None:
+        raise HTTPException(status_code=404, detail="ASSET_NOT_FOUND")
+    job_id = await queue.enqueue(
+        tenant_id=asset.tenant_id,
+        requested_by=str(user["id"]),
+        job_type="account.gather",
+        payload={"asset_id": asset.id},
+    )
+    return AutomationJobResponse(job_id=job_id, job_type="account.gather", status="queued")
 
 
 @router.post(

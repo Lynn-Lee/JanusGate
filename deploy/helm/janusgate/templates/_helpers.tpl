@@ -43,3 +43,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s-secret" (include "janusgate.fullname" .) -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "janusgate.graphicalGateway.fullname" -}}
+{{- printf "%s-graphical-gateway" (include "janusgate.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}

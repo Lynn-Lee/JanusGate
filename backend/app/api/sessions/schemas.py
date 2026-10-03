@@ -24,6 +24,23 @@ class SessionConnectionTokenRequest(BaseModel):
     action: str = Field(default="session.connect", min_length=1, max_length=64)
 
 
+class GraphicalSessionTokenRequest(BaseModel):
+    jit_grant_id: str = Field(min_length=1, max_length=64)
+    asset_id: str = Field(min_length=1)
+    account_id: str = Field(min_length=1)
+    protocol: str = Field(min_length=1, max_length=8)
+
+
+class GraphicalSessionTokenResponse(BaseModel):
+    lease_id: str
+    graphical_ticket: str
+    expires_at: str
+    workflow_request_id: str
+    asset_id: str
+    account_id: str
+    protocol: str
+
+
 class SessionConnectionTokenResponse(BaseModel):
     connection_token: str
     expires_at: str

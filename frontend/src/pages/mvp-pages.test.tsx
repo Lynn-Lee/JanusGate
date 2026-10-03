@@ -362,6 +362,105 @@ describe('MVP pages', () => {
     );
   });
 
+  it('loads a graphical recording manifest and downloads the verified guacamole file', async () => {
+    const fallback = installFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/session-recordings/7/graphical-manifest')) {
+        return Response.json({
+          recording_id: 7,
+          tenant_id: 'tenant-a',
+          status: 'completed',
+          storage_uri: 'local://tenant-a/graphical/7.guac',
+          byte_count: 12,
+          content_sha256: 'a'.repeat(64),
+          started_at: '2026-09-30T12:00:00Z',
+          ended_at: '2026-09-30T12:01:00Z'
+        });
+      }
+      if (url.endsWith('/api/v1/session-recordings/7/graphical-content')) {
+        return new Response(new Blob(['guac-stream']), {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream' }
+        });
+      }
+      return fallback(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const nativeURL = globalThis.URL;
+    const createObjectUrl = vi.fn(() => 'blob:graphical-recording');
+    const revokeObjectUrl = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    class TestURL extends nativeURL {
+      static createObjectURL = createObjectUrl;
+      static revokeObjectURL = revokeObjectUrl;
+    }
+    vi.stubGlobal('URL', TestURL);
+    history.pushState(null, '', '/sessions');
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: '会话列表' })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Graphical Recording ID'), '7');
+    await userEvent.click(screen.getByRole('button', { name: '加载图形录像 manifest' }));
+    expect(await screen.findByText('12 bytes')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '下载 .guac 录像' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/session-recordings/7/graphical-content',
+        expect.any(Object)
+      )
+    );
+    expect(createObjectUrl).toHaveBeenCalled();
+    expect(revokeObjectUrl).toHaveBeenCalled();
+    vi.stubGlobal('URL', nativeURL);
+  });
+
+  it('creates and joins a session share without exposing connection data', async () => {
+    const fallback = installFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/session-sharing/sessions/session-1/shares') && init?.method === 'POST') {
+        return Response.json({
+          share_id: 'share-1',
+          session_id: 'session-1',
+          participant_user_id: '2',
+          status: 'active',
+          expires_at: '2026-07-01T00:08:00Z',
+          created_at: '2026-07-01T00:03:00Z',
+          share_token: 'opaque-share-token'
+        }, { status: 201 });
+      }
+      if (url.endsWith('/api/v1/session-sharing/shares/share-1/join') && init?.method === 'POST') {
+        return Response.json({
+          join_id: 'join-1',
+          share_id: 'share-1',
+          session_id: 'session-1',
+          participant_user_id: '2',
+          status: 'active',
+          joined_at: '2026-07-01T00:04:00Z',
+          left_at: null
+        }, { status: 201 });
+      }
+      return fallback(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    history.pushState(null, '', '/sessions');
+    render(<App />);
+
+    expect(await screen.findByText('session-1')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '创建共享' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('观察者用户 ID'), '2');
+    await userEvent.click(within(dialog).getByRole('button', { name: '创建共享' }));
+    expect(await screen.findByText('opaque-share-token')).toBeInTheDocument();
+    expect(screen.queryByText('ssh://10.0.0.10')).not.toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText('分享 ID'), 'share-1');
+    await userEvent.type(screen.getByLabelText('分享 Token'), 'opaque-share-token');
+    await userEvent.click(screen.getByRole('button', { name: '加入观察' }));
+    expect(await screen.findByText('观察状态：active')).toBeInTheDocument();
+  });
+
   it('redacts sensitive audit metadata in detail drawer', async () => {
     history.pushState(null, '', '/audits');
     render(<App />);

@@ -41,6 +41,7 @@ from app.protocols.catalog import PROTOCOL_CATALOG
 
 K8S_CONNECT_PROTOCOLS = frozenset({"k8s", "kubernetes"})
 DB_CONNECT_PROTOCOLS = frozenset({"postgresql", "mysql", "mariadb"})
+GRAPHICAL_CONNECT_PROTOCOLS = frozenset({"rdp", "vnc"})
 K8S_HTTPS_CA_DENIED_COPY = "无法连接（需要 HTTPS 和 CA）"
 K8S_CONNECT_DENIED_COPY = "无法连接"
 ZONE_GATEWAY_UNAVAILABLE = "ZONE_GATEWAY_UNAVAILABLE"
@@ -149,6 +150,52 @@ class AssetVaultSessionConnectionResolver:
         if protocol not in SSH_CONNECT_PROTOCOLS:
             raise SshChannelError("CONNECTOR_PROTOCOL_UNSUPPORTED", protocol)
         return await self._resolve_ssh(request, asset, account, protocol)
+
+    async def resolve_graphical(self, request: ConnectorDispatchRequest) -> dict[str, str]:
+        """解析 RDP/VNC gateway 参数；密码只在 gateway 侧内存中出现。"""
+
+        protocol = request.protocol.lower()
+        if protocol not in GRAPHICAL_CONNECT_PROTOCOLS:
+            raise SshChannelError("CONNECTOR_PROTOCOL_UNSUPPORTED", protocol)
+
+        async with self._session_factory() as session:
+            asset = await _load_asset(session, tenant_id=request.tenant_id, asset_id=request.asset_id)
+            if asset is None or not asset.is_active:
+                raise SshChannelError(
+                    "CONNECTOR_TARGET_UNRESOLVED",
+                    f"no connection spec for asset={request.asset_id} account={request.account_id}",
+                )
+            account = await _load_account(
+                session,
+                tenant_id=request.tenant_id,
+                asset_id=asset.id,
+                account_id=request.account_id,
+                protocol=protocol,
+            )
+            if account is None or account.status != "active":
+                raise SshChannelError(
+                    "CONNECTOR_TARGET_UNRESOLVED",
+                    f"no connection spec for asset={request.asset_id} account={request.account_id}",
+                )
+
+        try:
+            password = await self._secrets.unwrap(account.secret_id)
+        except Exception as exc:
+            raise SshChannelError(
+                "CONNECTOR_TARGET_UNRESOLVED",
+                f"no connection spec for asset={request.asset_id} account={request.account_id}",
+            ) from exc
+        if not password.strip():
+            raise SshChannelError(
+                "CONNECTOR_TARGET_UNRESOLVED",
+                f"no connection spec for asset={request.asset_id} account={request.account_id}",
+            )
+        return {
+            "hostname": asset.address,
+            "port": str(asset.port),
+            "username": account.username,
+            "password": password,
+        }
 
     async def list_k8s_pods(self, request: ConnectorDispatchRequest) -> tuple[str, list[K8sPodInfo]]:
         """列出资产单一 namespace 内可 exec 的 Pod；越权/缺 HTTPS+CA/缺 ns 在打开弹层前失败。"""

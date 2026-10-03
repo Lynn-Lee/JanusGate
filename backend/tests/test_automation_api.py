@@ -73,7 +73,7 @@ def install_db(session_factory: async_sessionmaker[AsyncSession]) -> None:
 async def seed_account(session_factory: async_sessionmaker[AsyncSession]) -> None:
     async with session_factory() as session:
         session.add(Platform(id=1, name="Linux", category="host", protocols='["ssh"]'))
-        session.add(Asset(id=1, name="prod-linux", address="203.0.113.10", platform_id=1))
+        session.add(Asset(id=1, name="prod-linux", address="203.0.113.10", platform_id=1, tenant_id="tenant-a"))
         session.add(
             Account(
                 tenant_id="tenant-a",
@@ -255,6 +255,129 @@ async def test_credential_rotation_job_api_enqueues_scoped_account(
         "reason": "quarterly rotation",
     }
     assert "secret" not in json.dumps(fields).lower()
+
+
+@pytest.mark.asyncio
+async def test_account_remove_job_api_enqueues_secret_free_ssh_account(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    install_db(session_factory)
+    await seed_account(session_factory)
+    stream = RecordingRedisStream()
+    app.dependency_overrides[get_redis] = lambda: stream
+
+    with TestClient(app) as client:
+        install_user(tenant_id="tenant-a", permissions=["automation:write"])
+        response = client.post(
+            "/api/v1/automation/jobs/account-removes",
+            json={"account_id": 1},
+        )
+
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 202
+    assert response.json() == {
+        "job_id": "1700000000000-0",
+        "job_type": "account.remove",
+        "status": "queued",
+    }
+    assert json.loads(stream.calls[0][1]["payload_json"]) == {"account_id": 1}
+    assert "secret" not in json.dumps(stream.calls[0][1]).lower()
+
+
+@pytest.mark.asyncio
+async def test_account_gather_job_api_enqueues_asset_only_payload(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    install_db(session_factory)
+    await seed_account(session_factory)
+    stream = RecordingRedisStream()
+    app.dependency_overrides[get_redis] = lambda: stream
+
+    with TestClient(app) as client:
+        install_user(tenant_id="tenant-a", permissions=["automation:write"])
+        response = client.post(
+            "/api/v1/automation/jobs/account-gathers",
+            json={"asset_id": 1},
+        )
+
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 202
+    assert response.json() == {
+        "job_id": "1700000000000-0",
+        "job_type": "account.gather",
+        "status": "queued",
+    }
+    assert json.loads(stream.calls[0][1]["payload_json"]) == {"asset_id": 1}
+    assert "secret" not in json.dumps(stream.calls[0][1]).lower()
+
+
+@pytest.mark.asyncio
+async def test_account_check_job_api_enqueues_secret_free_payload(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    install_db(session_factory)
+    await seed_account(session_factory)
+    stream = RecordingRedisStream()
+    app.dependency_overrides[get_redis] = lambda: stream
+
+    with TestClient(app) as client:
+        install_user(tenant_id="tenant-a", permissions=["automation:write"])
+        response = client.post(
+            "/api/v1/automation/jobs/account-checks",
+            json={"account_id": 1},
+        )
+
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 202
+    assert response.json() == {
+        "job_id": "1700000000000-0",
+        "job_type": "account.check",
+        "status": "queued",
+    }
+    assert len(stream.calls) == 1
+    fields = stream.calls[0][1]
+    assert fields["job_type"] == "account.check"
+    assert json.loads(fields["payload_json"]) == {"account_id": 1}
+    assert "secret" not in json.dumps(fields).lower()
+
+
+@pytest.mark.asyncio
+async def test_account_change_secret_job_api_uses_rotation_executor_contract(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    install_db(session_factory)
+    await seed_account(session_factory)
+    stream = RecordingRedisStream()
+    app.dependency_overrides[get_redis] = lambda: stream
+
+    with TestClient(app) as client:
+        install_user(tenant_id="tenant-a", permissions=["automation:write"])
+        response = client.post(
+            "/api/v1/automation/jobs/account-change-secrets",
+            json={"account_id": 1, "reason": "紧急轮换"},
+        )
+
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 202
+    assert response.json() == {
+        "job_id": "1700000000000-0",
+        "job_type": "account.change_secret",
+        "status": "queued",
+    }
+    assert len(stream.calls) == 1
+    fields = stream.calls[0][1]
+    assert fields["job_type"] == "account.change_secret"
+    assert json.loads(fields["payload_json"]) == {
+        "account_id": 1,
+        "reason": "紧急轮换",
+    }
+    serialized = json.dumps(fields).lower()
+    assert "secret_id" not in serialized
+    assert "plaintext" not in serialized
 
 
 @pytest.mark.asyncio

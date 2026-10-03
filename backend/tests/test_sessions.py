@@ -315,6 +315,50 @@ async def test_create_session_requires_policy_allow_and_short_lived_token() -> N
 
 
 @pytest.mark.asyncio
+async def test_authorize_graphical_session_reuses_grant_and_policy_without_consuming_token() -> None:
+    jit = FakeJitGrantClient()
+    service, policy, token_store, _audit = build_service(jit_grant_client=jit)
+
+    binding = await service.authorize_graphical_session(
+        subject_id="user-1",
+        subject_group_ids=("group-1",),
+        tenant_id="default",
+        asset_id="asset-1",
+        account_id="account-1",
+        protocol="rdp",
+        jit_grant_id="grant-1",
+        client_ip="203.0.113.10",
+    )
+
+    assert binding.jit_grant_id == "grant-1"
+    assert jit.validated[0]["protocol"] == "rdp"
+    assert policy.requests[0]["context"]["group_ids"] == ["group-1"]
+    assert token_store.consumed is False
+    assert jit.bound_sessions == []
+
+
+@pytest.mark.asyncio
+async def test_authorize_graphical_session_denies_before_consuming_token() -> None:
+    jit = FakeJitGrantClient()
+    service, _policy, token_store, _audit = build_service(
+        policy_decision="deny", jit_grant_client=jit
+    )
+
+    with pytest.raises(PermissionError, match="POLICY_DENY"):
+        await service.authorize_graphical_session(
+            subject_id="user-1",
+            tenant_id="default",
+            asset_id="asset-1",
+            account_id="account-1",
+            protocol="vnc",
+            jit_grant_id="grant-1",
+        )
+
+    assert token_store.consumed is False
+    assert jit.bound_sessions == []
+
+
+@pytest.mark.asyncio
 async def test_create_session_denies_before_consuming_token_when_policy_denies() -> None:
     service, _policy, token_store, audit = build_service(policy_decision="deny")
 

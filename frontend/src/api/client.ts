@@ -130,8 +130,29 @@ export class ApiClient {
     return (await response.json()) as T;
   }
 
+  async requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+    const headers = new Headers(init.headers);
+    const token = this.getToken?.();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    const response = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    if (!response.ok) {
+      const error = await parseApiError(response);
+      if (error.status === 401) {
+        this.onUnauthorized?.();
+      }
+      throw error;
+    }
+    return response.blob();
+  }
+
   get<T>(path: string): Promise<T> {
     return this.request<T>(path);
+  }
+
+  getBlob(path: string): Promise<Blob> {
+    return this.requestBlob(path);
   }
 
   post<T>(path: string, body?: unknown): Promise<T> {

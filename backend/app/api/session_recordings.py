@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -15,14 +16,18 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.session_recording_schemas import (
+    GraphicalRecordingManifestResponse,
     SessionCommandEventCreate,
     SessionCommandEventListResponse,
     SessionCommandEventResponse,
     SessionRecordingCreate,
     SessionRecordingResponse,
 )
+from app.api.sessions.routes import get_graphical_recording_coordinator
+from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
+from app.graphical.recording import GraphicalRecordingCoordinator, GraphicalRecordingError
 from app.models.connector import Connector
 from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.policy.repository import build_tenant_policy_service
@@ -34,9 +39,15 @@ from app.policy.schemas import (
     ResourceRef,
     SubjectRef,
 )
+from app.services.command_search import (
+    CommandSearchBackendError,
+    ElasticsearchCommandSearchBackend,
+)
+from app.services.session_observation import session_observation_broker
 from app.tenancy.scope import actor_scope_from_user
 
 router = APIRouter(tags=["会话录制"])
+logger = logging.getLogger(__name__)
 
 _SECRET_ASSIGNMENT_PATTERN = re.compile(
     r"(?i)\b(token|password|secret|credential)=\S+"
@@ -86,6 +97,7 @@ async def append_session_command_event(
     recording = await _get_scoped_recording(db=db, user=user, recording_id=recording_id)
     _ensure_recording_is_open(recording)
     event = await _persist_command_event(db=db, user=user, recording=recording, data=data)
+    await _publish_observation_event(event)
     return _command_response(event)
 
 
@@ -106,6 +118,7 @@ async def ingest_connector_session_command_event(
     recording = await _get_scoped_recording(db=db, user=user, recording_id=recording_id)
     _ensure_recording_is_open(recording)
     event = await _persist_command_event(db=db, user=user, recording=recording, data=data)
+    await _publish_observation_event(event)
     return _command_response(event)
 
 
@@ -160,6 +173,32 @@ async def search_session_commands(
 ) -> SessionCommandEventListResponse:
     _require_recording_permission(user, "session-recordings:read")
     tenant_id = str(user.get("tenant_id") or "default")
+    if settings.COMMAND_SEARCH_BACKEND == "elasticsearch":
+        backend = ElasticsearchCommandSearchBackend(
+            endpoint=settings.COMMAND_SEARCH_ENDPOINT,
+            index=settings.COMMAND_SEARCH_INDEX,
+            bearer_token=settings.COMMAND_SEARCH_BEARER_TOKEN,
+            timeout_seconds=settings.COMMAND_SEARCH_TIMEOUT_SECONDS,
+        )
+        try:
+            search_result = await backend.search(tenant_id=tenant_id, query=query, limit=200)
+        except CommandSearchBackendError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        items = [
+            SessionCommandEventResponse(
+                id=hit.id,
+                tenant_id=hit.tenant_id,
+                recording_id=hit.recording_id,
+                session_id=hit.session_id,
+                sequence=hit.sequence,
+                command=hit.command,
+                exit_code=hit.exit_code,
+                output_excerpt=hit.output_excerpt,
+                occurred_at=hit.occurred_at,
+            )
+            for hit in search_result.items
+        ]
+        return SessionCommandEventListResponse(items=items, total=search_result.total)
     dialect_name = db.get_bind().dialect.name
     result = await db.execute(
         select(SessionCommandEvent)
@@ -170,6 +209,60 @@ async def search_session_commands(
     events = result.scalars().all()
     items = [_command_response(event) for event in events]
     return SessionCommandEventListResponse(items=items, total=len(items))
+
+
+@router.get(
+    "/session-recordings/{recording_id}/graphical-manifest",
+    response_model=GraphicalRecordingManifestResponse,
+)
+async def get_graphical_recording_manifest(
+    recording_id: int,
+    user: dict[str, Any] = Depends(current_user),
+    coordinator: GraphicalRecordingCoordinator = Depends(get_graphical_recording_coordinator),
+) -> GraphicalRecordingManifestResponse:
+    """返回同租户已完成图形录像的脱敏播放 manifest。"""
+
+    _require_recording_permission(user, "session-recordings:read")
+    try:
+        manifest = await coordinator.get_playback_manifest(
+            recording_id, tenant_id=str(user.get("tenant_id") or "default")
+        )
+    except GraphicalRecordingError as exc:
+        status_code = 409 if exc.code == "GRAPHICAL_RECORDING_INTEGRITY_ERROR" else 404
+        raise HTTPException(status_code=status_code, detail=exc.code) from exc
+    return GraphicalRecordingManifestResponse(
+        recording_id=manifest.recording_id,
+        tenant_id=manifest.tenant_id,
+        status=manifest.status,
+        storage_uri=manifest.storage_uri,
+        byte_count=manifest.byte_count,
+        content_sha256=manifest.content_sha256,
+        started_at=manifest.started_at,
+        ended_at=manifest.ended_at,
+    )
+
+
+@router.get("/session-recordings/{recording_id}/graphical-content")
+async def download_graphical_recording(
+    recording_id: int,
+    user: dict[str, Any] = Depends(current_user),
+    coordinator: GraphicalRecordingCoordinator = Depends(get_graphical_recording_coordinator),
+) -> Response:
+    """下载同租户已完成图形录像，文件名不携带本地路径或租户内部布局。"""
+
+    _require_recording_permission(user, "session-recordings:read")
+    try:
+        content = await coordinator.read_playback_content(
+            recording_id, tenant_id=str(user.get("tenant_id") or "default")
+        )
+    except GraphicalRecordingError as exc:
+        status_code = 409 if exc.code == "GRAPHICAL_RECORDING_INTEGRITY_ERROR" else 404
+        raise HTTPException(status_code=status_code, detail=exc.code) from exc
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="recording-{recording_id}.guac"'},
+    )
 
 
 async def _persist_command_event(
@@ -241,6 +334,28 @@ async def _persist_command_event(
     await db.commit()
     await db.refresh(event)
     return event
+
+
+async def _publish_observation_event(event: SessionCommandEvent) -> None:
+    """把已脱敏命令事件送入观察 broker；观察故障不阻断已经落库的审计事件。"""
+
+    try:
+        occurred_at = _as_utc(event.occurred_at)
+        await session_observation_broker.publish(
+            event.session_id,
+            {
+                "type": "session.command",
+                "session_id": event.session_id,
+                "recording_id": event.recording_id,
+                "sequence": event.sequence,
+                "command": event.command,
+                "exit_code": event.exit_code,
+                "output_excerpt": event.output_excerpt,
+                "occurred_at": occurred_at.isoformat() if occurred_at else None,
+            },
+        )
+    except Exception:  # noqa: BLE001 - observation is an optional side channel
+        logger.exception("session observation broker publish failed")
 
 
 async def _audit_rejected_command(
@@ -343,6 +458,9 @@ def _recording_response(recording: SessionRecording) -> SessionRecordingResponse
         protocol=recording.protocol,
         status=recording.status,
         storage_uri=recording.storage_uri,
+        content_sha256=recording.content_sha256,
+        byte_count=recording.byte_count,
+        failure_reason=recording.failure_reason,
         started_at=_as_utc(recording.started_at),
         ended_at=_as_utc(recording.ended_at),
     )

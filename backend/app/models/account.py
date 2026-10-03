@@ -73,7 +73,7 @@ class Account(Base):
 
 
 class AccountRisk(Base):
-    """#t73 账号风险记录（verify_failed / push_failed）。"""
+    """#t73 账号风险记录（verify/push/check/remove_failed 等）。"""
 
     __tablename__ = "account_risks"
 

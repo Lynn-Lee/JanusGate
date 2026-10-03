@@ -9,6 +9,7 @@ from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account, CredentialRotation
+from app.models.automation import AutomationJobRun
 from app.services.automation_worker import JsonValue
 
 
@@ -85,9 +86,11 @@ class CredentialRotateWorkerHandler:
         *,
         session_factory: async_sessionmaker[AsyncSession],
         rotator: CredentialRotator,
+        job_type: str = "credential.rotate",
     ) -> None:
         self._session_factory = session_factory
         self._rotator = rotator
+        self._job_type = job_type
 
     async def __call__(
         self,
@@ -97,7 +100,6 @@ class CredentialRotateWorkerHandler:
         payload: dict[str, JsonValue],
         message_id: str,
     ) -> None:
-        del message_id
         account_id = _payload_int(payload, "account_id")
         reason = _payload_optional_str(payload, "reason")
 
@@ -117,17 +119,30 @@ class CredentialRotateWorkerHandler:
             session.add(rotation)
             await session.flush()
 
+            run = AutomationJobRun(
+                message_id=message_id,
+                tenant_id=tenant_id,
+                job_type=self._job_type,
+                status="running",
+                requested_by=requested_by,
+            )
+            session.add(run)
+
             rotation.previous_secret_id = account.secret_id
             try:
                 rotated = await self._rotator.rotate(account, rotation)
             except Exception as exc:
                 rotation.status = "failed"
                 rotation.error_code = _error_code(exc)
+                run.status = "failed"
+                run.error_code = rotation.error_code
             else:
                 account.secret_id = rotated.secret_id
                 rotation.new_secret_id = rotated.secret_id
                 rotation.error_code = None
                 rotation.status = "completed"
+                run.status = "completed"
+                run.error_code = None
             await session.commit()
 
 

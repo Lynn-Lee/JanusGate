@@ -23,8 +23,22 @@ class SessionRecordingResponse(BaseModel):
     protocol: str
     status: str
     storage_uri: str
+    content_sha256: str = ""
+    byte_count: int = 0
+    failure_reason: str = ""
     started_at: datetime | None
     ended_at: datetime | None
+
+
+class GraphicalRecordingManifestResponse(BaseModel):
+    recording_id: int
+    tenant_id: str
+    status: str
+    storage_uri: str
+    byte_count: int
+    content_sha256: str
+    started_at: datetime
+    ended_at: datetime
 
 
 class SessionCommandEventCreate(BaseModel):

@@ -35,8 +35,57 @@ class Settings(BaseSettings):
     SESSION_CONNECTION_TOKEN_STORE: Literal["memory", "redis"] = "memory"
     SESSION_CONNECTION_TOKEN_REDIS_KEY_PREFIX: str = "janusgate:session:connection-token:"
 
+    # ── Graphical gateway (#t70) ──
+    GRAPHICAL_GATEWAY_ENABLED: bool = False
+    GRAPHICAL_GATEWAY_HOST: str = "localhost"
+    GRAPHICAL_GATEWAY_PORT: int = 4822
+    GRAPHICAL_GATEWAY_TIMEOUT_SECONDS: float = 10.0
+    GRAPHICAL_RECORDING_ROOT: str = "/tmp/janusgate-recordings"
+    GRAPHICAL_RECORDING_STORE: Literal["local", "s3"] = "local"
+    GRAPHICAL_RECORDING_S3_ENDPOINT: str = ""
+    GRAPHICAL_RECORDING_S3_REGION: str = "us-east-1"
+    GRAPHICAL_RECORDING_S3_BUCKET: str = ""
+    GRAPHICAL_RECORDING_S3_PREFIX: str = "graphical"
+    GRAPHICAL_RECORDING_S3_ACCESS_KEY: str = ""
+    GRAPHICAL_RECORDING_S3_SECRET_KEY: str = ""
+    GRAPHICAL_RECORDING_S3_SESSION_TOKEN: str = ""
+
+    # ── Command search storage (#t78) ──
+    COMMAND_SEARCH_BACKEND: Literal["database", "elasticsearch"] = "database"
+    COMMAND_SEARCH_ENDPOINT: str = ""
+    COMMAND_SEARCH_INDEX: str = "janusgate-command-events"
+    COMMAND_SEARCH_BEARER_TOKEN: str = ""
+    COMMAND_SEARCH_TIMEOUT_SECONDS: float = 5.0
+
+    # ── Session observation (#t78) ──
+    SESSION_OBSERVATION_BROKER: Literal["memory", "redis"] = "memory"
+    SESSION_OBSERVATION_CHANNEL_PREFIX: str = "janusgate:session-observation:"
+
     # ── Vault / KMS ──
+    VAULT_PROVIDER: Literal["local", "http"] = "local"
+    VAULT_HTTP_ADDR: str = ""
+    VAULT_TOKEN: str = ""
+    VAULT_KV_MOUNT: str = "secret"
+    VAULT_KV_PATH_PREFIX: str = "janusgate"
+    VAULT_HTTP_TIMEOUT_SECONDS: float = 5.0
     VAULT_LOCAL_KMS_MASTER_KEY: str = ""
+    KMS_PROVIDER: Literal["local", "external-http"] = "local"
+    KMS_HTTP_ADDR: str = ""
+    KMS_TOKEN: str = ""
+    KMS_KEY_ID: str = ""
+    KMS_HTTP_TIMEOUT_SECONDS: float = 5.0
+
+    # ── LDAP auth source (#t76) ──
+    LDAP_ENABLED: bool = False
+    LDAP_URL: str = ""
+    LDAP_BIND_DN: str = ""
+    LDAP_BIND_PASSWORD: str = ""
+    LDAP_BASE_DN: str = ""
+    LDAP_TENANT_ID: str = "default"
+    LDAP_USER_FILTER: str = "(uid={username})"
+    LDAP_TIMEOUT_SECONDS: float = 5.0
+    BREAK_GLASS_TOKEN_STORE: Literal["memory", "redis"] = "memory"
+    BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX: str = "janusgate:break-glass:"
 
     # ── Audit compliance report signing ──
     COMPLIANCE_REPORT_SIGNER_PROVIDER: Literal["local-hmac", "external-hmac"] = "local-hmac"
@@ -96,6 +145,48 @@ class Settings(BaseSettings):
             raise ValueError("REDIS_SENTINEL_MASTER_NAME must be set when REDIS_MODE=sentinel")
         if self.REDIS_MODE == "cluster" and not self.REDIS_CLUSTER_URLS.strip():
             raise ValueError("REDIS_CLUSTER_URLS must be set when REDIS_MODE=cluster")
+        if self.GRAPHICAL_RECORDING_STORE == "s3":
+            if not self.GRAPHICAL_RECORDING_S3_ENDPOINT.startswith("https://"):
+                raise ValueError("GRAPHICAL_RECORDING_S3_ENDPOINT must be HTTPS when store=s3")
+            if not all(
+                (
+                    self.GRAPHICAL_RECORDING_S3_REGION.strip(),
+                    self.GRAPHICAL_RECORDING_S3_BUCKET.strip(),
+                    self.GRAPHICAL_RECORDING_S3_ACCESS_KEY.strip(),
+                    self.GRAPHICAL_RECORDING_S3_SECRET_KEY.strip(),
+                )
+            ):
+                raise ValueError("S3 recording store requires endpoint, region, bucket, and credentials")
+        if self.COMMAND_SEARCH_BACKEND == "elasticsearch":
+            if not self.COMMAND_SEARCH_ENDPOINT.startswith("https://"):
+                raise ValueError("COMMAND_SEARCH_ENDPOINT must be HTTPS when backend=elasticsearch")
+            if not self.COMMAND_SEARCH_INDEX.strip():
+                raise ValueError("COMMAND_SEARCH_INDEX must be set when backend=elasticsearch")
+            if not self.COMMAND_SEARCH_BEARER_TOKEN.strip():
+                raise ValueError("COMMAND_SEARCH_BEARER_TOKEN must be set when backend=elasticsearch")
+        if self.VAULT_PROVIDER == "http":
+            if not self.VAULT_HTTP_ADDR.startswith("https://"):
+                raise ValueError("VAULT_HTTP_ADDR must be HTTPS when VAULT_PROVIDER=http")
+            if not self.VAULT_TOKEN.strip():
+                raise ValueError("VAULT_TOKEN must be set when VAULT_PROVIDER=http")
+            if not self.VAULT_KV_MOUNT.strip() or not self.VAULT_KV_PATH_PREFIX.strip():
+                raise ValueError("VAULT KV mount and path prefix must be set")
+        if self.KMS_PROVIDER == "external-http":
+            if not self.KMS_HTTP_ADDR.startswith("https://"):
+                raise ValueError("KMS_HTTP_ADDR must be HTTPS when KMS_PROVIDER=external-http")
+            if not self.KMS_TOKEN.strip():
+                raise ValueError("KMS_TOKEN must be set when KMS_PROVIDER=external-http")
+            if not self.KMS_KEY_ID.strip():
+                raise ValueError("KMS_KEY_ID must be set when KMS_PROVIDER=external-http")
+        if self.LDAP_ENABLED:
+            if not self.LDAP_URL.startswith("ldaps://"):
+                raise ValueError("LDAP_URL must use ldaps:// when LDAP_ENABLED=true")
+            if not self.LDAP_BIND_DN.strip() or not self.LDAP_BIND_PASSWORD:
+                raise ValueError("LDAP bind credentials must be set when LDAP_ENABLED=true")
+            if not self.LDAP_BASE_DN.strip():
+                raise ValueError("LDAP_BASE_DN must be set when LDAP_ENABLED=true")
+            if "{username}" not in self.LDAP_USER_FILTER:
+                raise ValueError("LDAP_USER_FILTER must contain {username}")
         return self
 
     @property

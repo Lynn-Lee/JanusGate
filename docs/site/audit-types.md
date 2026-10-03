@@ -2,7 +2,9 @@
 
 Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 append-only hash chain + WORM** 上。分类日志**不另建可绕过账本的表**：`OperateLog` / `ActivityLog` / `FTPLog` / `PasswordChangeLog` / `JobLog` 都是 `audit_events.category` 过滤视图。
 
-本切片明确延后：会话共享与监控联机、连接端点路由、命令/录像多存储后端（S3/OSS/ES）。
+会话共享控制面已启动：`session_shares` 只保存短期 token 摘要，`session_join_records` 记录同租户
+指定用户的 join/leave，并追加 #t61 hash-chain 审计；实时观察流仍待 gateway adapter 接入。
+连接端点路由和会话观察 WebSocket 已启动；命令检索已提供数据库默认后端与 HTTPS Elasticsearch/OpenSearch adapter，录像多存储真实环境验收仍后续推进。
 
 ## 类型与 API
 
@@ -38,3 +40,7 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 ## 控制台
 
 `/audits` 增加标签页：全部事件、操作日志、活动日志、文件传输、改密日志、作业日志、在线会话。详情抽屉仍只展示脱敏 metadata。
+
+`/sessions` 提供创建会话共享和加入观察入口；分享 Token 只在创建响应中展示，不回显连接地址或凭据。
+实时观察事件可用 `scripts/phase6-session-observation-redis-smoke.sh` 在真实 Redis pub/sub 上验证；
+该 smoke 不代表真实多副本业务环境已经部署验收。

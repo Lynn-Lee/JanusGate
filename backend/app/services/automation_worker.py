@@ -18,6 +18,10 @@ ALLOWED_JOB_TYPES: frozenset[str] = frozenset(
         "ansible.playbook",
         "account.verify",
         "account.push",
+        "account.check",
+        "account.change_secret",
+        "account.remove",
+        "account.gather",
         "job.adhoc",
     }
 )

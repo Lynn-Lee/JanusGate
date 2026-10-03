@@ -1,0 +1,396 @@
+"""#t70 图形录像存储抽象与本地开发适配器。"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Protocol
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models.session_recording import SessionRecording
+
+_SAFE_TENANT = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+class GraphicalRecordingStore(Protocol):
+    """图形录像文件存储契约，可由本地或对象存储适配器实现。"""
+
+    async def begin(self, *, recording_id: int, tenant_id: str) -> GraphicalRecordingHandle: ...
+
+    async def write(self, handle: GraphicalRecordingHandle, data: bytes) -> None: ...
+
+    async def finalize(
+        self, handle: GraphicalRecordingHandle
+    ) -> GraphicalRecordingManifest: ...
+
+    async def abort(self, handle: GraphicalRecordingHandle, *, reason: str) -> None: ...
+
+    async def get_playback_manifest(
+        self, recording_id: int, *, tenant_id: str
+    ) -> GraphicalRecordingManifest: ...
+
+    async def read_playback_content(self, recording_id: int, *, tenant_id: str) -> bytes: ...
+
+    def storage_uri_for(self, recording_id: int, *, tenant_id: str) -> str: ...
+
+
+class GraphicalRecordingError(ValueError):
+    """可安全返回给录像控制面的错误。"""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+@dataclass(frozen=True)
+class GraphicalRecordingManifest:
+    """已完成录像的可播放元数据，不包含凭据或原始连接参数。"""
+
+    recording_id: int
+    tenant_id: str
+    status: str
+    storage_uri: str
+    byte_count: int
+    content_sha256: str
+    started_at: datetime
+    ended_at: datetime
+
+
+@dataclass
+class GraphicalRecordingHandle:
+    """正在写入的临时录像句柄。路径不进入 repr，避免泄露本地布局。"""
+
+    recording_id: int
+    tenant_id: str
+    started_at: datetime
+    temp_path: Path = field(repr=False)
+    final_path: Path = field(repr=False)
+    manifest_path: Path = field(repr=False)
+    content_sha256: hashlib._Hash = field(repr=False)
+    byte_count: int = 0
+    finalized: bool = False
+
+
+class LocalGraphicalRecordingStore:
+    """本地文件系统录像适配器，仅用于开发和集成测试。"""
+
+    def __init__(self, root: str | Path) -> None:
+        self._root = Path(root)
+        self._root.mkdir(parents=True, exist_ok=True)
+
+    async def begin(self, *, recording_id: int, tenant_id: str) -> GraphicalRecordingHandle:
+        """创建不可播放的 `.part` 文件，直到 finalize 才出现播放 manifest。"""
+
+        if recording_id <= 0:
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_ID_INVALID")
+        tenant_key = self._tenant_key(tenant_id)
+        directory = self._root / tenant_key / "graphical"
+        await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
+        temp_path, final_path, manifest_path = self._paths(
+            tenant_key, recording_id
+        )
+        if final_path.exists() or manifest_path.exists():
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_EXISTS")
+        if temp_path.exists():
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_IN_PROGRESS")
+        await asyncio.to_thread(temp_path.touch)
+        return GraphicalRecordingHandle(
+            recording_id=recording_id,
+            tenant_id=tenant_id,
+            started_at=datetime.now(UTC),
+            temp_path=temp_path,
+            final_path=final_path,
+            manifest_path=manifest_path,
+            content_sha256=hashlib.sha256(),
+        )
+
+    async def write(self, handle: GraphicalRecordingHandle, data: bytes) -> None:
+        """追加图形录像字节并更新内存 hash；不接受已结束句柄。"""
+
+        self._ensure_open(handle)
+        if not isinstance(data, bytes):
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_DATA_INVALID")
+        await asyncio.to_thread(self._append, handle.temp_path, data)
+        handle.content_sha256.update(data)
+        handle.byte_count += len(data)
+
+    async def finalize(self, handle: GraphicalRecordingHandle) -> GraphicalRecordingManifest:
+        """先原子移动内容，再原子写 manifest；只有两者都存在才可播放。"""
+
+        self._ensure_open(handle)
+        ended_at = datetime.now(UTC)
+        manifest = GraphicalRecordingManifest(
+            recording_id=handle.recording_id,
+            tenant_id=handle.tenant_id,
+            status="completed",
+            storage_uri=self._storage_uri(handle.tenant_id, handle.recording_id),
+            byte_count=handle.byte_count,
+            content_sha256=handle.content_sha256.hexdigest(),
+            started_at=handle.started_at,
+            ended_at=ended_at,
+        )
+        manifest_json = json.dumps(
+            {
+                "recording_id": manifest.recording_id,
+                "tenant_id": manifest.tenant_id,
+                "status": manifest.status,
+                "storage_uri": manifest.storage_uri,
+                "byte_count": manifest.byte_count,
+                "content_sha256": manifest.content_sha256,
+                "started_at": manifest.started_at.isoformat(),
+                "ended_at": manifest.ended_at.isoformat(),
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        manifest_temp = handle.manifest_path.with_suffix(".manifest.json.part")
+        await asyncio.to_thread(os.replace, handle.temp_path, handle.final_path)
+        await asyncio.to_thread(self._write_atomic, manifest_temp, handle.manifest_path, manifest_json)
+        handle.finalized = True
+        return manifest
+
+    async def abort(self, handle: GraphicalRecordingHandle, *, reason: str) -> None:
+        """删除临时文件；未完成录像不会留下可播放 manifest。"""
+
+        self._ensure_open(handle)
+        await asyncio.to_thread(handle.temp_path.unlink, missing_ok=True)
+        handle.finalized = True
+
+    async def get_playback_manifest(
+        self, recording_id: int, *, tenant_id: str
+    ) -> GraphicalRecordingManifest:
+        """只返回同租户、已完成且内容文件存在的录像。"""
+
+        tenant_key = self._tenant_key(tenant_id)
+        _temp_path, final_path, manifest_path = self._paths(tenant_key, recording_id)
+        if _temp_path.exists():
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_NOT_READY")
+        if not manifest_path.exists() or not final_path.exists():
+            for candidate in self._root.glob(f"*/graphical/{recording_id}.manifest.json"):
+                if candidate != manifest_path and candidate.exists():
+                    raise GraphicalRecordingError("GRAPHICAL_RECORDING_SCOPE_MISMATCH")
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_NOT_FOUND")
+        data = await asyncio.to_thread(manifest_path.read_text, encoding="utf-8")
+        payload = json.loads(data)
+        if payload.get("tenant_id") != tenant_id:
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_SCOPE_MISMATCH")
+        if payload.get("status") != "completed":
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_NOT_READY")
+        return GraphicalRecordingManifest(
+            recording_id=int(payload["recording_id"]),
+            tenant_id=str(payload["tenant_id"]),
+            status=str(payload["status"]),
+            storage_uri=str(payload["storage_uri"]),
+            byte_count=int(payload["byte_count"]),
+            content_sha256=str(payload["content_sha256"]),
+            started_at=datetime.fromisoformat(str(payload["started_at"])),
+            ended_at=datetime.fromisoformat(str(payload["ended_at"])),
+        )
+
+    async def read_playback_content(self, recording_id: int, *, tenant_id: str) -> bytes:
+        manifest = await self.get_playback_manifest(recording_id, tenant_id=tenant_id)
+        tenant_key = self._tenant_key(tenant_id)
+        _temp_path, final_path, _manifest_path = self._paths(tenant_key, recording_id)
+        data = await asyncio.to_thread(final_path.read_bytes)
+        if len(data) != manifest.byte_count or hashlib.sha256(data).hexdigest() != manifest.content_sha256:
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_INTEGRITY_ERROR")
+        return data
+
+    @staticmethod
+    def _append(path: Path, data: bytes) -> None:
+        with path.open("ab") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    @staticmethod
+    def _write_atomic(temp_path: Path, final_path: Path, data: bytes) -> None:
+        temp_path.write_bytes(data)
+        os.replace(temp_path, final_path)
+
+    @staticmethod
+    def _ensure_open(handle: GraphicalRecordingHandle) -> None:
+        if handle.finalized:
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_FINALIZED")
+
+    @staticmethod
+    def _tenant_key(tenant_id: str) -> str:
+        if not tenant_id or not _SAFE_TENANT.fullmatch(tenant_id):
+            raise GraphicalRecordingError("GRAPHICAL_TENANT_INVALID")
+        return tenant_id
+
+    def _paths(self, tenant_key: str, recording_id: int) -> tuple[Path, Path, Path]:
+        directory = self._root / tenant_key / "graphical"
+        return (
+            directory / f"{recording_id}.guac.part",
+            directory / f"{recording_id}.guac",
+            directory / f"{recording_id}.manifest.json",
+        )
+
+    def _storage_uri(self, tenant_id: str, recording_id: int) -> str:
+        return f"local://{self._tenant_key(tenant_id)}/graphical/{recording_id}.guac"
+
+    def storage_uri_for(self, recording_id: int, *, tenant_id: str) -> str:
+        """返回稳定的最终存储 URI；pending 文件不会使用该 URI 播放。"""
+
+        return self._storage_uri(tenant_id, recording_id)
+
+    def pending_exists(self, recording_id: int, *, tenant_id: str) -> bool:
+        """判断本地 spool 是否仍有未 finalize 的临时文件。"""
+
+        tenant_key = self._tenant_key(tenant_id)
+        temp_path, _final_path, _manifest_path = self._paths(tenant_key, recording_id)
+        return temp_path.exists()
+
+
+class GraphicalRecordingCoordinator:
+    """协调 SessionRecording 元数据与图形文件 store 的生命周期。"""
+
+    def __init__(
+        self,
+        *,
+        session_factory: async_sessionmaker[AsyncSession],
+        store: GraphicalRecordingStore,
+    ) -> None:
+        self._session_factory = session_factory
+        self._store = store
+
+    async def begin(
+        self,
+        *,
+        tenant_id: str,
+        session_id: str,
+        subject_id: str,
+        asset_id: str,
+        account_id: str,
+        protocol: str,
+    ) -> tuple[int, GraphicalRecordingHandle]:
+        """先建 recording 元数据，再创建临时文件；任一失败都不完成事务。"""
+
+        handle: GraphicalRecordingHandle | None = None
+        try:
+            async with self._session_factory.begin() as session:
+                recording = SessionRecording(
+                    tenant_id=tenant_id,
+                    session_id=session_id,
+                    subject_id=subject_id,
+                    asset_id=asset_id,
+                    account_id=account_id,
+                    protocol=protocol,
+                    status="recording",
+                    storage_uri="",
+                )
+                session.add(recording)
+                await session.flush()
+                recording.storage_uri = self._store.storage_uri_for(
+                    recording.id, tenant_id=tenant_id
+                )
+                handle = await self._store.begin(
+                    recording_id=recording.id,
+                    tenant_id=tenant_id,
+                )
+                recording.storage_uri = handle_storage_uri = self._store.storage_uri_for(
+                    recording.id, tenant_id=tenant_id
+                )
+                assert handle_storage_uri == recording.storage_uri
+                return recording.id, handle
+        except Exception:
+            if handle is not None:
+                await self._store.abort(handle, reason="recording_begin_failed")
+            raise
+
+    async def finalize(
+        self,
+        recording_id: int,
+        *,
+        tenant_id: str,
+        handle: GraphicalRecordingHandle,
+    ) -> GraphicalRecordingManifest:
+        """完成文件后提交 DB manifest 字段；pending 录像不变为 completed。"""
+
+        manifest = await self._store.finalize(handle)
+        async with self._session_factory.begin() as session:
+            recording = await self._load(session, recording_id, tenant_id)
+            if recording.status != "recording":
+                raise GraphicalRecordingError("GRAPHICAL_RECORDING_STATE_INVALID")
+            recording.status = "completed"
+            recording.storage_uri = manifest.storage_uri
+            recording.content_sha256 = manifest.content_sha256
+            recording.byte_count = manifest.byte_count
+            recording.failure_reason = ""
+            recording.ended_at = manifest.ended_at
+        return manifest
+
+    async def write(self, handle: GraphicalRecordingHandle, data: bytes) -> None:
+        """把 proxy 收到的 guacd 服务端字节写入当前录像。"""
+
+        await self._store.write(handle, data)
+
+    async def abort(
+        self,
+        recording_id: int,
+        *,
+        tenant_id: str,
+        handle: GraphicalRecordingHandle,
+        reason: str,
+    ) -> None:
+        """删除临时文件并把同租户 recording 置为 failed。"""
+
+        await self._store.abort(handle, reason=reason)
+        async with self._session_factory.begin() as session:
+            recording = await self._load(session, recording_id, tenant_id)
+            if recording.status != "recording":
+                raise GraphicalRecordingError("GRAPHICAL_RECORDING_STATE_INVALID")
+            recording.status = "failed"
+            recording.failure_reason = reason
+            recording.ended_at = datetime.now(UTC)
+
+    async def get_playback_manifest(
+        self, recording_id: int, *, tenant_id: str
+    ) -> GraphicalRecordingManifest:
+        """读取同租户 completed manifest，并校验 DB 元数据与文件 manifest 一致。"""
+
+        async with self._session_factory() as session:
+            recording = await self._load(session, recording_id, tenant_id)
+            if recording.status != "completed":
+                raise GraphicalRecordingError("GRAPHICAL_RECORDING_NOT_READY")
+            manifest = await self._store.get_playback_manifest(
+                recording_id, tenant_id=tenant_id
+            )
+            if (
+                manifest.content_sha256 != recording.content_sha256
+                or manifest.byte_count != recording.byte_count
+            ):
+                raise GraphicalRecordingError("GRAPHICAL_RECORDING_INTEGRITY_ERROR")
+            return manifest
+
+    async def read_playback_content(self, recording_id: int, *, tenant_id: str) -> bytes:
+        """读取已完成录像并再次校验长度与 SHA-256。"""
+
+        manifest = await self.get_playback_manifest(recording_id, tenant_id=tenant_id)
+        data = await self._store.read_playback_content(recording_id, tenant_id=tenant_id)
+        if len(data) != manifest.byte_count or hashlib.sha256(data).hexdigest() != manifest.content_sha256:
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_INTEGRITY_ERROR")
+        return data
+
+    @staticmethod
+    async def _load(
+        session: AsyncSession, recording_id: int, tenant_id: str
+    ) -> SessionRecording:
+        result = await session.execute(
+            select(SessionRecording)
+            .where(SessionRecording.id == recording_id)
+            .where(SessionRecording.tenant_id == tenant_id)
+        )
+        recording = result.scalar_one_or_none()
+        if recording is None:
+            raise GraphicalRecordingError("GRAPHICAL_RECORDING_NOT_FOUND")
+        return recording

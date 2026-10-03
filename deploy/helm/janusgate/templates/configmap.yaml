@@ -18,3 +18,37 @@ data:
   CORS_ORIGINS: {{ .Values.config.corsOrigins | quote }}
   RATE_LIMIT_LOGIN_PER_MINUTE: {{ .Values.config.rateLimitLoginPerMinute | quote }}
   RATE_LIMIT_GLOBAL_PER_MINUTE: {{ .Values.config.rateLimitGlobalPerMinute | quote }}
+  GRAPHICAL_GATEWAY_ENABLED: {{ .Values.graphicalGateway.enabled | quote }}
+  GRAPHICAL_GATEWAY_HOST: {{ include "janusgate.graphicalGateway.fullname" . | quote }}
+  GRAPHICAL_GATEWAY_PORT: {{ .Values.graphicalGateway.service.port | quote }}
+  GRAPHICAL_GATEWAY_TIMEOUT_SECONDS: {{ .Values.config.graphicalGatewayTimeoutSeconds | quote }}
+  GRAPHICAL_RECORDING_ROOT: {{ .Values.config.graphicalRecordingRoot | quote }}
+  GRAPHICAL_RECORDING_STORE: {{ .Values.config.graphicalRecordingStore | quote }}
+  GRAPHICAL_RECORDING_S3_ENDPOINT: {{ .Values.config.graphicalRecordingS3Endpoint | quote }}
+  GRAPHICAL_RECORDING_S3_REGION: {{ .Values.config.graphicalRecordingS3Region | quote }}
+  GRAPHICAL_RECORDING_S3_BUCKET: {{ .Values.config.graphicalRecordingS3Bucket | quote }}
+  GRAPHICAL_RECORDING_S3_PREFIX: {{ .Values.config.graphicalRecordingS3Prefix | quote }}
+  COMMAND_SEARCH_BACKEND: {{ .Values.config.commandSearchBackend | quote }}
+  COMMAND_SEARCH_ENDPOINT: {{ .Values.config.commandSearchEndpoint | quote }}
+  COMMAND_SEARCH_INDEX: {{ .Values.config.commandSearchIndex | quote }}
+  COMMAND_SEARCH_TIMEOUT_SECONDS: {{ .Values.config.commandSearchTimeoutSeconds | quote }}
+  SESSION_OBSERVATION_BROKER: {{ .Values.config.sessionObservationBroker | quote }}
+  SESSION_OBSERVATION_CHANNEL_PREFIX: {{ .Values.config.sessionObservationChannelPrefix | quote }}
+  VAULT_PROVIDER: {{ .Values.config.vaultProvider | quote }}
+  VAULT_HTTP_ADDR: {{ .Values.config.vaultHttpAddr | quote }}
+  VAULT_KV_MOUNT: {{ .Values.config.vaultKvMount | quote }}
+  VAULT_KV_PATH_PREFIX: {{ .Values.config.vaultKvPathPrefix | quote }}
+  VAULT_HTTP_TIMEOUT_SECONDS: {{ .Values.config.vaultHttpTimeoutSeconds | quote }}
+  KMS_PROVIDER: {{ .Values.config.kmsProvider | quote }}
+  KMS_HTTP_ADDR: {{ .Values.config.kmsHttpAddr | quote }}
+  KMS_KEY_ID: {{ .Values.config.kmsKeyId | quote }}
+  KMS_HTTP_TIMEOUT_SECONDS: {{ .Values.config.kmsHttpTimeoutSeconds | quote }}
+  LDAP_ENABLED: {{ .Values.config.ldapEnabled | quote }}
+  LDAP_URL: {{ .Values.config.ldapUrl | quote }}
+  LDAP_BIND_DN: {{ .Values.config.ldapBindDn | quote }}
+  LDAP_BASE_DN: {{ .Values.config.ldapBaseDn | quote }}
+  LDAP_TENANT_ID: {{ .Values.config.ldapTenantId | quote }}
+  LDAP_USER_FILTER: {{ .Values.config.ldapUserFilter | quote }}
+  LDAP_TIMEOUT_SECONDS: {{ .Values.config.ldapTimeoutSeconds | quote }}
+  BREAK_GLASS_TOKEN_STORE: {{ .Values.config.breakGlassTokenStore | quote }}
+  BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX: {{ .Values.config.breakGlassTokenRedisKeyPrefix | quote }}

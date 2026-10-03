@@ -48,12 +48,60 @@ config:
   corsOrigins: '["https://janusgate.example.com"]'
   rateLimitLoginPerMinute: "5"
   rateLimitGlobalPerMinute: "120"
+  graphicalGatewayTimeoutSeconds: "10"
+  graphicalRecordingRoot: "/tmp/janusgate-recordings"
+  graphicalRecordingStore: local
+  graphicalRecordingS3Endpoint: ""
+  graphicalRecordingS3Region: us-east-1
+  graphicalRecordingS3Bucket: ""
+  graphicalRecordingS3Prefix: graphical
+  commandSearchBackend: database
+  commandSearchEndpoint: ""
+  commandSearchIndex: janusgate-command-events
+  commandSearchTimeoutSeconds: "5"
+  sessionObservationBroker: memory
+  sessionObservationChannelPrefix: "janusgate:session-observation:"
+  vaultProvider: local
+  vaultHttpAddr: ""
+  vaultKvMount: secret
+  vaultKvPathPrefix: janusgate
+  vaultHttpTimeoutSeconds: "5"
+  breakGlassTokenStore: memory
+  breakGlassTokenRedisKeyPrefix: "janusgate:break-glass:"
+
+graphicalGateway:
+  enabled: false
+  image:
+    repository: guacamole/guacd
+    tag: "1.6.0"
+    pullPolicy: IfNotPresent
+  service:
+    port: 4822
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    readOnlyRootFilesystem: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 secret:
   # Do not commit real values. Prefer existingSecret in shared environments.
   # existingSecret must provide: SECRET_KEY, DATABASE_URL,
   # DATABASE_READ_REPLICA_URL, JWT_ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES,
-  # REFRESH_TOKEN_EXPIRE_DAYS.
+  # REFRESH_TOKEN_EXPIRE_DAYS, COMMAND_SEARCH_BEARER_TOKEN when Elasticsearch search is enabled,
+  # VAULT_TOKEN when VAULT_PROVIDER=http.
   existingSecret: ""
   secretKey: ""
   databaseUrl: ""
@@ -61,6 +109,24 @@ secret:
   jwtAlgorithm: HS256
   accessTokenExpireMinutes: "30"
   refreshTokenExpireDays: "7"
+  graphicalRecordingS3AccessKey: ""
+  graphicalRecordingS3SecretKey: ""
+  graphicalRecordingS3SessionToken: ""
+  commandSearchBearerToken: ""
+  vaultToken: ""
+  kmsProvider: local
+  kmsHttpAddr: ""
+  kmsKeyId: ""
+  kmsHttpTimeoutSeconds: "5"
+  kmsToken: ""
+  ldapEnabled: false
+  ldapUrl: ""
+  ldapBindDn: ""
+  ldapBaseDn: ""
+  ldapTenantId: default
+  ldapUserFilter: "(uid={username})"
+  ldapTimeoutSeconds: "5"
+  ldapBindPassword: ""
 
 container:
   port: 8000

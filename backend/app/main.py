@@ -20,16 +20,19 @@ from app.api import (
     auth,
     automation,
     connectors,
+    endpoints,
     file_transfers,
     governance,
     job_center,
     notification_deliveries,
     notification_rules,
     notification_subscriptions,
+    oauth2,
     oidc,
     protocols,
     rbac,
     session_recordings,
+    session_sharing,
     sessions,
     ssh_certificate_authorities,
     ssh_certificates,
@@ -76,6 +79,7 @@ register_exception_handlers(app)
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(auth.users_router, prefix="/api/v1")
 app.include_router(oidc.router, prefix="/api/v1")
+app.include_router(oauth2.router, prefix="/api/v1")
 app.include_router(accounts.router, prefix="/api/v1")
 app.include_router(account_templates.router, prefix="/api/v1")
 app.include_router(acl.router, prefix="/api/v1")
@@ -87,6 +91,7 @@ app.include_router(protocols.router, prefix="/api/v1")
 app.include_router(asset_tree.router, prefix="/api/v1")
 app.include_router(rbac.router, prefix="/api/v1")
 app.include_router(connectors.router, prefix="/api/v1")
+app.include_router(endpoints.router, prefix="/api/v1")
 app.include_router(file_transfers.router, prefix="/api/v1")
 app.include_router(governance.router, prefix="/api/v1")
 app.include_router(job_center.router, prefix="/api/v1")
@@ -94,6 +99,7 @@ app.include_router(notification_deliveries.router, prefix="/api/v1")
 app.include_router(notification_rules.router, prefix="/api/v1")
 app.include_router(notification_subscriptions.router, prefix="/api/v1")
 app.include_router(session_recordings.router, prefix="/api/v1")
+app.include_router(session_sharing.router, prefix="/api/v1")
 app.include_router(ssh_certificate_authorities.router, prefix="/api/v1")
 app.include_router(ssh_certificates.router, prefix="/api/v1")
 app.include_router(webhook_endpoints.router, prefix="/api/v1")
