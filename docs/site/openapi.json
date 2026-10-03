@@ -4703,6 +4703,103 @@
         }
       }
     },
+    "/api/v1/accounts/{account_id}/backups/{backup_id}/restore": {
+      "post": {
+        "tags": [
+          "账号托管"
+        ],
+        "summary": "Restore Account Backup Route",
+        "description": "把封存备份写回 Vault。响应只有新的 secret_id。",
+        "operationId": "restore_account_backup_route_api_v1_accounts__account_id__backups__backup_id__restore_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "backup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Backup Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountBackupRestoreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/accounts/{account_id}/rotations": {
       "get": {
         "tags": [
@@ -21709,6 +21806,30 @@
         ],
         "title": "AccountBackupResponse",
         "description": "备份清单只暴露 Vault 引用，不暴露 nonce 或 ciphertext。"
+      },
+      "AccountBackupRestoreResponse": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "backup_id": {
+            "type": "integer",
+            "title": "Backup Id"
+          },
+          "secret_id": {
+            "type": "string",
+            "title": "Secret Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "backup_id",
+          "secret_id"
+        ],
+        "title": "AccountBackupRestoreResponse",
+        "description": "恢复结果只暴露新的 Vault 引用。"
       },
       "AccountCheckJobCreate": {
         "properties": {

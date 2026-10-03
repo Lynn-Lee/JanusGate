@@ -29,4 +29,4 @@ Phase 6 #t73 在 JSON-only 自动化队列上补齐 JumpServer 八类账号作�
 
 ## 备份边界
 
-备份密文的附加认证数据绑定租户、账号和作业 ID。列表响应不包含 `nonce` 或 `ciphertext`。当前切片不提供把明文返回给浏览器的恢复接口。
+备份密文的附加认证数据绑定租户、账号和作业 ID。列表响应不包含 `nonce` 或 `ciphertext`。`POST /api/v1/accounts/{account_id}/backups/{backup_id}/restore` 把明文写回信封加密的 Vault，并只返回新的 `secret_id`。解密失败记 `restore_failed`，不改原来的引用。

@@ -11,6 +11,7 @@ from app.api.account_schemas import (
     AccountBackupJobResponse,
     AccountBackupListResponse,
     AccountBackupResponse,
+    AccountBackupRestoreResponse,
     AccountCreate,
     AccountGatewayVerifyJobResponse,
     AccountListResponse,
@@ -28,6 +29,7 @@ from app.models.account import Account, AccountBackup, AccountTemplate, Credenti
 from app.models.asset import Asset
 from app.models.tenancy import Organization, Project, Team
 from app.models.zone import ZoneGateway
+from app.services.account_backup import restore_account_backup
 from app.services.account_gateway_verify import GATEWAY_STATUS_VERIFYING
 from app.services.account_verify import VERIFY_STATUS_VERIFYING
 from app.services.automation_worker import AutomationJobQueue, RedisStreamClient
@@ -313,6 +315,34 @@ async def list_account_backups(
         for backup in result.scalars().all()
     ]
     return AccountBackupListResponse(items=items, total=len(items))
+
+
+@router.post(
+    "/{account_id}/backups/{backup_id}/restore",
+    response_model=AccountBackupRestoreResponse,
+)
+async def restore_account_backup_route(
+    account_id: int,
+    backup_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> AccountBackupRestoreResponse:
+    """把封存备份写回 Vault。响应只有新的 secret_id。"""
+
+    _require_account_permission(user, "accounts:write")
+    account = await _get_scoped_account(db=db, user=user, account_id=account_id)
+    try:
+        secret_id = await restore_account_backup(
+            db,
+            tenant_id=account.tenant_id,
+            account_id=account.id,
+            backup_id=backup_id,
+        )
+    except ValueError as exc:
+        if str(exc) == "BACKUP_NOT_FOUND":
+            raise HTTPException(status_code=404, detail="BACKUP_NOT_FOUND") from exc
+        raise HTTPException(status_code=400, detail="账号备份恢复失败") from exc
+    return AccountBackupRestoreResponse(account_id=account.id, backup_id=backup_id, secret_id=secret_id)
 
 
 @router.get("/{account_id}/rotations", response_model=CredentialRotationListResponse)

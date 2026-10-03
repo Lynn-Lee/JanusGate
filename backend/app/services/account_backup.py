@@ -71,6 +71,85 @@ def backup_sealer_from_settings() -> AesGcmAccountBackupSealer:
     return AesGcmAccountBackupSealer(sha256(secret.encode()).digest())
 
 
+class SecretRestorer(Protocol):
+    async def store(self, *, name: str, plaintext: str) -> str: ...
+
+
+class EnvelopeSecretRestorer:
+    """把恢复出的明文写入信封加密的 secret_records，并返回新的 secret_id。"""
+
+    def __init__(self, session: AsyncSession, master_key: bytes) -> None:
+        from app.vault.provider import (
+            AsyncEnvelopeEncryptedSecretProvider,
+            LocalKmsEnvelopeKeyProvider,
+            SqlAlchemySecretRecordStore,
+        )
+
+        self._provider = AsyncEnvelopeEncryptedSecretProvider(
+            LocalKmsEnvelopeKeyProvider(master_key),
+            SqlAlchemySecretRecordStore(session),
+        )
+
+    async def store(self, *, name: str, plaintext: str) -> str:
+        record = await self._provider.create_secret(name, plaintext)
+        return record.id
+
+
+async def restore_account_backup(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    account_id: int,
+    backup_id: int,
+    restorer: SecretRestorer | None = None,
+) -> str:
+    """解开封存备份并写回 Vault。返回新的 secret_id，不返回明文。"""
+
+    result = await session.execute(
+        select(AccountBackup)
+        .where(AccountBackup.id == backup_id)
+        .where(AccountBackup.account_id == account_id)
+        .where(AccountBackup.tenant_id == tenant_id)
+    )
+    backup = result.scalar_one_or_none()
+    account = await _load_account(session, tenant_id=tenant_id, account_id=account_id)
+    if backup is None or account is None:
+        raise ValueError("BACKUP_NOT_FOUND")
+    message_id = backup.message_id
+    plaintext = ""
+    try:
+        master_key = sha256(settings.SECRET_KEY.encode()).digest()
+        plaintext = open_sealed_backup(
+            master_key=master_key,
+            tenant_id=backup.tenant_id,
+            account_id=backup.account_id,
+            message_id=backup.message_id,
+            nonce=backup.nonce,
+            ciphertext=backup.ciphertext,
+        )
+        writer = restorer or EnvelopeSecretRestorer(session, master_key)
+        new_secret_id = await writer.store(name=f"account-{account_id}-restore", plaintext=plaintext)
+        account.secret_id = new_secret_id
+        await session.commit()
+        return new_secret_id
+    except Exception as exc:
+        await session.rollback()
+        if not isinstance(exc, ValueError) or str(exc) != "BACKUP_NOT_FOUND":
+            session.add(
+                AccountRisk(
+                    tenant_id=tenant_id,
+                    account_id=account_id,
+                    risk_type="restore_failed",
+                    reason="账号备份恢复失败",
+                    job_message_id=message_id,
+                )
+            )
+            await session.commit()
+        raise ValueError("ACCOUNT_BACKUP_RESTORE_FAILED") from exc
+    finally:
+        plaintext = ""
+
+
 def open_sealed_backup(
     *,
     master_key: bytes,
@@ -80,7 +159,7 @@ def open_sealed_backup(
     nonce: str,
     ciphertext: str,
 ) -> str:
-    """测试与后续恢复切片使用。当前 HTTP API 不调用本函数，避免回显明文。"""
+    """解开封存内容。调用方不得把返回值写入 HTTP 响应或日志。"""
 
     if len(master_key) != 32:
         raise ValueError("BACKUP_KEY_UNAVAILABLE")

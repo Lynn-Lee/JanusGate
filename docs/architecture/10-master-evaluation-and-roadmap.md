@@ -857,7 +857,7 @@ User ──┬── WorkflowRequest ──── JitGrant
 
 | 任务 ID | 任务 | Owner | 范围 | 优先级 |
 |---------|------|-------|------|--------|
-| **#t73** | 账号自动化与账号治理 | backend + security | **基础切片已完成**：`AccountTemplate`（固定 ssh + 默认用户名，租户内唯一名；删模板仅 unlink）；Account `template_id` / `verify_status` / `last_verify_*` / `credential_type`；`AccountRisk`（`verify_failed` / `push_failed` / `check_failed` / `remove_failed` / `gather_failed`）；迁移 `c3d4e5f6a7b8`、`b9c0d1e2f3a5`；`AutomationJobRun.reason`。`account.verify`、`account.push`、`account.check`、`account.change_secret`、`account.remove`、`account.gather` 已入 `ALLOWED_JOB_TYPES`；`AccountVerifyWorkerHandler` Vault unwrap → SSH probe；`AccountPushWorkerHandler` Vault unwrap → 已批准主机密钥 SSH/SFTP authorized_keys upsert；`AccountCheckWorkerHandler` 只做无凭据配置检查；`AccountRemoveWorkerHandler` 仅对已批准主机密钥执行显式远端移除，远端成功后才标记本地 `removed`，执行器未装配时 fail-closed；`AccountGatherWorkerHandler` 通过已批准 bootstrap 账号发现用户名，去重写入无凭据 `discovered` 记录；`account.change_secret` 复用安全 CredentialRotation 执行器；payload 均仅含账号/资产 ID，凭据不经队列/shell。相关调度 API 与回归测试已接入。**`account.verify_gateway` 与 `account.backup` 已接入**：网关校验要求资产属于同租户 ZoneGateway，且主机密钥已批准，未批准不探测、不 TOFU；备份用 AES-256-GCM 封存 Vault 明文，队列与列表 API 不回显密文或明文。`AccountRisk` 增加 `gateway_verify_failed` / `backup_failed`。迁移 `t73c0d1e2f3a6`。更广风险类型与备份恢复 API 可后续切片 | 高 |
+| **#t73** | 账号自动化与账号治理 | backend + security | **基础切片已完成**：`AccountTemplate`（固定 ssh + 默认用户名，租户内唯一名；删模板仅 unlink）；Account `template_id` / `verify_status` / `last_verify_*` / `credential_type`；`AccountRisk`（`verify_failed` / `push_failed` / `check_failed` / `remove_failed` / `gather_failed`）；迁移 `c3d4e5f6a7b8`、`b9c0d1e2f3a5`；`AutomationJobRun.reason`。`account.verify`、`account.push`、`account.check`、`account.change_secret`、`account.remove`、`account.gather` 已入 `ALLOWED_JOB_TYPES`；`AccountVerifyWorkerHandler` Vault unwrap → SSH probe；`AccountPushWorkerHandler` Vault unwrap → 已批准主机密钥 SSH/SFTP authorized_keys upsert；`AccountCheckWorkerHandler` 只做无凭据配置检查；`AccountRemoveWorkerHandler` 仅对已批准主机密钥执行显式远端移除，远端成功后才标记本地 `removed`，执行器未装配时 fail-closed；`AccountGatherWorkerHandler` 通过已批准 bootstrap 账号发现用户名，去重写入无凭据 `discovered` 记录；`account.change_secret` 复用安全 CredentialRotation 执行器；payload 均仅含账号/资产 ID，凭据不经队列/shell。相关调度 API 与回归测试已接入。**`account.verify_gateway` 与 `account.backup` 已接入**：网关校验要求资产属于同租户 ZoneGateway，且主机密钥已批准，未批准不探测、不 TOFU；备份用 AES-256-GCM 封存 Vault 明文，队列与列表 API 不回显密文或明文。`AccountRisk` 增加 `gateway_verify_failed` / `backup_failed`。迁移 `t73c0d1e2f3a6`。备份恢复已接入：`POST /accounts/{id}/backups/{backup_id}/restore` 写回 Vault 并只返回新 `secret_id`，失败记 `restore_failed`。更广风险类型可后续切片 | 高 |
 
 **M5：工单、通知与认证源**
 
@@ -906,7 +906,7 @@ User ──┬── WorkflowRequest ──── JitGrant
 > **v2.4 排期修订**：M3 预研切片（#t69）已完成并解除全局单点关键路径，M0 三项前置阻塞项全部关闭；**#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**。
 > M3 剩余 #t70 需外部图形基建，建议独立立项（见其任务行）。
 > 因此后续排序建议为：**#t77 作业中心**（#t66/#t67/#t68、#t69/#t71/#t72、**#t73 八类账号作业**、**#t74 asset_grant / command_review TicketFlow**、**#t75 通知渠道**、**#t76 OIDC 登录与 OAuth2 基础切片** 与 **#t79 平台治理** 已完成对应基础范围；#t70 建议独立立项；#t78 若尚未合入可并行），而非按里程碑编号顺序推进。
-> **下一切片**：#t70 图形通道独立立项，或 #t73 备份恢复 API 与更广 `AccountRisk`。#t76 认证源基础切片已覆盖 OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥和邮件/短信验证码。
+> **下一切片**：#t70 图形通道独立立项。#t73 备份恢复已接入；更广 `AccountRisk` 可后续补。#t76 认证源基础切片已覆盖 OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥和邮件/短信验证码。
 
 #### 11.4.5 Phase 6 验收标准
 

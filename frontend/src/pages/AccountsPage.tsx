@@ -484,7 +484,33 @@ export function AccountsPage() {
               { title: 'ID', dataIndex: 'id' },
               { title: 'Secret 引用', dataIndex: 'secret_id' },
               { title: '作业', dataIndex: 'message_id' },
-              { title: '时间', dataIndex: 'created_at' }
+              { title: '时间', dataIndex: 'created_at' },
+              {
+                title: '操作',
+                render: (_value: unknown, record: AccountBackup) => (
+                  <Button
+                    type="link"
+                    size="small"
+                    aria-label={`恢复 ${record.message_id}`}
+                    onClick={() => {
+                      Modal.confirm({
+                        title: '恢复账号备份',
+                        content: '将把该封存备份写回 Vault，并更新账号的 Secret 引用。页面不会显示明文。确定恢复？',
+                        okText: '恢复',
+                        cancelText: '取消',
+                        onOk: async () => {
+                          await api.post(`/api/v1/accounts/${record.account_id}/backups/${record.id}/restore`);
+                          toast.success('备份已恢复');
+                          accounts.reload();
+                          backups.reload();
+                        }
+                      });
+                    }}
+                  >
+                    恢复
+                  </Button>
+                )
+              }
             ]}
           />
         </Card>

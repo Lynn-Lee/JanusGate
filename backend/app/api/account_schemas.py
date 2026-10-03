@@ -129,3 +129,11 @@ class AccountBackupListResponse(BaseModel):
     items: list[AccountBackupResponse]
     total: int
 
+
+class AccountBackupRestoreResponse(BaseModel):
+    """恢复结果只暴露新的 Vault 引用。"""
+
+    account_id: int
+    backup_id: int
+    secret_id: str
+
