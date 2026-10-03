@@ -270,6 +270,16 @@ function installFetch() {
       });
     }
     if (url.endsWith('/api/v1/zones/gateway-candidates/')) return Response.json([]);
+    if (url.endsWith('/api/v1/auth/radius/settings')) {
+      return Response.json({
+        enabled: false,
+        host: '',
+        port: 1812,
+        timeout_seconds: 5,
+        nas_identifier: 'janusgate',
+        secret_configured: false
+      });
+    }
     if (url.includes('/api/v1/auth/oidc/settings')) {
       return Response.json({
         enabled: false,

@@ -8,6 +8,7 @@ import { UserSelect, type DirectoryUser } from '../components/UserSelect';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
 import { OidcSettingsCard } from './settings/OidcSettingsCard';
 import { OAuth2SettingsCard } from './settings/OAuth2SettingsCard';
+import { RadiusSettingsCard } from './settings/RadiusSettingsCard';
 import {
   GovernanceLabelPanels,
   GovernanceLeakPasswordCard,
@@ -363,6 +364,7 @@ export function SettingsPage() {
         </Card>
         {showOidc ? <OidcSettingsCard /> : null}
         {showOidc ? <OAuth2SettingsCard /> : null}
+        {showOidc ? <RadiusSettingsCard /> : null}
         <GovernancePreferenceCard />
         {showLabels ? <GovernanceLabelPanels canWrite={writeLabels} /> : null}
         {showGovernanceAdmin ? <GovernanceSettingCard /> : null}

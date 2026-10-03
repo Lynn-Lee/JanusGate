@@ -30,6 +30,7 @@ cp "$repo_root/docs/site/job-center.md" "$output_abs/job-center.md"
 cp "$repo_root/docs/site/notification-channels.md" "$output_abs/notification-channels.md"
 cp "$repo_root/docs/site/platform-governance.md" "$output_abs/platform-governance.md"
 cp "$repo_root/docs/site/account-automation.md" "$output_abs/account-automation.md"
+cp "$repo_root/docs/site/radius-auth.md" "$output_abs/radius-auth.md"
 mkdir -p "$output_abs/assets"
 cp -R "$repo_root/docs/site/assets/screenshots" "$output_abs/assets/screenshots"
 mkdir -p "$output_abs/fixtures"
@@ -110,7 +111,8 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "job-center.md",
     "notification-channels.md",
     "platform-governance.md",
-    "account-automation.md"
+    "account-automation.md",
+    "radius-auth.md"
   ]
 }
 JSON

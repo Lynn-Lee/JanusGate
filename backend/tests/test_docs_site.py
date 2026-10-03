@@ -40,6 +40,7 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "notification-channels.md" in docs_index
     assert "platform-governance.md" in docs_index
     assert "account-automation.md" in docs_index
+    assert "radius-auth.md" in docs_index
     assert "SECRET_KEY" in install_guide
     assert "docker compose up --build -d" in install_guide
     assert "helm upgrade --install" in install_guide
@@ -111,6 +112,7 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "notification-channels.md" in build_script
     assert "platform-governance.md" in build_script
     assert "account-automation.md" in build_script
+    assert "radius-auth.md" in build_script
     assert "assets/screenshots/live-screenshots/admin-settings-license-summary.png" in build_script
     assert "connectors-db.md" in build_script
     assert screenshot_script_path.exists()

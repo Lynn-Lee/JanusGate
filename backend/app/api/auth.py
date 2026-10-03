@@ -15,7 +15,9 @@ from app.core.security import (
     create_mfa_token,
     create_refresh_token,
     decode_token,
+    decrypt_field,
 )
+from app.models.radius import RadiusProvider
 from app.models.tenancy import DEFAULT_TENANT_TIMEZONE, Tenant
 from app.models.user import User
 from app.rbac.repository import ensure_default_user_binding, ensure_superuser_binding
@@ -34,6 +36,7 @@ from app.schemas.auth import (
 )
 from app.services.auth import AuthService
 from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
+from app.services.radius_auth import RadiusAuthenticator
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/auth", tags=["认证"])
@@ -54,6 +57,7 @@ ADMIN_CONSOLE_PERMISSIONS = (
 )
 
 ldap_authenticator: LdapAuthenticator | None = None
+radius_authenticator: RadiusAuthenticator = RadiusAuthenticator()
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -67,6 +71,8 @@ async def login(
         identity = await _authenticate_ldap(data.username, data.password)
         if identity is not None:
             user = await _find_ldap_user(db, identity)
+    if user is None:
+        user = await _authenticate_radius_user(db, data.username, data.password)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
 
@@ -100,6 +106,40 @@ async def _authenticate_ldap(username: str, password: str) -> ExternalIdentity |
         return await ldap_authenticator.authenticate_async(username, password)
     except Exception:
         return None
+
+
+async def _authenticate_radius_user(db: AsyncSession, username: str, password: str) -> User | None:
+    """本地口令失败后，用租户 RADIUS 校验已有用户。不自动创建用户。"""
+
+    result = await db.execute(
+        select(User).where(User.username == username).where(User.is_active.is_(True))
+    )
+    user = result.scalar_one_or_none()
+    if user is None:
+        return None
+    provider_result = await db.execute(
+        select(RadiusProvider)
+        .where(RadiusProvider.tenant_id == user.tenant_id)
+        .where(RadiusProvider.enabled.is_(True))
+    )
+    provider = provider_result.scalar_one_or_none()
+    if provider is None or not provider.host or not provider.secret_encrypted:
+        return None
+    try:
+        accepted = await radius_authenticator.authenticate(
+            host=provider.host,
+            port=int(provider.port or 1812),
+            shared_secret=decrypt_field(provider.secret_encrypted),
+            username=username,
+            password=password,
+            nas_identifier=provider.nas_identifier or "janusgate",
+            timeout_seconds=float(provider.timeout_seconds or 5),
+        )
+    except Exception:
+        return None
+    if not accepted:
+        return None
+    return user
 
 
 async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User | None:

@@ -35,6 +35,7 @@ from app.models.job_center import Job, JobExecution, JobPlaybook, JobVariable
 from app.models.oauth2 import OAuth2Provider
 from app.models.oidc import OidcProvider
 from app.models.protocol import PlatformProtocolModel, ProtocolModel
+from app.models.radius import RadiusProvider
 from app.models.rbac import RoleBindingModel, RoleModel, RoleObjectPermissionModel
 from app.models.session import SessionModel
 from app.models.session_recording import SessionCommandEvent, SessionRecording
@@ -98,6 +99,7 @@ __all__ = [
     "NodeModel",
     "OidcProvider",
     "OAuth2Provider",
+    "RadiusProvider",
     "NotificationDelivery",
     "SystemMessageSubscription",
     "Organization",
