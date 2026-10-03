@@ -30,6 +30,7 @@ from app.api import (
     notification_subscriptions,
     oauth2,
     oidc,
+    passkeys,
     protocols,
     radius,
     rbac,
@@ -82,6 +83,7 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(auth.users_router, prefix="/api/v1")
 app.include_router(oidc.router, prefix="/api/v1")
 app.include_router(oauth2.router, prefix="/api/v1")
+app.include_router(passkeys.router, prefix="/api/v1")
 app.include_router(cas.router, prefix="/api/v1")
 app.include_router(radius.router, prefix="/api/v1")
 app.include_router(accounts.router, prefix="/api/v1")

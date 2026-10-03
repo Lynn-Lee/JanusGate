@@ -116,6 +116,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     FRONTEND_BASE_URL: str = "http://localhost:5173"
     PUBLIC_API_BASE_URL: str = ""
+    WEBAUTHN_RP_ID: str = "localhost"
+    WEBAUTHN_ORIGIN: str = "http://localhost:5173"
 
     # ── Rate Limiting ──
     RATE_LIMIT_LOGIN_PER_MINUTE: int = 5

@@ -19,6 +19,7 @@ from app.api.governance import router as governance_router
 from app.api.notification_deliveries import router as notification_deliveries_router
 from app.api.notification_rules import router as notification_rules_router
 from app.api.notification_subscriptions import router as notification_subscriptions_router
+from app.api.passkeys import router as passkeys_router
 from app.api.radius import router as radius_router
 from app.api.session_recordings import router as session_recordings_router
 from app.api.session_sharing import router as session_sharing_router
@@ -51,6 +52,7 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/assets/{asset_id}/k8s/pods"),
     ("GET", "/assets/{asset_id}"),
     ("GET", "/auth/me"),
+    ("GET", "/auth/passkeys/"),
     ("GET", "/auth/radius/settings"),
     ("GET", "/auth/cas/settings"),
     ("GET", "/auth/cas/login-options"),
@@ -127,6 +129,7 @@ ROUTERS_WITH_GET_ROUTES = [
     assets_router,
     audits_router,
     auth_router,
+    passkeys_router,
     cas_router,
     radius_router,
     automation_router,

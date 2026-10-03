@@ -1,0 +1,19 @@
+# 通行密钥（#t76）
+
+通行密钥登录只保存 ES256 公钥。私钥留在认证器里。登记必须先登录；登录挑战码使用一次。
+
+## 行为
+
+- `WEBAUTHN_RP_ID` 与 `WEBAUTHN_ORIGIN` 必须和浏览器断言一致。来源不匹配、用户未在场、签名错误或签名计数回退都拒绝。
+- 登录选项无论用户名是否存在都返回挑战，避免用响应区分账号。
+- 断言失败统一返回「无法登录」，响应不包含签名或公钥。
+- 已开启 TOTP、短信或邮件验证码时，通行密钥通过后仍进入对应二次验证。
+- 本切片不校验 attestation。只有已登录用户能登记新密钥。
+
+## 接口
+
+- `GET /api/v1/auth/passkeys/`
+- `POST /api/v1/auth/passkeys/register/options`
+- `POST /api/v1/auth/passkeys/register`
+- `POST /api/v1/auth/passkeys/login/options`
+- `POST /api/v1/auth/passkeys/login`

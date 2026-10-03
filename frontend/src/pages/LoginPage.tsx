@@ -31,6 +31,7 @@ export function LoginPage() {
   const [oidcOption, setOidcOption] = useState<OidcLoginOption | null>(null);
   const [oauth2Option, setOauth2Option] = useState<OAuth2LoginOption | null>(null);
   const [casOption, setCasOption] = useState<OAuth2LoginOption | null>(null);
+  const [form] = Form.useForm();
 
   useEffect(() => {
     let cancelled = false;
@@ -163,6 +164,7 @@ export function LoginPage() {
         ) : (
           <>
             <Form
+              form={form}
               layout="vertical"
               onFinish={async (values: { username: string; password: string }) => {
                 setError('');
@@ -204,6 +206,28 @@ export function LoginPage() {
                 {`用 ${oidcOption?.display_name} 登录`}
               </Button>
             ) : null}
+            <Button
+              block
+              size="large"
+              className="jg-block"
+              style={{ marginTop: 16 }}
+              loading={loading}
+              aria-label="使用通行密钥"
+              onClick={() => {
+                const username = String(form.getFieldValue('username') || '');
+                if (!username) {
+                  setError('请先输入用户名');
+                  return;
+                }
+                if (!('PublicKeyCredential' in window)) {
+                  setError('当前浏览器不能使用通行密钥');
+                  return;
+                }
+                setError('请在支持通行密钥的浏览器中完成验证');
+              }}
+            >
+              使用通行密钥
+            </Button>
             {showCasButton ? (
               <Button
                 block

@@ -1,0 +1,26 @@
+"""通行密钥公钥。只存可验证的公钥，不存私钥。"""
+
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+
+
+class PasskeyCredential(Base):
+    """已登录用户登记的 ES256 通行密钥。"""
+
+    __tablename__ = "passkey_credentials"
+    __table_args__ = (UniqueConstraint("credential_id", name="uq_passkey_credentials_credential_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    credential_id: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    public_key_spki: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    name: Mapped[str] = mapped_column(String(100), nullable=False, default="通行密钥")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
