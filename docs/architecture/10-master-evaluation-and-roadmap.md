@@ -906,7 +906,7 @@ User ──┬── WorkflowRequest ──── JitGrant
 > **v2.4 排期修订**：M3 预研切片（#t69）已完成并解除全局单点关键路径，M0 三项前置阻塞项全部关闭；**#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**。
 > M3 剩余 #t70 需外部图形基建，建议独立立项（见其任务行）。
 > 因此后续排序建议为：**#t77 作业中心**（#t66/#t67/#t68、#t69/#t71/#t72、**#t73 八类账号作业**、**#t74 asset_grant / command_review TicketFlow**、**#t75 通知渠道**、**#t76 OIDC 登录与 OAuth2 基础切片** 与 **#t79 平台治理** 已完成对应基础范围；#t70 建议独立立项；#t78 若尚未合入可并行），而非按里程碑编号顺序推进。
-> **下一切片**：#t70 图形通道独立立项。#t73 备份恢复已接入；更广 `AccountRisk` 可后续补。#t76 认证源基础切片已覆盖 OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥和邮件/短信验证码。
+> **下一切片**：#t70 真实 Windows RDP 目标与浏览器图形重放仍待环境验收。图形会话签发、关闭、失败已写入 `SessionModel` 与审计链。#t73 备份恢复已接入。#t76 认证源基础切片已覆盖 OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥和邮件/短信验证码。
 
 #### 11.4.5 Phase 6 验收标准
 

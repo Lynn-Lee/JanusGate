@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -14,6 +15,8 @@ from app.core.database import Base
 from app.core.deps import current_user
 from app.graphical.lease import GraphicalSessionLeaseService
 from app.main import app
+from app.models.audit import AuditEventModel
+from app.models.session import SessionModel
 
 
 class FakeGraphicalAuthorizationService:
@@ -75,6 +78,17 @@ async def test_graphical_token_route_issues_scoped_ticket_without_secret(
         lease = await lease_service.get(payload["lease_id"], tenant_id="tenant-a")
         assert lease.status == "issued"
         assert lease.session_id.startswith("graphical-")
+        async with session_factory() as db:
+            session_row = await db.get(SessionModel, lease.session_id)
+            audit = (await db.execute(select(AuditEventModel))).scalar_one()
+        assert session_row is not None
+        assert session_row.protocol == "rdp"
+        assert session_row.status == "issued"
+        assert session_row.jit_grant_id == "grant-1"
+        assert audit.event_type == "session.graphical.issued"
+        assert audit.session_id == lease.session_id
+        assert payload["graphical_ticket"] not in audit.message
+        assert payload["graphical_ticket"] not in str(audit.event_metadata)
     finally:
         app.dependency_overrides.clear()
 

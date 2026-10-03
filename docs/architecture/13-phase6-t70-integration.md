@@ -6,6 +6,7 @@
 |---|---|---|
 | `graphical-token` API → JIT/PolicyDecisionService | 已验证 | `backend/tests/test_graphical_api.py`、`backend/tests/test_sessions.py` |
 | API → `GraphicalSessionLeaseService` | 已验证 | `POST /api/v1/sessions/graphical-token` 返回一次性 ticket；ticket 只存 SHA-256 摘要 |
+| 图形会话 → `SessionModel` 与审计链 | 已验证 | 签发创建会话行并写 `session.graphical.issued`；关闭/失败写对应事件，审计不含 ticket |
 | Asset/Account/Vault → gateway 参数 | 已验证 | `backend/tests/connectors/test_graphical_resolver.py`；跨租户返回 `CONNECTOR_TARGET_UNRESOLVED` |
 | lease → `GraphicalGatewayService` → adapter | 已验证 | `backend/tests/test_graphical_gateway.py`；成功 activate，gateway 错误 fail |
 | adapter → guacd TCP/Guacamole protocol | 真实容器已验证 | `scripts/phase6-guacd-handshake-smoke.sh`，固定 `guacamole/guacd:1.6.0`，RDP/VNC `select → args` 均通过 |
@@ -60,7 +61,7 @@ Docker network 和 bucket，并在实际 backend image 中执行 `S3CompatibleGr
 
 1. 真实 Windows RDP 测试目标和更完整 VNC 目标连接与断线/超时/认证失败验证；
 2. 真实 RDP/VNC 目标连接与录像内容产生；
-3. 图形会话与现有 SessionModel/审计链的完整生命周期联调；
+3. 图形会话签发、关闭、失败已写入 `SessionModel` 与审计链；真实目标上的断线时序仍待验收；
 4. 在可拉取固定 MinIO 镜像的环境执行 `scripts/phase6-s3-minio-smoke.sh`，并补真实
    bucket/OSS endpoint 的认证、生命周期策略和故障恢复证据；当前控制台提供 manifest
    校验和 `.guac` 下载，浏览器 Guacamole 图形重放体验仍待验收。

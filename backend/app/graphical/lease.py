@@ -62,6 +62,12 @@ class GraphicalSessionLeaseService:
         self._token_factory = token_factory or (lambda: secrets.token_urlsafe(32))
         self._id_factory = id_factory or (lambda: f"glease_{uuid4().hex}")
 
+    @property
+    def session_factory(self) -> async_sessionmaker[AsyncSession]:
+        """供图形会话与审计账本使用同一数据库。"""
+
+        return self._session_factory
+
     async def issue(
         self,
         *,

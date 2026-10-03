@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NoReturn, cast
+from uuid import uuid4
 
 from fastapi import (
     APIRouter,
@@ -48,6 +49,7 @@ from app.graphical.lease import (
     GRAPHICAL_PROTOCOLS,
     GraphicalSessionLeaseService,
 )
+from app.graphical.lifecycle import sync_graphical_session
 from app.graphical.object_storage import (
     S3CompatibleGraphicalRecordingStore,
     S3CompatibleObjectStorageClient,
@@ -329,9 +331,26 @@ async def issue_graphical_token(
             protocol=protocol,
             jit_grant_id=data.jit_grant_id,
         )
+        session_id = f"graphical-{uuid4().hex}"
+        await sync_graphical_session(
+            lease_service.session_factory,
+            session_id=session_id,
+            tenant_id=str(user.get("tenant_id", "default")),
+            subject_id=str(user["id"]),
+            asset_id=data.asset_id,
+            account_id=data.account_id,
+            protocol=protocol,
+            status="issued",
+            jit_grant_id=data.jit_grant_id,
+            workflow_request_id=binding.workflow_request_id,
+            actor_username=str(user.get("username") or ""),
+            event_type="session.graphical.issued",
+            message="图形会话已签发",
+        )
         issue = await lease_service.issue(
             tenant_id=str(user.get("tenant_id", "default")),
             subject_id=str(user["id"]),
+            session_id=session_id,
             asset_id=data.asset_id,
             account_id=data.account_id,
             protocol=protocol,
@@ -425,6 +444,7 @@ async def graphical_websocket(
                 )
                 recording_finished = True
             await lease_service.close(lease_id, tenant_id=lease.tenant_id)
+            await _sync_graphical_terminal(lease_service, lease, status="closed")
         else:
             if recording_id is not None and recording_handle is not None:
                 await recording.abort(
@@ -439,6 +459,7 @@ async def graphical_websocket(
                 tenant_id=lease.tenant_id,
                 reason_code="GRAPHICAL_GATEWAY_NOT_READY",
             )
+            await _sync_graphical_terminal(lease_service, lease, status="failed")
     except WebSocketDisconnect:
         if lease is not None:
             if (
@@ -455,12 +476,14 @@ async def graphical_websocket(
                 )
             if activated:
                 await lease_service.close(lease_id, tenant_id=lease.tenant_id)
+                await _sync_graphical_terminal(lease_service, lease, status="closed")
             else:
                 await lease_service.fail(
                     lease_id,
                     tenant_id=lease.tenant_id,
                     reason_code="GRAPHICAL_CLIENT_DISCONNECTED",
                 )
+                await _sync_graphical_terminal(lease_service, lease, status="failed")
     except Exception as exc:
         if lease is not None:
             if (
@@ -480,8 +503,34 @@ async def graphical_websocket(
                 tenant_id=lease.tenant_id,
                 reason_code=getattr(exc, "code", "GRAPHICAL_GATEWAY_FAILED"),
             )
+            await _sync_graphical_terminal(lease_service, lease, status="failed")
         if websocket.client_state.name != "DISCONNECTED":
             await websocket.close(code=1011)
+
+
+async def _sync_graphical_terminal(
+    lease_service: GraphicalSessionLeaseService,
+    lease: Any,
+    *,
+    status: str,
+) -> None:
+    session_factory = getattr(lease_service, "session_factory", None)
+    if session_factory is None:
+        return
+    event_type = "session.graphical.closed" if status == "closed" else "session.graphical.failed"
+    message = "图形会话已关闭" if status == "closed" else "图形会话失败"
+    await sync_graphical_session(
+        session_factory,
+        session_id=str(getattr(lease, "session_id", "") or ""),
+        tenant_id=str(lease.tenant_id),
+        subject_id=str(lease.subject_id),
+        asset_id=str(lease.asset_id),
+        account_id=str(lease.account_id),
+        protocol=str(lease.protocol),
+        status=status,
+        event_type=event_type,
+        message=message,
+    )
 
 
 @router.get("/", response_model=SessionListResponse)
