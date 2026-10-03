@@ -25,6 +25,7 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 - [RADIUS 认证源](radius-auth.md)：#t76 的 RADIUS 口令回退，共享密钥加密保存，只绑定已有用户。
 - [邮件验证码](email-mfa.md)：#t76 的邮件 MFA，验证码只发到邮箱，接口不回显。
 - [短信验证码](sms-mfa.md)：#t76 的短信 MFA，走 HTTPS 短信网关，摘要单次消费。
+- [CAS 登录](cas-auth.md)：#t76 的 CAS service ticket 登录，只绑定已有用户，服务器必须 HTTPS。
 
 ## 版本边界
 

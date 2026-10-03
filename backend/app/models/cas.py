@@ -1,0 +1,27 @@
+"""租户级 CAS 登录配置。不保存口令。"""
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, String, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+
+
+class CasProvider(Base):
+    """每个租户至多一条 CAS 服务器。登录只绑定已有本地用户名。"""
+
+    __tablename__ = "cas_providers"
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_cas_providers_tenant_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    display_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    server_url: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )

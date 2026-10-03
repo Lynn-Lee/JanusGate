@@ -18,6 +18,7 @@ from app.models.asset import Asset, Platform
 from app.models.asset_tree import AssetPermissionModel, NodeModel
 from app.models.audit import AuditEventModel
 from app.models.automation import AutomationJobRun
+from app.models.cas import CasProvider
 from app.models.connector import Connector
 from app.models.endpoint import EndpointModel, EndpointRuleModel
 from app.models.governance import (
@@ -75,6 +76,7 @@ __all__ = [
     "AccountTemplate",
     "AccountRisk",
     "AuditEventModel",
+    "CasProvider",
     "AutomationJobRun",
     "CommandFilterAclModel",
     "CommandGroupModel",

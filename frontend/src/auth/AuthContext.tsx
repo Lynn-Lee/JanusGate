@@ -35,6 +35,7 @@ type AuthContextValue = {
   login: (username: string, password: string) => Promise<LoginOutcome>;
   completeOidcTicket: (ticket: string) => Promise<LoginOutcome>;
   completeOAuth2Ticket: (ticket: string) => Promise<LoginOutcome>;
+  completeCasTicket: (ticket: string) => Promise<LoginOutcome>;
   verifyTwoFa: (totpCode: string) => Promise<void>;
   cancelTwoFa: () => void;
   logout: () => void;
@@ -108,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { status: 'authenticated' };
   }, [api]);
 
-  const completeExternalTicket = useCallback(async (ticket: string, provider: 'oidc' | 'oauth2'): Promise<LoginOutcome> => {
+  const completeExternalTicket = useCallback(async (ticket: string, provider: 'oidc' | 'oauth2' | 'cas'): Promise<LoginOutcome> => {
     const result = await api.post<LoginResult>(`/api/v1/auth/${provider}/exchange`, { ticket });
     if (result.requires_2fa) {
       if (!result.two_fa_token) {
@@ -142,6 +143,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const completeOAuth2Ticket = useCallback(
     (ticket: string) => completeExternalTicket(ticket, 'oauth2'),
+    [completeExternalTicket]
+  );
+
+  const completeCasTicket = useCallback(
+    (ticket: string) => completeExternalTicket(ticket, 'cas'),
     [completeExternalTicket]
   );
 
@@ -180,12 +186,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       completeOidcTicket,
       completeOAuth2Ticket,
+      completeCasTicket,
       verifyTwoFa,
       cancelTwoFa,
       logout,
       setUser
     }),
-    [token, user, api, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, verifyTwoFa, cancelTwoFa, logout]
+    [token, user, api, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, verifyTwoFa, cancelTwoFa, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

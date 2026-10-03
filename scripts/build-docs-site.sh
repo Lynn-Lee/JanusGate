@@ -33,6 +33,7 @@ cp "$repo_root/docs/site/account-automation.md" "$output_abs/account-automation.
 cp "$repo_root/docs/site/radius-auth.md" "$output_abs/radius-auth.md"
 cp "$repo_root/docs/site/email-mfa.md" "$output_abs/email-mfa.md"
 cp "$repo_root/docs/site/sms-mfa.md" "$output_abs/sms-mfa.md"
+cp "$repo_root/docs/site/cas-auth.md" "$output_abs/cas-auth.md"
 mkdir -p "$output_abs/assets"
 cp -R "$repo_root/docs/site/assets/screenshots" "$output_abs/assets/screenshots"
 mkdir -p "$output_abs/fixtures"
@@ -116,7 +117,8 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "account-automation.md",
     "radius-auth.md",
     "email-mfa.md",
-    "sms-mfa.md"
+    "sms-mfa.md",
+    "cas-auth.md"
   ]
 }
 JSON
