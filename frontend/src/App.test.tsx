@@ -150,6 +150,35 @@ describe('JanusGate console app', () => {
     expect(screen.queryByText('654321')).not.toBeInTheDocument();
   });
 
+  it('asks for the SMS code when login returns SMS MFA', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/auth/oidc/login-options') || url.endsWith('/api/v1/auth/oauth2/login-options')) {
+          return Response.json({ enabled: false, display_name: '' });
+        }
+        if (url.endsWith('/api/v1/auth/login')) {
+          return Response.json({
+            access_token: '',
+            refresh_token: '',
+            requires_2fa: true,
+            two_fa_token: 'sms-challenge',
+            mfa_method: 'sms'
+          });
+        }
+        return Response.json({ detail: `Unhandled ${url}` }, { status: 404 });
+      })
+    );
+    history.pushState(null, '', '/login');
+    render(<App />);
+    await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'admin');
+    await userEvent.type(screen.getByLabelText('密码'), 'password');
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+    expect(await screen.findByText('账号已完成密码校验，请输入刚刚发到手机的 6 位验证码。')).toBeInTheDocument();
+    expect(screen.getByLabelText('6 位短信验证码')).toBeInTheDocument();
+  });
+
   it('renders the five MVP console navigation entries after auth', async () => {
     localStorage.setItem('janusgate-access-token', 'token-1');
     history.pushState(null, '', '/assets');

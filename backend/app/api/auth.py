@@ -46,6 +46,12 @@ from app.services.email_mfa import (
 )
 from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
 from app.services.radius_auth import RadiusAuthenticator
+from app.services.sms_mfa import (
+    HttpsSmsGatewaySender,
+    SmsMfaSender,
+    consume_sms_code,
+    issue_sms_code,
+)
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/auth", tags=["认证"])
@@ -68,6 +74,7 @@ ADMIN_CONSOLE_PERMISSIONS = (
 ldap_authenticator: LdapAuthenticator | None = None
 radius_authenticator: RadiusAuthenticator = RadiusAuthenticator()
 email_mfa_sender: EmailMfaSender = HttpsEmailGatewaySender()
+sms_mfa_sender: SmsMfaSender = HttpsSmsGatewaySender()
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -95,6 +102,16 @@ async def login(
                 {"sub": str(user.id), "username": user.username, "mfa_method": "totp"}
             ),
             mfa_method="totp",
+        )
+    if getattr(user, "sms_mfa_enabled", False):
+        async with _login_redis() as redis:
+            await _send_sms_mfa_code(db, redis, user)
+        return TokenResponse(
+            requires_2fa=True,
+            two_fa_token=create_mfa_token(
+                {"sub": str(user.id), "username": user.username, "mfa_method": "sms"}
+            ),
+            mfa_method="sms",
         )
     if getattr(user, "email_mfa_enabled", False):
         async with _login_redis() as redis:
@@ -143,6 +160,25 @@ async def _login_redis() -> AsyncIterator[Redis]:
         await agen.aclose()
 
 
+async def _send_sms_mfa_code(db: AsyncSession, redis: Redis, user: User) -> None:
+    """签发一次性短信验证码。投递失败时不留下可用摘要，也不写入验证码。"""
+
+    phone = (user.phone or "").strip()
+    if not phone:
+        raise HTTPException(status_code=400, detail="SMS_MFA_PHONE_MISSING")
+    code = await issue_sms_code(redis, user_id=user.id)
+    try:
+        await sms_mfa_sender.send_code(
+            db=db,
+            tenant_id=str(user.tenant_id or "default"),
+            phone=phone,
+            code=code,
+        )
+    except Exception as exc:
+        await redis.delete(f"mfa:sms:{user.id}")
+        raise HTTPException(status_code=503, detail="暂时无法发送验证码") from exc
+
+
 async def _send_email_mfa_code(db: AsyncSession, redis: Redis, user: User) -> None:
     """签发一次性邮件验证码。投递失败时不把验证码留在 Redis，也不写入错误详情。"""
 
@@ -159,6 +195,49 @@ async def _send_email_mfa_code(db: AsyncSession, redis: Redis, user: User) -> No
     except Exception as exc:
         await redis.delete(f"mfa:email:{user.id}")
         raise HTTPException(status_code=503, detail="暂时无法发送验证码") from exc
+
+
+@router.post("/sms-mfa/challenge", status_code=status.HTTP_202_ACCEPTED)
+async def sms_mfa_challenge(
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    """给当前用户手机发送启用或关闭用的验证码。响应不含验证码。"""
+
+    account = await _load_current_user(db, user)
+    await _send_sms_mfa_code(db, redis, account)
+    return {"status": "sent"}
+
+
+@router.post("/sms-mfa/enable")
+async def enable_sms_mfa(
+    data: EmailMfaCodeRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    account = await _load_current_user(db, user)
+    if not await consume_sms_code(redis, user_id=account.id, code=data.code):
+        raise HTTPException(status_code=400, detail="验证码错误")
+    account.sms_mfa_enabled = True
+    await db.commit()
+    return {"status": "ok"}
+
+
+@router.post("/sms-mfa/disable")
+async def disable_sms_mfa(
+    data: EmailMfaCodeRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    account = await _load_current_user(db, user)
+    if not await consume_sms_code(redis, user_id=account.id, code=data.code):
+        raise HTTPException(status_code=400, detail="验证码错误")
+    account.sms_mfa_enabled = False
+    await db.commit()
+    return {"status": "ok"}
 
 
 @router.post("/email-mfa/challenge", status_code=status.HTTP_202_ACCEPTED)
@@ -284,6 +363,9 @@ async def login_2fa(
     if method == "email":
         if not await consume_email_code(redis, user_id=user.id, code=data.totp_code):
             raise HTTPException(status_code=400, detail="验证码错误")
+    elif method == "sms":
+        if not await consume_sms_code(redis, user_id=user.id, code=data.totp_code):
+            raise HTTPException(status_code=400, detail="验证码错误")
     elif not await AuthService.verify_totp(db, user.id, data.totp_code):
         raise HTTPException(status_code=400, detail="TOTP 验证码错误")
     await _enforce_login_acl(db, user, request)
@@ -353,6 +435,7 @@ async def get_me(
         is_superuser=db_user.is_superuser,
         totp_enabled=db_user.totp_enabled,
         email_mfa_enabled=bool(getattr(db_user, "email_mfa_enabled", False)),
+        sms_mfa_enabled=bool(getattr(db_user, "sms_mfa_enabled", False)),
         permissions=list(user.get("permissions") or []),
         timezone=timezone,
     )

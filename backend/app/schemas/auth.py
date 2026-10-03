@@ -67,6 +67,7 @@ class UserMeResponse(BaseModel):
     is_superuser: bool
     totp_enabled: bool
     email_mfa_enabled: bool = False
+    sms_mfa_enabled: bool = False
     permissions: list[str] = Field(default_factory=list)
     timezone: str = "Asia/Singapore"
 
