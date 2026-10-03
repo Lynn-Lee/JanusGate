@@ -316,6 +316,15 @@ export type Account = {
   verify_status?: string;
   last_verify_message_id?: string | null;
   credential_type?: string | null;
+  gateway_verify_status?: string;
+};
+
+export type AccountBackup = {
+  id: number;
+  account_id: number;
+  message_id: string;
+  secret_id: string;
+  created_at: string;
 };
 
 export type AutomationJobRun = {

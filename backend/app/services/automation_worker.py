@@ -22,6 +22,8 @@ ALLOWED_JOB_TYPES: frozenset[str] = frozenset(
         "account.change_secret",
         "account.remove",
         "account.gather",
+        "account.verify_gateway",
+        "account.backup",
         "job.adhoc",
     }
 )

@@ -1,7 +1,7 @@
 """Phase 4 account custody models (+ #t73 AccountTemplate / AccountRisk / verify)."""
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -62,6 +62,10 @@ class Account(Base):
     last_verify_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # #t73 account.push：password | private_key（UI 隐藏口令账号的「推送」；worker 仍以密钥内容为准）
     credential_type: Mapped[str | None] = mapped_column(String(20), nullable=True, default=None)
+    # #t73 verify_gateway_account：与普通 account.verify 分开记录，避免互相覆盖。
+    gateway_verify_status: Mapped[str] = mapped_column(String(20), nullable=False, default="unverified")
+    last_gateway_verify_message_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    last_gateway_verify_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -72,8 +76,30 @@ class Account(Base):
     asset: Mapped[Asset] = relationship()
 
 
+class AccountBackup(Base):
+    """#t73 backup_account：只存 AES-256-GCM 密文，API 不回读明文。"""
+
+    __tablename__ = "account_backups"
+    __table_args__ = (
+        UniqueConstraint("message_id", name="uq_account_backups_message_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    account_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    message_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    secret_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(64), nullable=False)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class AccountRisk(Base):
-    """#t73 账号风险记录（verify/push/check/remove_failed 等）。"""
+    """#t73 账号风险记录（verify/push/check/remove/gateway/backup 失败等）。"""
 
     __tablename__ = "account_risks"
 

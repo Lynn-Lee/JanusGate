@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorState, LoadingState } from '../components/StatusView';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
-import type { Account, AccountTemplate, AutomationJobRun, CredentialRotation, ListResponse } from './types';
+import type { Account, AccountBackup, AccountTemplate, AutomationJobRun, CredentialRotation, ListResponse } from './types';
 
 const TOKEN_TTL_DEFAULT = 900;
 const TOKEN_TTL_MIN = 60;
@@ -70,6 +70,8 @@ export function AccountsPage() {
   const [creating, setCreating] = useState(false);
   const [verifyingIds, setVerifyingIds] = useState<Set<number>>(new Set());
   const [pushingIds, setPushingIds] = useState<Set<number>>(new Set());
+  const [gatewayVerifyingIds, setGatewayVerifyingIds] = useState<Set<number>>(new Set());
+  const [backingUpIds, setBackingUpIds] = useState<Set<number>>(new Set());
   const [editForm] = Form.useForm<AccountEditValues>();
   const [createForm] = Form.useForm<AccountCreateValues>();
   const useTokenRequest = Form.useWatch('use_token_request', editForm);
@@ -80,6 +82,13 @@ export function AccountsPage() {
     () =>
       selectedAccountId
         ? api.get<ListResponse<CredentialRotation>>(`/api/v1/accounts/${selectedAccountId}/rotations`)
+        : Promise.resolve({ items: [], total: 0 }),
+    [selectedAccountId]
+  );
+  const backups = useApiData(
+    () =>
+      selectedAccountId
+        ? api.get<ListResponse<AccountBackup>>(`/api/v1/accounts/${selectedAccountId}/backups`)
         : Promise.resolve({ items: [], total: 0 }),
     [selectedAccountId]
   );
@@ -149,6 +158,64 @@ export function AccountsPage() {
       cancelText: '取消',
       onOk: () => triggerPush(account)
     });
+  };
+
+  const confirmAndVerifyGateway = (account: Account) => {
+    if (!isSshProtocol(account.protocol)) return;
+    Modal.confirm({
+      title: '校验网关账号',
+      content: '将校验该账号能否作为网域网关登录。需要已批准主机密钥，未批准不会发起连接。确定校验？',
+      okText: '校验',
+      cancelText: '取消',
+      onOk: () => triggerGatewayVerify(account)
+    });
+  };
+
+  const triggerGatewayVerify = async (account: Account) => {
+    if (!isSshProtocol(account.protocol)) return;
+    setGatewayVerifyingIds((prev) => new Set(prev).add(account.id));
+    try {
+      await api.post(`/api/v1/accounts/${account.id}/verify-gateway`, {});
+      toast.success('已开始网关校验');
+      accounts.reload();
+      runs.reload();
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally {
+      setGatewayVerifyingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(account.id);
+        return next;
+      });
+    }
+  };
+
+  const confirmAndBackup = (account: Account) => {
+    Modal.confirm({
+      title: '备份账号',
+      content: '将把该账号凭据封存为租户内加密备份。控制台只显示 Vault 引用，不展示明文。确定备份？',
+      okText: '备份',
+      cancelText: '取消',
+      onOk: () => triggerBackup(account)
+    });
+  };
+
+  const triggerBackup = async (account: Account) => {
+    setBackingUpIds((prev) => new Set(prev).add(account.id));
+    try {
+      await api.post(`/api/v1/accounts/${account.id}/backups`, {});
+      toast.success('已开始备份');
+      backups.reload();
+      runs.reload();
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally {
+      setBackingUpIds((prev) => {
+        const next = new Set(prev);
+        next.delete(account.id);
+        return next;
+      });
+    }
   };
 
   const triggerPush = async (account: Account) => {
@@ -363,6 +430,26 @@ export function AccountsPage() {
                         {pushingIds.has(record.id) ? '推送中' : '推送'}
                       </Button>
                     ) : null}
+                    {isSshProtocol(record.protocol) ? (
+                      <Button
+                        type="link"
+                        size="small"
+                        aria-label={`网关校验 ${record.username}`}
+                        loading={gatewayVerifyingIds.has(record.id)}
+                        onClick={() => confirmAndVerifyGateway(record)}
+                      >
+                        网关校验
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="link"
+                      size="small"
+                      aria-label={`备份 ${record.username}`}
+                      loading={backingUpIds.has(record.id)}
+                      onClick={() => confirmAndBackup(record)}
+                    >
+                      备份
+                    </Button>
                   </Space>
                 )
               },
@@ -383,6 +470,21 @@ export function AccountsPage() {
               { title: '原因', dataIndex: 'reason' },
               { title: '请求人', dataIndex: 'requested_by' },
               { title: '计划时间', dataIndex: 'scheduled_at', render: (value: string | null) => value ?? '立即' }
+            ]}
+          />
+        </Card>
+
+        <Card title="账号备份">
+          <Table
+            rowKey="id"
+            dataSource={backups.data?.items ?? []}
+            pagination={false}
+            size="small"
+            columns={[
+              { title: 'ID', dataIndex: 'id' },
+              { title: 'Secret 引用', dataIndex: 'secret_id' },
+              { title: '作业', dataIndex: 'message_id' },
+              { title: '时间', dataIndex: 'created_at' }
             ]}
           />
         </Card>

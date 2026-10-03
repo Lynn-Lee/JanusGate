@@ -183,6 +183,24 @@ function installFetch() {
     if (url.endsWith('/api/v1/accounts/1/push') && method === 'POST') {
       return Response.json({ job_id: 'push-1', job_type: 'account.push', status: 'queued', account_id: 1 }, { status: 202 });
     }
+    if (url.endsWith('/api/v1/accounts/1/verify-gateway') && method === 'POST') {
+      return Response.json({
+        job_id: 'gw-1',
+        job_type: 'account.verify_gateway',
+        status: 'queued',
+        account_id: 1,
+        gateway_verify_status: 'verifying'
+      }, { status: 202 });
+    }
+    if (url.endsWith('/api/v1/accounts/1/backups') && method === 'POST') {
+      return Response.json({ job_id: 'bak-1', job_type: 'account.backup', status: 'queued', account_id: 1 }, { status: 202 });
+    }
+    if (url.endsWith('/api/v1/accounts/1/backups') && method === 'GET') {
+      return Response.json({
+        items: [{ id: 9, account_id: 1, message_id: 'bak-1', secret_id: 'sec_tenant_a_deploy', created_at: '2026-10-03T00:00:00Z' }],
+        total: 1
+      });
+    }
     if (url.endsWith('/api/v1/accounts/1/rotations') && method === 'POST') {
       return Response.json({ ...rotation, id: 8, reason: 'console requested rotation' }, { status: 201 });
     }
@@ -755,6 +773,44 @@ describe('MVP pages', () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/v1/accounts/1/push',
+        expect.objectContaining({ method: 'POST' })
+      )
+    );
+  });
+
+  it('enqueues gateway verify and sealed backup without rendering plaintext', async () => {
+    const fetchMock = installFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    history.pushState(null, '', '/accounts');
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: '账号托管与凭据轮换' })).toBeInTheDocument();
+    const deployRow = screen.getByText('deploy').closest('tr');
+    const k8sRow = screen.getByText('deploy-sa').closest('tr');
+    expect(deployRow).not.toBeNull();
+    expect(k8sRow).not.toBeNull();
+    expect(within(deployRow as HTMLElement).getByRole('button', { name: '网关校验 deploy' })).toBeInTheDocument();
+    expect(within(k8sRow as HTMLElement).queryByRole('button', { name: '网关校验 deploy-sa' })).not.toBeInTheDocument();
+    expect(await screen.findByText('bak-1')).toBeInTheDocument();
+    expect(screen.queryByText('ciphertext')).not.toBeInTheDocument();
+    expect(screen.queryByText('plaintext-password')).not.toBeInTheDocument();
+
+    await userEvent.click(within(deployRow as HTMLElement).getByRole('button', { name: '网关校验 deploy' }));
+    const gatewayDialog = await screen.findByRole('dialog');
+    await userEvent.click(within(gatewayDialog).getByRole('button', { name: /校\s*验/ }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/accounts/1/verify-gateway',
+        expect.objectContaining({ method: 'POST' })
+      )
+    );
+
+    await userEvent.click(within(deployRow as HTMLElement).getByRole('button', { name: '备份 deploy' }));
+    const backupDialog = await screen.findByRole('dialog');
+    await userEvent.click(within(backupDialog).getByRole('button', { name: /备\s*份/ }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/accounts/1/backups',
         expect.objectContaining({ method: 'POST' })
       )
     );

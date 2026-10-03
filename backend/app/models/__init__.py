@@ -1,4 +1,10 @@
-from app.models.account import Account, AccountRisk, AccountTemplate, CredentialRotation
+from app.models.account import (
+    Account,
+    AccountBackup,
+    AccountRisk,
+    AccountTemplate,
+    CredentialRotation,
+)
 from app.models.acl import (
     CommandFilterAclModel,
     CommandGroupModel,
@@ -64,6 +70,7 @@ __all__ = [
     "TicketFlowModel",
     "ApprovalRuleModel",
     "Account",
+    "AccountBackup",
     "AccountTemplate",
     "AccountRisk",
     "AuditEventModel",

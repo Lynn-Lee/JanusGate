@@ -21,6 +21,7 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 - [作业中心](job-center.md)：#t77 的 Playbook / AdHoc / 变量 / 周期任务与执行身份策略，复用 JSON-only 队列。
 - [通知渠道](notification-channels.md)：#t75 在 #t47 投递队列上扩展钉钉 / 飞书 / Lark / 企微 / Slack / SMS / 邮件 / 站内信，以及系统消息订阅与凭据剥离。
 - [平台治理](platform-governance.md)：#t79 的资源标签、动态系统配置、用户偏好、泄露密码库与报表目录。
+- [账号自动化](account-automation.md)：#t73 的八类账号作业，含网关账号校验与 AES-256-GCM 封存备份。
 
 ## 版本边界
 

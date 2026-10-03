@@ -1,0 +1,32 @@
+# 账号自动化（#t73）
+
+Phase 6 #t73 在 JSON-only 自动化队列上补齐 JumpServer 八类账号作业。控制台入口为 `/accounts`。队列 payload 只带账号或资产 ID，不带密码、私钥或 token。
+
+## 作业
+
+| 作业 | 行为 |
+| --- | --- |
+| `account.verify` | Vault 解开后做 SSH 连通性探测 |
+| `account.push` | 仅私钥账号，经已批准主机密钥写入 `authorized_keys` |
+| `account.check` | 只检查配置引用，不读 Vault，不建连 |
+| `account.change_secret` | 复用凭据轮换执行器 |
+| `account.remove` | 已批准主机密钥上的显式远端移除，成功后才标记本地 `removed` |
+| `account.gather` | 用已批准 bootstrap 账号发现用户名，写入无凭据 `discovered` 记录 |
+| `account.verify_gateway` | 账号资产必须是同租户网域网关；主机密钥未批准则不探测、不信任首次见到的密钥 |
+| `account.backup` | 内存中解开 Vault 后立刻用 AES-256-GCM 封存；API 只返回 `secret_id` 引用 |
+
+失败写入 `AccountRisk`：`verify_failed`、`push_failed`、`check_failed`、`remove_failed`、`gather_failed`、`gateway_verify_failed`、`backup_failed`。用户可见原因是固定中文文案，不包含堆栈或凭据。
+
+## API
+
+- `POST /api/v1/accounts/{account_id}/verify-gateway`
+- `POST /api/v1/automation/jobs/account-gateway-verifies`
+- `POST /api/v1/accounts/{account_id}/backups`
+- `GET /api/v1/accounts/{account_id}/backups`
+- `POST /api/v1/automation/jobs/account-backups`
+
+权限：账号路由使用 `accounts:write` / `accounts:read`；自动化路由使用 `automation:write`。非网关资产调用网关校验返回 `400`，文案为「该账号不是网关账号」。
+
+## 备份边界
+
+备份密文的附加认证数据绑定租户、账号和作业 ID。列表响应不包含 `nonce` 或 `ciphertext`。当前切片不提供把明文返回给浏览器的恢复接口。

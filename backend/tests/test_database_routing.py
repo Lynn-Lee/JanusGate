@@ -43,6 +43,7 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/data-masking-rules/{rule_id}"),
     ("GET", "/admin/license-summary"),
     ("GET", "/accounts/{account_id}/rotations"),
+    ("GET", "/accounts/{account_id}/backups"),
     ("GET", "/assets/"),
     ("GET", "/assets/platforms"),
     ("GET", "/assets/{asset_id}/k8s/pods"),
@@ -232,6 +233,7 @@ def test_account_read_routes_use_read_database_dependency() -> None:
     read_routes = [
         ("GET", "/accounts/"),
         ("GET", "/accounts/{account_id}/rotations"),
+        ("GET", "/accounts/{account_id}/backups"),
     ]
 
     for method, path in read_routes:
@@ -244,6 +246,8 @@ def test_account_write_routes_keep_writer_database_dependency() -> None:
     write_routes = [
         ("POST", "/accounts/"),
         ("POST", "/accounts/{account_id}/rotations"),
+        ("POST", "/accounts/{account_id}/verify-gateway"),
+        ("POST", "/accounts/{account_id}/backups"),
     ]
 
     for method, path in write_routes:

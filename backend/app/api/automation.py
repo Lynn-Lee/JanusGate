@@ -11,6 +11,7 @@ from app.core.deps import current_user, get_redis
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.automation import AutomationJobRun
+from app.models.zone import ZoneGateway
 from app.services.automation_worker import AutomationJobQueue, JsonValue, RedisStreamClient
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
@@ -59,6 +60,14 @@ class AccountRemoveJobCreate(BaseModel):
 
 class AccountGatherJobCreate(BaseModel):
     asset_id: int = Field(gt=0)
+
+
+class AccountGatewayVerifyJobCreate(BaseModel):
+    account_id: int = Field(gt=0)
+
+
+class AccountBackupJobCreate(BaseModel):
+    account_id: int = Field(gt=0)
 
 
 class AutomationJobRunResponse(BaseModel):
@@ -333,6 +342,66 @@ async def enqueue_account_gather_job(
         payload={"asset_id": asset.id},
     )
     return AutomationJobResponse(job_id=job_id, job_type="account.gather", status="queued")
+
+
+@router.post(
+    "/account-gateway-verifies",
+    response_model=AutomationJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def enqueue_account_gateway_verify_job(
+    data: AccountGatewayVerifyJobCreate,
+    db: AsyncSession = Depends(get_db),
+    queue: AutomationJobQueue = Depends(get_automation_job_queue),
+    user: dict[str, Any] = Depends(current_user),
+) -> AutomationJobResponse:
+    """手动触发 account.verify_gateway。非网关资产直接拒绝，载荷仅 account_id。"""
+
+    _require_automation_permission(user, "automation:write")
+    account = await _get_scoped_account(db=db, user=user, account_id=data.account_id)
+    if account.protocol.lower() != "ssh":
+        raise HTTPException(status_code=400, detail="仅支持 SSH 网关账号校验")
+    membership = await db.execute(
+        select(ZoneGateway.id)
+        .where(ZoneGateway.tenant_id == account.tenant_id)
+        .where(ZoneGateway.asset_id == account.asset_id)
+        .limit(1)
+    )
+    if membership.scalar_one_or_none() is None:
+        raise HTTPException(status_code=400, detail="该账号不是网关账号")
+    job_id = await queue.enqueue(
+        tenant_id=account.tenant_id,
+        requested_by=str(user["id"]),
+        job_type="account.verify_gateway",
+        payload={"account_id": account.id},
+    )
+    return AutomationJobResponse(job_id=job_id, job_type="account.verify_gateway", status="queued")
+
+
+@router.post(
+    "/account-backups",
+    response_model=AutomationJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def enqueue_account_backup_job(
+    data: AccountBackupJobCreate,
+    db: AsyncSession = Depends(get_db),
+    queue: AutomationJobQueue = Depends(get_automation_job_queue),
+    user: dict[str, Any] = Depends(current_user),
+) -> AutomationJobResponse:
+    """手动触发 account.backup。载荷仅 account_id，响应不含密文。"""
+
+    _require_automation_permission(user, "automation:write")
+    account = await _get_scoped_account(db=db, user=user, account_id=data.account_id)
+    if account.status != "active":
+        raise HTTPException(status_code=400, detail="ACCOUNT_NOT_ACTIVE")
+    job_id = await queue.enqueue(
+        tenant_id=account.tenant_id,
+        requested_by=str(user["id"]),
+        job_type="account.backup",
+        payload={"account_id": account.id},
+    )
+    return AutomationJobResponse(job_id=job_id, job_type="account.backup", status="queued")
 
 
 @router.post(

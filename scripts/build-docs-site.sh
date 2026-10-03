@@ -29,6 +29,7 @@ cp "$repo_root/docs/site/audit-types.md" "$output_abs/audit-types.md"
 cp "$repo_root/docs/site/job-center.md" "$output_abs/job-center.md"
 cp "$repo_root/docs/site/notification-channels.md" "$output_abs/notification-channels.md"
 cp "$repo_root/docs/site/platform-governance.md" "$output_abs/platform-governance.md"
+cp "$repo_root/docs/site/account-automation.md" "$output_abs/account-automation.md"
 mkdir -p "$output_abs/assets"
 cp -R "$repo_root/docs/site/assets/screenshots" "$output_abs/assets/screenshots"
 mkdir -p "$output_abs/fixtures"
@@ -108,7 +109,8 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "audit-types.md",
     "job-center.md",
     "notification-channels.md",
-    "platform-governance.md"
+    "platform-governance.md",
+    "account-automation.md"
   ]
 }
 JSON

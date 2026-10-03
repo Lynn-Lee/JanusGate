@@ -30,7 +30,7 @@ scripts/build-docs-site.sh dist/docs-site
 - Assets：`/api/v1/assets/`、平台列表和受控连接测试。
 - Sessions：`/api/v1/sessions/`、connection token、会话创建与关闭。
 - Workflow/JIT：`/api/v1/workflows/requests`、审批、拒绝、撤销和 active grants。
-- Accounts：`/api/v1/accounts/` 和账号轮换。
+- Accounts：`/api/v1/accounts/`、账号轮换、网关账号校验与封存备份。详见[账号自动化](account-automation.md)。
 - Tenancy：`/api/v1/tenancy/organizations`、teams、projects。
 - SSH CA：`/api/v1/ssh-certificate-authorities/`、trust bundle 和 `/api/v1/ssh-certificates/`。
 - Audit：`/api/v1/audits/events`、`/api/v1/audits/reports/summary`、`/api/v1/audits/reports/compliance`。

@@ -1257,6 +1257,24 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 
 响应 `201`：同 `GET /api/v1/accounts/{account_id}/rotations` 的单条 item。
 
+### POST `/api/v1/accounts/{account_id}/verify-gateway`
+
+用途：为当前可见 SSH 账号入队 `account.verify_gateway`。资产必须已经是同租户网域网关，否则 `400`，`detail` 为「该账号不是网关账号」。
+
+请求体为空。响应 `202`：`job_id`、`job_type=account.verify_gateway`、`status=queued`、`account_id`、`gateway_verify_status`。载荷只有 `account_id`。
+
+### POST `/api/v1/accounts/{account_id}/backups`
+
+用途：为当前可见且 `active` 的账号入队 `account.backup`。Worker 把 Vault 明文封存为 AES-256-GCM 密文。
+
+响应 `202`：`job_id`、`job_type=account.backup`、`status=queued`、`account_id`。不返回密文或明文。
+
+### GET `/api/v1/accounts/{account_id}/backups`
+
+用途：列出该账号已封存备份的元数据。
+
+响应 `200` 的 item 只有 `id`、`account_id`、`message_id`、`secret_id`、`created_at`。不返回 `nonce` 或 `ciphertext`。
+
 错误码：
 
 | HTTP | detail | 说明 |

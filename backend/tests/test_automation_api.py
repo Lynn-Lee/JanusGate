@@ -14,6 +14,7 @@ from app.main import app
 from app.models.account import Account
 from app.models.asset import Asset, Platform
 from app.models.automation import AutomationJobRun
+from app.models.zone import Zone, ZoneGateway
 
 
 class RecordingRedisStream:
@@ -452,3 +453,62 @@ async def test_job_runs_api_requires_automation_read_permission(
     app.dependency_overrides.clear()
 
     assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_account_gateway_verify_job_requires_zone_gateway_membership(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    install_db(session_factory)
+    await seed_account(session_factory)
+    stream = RecordingRedisStream()
+    app.dependency_overrides[get_redis] = lambda: stream
+
+    with TestClient(app) as client:
+        install_user(tenant_id="tenant-a", permissions=["automation:write"])
+        rejected = client.post(
+            "/api/v1/automation/jobs/account-gateway-verifies",
+            json={"account_id": 1},
+        )
+    async with session_factory() as session:
+        session.add(Zone(id=1, tenant_id="tenant-a", name="dmz"))
+        session.add(ZoneGateway(id=1, tenant_id="tenant-a", zone_id=1, asset_id=1))
+        await session.commit()
+    with TestClient(app) as client:
+        accepted = client.post(
+            "/api/v1/automation/jobs/account-gateway-verifies",
+            json={"account_id": 1},
+        )
+
+    app.dependency_overrides.clear()
+
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == "该账号不是网关账号"
+    assert accepted.status_code == 202
+    assert accepted.json()["job_type"] == "account.verify_gateway"
+    assert json.loads(stream.calls[0][1]["payload_json"]) == {"account_id": 1}
+    assert "password" not in json.dumps(stream.calls[0][1]).lower()
+
+
+@pytest.mark.asyncio
+async def test_account_backup_job_api_enqueues_account_id_only(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    install_db(session_factory)
+    await seed_account(session_factory)
+    stream = RecordingRedisStream()
+    app.dependency_overrides[get_redis] = lambda: stream
+
+    with TestClient(app) as client:
+        install_user(tenant_id="tenant-a", permissions=["automation:write"])
+        response = client.post(
+            "/api/v1/automation/jobs/account-backups",
+            json={"account_id": 1},
+        )
+
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 202
+    assert response.json()["job_type"] == "account.backup"
+    assert "ciphertext" not in response.json()
+    assert json.loads(stream.calls[0][1]["payload_json"]) == {"account_id": 1}

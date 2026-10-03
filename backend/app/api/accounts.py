@@ -3,11 +3,16 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.account_schemas import (
     TOKEN_TTL_DEFAULT,
+    AccountBackupJobResponse,
+    AccountBackupListResponse,
+    AccountBackupResponse,
     AccountCreate,
+    AccountGatewayVerifyJobResponse,
     AccountListResponse,
     AccountPushJobResponse,
     AccountResponse,
@@ -19,9 +24,11 @@ from app.api.account_schemas import (
 )
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
-from app.models.account import Account, AccountTemplate, CredentialRotation
+from app.models.account import Account, AccountBackup, AccountTemplate, CredentialRotation
 from app.models.asset import Asset
 from app.models.tenancy import Organization, Project, Team
+from app.models.zone import ZoneGateway
+from app.services.account_gateway_verify import GATEWAY_STATUS_VERIFYING
 from app.services.account_verify import VERIFY_STATUS_VERIFYING
 from app.services.automation_worker import AutomationJobQueue, RedisStreamClient
 from app.tenancy.scope import actor_scope_from_user, scoped_select
@@ -208,6 +215,106 @@ async def trigger_account_push(
     )
 
 
+@router.post(
+    "/{account_id}/verify-gateway",
+    response_model=AccountGatewayVerifyJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def trigger_account_gateway_verify(
+    account_id: int,
+    db: AsyncSession = Depends(get_db),
+    queue: AutomationJobQueue = Depends(get_automation_job_queue),
+    user: dict[str, Any] = Depends(current_user),
+) -> AccountGatewayVerifyJobResponse:
+    """手动触发 account.verify_gateway。载荷只含 account_id。"""
+
+    _require_account_permission(user, "accounts:write")
+    account = await _get_scoped_account(db=db, user=user, account_id=account_id)
+    if account.protocol.lower() != "ssh":
+        raise HTTPException(status_code=400, detail="仅支持 SSH 网关账号校验")
+    if not await _asset_is_zone_gateway(db, tenant_id=account.tenant_id, asset_id=account.asset_id):
+        raise HTTPException(status_code=400, detail="该账号不是网关账号")
+
+    account.gateway_verify_status = GATEWAY_STATUS_VERIFYING
+    await db.commit()
+    job_id = await queue.enqueue(
+        tenant_id=account.tenant_id,
+        requested_by=str(user.get("id") or ""),
+        job_type="account.verify_gateway",
+        payload={"account_id": account.id},
+    )
+    account.last_gateway_verify_message_id = job_id
+    await db.commit()
+    await db.refresh(account)
+    return AccountGatewayVerifyJobResponse(
+        job_id=job_id,
+        job_type="account.verify_gateway",
+        status="queued",
+        account_id=account.id,
+        gateway_verify_status=account.gateway_verify_status,
+    )
+
+
+@router.post(
+    "/{account_id}/backups",
+    response_model=AccountBackupJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def trigger_account_backup(
+    account_id: int,
+    db: AsyncSession = Depends(get_db),
+    queue: AutomationJobQueue = Depends(get_automation_job_queue),
+    user: dict[str, Any] = Depends(current_user),
+) -> AccountBackupJobResponse:
+    """手动触发 account.backup。响应不包含密文或明文。"""
+
+    _require_account_permission(user, "accounts:write")
+    account = await _get_scoped_account(db=db, user=user, account_id=account_id)
+    if account.status != "active":
+        raise HTTPException(status_code=400, detail="ACCOUNT_NOT_ACTIVE")
+    job_id = await queue.enqueue(
+        tenant_id=account.tenant_id,
+        requested_by=str(user.get("id") or ""),
+        job_type="account.backup",
+        payload={"account_id": account.id},
+    )
+    return AccountBackupJobResponse(
+        job_id=job_id,
+        job_type="account.backup",
+        status="queued",
+        account_id=account.id,
+    )
+
+
+@router.get("/{account_id}/backups", response_model=AccountBackupListResponse)
+async def list_account_backups(
+    account_id: int,
+    db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> AccountBackupListResponse:
+    """列出封存备份的元数据。不返回 nonce 或 ciphertext。"""
+
+    _require_account_permission(user, "accounts:read")
+    account = await _get_scoped_account(db=db, user=user, account_id=account_id)
+    result = await db.execute(
+        select(AccountBackup)
+        .where(AccountBackup.tenant_id == account.tenant_id)
+        .where(AccountBackup.account_id == account.id)
+        .order_by(AccountBackup.id.desc())
+    )
+    items = [
+        AccountBackupResponse(
+            id=backup.id,
+            account_id=backup.account_id,
+            message_id=backup.message_id,
+            secret_id=backup.secret_id,
+            created_at=_as_utc(backup.created_at) or datetime.now(UTC),
+        )
+        for backup in result.scalars().all()
+    ]
+    return AccountBackupListResponse(items=items, total=len(items))
+
+
 @router.get("/{account_id}/rotations", response_model=CredentialRotationListResponse)
 async def list_credential_rotations(
     account_id: int,
@@ -308,6 +415,16 @@ def _require_account_permission(user: dict[str, Any], permission: str) -> None:
     raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
 
 
+async def _asset_is_zone_gateway(db: AsyncSession, *, tenant_id: str, asset_id: int) -> bool:
+    result = await db.execute(
+        select(ZoneGateway.id)
+        .where(ZoneGateway.tenant_id == tenant_id)
+        .where(ZoneGateway.asset_id == asset_id)
+        .limit(1)
+    )
+    return result.scalar_one_or_none() is not None
+
+
 async def _get_scoped_account(
     *, db: AsyncSession, user: dict[str, Any], account_id: int
 ) -> Account:
@@ -341,6 +458,7 @@ def _account_response(account: Account) -> AccountResponse:
         verify_status=str(getattr(account, "verify_status", None) or "unverified"),
         last_verify_message_id=getattr(account, "last_verify_message_id", None),
         credential_type=getattr(account, "credential_type", None),
+        gateway_verify_status=str(getattr(account, "gateway_verify_status", None) or "unverified"),
     )
 
 

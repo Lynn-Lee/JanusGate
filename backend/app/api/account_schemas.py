@@ -57,6 +57,7 @@ class AccountResponse(BaseModel):
     verify_status: str = "unverified"
     last_verify_message_id: str | None = None
     credential_type: str | None = None
+    gateway_verify_status: str = "unverified"
 
 
 class AccountListResponse(BaseModel):
@@ -97,4 +98,34 @@ class AccountPushJobResponse(BaseModel):
     job_type: str
     status: str
     account_id: int
+
+
+class AccountGatewayVerifyJobResponse(BaseModel):
+    job_id: str
+    job_type: str
+    status: str
+    account_id: int
+    gateway_verify_status: str
+
+
+class AccountBackupJobResponse(BaseModel):
+    job_id: str
+    job_type: str
+    status: str
+    account_id: int
+
+
+class AccountBackupResponse(BaseModel):
+    """备份清单只暴露 Vault 引用，不暴露 nonce 或 ciphertext。"""
+
+    id: int
+    account_id: int
+    message_id: str
+    secret_id: str
+    created_at: datetime
+
+
+class AccountBackupListResponse(BaseModel):
+    items: list[AccountBackupResponse]
+    total: int
 

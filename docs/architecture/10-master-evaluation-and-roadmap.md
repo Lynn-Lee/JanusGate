@@ -857,7 +857,7 @@ User ──┬── WorkflowRequest ──── JitGrant
 
 | 任务 ID | 任务 | Owner | 范围 | 优先级 |
 |---------|------|-------|------|--------|
-| **#t73** | 账号自动化与账号治理 | backend + security | **基础切片已完成**：`AccountTemplate`（固定 ssh + 默认用户名，租户内唯一名；删模板仅 unlink）；Account `template_id` / `verify_status` / `last_verify_*` / `credential_type`；`AccountRisk`（`verify_failed` / `push_failed` / `check_failed` / `remove_failed` / `gather_failed`）；迁移 `c3d4e5f6a7b8`、`b9c0d1e2f3a5`；`AutomationJobRun.reason`。`account.verify`、`account.push`、`account.check`、`account.change_secret`、`account.remove`、`account.gather` 已入 `ALLOWED_JOB_TYPES`；`AccountVerifyWorkerHandler` Vault unwrap → SSH probe；`AccountPushWorkerHandler` Vault unwrap → 已批准主机密钥 SSH/SFTP authorized_keys upsert；`AccountCheckWorkerHandler` 只做无凭据配置检查；`AccountRemoveWorkerHandler` 仅对已批准主机密钥执行显式远端移除，远端成功后才标记本地 `removed`，执行器未装配时 fail-closed；`AccountGatherWorkerHandler` 通过已批准 bootstrap 账号发现用户名，去重写入无凭据 `discovered` 记录；`account.change_secret` 复用安全 CredentialRotation 执行器；payload 均仅含账号/资产 ID，凭据不经队列/shell。相关调度 API 与回归测试已接入；其余 2 类自动化作业与更广 `AccountRisk` 类型可后续切片 | 高 |
+| **#t73** | 账号自动化与账号治理 | backend + security | **基础切片已完成**：`AccountTemplate`（固定 ssh + 默认用户名，租户内唯一名；删模板仅 unlink）；Account `template_id` / `verify_status` / `last_verify_*` / `credential_type`；`AccountRisk`（`verify_failed` / `push_failed` / `check_failed` / `remove_failed` / `gather_failed`）；迁移 `c3d4e5f6a7b8`、`b9c0d1e2f3a5`；`AutomationJobRun.reason`。`account.verify`、`account.push`、`account.check`、`account.change_secret`、`account.remove`、`account.gather` 已入 `ALLOWED_JOB_TYPES`；`AccountVerifyWorkerHandler` Vault unwrap → SSH probe；`AccountPushWorkerHandler` Vault unwrap → 已批准主机密钥 SSH/SFTP authorized_keys upsert；`AccountCheckWorkerHandler` 只做无凭据配置检查；`AccountRemoveWorkerHandler` 仅对已批准主机密钥执行显式远端移除，远端成功后才标记本地 `removed`，执行器未装配时 fail-closed；`AccountGatherWorkerHandler` 通过已批准 bootstrap 账号发现用户名，去重写入无凭据 `discovered` 记录；`account.change_secret` 复用安全 CredentialRotation 执行器；payload 均仅含账号/资产 ID，凭据不经队列/shell。相关调度 API 与回归测试已接入。**`account.verify_gateway` 与 `account.backup` 已接入**：网关校验要求资产属于同租户 ZoneGateway，且主机密钥已批准，未批准不探测、不 TOFU；备份用 AES-256-GCM 封存 Vault 明文，队列与列表 API 不回显密文或明文。`AccountRisk` 增加 `gateway_verify_failed` / `backup_failed`。迁移 `t73c0d1e2f3a6`。更广风险类型与备份恢复 API 可后续切片 | 高 |
 
 **M5：工单、通知与认证源**
 
@@ -897,7 +897,7 @@ User ──┬── WorkflowRequest ──── JitGrant
 | M1：授权与访问控制内核 | 4-6 周 | #t63 + #t64 + #t65 | ✅ **3/3 完成** | 差距最大，优先级最高 |
 | M2：资产与协议广度 | 3-4 周 | #t66 + #t67 + #t68 | ✅ **3/3 完成** | 依赖 M1 授权模型 |
 | M3：真实连接通道 | 6-8 周 | #t69 + #t70 + #t71 + #t72 | 🟡 #t69/#t71/#t72 完成；#t70 未开始 | 风险最高，#t70 图形通道为其中最重 |
-| M4：账号自动化 | 3-4 周 | #t73 | 🟡 **基础切片完成** | 仍需 `verify_gateway_account`、`backup_account` 与更广风险治理 |
+| M4：账号自动化 | 3-4 周 | #t73 | 🟡 **八类作业已接入** | 仍可补更广风险类型与备份恢复 API |
 | M5：工单、通知、认证源 | 4-5 周 | #t74 + #t75 + #t76 | 🟡 **#t74/#t75 完成；#t76 基础切片完成** | #t76 仍需真实 OAuth2 provider 联调及 SAML2/CAS/RADIUS/passkey/MFA 扩展 |
 | M6：运维与平台治理 | 3-4 周 | #t77 + #t78 + #t79 | 🟡 #t79 完成；#t77/#t78 未合入 `dev` | 收口阶段 |
 
@@ -905,7 +905,8 @@ User ──┬── WorkflowRequest ──── JitGrant
 
 > **v2.4 排期修订**：M3 预研切片（#t69）已完成并解除全局单点关键路径，M0 三项前置阻塞项全部关闭；**#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**。
 > M3 剩余 #t70 需外部图形基建，建议独立立项（见其任务行）。
-> 因此后续排序建议为：**#t77 作业中心**（#t66/#t67/#t68、#t69/#t71/#t72、**#t73 AccountTemplate / account.verify / account.push 基础切片**、**#t74 asset_grant / command_review TicketFlow**、**#t75 通知渠道**、**#t76 OIDC 登录与 OAuth2 基础切片** 与 **#t79 平台治理** 已完成对应基础范围；#t70 建议独立立项；#t78 若尚未合入可并行），而非按里程碑编号顺序推进。
+> 因此后续排序建议为：**#t77 作业中心**（#t66/#t67/#t68、#t69/#t71/#t72、**#t73 八类账号作业**、**#t74 asset_grant / command_review TicketFlow**、**#t75 通知渠道**、**#t76 OIDC 登录与 OAuth2 基础切片** 与 **#t79 平台治理** 已完成对应基础范围；#t70 建议独立立项；#t78 若尚未合入可并行），而非按里程碑编号顺序推进。
+> **下一切片**：#t76 的 SAML2 / CAS / RADIUS / passkey / MFA 扩展，或 #t70 图形通道独立立项。#t73 备份恢复 API 与更广 `AccountRisk` 仍可后续补。
 
 #### 11.4.5 Phase 6 验收标准
 
@@ -1066,7 +1067,7 @@ P1（15 项）/ P2（18 项）：架构性问题（xpack 侵入、common 大杂�
 | 5 | 资产管理 | 🟡 `Asset` + `Platform` + 八类资产类型/协议目录（#t66）+ **网域/网关 ProxyJump（#t67 QA SHIP）** + **K8s TokenRequest（#t68 QA SHIP）** + 资产树授权 | 收藏、标签 | 是 | P1 已有 → **P6 #t66、#t67、#t68** |
 | 6 | 资产授权 | 🟡 `NodeModel` / `AssetPermissionModel` + 祖先继承 + 使用面过滤 + `scoped_select()` | RBAC 角色/用户组管理、更多资产类型与协议 | 是 | **P6 #t64 已完成，域能力仍为部分实现** |
 | 7 | ACL 访问控制 | 🟡 命令过滤 ACL + 命令组 + 数据脱敏规则 + 登录/资产登录/连接方式 overlay ACL + 租户 CRUD + SSH/K8s/PTY 执行前守卫与登录/连接 overlay，判定统一进 PolicyDecisionService + **命令复核工单（#t74 command_review QA SHIP）** + **泄露密码库 / 租户最小长度 overlay（#t79 QA SHIP）** | 全局默认 min_length 仍为 8；人脸核验不做 | 是 | **P6 #t65 已完成，域能力仍为部分实现** |
-| 8 | 账号与凭据 | 🟡 `Account` + `CredentialRotation` + envelope 加密 + 审批后 unwrap + **`AccountTemplate` / `account.verify` / `account.push` / `account.check` / `account.change_secret` / `account.remove` / `account.gather`（#t73 基础切片）** + `AccountRisk(verify_failed/push_failed/check_failed/remove_failed/gather_failed)` | 其余 2 类账号自动化作业、更广账号风险类型、真实云 KMS/HSM | 是 | P4 #t43/#t50 → **P6 #t73** |
+| 8 | 账号与凭据 | 🟡 `Account` + `CredentialRotation` + envelope 加密 + 审批后 unwrap + **八类账号作业（#t73，含 `account.verify_gateway` / `account.backup`）** + `AccountRisk(verify_failed/push_failed/check_failed/remove_failed/gather_failed/gateway_verify_failed/backup_failed)` | 更广账号风险类型、备份恢复 API、真实云 KMS/HSM | 是 | P4 #t43/#t50 → **P6 #t73** |
 | 9 | 会话网关 | 🟡 会话生命周期 + 策略校验 + 短期 connection token + grant 绑定 + **会话已持久化** + SSH/K8s/DB 真实通道 + **生产 `AssetVaultSessionConnectionResolver`（QA SHIP）** | RDP/VNC 通道、会话共享与监控、端点路由；连接列表展示 k8s（#t72 建连弹层选 Pod） | 是 | P1 已有 → **P6 #t62、#t69-72、#t78** |
 | 10 | 会话录制与命令检索 | 🟡 录制元数据 + 命令事件 + 全文检索 + 只读回放时间线 | 录像本体采集与回放、多存储后端（S3/OSS/ES） | 是 | P4 #t46 → **P6 #t70、#t78** |
 | 11 | 连接组件 / 终端 | 🟡 Connector Registry + 心跳租约 + mTLS 指纹 + attestation + key rotation + SDK + **SSH/SFTP/PTY、K8s exec 与 PostgreSQL/MySQL 协议代理** + #t65 执行前守卫 + **生产 `AssetVaultSessionConnectionResolver`** | RDP / VNC；连接列表展示 k8s（#t72 建连弹层选 Pod） | 是 | P4 #t45 → **P6 #t69-72** |
