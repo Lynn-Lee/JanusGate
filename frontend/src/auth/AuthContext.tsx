@@ -20,6 +20,7 @@ type LoginResult = {
   token_type: string;
   requires_2fa?: boolean;
   two_fa_token?: string;
+  mfa_method?: string;
 };
 
 export type LoginOutcome = { status: 'authenticated' } | { status: 'requires_2fa' };
@@ -30,6 +31,7 @@ type AuthContextValue = {
   api: ApiClient;
   isAuthenticated: boolean;
   pendingTwoFa: boolean;
+  mfaMethod: string;
   login: (username: string, password: string) => Promise<LoginOutcome>;
   completeOidcTicket: (ticket: string) => Promise<LoginOutcome>;
   completeOAuth2Ticket: (ticket: string) => Promise<LoginOutcome>;
@@ -44,6 +46,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState(() => localStorage.getItem(ACCESS_TOKEN_KEY));
   const [twoFaToken, setTwoFaToken] = useState('');
+  const [mfaMethod, setMfaMethod] = useState('totp');
   const [user, setUser] = useState<UserMe | null>(null);
 
   const logout = useCallback(() => {
@@ -91,12 +94,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem(REFRESH_TOKEN_KEY);
       setToken(null);
       setUser(null);
+      setMfaMethod(result.mfa_method || 'totp');
       setTwoFaToken(result.two_fa_token);
       return { status: 'requires_2fa' };
     }
     localStorage.setItem(ACCESS_TOKEN_KEY, result.access_token);
     localStorage.setItem(REFRESH_TOKEN_KEY, result.refresh_token);
     setTwoFaToken('');
+    setMfaMethod('totp');
     setToken(result.access_token);
     const currentUser = await api.get<UserMe>('/api/v1/auth/me');
     setUser(currentUser);
@@ -113,6 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem(REFRESH_TOKEN_KEY);
       setToken(null);
       setUser(null);
+      setMfaMethod(result.mfa_method || 'totp');
       setTwoFaToken(result.two_fa_token);
       return { status: 'requires_2fa' };
     }
@@ -122,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(ACCESS_TOKEN_KEY, result.access_token);
     localStorage.setItem(REFRESH_TOKEN_KEY, result.refresh_token);
     setTwoFaToken('');
+    setMfaMethod('totp');
     setToken(result.access_token);
     const currentUser = await api.get<UserMe>('/api/v1/auth/me');
     setUser(currentUser);
@@ -159,6 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const cancelTwoFa = useCallback(() => {
     setTwoFaToken('');
+    setMfaMethod('totp');
   }, []);
 
   const value = useMemo(
@@ -168,6 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       api,
       isAuthenticated: Boolean(token),
       pendingTwoFa: Boolean(twoFaToken),
+      mfaMethod,
       login,
       completeOidcTicket,
       completeOAuth2Ticket,
@@ -176,7 +185,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       setUser
     }),
-    [token, user, api, twoFaToken, login, completeOidcTicket, completeOAuth2Ticket, verifyTwoFa, cancelTwoFa, logout]
+    [token, user, api, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, verifyTwoFa, cancelTwoFa, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -120,6 +120,36 @@ describe('JanusGate console app', () => {
     expect(localStorage.getItem('janusgate-refresh-token')).toBe('refresh-2fa');
   });
 
+  it('asks for the email code when login returns email MFA', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/auth/oidc/login-options') || url.endsWith('/api/v1/auth/oauth2/login-options')) {
+          return Response.json({ enabled: false, display_name: '' });
+        }
+        if (url.endsWith('/api/v1/auth/login')) {
+          return Response.json({
+            access_token: '',
+            refresh_token: '',
+            requires_2fa: true,
+            two_fa_token: 'email-challenge',
+            mfa_method: 'email'
+          });
+        }
+        return Response.json({ detail: `Unhandled ${url}` }, { status: 404 });
+      })
+    );
+    history.pushState(null, '', '/login');
+    render(<App />);
+    await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'admin');
+    await userEvent.type(screen.getByLabelText('密码'), 'password');
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+    expect(await screen.findByText('账号已完成密码校验，请输入刚刚发到邮箱的 6 位验证码。')).toBeInTheDocument();
+    expect(screen.getByLabelText('6 位邮件验证码')).toBeInTheDocument();
+    expect(screen.queryByText('654321')).not.toBeInTheDocument();
+  });
+
   it('renders the five MVP console navigation entries after auth', async () => {
     localStorage.setItem('janusgate-access-token', 'token-1');
     history.pushState(null, '', '/assets');

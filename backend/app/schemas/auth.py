@@ -13,6 +13,7 @@ class TokenResponse(BaseModel):
     token_type: str = "Bearer"
     requires_2fa: bool = False
     two_fa_token: str = ""
+    mfa_method: str = ""
 
 
 class TwoFASetupResponse(BaseModel):
@@ -27,6 +28,10 @@ class TwoFAVerifyRequest(BaseModel):
 class Login2FARequest(BaseModel):
     two_fa_token: str
     totp_code: str = Field(min_length=6, max_length=6)
+
+
+class EmailMfaCodeRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=6)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -61,6 +66,7 @@ class UserMeResponse(BaseModel):
     email: str
     is_superuser: bool
     totp_enabled: bool
+    email_mfa_enabled: bool = False
     permissions: list[str] = Field(default_factory=list)
     timezone: str = "Asia/Singapore"
 

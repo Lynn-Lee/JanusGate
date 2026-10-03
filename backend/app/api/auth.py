@@ -1,4 +1,6 @@
 """认证 API 路由。"""
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -25,6 +27,7 @@ from app.rbac.resolver import RbacResolver
 from app.schemas.auth import (
     ChangePasswordRequest,
     CreateApiKeyRequest,
+    EmailMfaCodeRequest,
     Login2FARequest,
     LoginRequest,
     TokenResponse,
@@ -35,6 +38,12 @@ from app.schemas.auth import (
     UserMeResponse,
 )
 from app.services.auth import AuthService
+from app.services.email_mfa import (
+    EmailMfaSender,
+    HttpsEmailGatewaySender,
+    consume_email_code,
+    issue_email_code,
+)
 from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
 from app.services.radius_auth import RadiusAuthenticator
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
@@ -58,6 +67,7 @@ ADMIN_CONSOLE_PERMISSIONS = (
 
 ldap_authenticator: LdapAuthenticator | None = None
 radius_authenticator: RadiusAuthenticator = RadiusAuthenticator()
+email_mfa_sender: EmailMfaSender = HttpsEmailGatewaySender()
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -81,7 +91,20 @@ async def login(
     if user.totp_enabled:
         return TokenResponse(
             requires_2fa=True,
-            two_fa_token=create_mfa_token({"sub": str(user.id), "username": user.username}),
+            two_fa_token=create_mfa_token(
+                {"sub": str(user.id), "username": user.username, "mfa_method": "totp"}
+            ),
+            mfa_method="totp",
+        )
+    if getattr(user, "email_mfa_enabled", False):
+        async with _login_redis() as redis:
+            await _send_email_mfa_code(db, redis, user)
+        return TokenResponse(
+            requires_2fa=True,
+            two_fa_token=create_mfa_token(
+                {"sub": str(user.id), "username": user.username, "mfa_method": "email"}
+            ),
+            mfa_method="email",
         )
 
     token_data = await _token_data_for_user(db, user)
@@ -106,6 +129,87 @@ async def _authenticate_ldap(username: str, password: str) -> ExternalIdentity |
         return await ldap_authenticator.authenticate_async(username, password)
     except Exception:
         return None
+
+
+@asynccontextmanager
+async def _login_redis() -> AsyncIterator[Redis]:
+    """只在邮件验证码路径打开 Redis，避免普通登录依赖连接。"""
+
+    agen = get_redis()
+    redis = await anext(agen)
+    try:
+        yield redis
+    finally:
+        await agen.aclose()
+
+
+async def _send_email_mfa_code(db: AsyncSession, redis: Redis, user: User) -> None:
+    """签发一次性邮件验证码。投递失败时不把验证码留在 Redis，也不写入错误详情。"""
+
+    if not (user.email or "").strip():
+        raise HTTPException(status_code=400, detail="EMAIL_MFA_ADDRESS_MISSING")
+    code = await issue_email_code(redis, user_id=user.id)
+    try:
+        await email_mfa_sender.send_code(
+            db=db,
+            tenant_id=str(user.tenant_id or "default"),
+            email=user.email,
+            code=code,
+        )
+    except Exception as exc:
+        await redis.delete(f"mfa:email:{user.id}")
+        raise HTTPException(status_code=503, detail="暂时无法发送验证码") from exc
+
+
+@router.post("/email-mfa/challenge", status_code=status.HTTP_202_ACCEPTED)
+async def email_mfa_challenge(
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    """给当前用户邮箱发送启用/关闭用的验证码。响应不含验证码。"""
+
+    account = await _load_current_user(db, user)
+    await _send_email_mfa_code(db, redis, account)
+    return {"status": "sent"}
+
+
+@router.post("/email-mfa/enable")
+async def enable_email_mfa(
+    data: EmailMfaCodeRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    account = await _load_current_user(db, user)
+    if not await consume_email_code(redis, user_id=account.id, code=data.code):
+        raise HTTPException(status_code=400, detail="验证码错误")
+    account.email_mfa_enabled = True
+    await db.commit()
+    return {"status": "ok"}
+
+
+@router.post("/email-mfa/disable")
+async def disable_email_mfa(
+    data: EmailMfaCodeRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    account = await _load_current_user(db, user)
+    if not await consume_email_code(redis, user_id=account.id, code=data.code):
+        raise HTTPException(status_code=400, detail="验证码错误")
+    account.email_mfa_enabled = False
+    await db.commit()
+    return {"status": "ok"}
+
+
+async def _load_current_user(db: AsyncSession, user: dict[str, Any]) -> User:
+    result = await db.execute(select(User).where(User.id == int(user["id"])))
+    account = result.scalar_one_or_none()
+    if account is None or not account.is_active:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    return account
 
 
 async def _authenticate_radius_user(db: AsyncSession, username: str, password: str) -> User | None:
@@ -176,7 +280,11 @@ async def login_2fa(
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="用户不存在或已被禁用")
-    if not await AuthService.verify_totp(db, user.id, data.totp_code):
+    method = str(payload.get("mfa_method") or "totp")
+    if method == "email":
+        if not await consume_email_code(redis, user_id=user.id, code=data.totp_code):
+            raise HTTPException(status_code=400, detail="验证码错误")
+    elif not await AuthService.verify_totp(db, user.id, data.totp_code):
         raise HTTPException(status_code=400, detail="TOTP 验证码错误")
     await _enforce_login_acl(db, user, request)
     token_data = await _token_data_for_user(db, user, extra={"2fa_verified": True})
@@ -244,6 +352,7 @@ async def get_me(
         email=db_user.email,
         is_superuser=db_user.is_superuser,
         totp_enabled=db_user.totp_enabled,
+        email_mfa_enabled=bool(getattr(db_user, "email_mfa_enabled", False)),
         permissions=list(user.get("permissions") or []),
         timezone=timezone,
     )

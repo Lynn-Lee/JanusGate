@@ -19,6 +19,7 @@ export function LoginPage() {
     completeOidcTicket,
     completeOAuth2Ticket,
     pendingTwoFa,
+    mfaMethod,
     isAuthenticated,
     api
   } = useAuth();
@@ -100,7 +101,9 @@ export function LoginPage() {
         <Typography.Title level={2}>登录 JanusGate</Typography.Title>
         <Typography.Paragraph type="secondary">
           {pendingTwoFa
-            ? '账号已完成密码校验，请输入认证器中的 6 位动态验证码。'
+            ? mfaMethod === 'email'
+              ? '账号已完成密码校验，请输入刚刚发到邮箱的 6 位验证码。'
+              : '账号已完成密码校验，请输入认证器中的 6 位动态验证码。'
             : '进入 Phase 3 MVP 控制台，完成 JIT 申请、审批、会话和审计闭环。'}
         </Typography.Paragraph>
         {error ? <Alert showIcon type="error" message={error} className="jg-block" /> : null}
@@ -122,7 +125,7 @@ export function LoginPage() {
           >
             <Typography.Title level={3}>输入 MFA 验证码</Typography.Title>
             <Form.Item
-              label="6 位 TOTP 验证码"
+              label={mfaMethod === 'email' ? '6 位邮件验证码' : '6 位 TOTP 验证码'}
               name="totpCode"
               rules={[
                 { required: true, message: '请输入 6 位 TOTP 验证码' },

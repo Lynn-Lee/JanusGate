@@ -31,6 +31,7 @@ cp "$repo_root/docs/site/notification-channels.md" "$output_abs/notification-cha
 cp "$repo_root/docs/site/platform-governance.md" "$output_abs/platform-governance.md"
 cp "$repo_root/docs/site/account-automation.md" "$output_abs/account-automation.md"
 cp "$repo_root/docs/site/radius-auth.md" "$output_abs/radius-auth.md"
+cp "$repo_root/docs/site/email-mfa.md" "$output_abs/email-mfa.md"
 mkdir -p "$output_abs/assets"
 cp -R "$repo_root/docs/site/assets/screenshots" "$output_abs/assets/screenshots"
 mkdir -p "$output_abs/fixtures"
@@ -112,7 +113,8 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "notification-channels.md",
     "platform-governance.md",
     "account-automation.md",
-    "radius-auth.md"
+    "radius-auth.md",
+    "email-mfa.md"
   ]
 }
 JSON

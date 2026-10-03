@@ -27,6 +27,7 @@ class User(Base):
     auth_type: Mapped[str] = mapped_column(String(20), default="local")
     totp_secret: Mapped[str | None] = mapped_column(String(200))
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    email_mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     password_changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
