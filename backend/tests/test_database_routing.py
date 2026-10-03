@@ -21,6 +21,7 @@ from app.api.notification_rules import router as notification_rules_router
 from app.api.notification_subscriptions import router as notification_subscriptions_router
 from app.api.passkeys import router as passkeys_router
 from app.api.radius import router as radius_router
+from app.api.saml import router as saml_router
 from app.api.session_recordings import router as session_recordings_router
 from app.api.session_sharing import router as session_sharing_router
 from app.api.sessions.routes import router as sessions_router
@@ -58,6 +59,9 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/auth/cas/login-options"),
     ("GET", "/auth/cas/start"),
     ("GET", "/auth/cas/callback"),
+    ("GET", "/auth/saml/settings"),
+    ("GET", "/auth/saml/login-options"),
+    ("GET", "/auth/saml/start"),
     ("GET", "/automation/jobs/runs"),
     ("GET", "/connectors/"),
     ("GET", "/endpoints/"),
@@ -132,6 +136,7 @@ ROUTERS_WITH_GET_ROUTES = [
     passkeys_router,
     cas_router,
     radius_router,
+    saml_router,
     automation_router,
     connectors_router,
     endpoints_router,

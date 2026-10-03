@@ -1,0 +1,294 @@
+"""#t76 SAML2 登录。断言验签后只绑定已有用户名。"""
+
+from __future__ import annotations
+
+import base64
+import json
+import secrets
+from typing import Any
+from urllib.parse import quote, urlencode
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.auth import _enforce_login_acl, _token_data_for_user
+from app.core.config import settings
+from app.core.database import get_db, get_read_db
+from app.core.deps import current_user, get_redis
+from app.core.security import create_access_token, create_mfa_token, create_refresh_token
+from app.models.saml import SamlProvider
+from app.models.user import User
+from app.schemas.auth import TokenResponse
+from app.schemas.cas import CasExchangeRequest, CasLoginOptionResponse
+from app.services.oidc import frontend_base_url, safe_next_url
+from app.services.saml_auth import (
+    build_redirect_url,
+    parse_verified_username,
+    validate_idp_certificate,
+    validate_sso_url,
+)
+
+router = APIRouter(prefix="/auth/saml", tags=["SAML2"])
+SAML_LOGIN_FAIL = "无法登录"
+STATE_PREFIX = "saml:state:"
+TICKET_PREFIX = "saml:ticket:"
+STATE_TTL_SECONDS = 600
+TICKET_TTL_SECONDS = 120
+
+
+class SamlSettingsResponse(BaseModel):
+    enabled: bool = False
+    display_name: str = ""
+    sso_url: str = ""
+    certificate_configured: bool = False
+    acs_url: str = ""
+
+
+class SamlSettingsUpdate(BaseModel):
+    enabled: bool = False
+    display_name: str = Field(default="", max_length=100)
+    sso_url: str = Field(default="", max_length=512)
+    certificate_pem: str | None = None
+
+
+def _require_admin(user: dict[str, Any]) -> None:
+    if "admin" not in user.get("permissions", []):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+
+
+def _acs_url(request: Request) -> str:
+    return f"{str(request.base_url).rstrip('/')}/api/v1/auth/saml/acs"
+
+
+def _response(provider: SamlProvider | None, request: Request) -> SamlSettingsResponse:
+    if provider is None:
+        return SamlSettingsResponse(acs_url=_acs_url(request))
+    return SamlSettingsResponse(
+        enabled=bool(provider.enabled),
+        display_name=provider.display_name or "",
+        sso_url=provider.sso_url or "",
+        certificate_configured=bool((provider.certificate_pem or "").strip()),
+        acs_url=_acs_url(request),
+    )
+
+
+def _ready(provider: SamlProvider | None) -> bool:
+    return bool(
+        provider
+        and provider.enabled
+        and (provider.display_name or "").strip()
+        and (provider.sso_url or "").startswith("https://")
+        and "BEGIN CERTIFICATE" in (provider.certificate_pem or "")
+    )
+
+
+def _fail_redirect() -> RedirectResponse:
+    return RedirectResponse(
+        url=f"{frontend_base_url()}/login?error={quote(SAML_LOGIN_FAIL)}",
+        status_code=status.HTTP_302_FOUND,
+    )
+
+
+@router.get("/settings", response_model=SamlSettingsResponse)
+async def get_saml_settings(
+    request: Request,
+    db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> SamlSettingsResponse:
+    _require_admin(user)
+    return _response(await _get_provider(db, user_tenant(user)), request)
+
+
+@router.put("/settings", response_model=SamlSettingsResponse)
+async def update_saml_settings(
+    data: SamlSettingsUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> SamlSettingsResponse:
+    _require_admin(user)
+    tenant_id = user_tenant(user)
+    try:
+        sso_url = validate_sso_url(data.sso_url) if data.sso_url.strip() else ""
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    provider = await _get_provider(db, tenant_id)
+    if provider is None:
+        provider = SamlProvider(id=secrets.token_hex(16), tenant_id=tenant_id)
+        db.add(provider)
+    if data.certificate_pem is not None and data.certificate_pem.strip():
+        try:
+            provider.certificate_pem = validate_idp_certificate(data.certificate_pem)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if data.enabled and (not sso_url or not data.display_name.strip() or not provider.certificate_pem):
+        raise HTTPException(status_code=400, detail="SAML_CONFIGURATION_INCOMPLETE")
+    provider.enabled = data.enabled
+    provider.display_name = data.display_name.strip()
+    provider.sso_url = sso_url
+    await db.commit()
+    await db.refresh(provider)
+    return _response(provider, request)
+
+
+@router.get("/login-options", response_model=CasLoginOptionResponse)
+async def login_options(
+    db: AsyncSession = Depends(get_read_db),
+    tenant_id: str = Query(default="default", max_length=64),
+) -> CasLoginOptionResponse:
+    provider = await _get_provider(db, tenant_id or "default")
+    if not _ready(provider):
+        return CasLoginOptionResponse()
+    assert provider is not None
+    return CasLoginOptionResponse(enabled=True, display_name=provider.display_name)
+
+
+@router.get("/start")
+async def start(
+    request: Request,
+    next_url: str = Query("/assets", alias="next", max_length=512),
+    tenant_id: str = Query(default="default", max_length=64),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> RedirectResponse:
+    provider = await _get_provider(db, tenant_id or "default")
+    if not _ready(provider):
+        return _fail_redirect()
+    assert provider is not None
+    request_id = f"_{secrets.token_hex(16)}"
+    relay_state = secrets.token_urlsafe(32)
+    acs_url = _acs_url(request)
+    await redis.set(
+        f"{STATE_PREFIX}{relay_state}",
+        json.dumps(
+            {
+                "tenant_id": provider.tenant_id,
+                "provider_id": provider.id,
+                "request_id": request_id,
+                "acs_url": acs_url,
+                "next": safe_next_url(next_url),
+            }
+        ),
+        ex=STATE_TTL_SECONDS,
+    )
+    try:
+        url = build_redirect_url(
+            sso_url=provider.sso_url,
+            request_id=request_id,
+            acs_url=acs_url,
+            issuer=settings.SAML_SP_ENTITY_ID,
+            relay_state=relay_state,
+        )
+    except ValueError:
+        return _fail_redirect()
+    return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
+
+
+@router.post("/acs")
+async def acs(
+    request: Request,
+    saml_response: str = Form(alias="SAMLResponse"),
+    relay_state: str = Form(alias="RelayState"),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> RedirectResponse:
+    raw_state = await _consume(redis, f"{STATE_PREFIX}{relay_state}")
+    if not raw_state:
+        return _fail_redirect()
+    try:
+        state_payload = json.loads(raw_state)
+        provider = await _get_provider(db, str(state_payload["tenant_id"]))
+        if provider is None or provider.id != state_payload.get("provider_id"):
+            return _fail_redirect()
+        xml_bytes = base64.b64decode(saml_response, validate=True)
+        username = parse_verified_username(
+            xml_bytes=xml_bytes,
+            certificate_pem=provider.certificate_pem,
+            expected_request_id=str(state_payload["request_id"]),
+            audience=settings.SAML_SP_ENTITY_ID,
+            recipient=str(state_payload["acs_url"]),
+        )
+        result = await db.execute(
+            select(User).where(
+                User.tenant_id == provider.tenant_id,
+                User.username == username,
+                User.is_active.is_(True),
+            )
+        )
+        user = result.scalar_one_or_none()
+        if user is None:
+            return _fail_redirect()
+        await _enforce_login_acl(db, user, request)
+        next_path = safe_next_url(str(state_payload.get("next") or "/assets"))
+        if user.totp_enabled or user.sms_mfa_enabled or user.email_mfa_enabled:
+            method = "totp" if user.totp_enabled else "sms" if user.sms_mfa_enabled else "email"
+            ticket_payload = {
+                "kind": "mfa",
+                "mfa_method": method,
+                "two_fa_token": create_mfa_token(
+                    {"sub": str(user.id), "username": user.username, "mfa_method": method}
+                ),
+                "next": next_path,
+            }
+        else:
+            token_data = await _token_data_for_user(db, user)
+            ticket_payload = {
+                "kind": "tokens",
+                "access_token": create_access_token(token_data),
+                "refresh_token": create_refresh_token(token_data),
+                "next": next_path,
+            }
+        ticket = secrets.token_urlsafe(32)
+        await redis.set(f"{TICKET_PREFIX}{ticket}", json.dumps(ticket_payload), ex=TICKET_TTL_SECONDS)
+    except Exception:
+        return _fail_redirect()
+    return RedirectResponse(
+        url=f"{frontend_base_url()}/login?{urlencode({'ticket': ticket, 'provider': 'saml'})}",
+        status_code=status.HTTP_302_FOUND,
+    )
+
+
+@router.post("/exchange", response_model=TokenResponse)
+async def exchange(data: CasExchangeRequest, redis: Redis = Depends(get_redis)) -> TokenResponse:
+    raw = await _consume(redis, f"{TICKET_PREFIX}{data.ticket}")
+    if not raw:
+        raise HTTPException(status_code=401, detail=SAML_LOGIN_FAIL)
+    payload = json.loads(raw)
+    if payload.get("kind") == "mfa":
+        return TokenResponse(
+            requires_2fa=True,
+            two_fa_token=str(payload.get("two_fa_token") or ""),
+            mfa_method=str(payload.get("mfa_method") or "totp"),
+        )
+    if payload.get("kind") == "tokens":
+        return TokenResponse(
+            access_token=str(payload.get("access_token") or ""),
+            refresh_token=str(payload.get("refresh_token") or ""),
+        )
+    raise HTTPException(status_code=401, detail=SAML_LOGIN_FAIL)
+
+
+def user_tenant(user: dict[str, Any]) -> str:
+    from app.tenancy.scope import actor_scope_from_user
+
+    return actor_scope_from_user(user).tenant_id
+
+
+async def _get_provider(db: AsyncSession, tenant_id: str) -> SamlProvider | None:
+    result = await db.execute(select(SamlProvider).where(SamlProvider.tenant_id == tenant_id))
+    return result.scalar_one_or_none()
+
+
+async def _consume(redis: Redis, key: str) -> str | None:
+    value = await redis.get(key)
+    if value is not None:
+        await redis.delete(key)
+    if isinstance(value, bytes):
+        return value.decode()
+    if isinstance(value, str):
+        return value
+    return None

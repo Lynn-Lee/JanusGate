@@ -36,6 +36,7 @@ type AuthContextValue = {
   completeOidcTicket: (ticket: string) => Promise<LoginOutcome>;
   completeOAuth2Ticket: (ticket: string) => Promise<LoginOutcome>;
   completeCasTicket: (ticket: string) => Promise<LoginOutcome>;
+  completeSamlTicket: (ticket: string) => Promise<LoginOutcome>;
   verifyTwoFa: (totpCode: string) => Promise<void>;
   cancelTwoFa: () => void;
   logout: () => void;
@@ -109,7 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { status: 'authenticated' };
   }, [api]);
 
-  const completeExternalTicket = useCallback(async (ticket: string, provider: 'oidc' | 'oauth2' | 'cas'): Promise<LoginOutcome> => {
+  const completeExternalTicket = useCallback(async (ticket: string, provider: 'oidc' | 'oauth2' | 'cas' | 'saml'): Promise<LoginOutcome> => {
     const result = await api.post<LoginResult>(`/api/v1/auth/${provider}/exchange`, { ticket });
     if (result.requires_2fa) {
       if (!result.two_fa_token) {
@@ -151,6 +152,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [completeExternalTicket]
   );
 
+  const completeSamlTicket = useCallback(
+    (ticket: string) => completeExternalTicket(ticket, 'saml'),
+    [completeExternalTicket]
+  );
+
   const verifyTwoFa = useCallback(
     async (totpCode: string) => {
       if (!twoFaToken) {
@@ -187,12 +193,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeOidcTicket,
       completeOAuth2Ticket,
       completeCasTicket,
+      completeSamlTicket,
       verifyTwoFa,
       cancelTwoFa,
       logout,
       setUser
     }),
-    [token, user, api, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, verifyTwoFa, cancelTwoFa, logout]
+    [token, user, api, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, completeSamlTicket, verifyTwoFa, cancelTwoFa, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

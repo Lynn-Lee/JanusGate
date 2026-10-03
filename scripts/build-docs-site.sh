@@ -35,6 +35,7 @@ cp "$repo_root/docs/site/email-mfa.md" "$output_abs/email-mfa.md"
 cp "$repo_root/docs/site/sms-mfa.md" "$output_abs/sms-mfa.md"
 cp "$repo_root/docs/site/cas-auth.md" "$output_abs/cas-auth.md"
 cp "$repo_root/docs/site/passkey-auth.md" "$output_abs/passkey-auth.md"
+cp "$repo_root/docs/site/saml-auth.md" "$output_abs/saml-auth.md"
 mkdir -p "$output_abs/assets"
 cp -R "$repo_root/docs/site/assets/screenshots" "$output_abs/assets/screenshots"
 mkdir -p "$output_abs/fixtures"
@@ -120,7 +121,8 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "email-mfa.md",
     "sms-mfa.md",
     "cas-auth.md",
-    "passkey-auth.md"
+    "passkey-auth.md",
+    "saml-auth.md"
   ]
 }
 JSON

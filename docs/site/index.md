@@ -27,6 +27,7 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 - [短信验证码](sms-mfa.md)：#t76 的短信 MFA，走 HTTPS 短信网关，摘要单次消费。
 - [CAS 登录](cas-auth.md)：#t76 的 CAS service ticket 登录，只绑定已有用户，服务器必须 HTTPS。
 - [通行密钥](passkey-auth.md)：#t76 的 ES256 通行密钥，只存公钥，挑战码只用一次。
+- [SAML2 登录](saml-auth.md)：#t76 的 SAML2 断言验签，IdP 必须 HTTPS，只绑定已有用户。
 
 ## 版本边界
 

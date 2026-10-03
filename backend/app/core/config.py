@@ -118,6 +118,7 @@ class Settings(BaseSettings):
     PUBLIC_API_BASE_URL: str = ""
     WEBAUTHN_RP_ID: str = "localhost"
     WEBAUTHN_ORIGIN: str = "http://localhost:5173"
+    SAML_SP_ENTITY_ID: str = "janusgate"
 
     # ── Rate Limiting ──
     RATE_LIMIT_LOGIN_PER_MINUTE: int = 5

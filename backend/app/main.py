@@ -34,6 +34,7 @@ from app.api import (
     protocols,
     radius,
     rbac,
+    saml,
     session_recordings,
     session_sharing,
     sessions,
@@ -85,6 +86,7 @@ app.include_router(oidc.router, prefix="/api/v1")
 app.include_router(oauth2.router, prefix="/api/v1")
 app.include_router(passkeys.router, prefix="/api/v1")
 app.include_router(cas.router, prefix="/api/v1")
+app.include_router(saml.router, prefix="/api/v1")
 app.include_router(radius.router, prefix="/api/v1")
 app.include_router(accounts.router, prefix="/api/v1")
 app.include_router(account_templates.router, prefix="/api/v1")

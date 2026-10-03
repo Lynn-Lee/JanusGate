@@ -19,6 +19,7 @@ export function LoginPage() {
     completeOidcTicket,
     completeOAuth2Ticket,
     completeCasTicket,
+    completeSamlTicket,
     pendingTwoFa,
     mfaMethod,
     isAuthenticated,
@@ -31,6 +32,7 @@ export function LoginPage() {
   const [oidcOption, setOidcOption] = useState<OidcLoginOption | null>(null);
   const [oauth2Option, setOauth2Option] = useState<OAuth2LoginOption | null>(null);
   const [casOption, setCasOption] = useState<OAuth2LoginOption | null>(null);
+  const [samlOption, setSamlOption] = useState<OAuth2LoginOption | null>(null);
   const [form] = Form.useForm();
 
   useEffect(() => {
@@ -38,12 +40,14 @@ export function LoginPage() {
     void Promise.all([
       api.get<OidcLoginOption>('/api/v1/auth/oidc/login-options').catch(() => ({ enabled: false, display_name: '' })),
       api.get<OAuth2LoginOption>('/api/v1/auth/oauth2/login-options').catch(() => ({ enabled: false, display_name: '' })),
-      api.get<OAuth2LoginOption>('/api/v1/auth/cas/login-options').catch(() => ({ enabled: false, display_name: '' }))
-    ]).then(([oidc, oauth2, cas]) => {
+      api.get<OAuth2LoginOption>('/api/v1/auth/cas/login-options').catch(() => ({ enabled: false, display_name: '' })),
+      api.get<OAuth2LoginOption>('/api/v1/auth/saml/login-options').catch(() => ({ enabled: false, display_name: '' }))
+    ]).then(([oidc, oauth2, cas, saml]) => {
       if (!cancelled) {
         setOidcOption(oidc);
         setOauth2Option(oauth2);
         setCasOption(cas);
+        setSamlOption(saml);
       }
     });
     return () => {
@@ -67,7 +71,13 @@ export function LoginPage() {
     setError('');
     const providerParam = searchParams.get('provider');
     const completeTicket =
-      providerParam === 'oauth2' ? completeOAuth2Ticket : providerParam === 'cas' ? completeCasTicket : completeOidcTicket;
+      providerParam === 'oauth2'
+        ? completeOAuth2Ticket
+        : providerParam === 'cas'
+          ? completeCasTicket
+          : providerParam === 'saml'
+            ? completeSamlTicket
+            : completeOidcTicket;
     completeTicket(ticket)
       .then((result) => {
         if (cancelled) {
@@ -92,7 +102,7 @@ export function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [completeCasTicket, completeOAuth2Ticket, completeOidcTicket, isAuthenticated, navigate, pendingTwoFa, searchParams, setSearchParams]);
+  }, [completeCasTicket, completeOAuth2Ticket, completeOidcTicket, completeSamlTicket, isAuthenticated, navigate, pendingTwoFa, searchParams, setSearchParams]);
 
   if (isAuthenticated) {
     return <Navigate to="/assets" replace />;
@@ -101,6 +111,7 @@ export function LoginPage() {
   const showOidcButton = Boolean(oidcOption?.enabled && oidcOption.display_name);
   const showOAuth2Button = Boolean(oauth2Option?.enabled && oauth2Option.display_name);
   const showCasButton = Boolean(casOption?.enabled && casOption.display_name);
+  const showSamlButton = Boolean(samlOption?.enabled && samlOption.display_name);
 
   return (
     <main className="jg-login-page">
@@ -241,6 +252,21 @@ export function LoginPage() {
                 }}
               >
                 {`用 ${casOption?.display_name} 登录`}
+              </Button>
+            ) : null}
+            {showSamlButton ? (
+              <Button
+                block
+                size="large"
+                className="jg-block"
+                style={{ marginTop: 16 }}
+                loading={loading}
+                aria-label={`用 ${samlOption?.display_name} 登录`}
+                onClick={() => {
+                  window.location.assign('/api/v1/auth/saml/start?next=/assets');
+                }}
+              >
+                {`用 ${samlOption?.display_name} 登录`}
               </Button>
             ) : null}
             {showOAuth2Button ? (

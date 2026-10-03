@@ -39,6 +39,7 @@ from app.models.passkey import PasskeyCredential
 from app.models.protocol import PlatformProtocolModel, ProtocolModel
 from app.models.radius import RadiusProvider
 from app.models.rbac import RoleBindingModel, RoleModel, RoleObjectPermissionModel
+from app.models.saml import SamlProvider
 from app.models.session import SessionModel
 from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.models.session_sharing import SessionJoinRecord, SessionShare
@@ -104,6 +105,7 @@ __all__ = [
     "OAuth2Provider",
     "PasskeyCredential",
     "RadiusProvider",
+    "SamlProvider",
     "NotificationDelivery",
     "SystemMessageSubscription",
     "Organization",
