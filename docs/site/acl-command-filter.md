@@ -23,7 +23,7 @@
 - **无任何 ACL 命中时默认放行**（`accept`）。否则每个 ACL 都要显式放行才可用，不可运维。
 - 按 `priority` 升序取**首个**「选择器匹配且命令命中其任一命令组」的 ACL，其动作决定归一化效果：
   - `reject` → `deny`
-  - `review` → `review`（响应带 `reviewer_subject_ids`；命令复核触发工单需与 #t74 联调）
+  - `review` → `review`（响应带 `reviewer_subject_ids`；#t74 `command_review` 会开或复用复核工单）
   - `accept` / `warning` / `notice` / `notify_and_warn` → `allow`，并带 `warn` / `notify` obligation
 - 选择器不匹配或命令不在其命令组内的 ACL 让位给下一优先级。
 - `subject.tenant_id` 与 `resource.tenant_id` 不一致直接 `deny`（`TENANT_MISMATCH`）。

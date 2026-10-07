@@ -15,7 +15,7 @@ Phase 6 #t73 在 JSON-only 自动化队列上补齐 JumpServer 八类账号作�
 | `account.verify_gateway` | 账号资产必须是同租户网域网关；主机密钥未批准则不探测、不信任首次见到的密钥 |
 | `account.backup` | 内存中解开 Vault 后立刻用 AES-256-GCM 封存；API 只返回 `secret_id` 引用 |
 
-失败写入 `AccountRisk`：`verify_failed`、`push_failed`、`check_failed`、`remove_failed`、`gather_failed`、`gateway_verify_failed`、`backup_failed`。用户可见原因是固定中文文案，不包含堆栈或凭据。
+失败写入 `AccountRisk`：`verify_failed`、`push_failed`、`check_failed`、`remove_failed`、`gather_failed`、`gateway_verify_failed`、`backup_failed`、`restore_failed`。用户可见原因是固定中文文案，不包含堆栈或凭据。
 
 ## API
 
