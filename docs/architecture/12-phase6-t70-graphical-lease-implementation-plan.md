@@ -1,6 +1,8 @@
 # Phase 6 #t70 图形会话控制面基础实施计划
 
-> 状态：本轮用户授权继续研发；本计划只覆盖可回滚的控制面基础，不代表 RDP/VNC 已可用。
+> **2026-10-07 阅读说明**：本文件是当时的实施计划。计划里「不包含」的 guacd、WebSocket 代理和本地录像，后来已经合入，见 [`13-phase6-t70-integration.md`](13-phase6-t70-integration.md)。真实 Windows RDP 仍未验收。
+>
+> 状态：本计划当时只覆盖可回滚的控制面基础。
 >
 > 设计基线：[`11-phase6-t70-rdp-vnc-technical-design.md`](11-phase6-t70-rdp-vnc-technical-design.md)
 

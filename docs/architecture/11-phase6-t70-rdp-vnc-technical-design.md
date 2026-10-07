@@ -1,6 +1,8 @@
 # Phase 6 #t70：RDP / VNC 图形通道与录像技术方案（草案）
 
-> 状态：Draft，尚未批准，不代表功能已实现。
+> **2026-10-07 阅读说明**：下文「尚未实现」描述的是起草时的范围，不是当前代码。当前实现以 [`13-phase6-t70-integration.md`](13-phase6-t70-integration.md) 和任务书 #t70 为准。租约、guacd 适配、WebSocket 代理、本地录像和 S3 兼容适配器已合入。真实 Windows RDP、浏览器图形重放和 MinIO 镜像环境未验收。
+>
+> 状态：Draft，起草时尚未批准。
 >
 > 基线：`dev` / `80a19b9d364699c8a33de0fa2c8b031d67d45079`；范围依据为
 > [`10-master-evaluation-and-roadmap.md`](10-master-evaluation-and-roadmap.md) 的 #t70。
