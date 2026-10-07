@@ -13,7 +13,7 @@
 
 `PolicyDecisionService.evaluate()` 是唯一会话授权入口。`connect`、`session.connect` 和 `asset.connect` 请求只读取当前租户经 `scoped_select()` 加载的 `AssetPermission`：
 
-- 用户主体匹配当前用户 ID；用户组主体匹配请求上下文 `group_ids`。
+- 用户主体匹配当前用户 ID；用户组主体匹配鉴权边界从成员表解析的启用组 `group_ids`（停用组不计入）。
 - 资产直接授权优先；节点授权沿资产节点的祖先链继承，根节点授权无效。
 - `account_id` 和 `protocol` 为空或 `*` 表示选择器，不收窄匹配范围；到期授权不匹配。
 - 无命中、租户不一致或策略加载失败均拒绝；admin 不绕过资产授权。
@@ -30,10 +30,10 @@
 - `GET/POST /asset-permissions/by-asset/{asset_id}`：查看或创建资产直接授权；列表包含节点继承授权。
 - `DELETE /asset-permissions/{permission_id}`：删除直接授权。
 
-管理 API 跨租户访问统一返回 404，不返回“没有权限”文案。创建授权时 `subject_type`、`action`、`account_id`、`protocol`、`expires_at` 和 `from_ticket` 由 API 契约校验；用户组成员关系由身份层通过策略请求上下文的 `group_ids` 提供。
+管理 API 跨租户访问统一返回 404，不返回“没有权限”文案。创建授权时 `subject_type`、`action`、`account_id`、`protocol`、`expires_at` 和 `from_ticket` 由 API 契约校验；用户组成员关系由 `user_group_memberships` 提供，经 `current_user` / 登录签发路径写入请求上下文 `group_ids`（不信任 JWT 伪造声明）。admin 不绕过 AssetPermission 判定。
 
 ## 验证与边界
 
 - 后端回归覆盖根节点保护、树移动、祖先继承、未分组资产、过期授权、用户组授权、跨租户隔离和会话创建。
 - 所有节点、资产挂载和授权加载查询经过 `app.tenancy.scope.scoped_select`，不允许直接无租户过滤读取。
-- 这项任务不实现 RBAC 角色/用户组管理 CRUD；用户组主体授权和成员 ID 接口是与身份层的明确边界，属于后续 RBAC 任务接入点。
+- 用户组目录 CRUD/成员与设置页控制台已接入（`/api/v1/user-groups/`）；嵌套组、LDAP 同步、审批绑组、LoginACL 绑组不做。

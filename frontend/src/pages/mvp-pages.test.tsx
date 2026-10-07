@@ -235,6 +235,12 @@ function installFetch() {
     }
     if (url.endsWith('/api/v1/automation/jobs/runs')) return Response.json({ items: [], total: 0 });
     if (url.endsWith('/api/v1/zones/')) return Response.json({ items: [], total: 0 });
+    if (url.endsWith('/api/v1/user-groups/') || url.includes('/api/v1/user-groups')) {
+      return Response.json({ items: [], total: 0 });
+    }
+    if (url.endsWith('/api/v1/roles/') || url.includes('/api/v1/roles/')) {
+      return Response.json({ items: [], total: 0 });
+    }
     if (url.includes('/api/v1/workflows/ticket-flows')) return Response.json({ items: [], total: 0 });
     if (url.endsWith('/api/v1/governance/preferences')) {
       return Response.json({
@@ -580,6 +586,8 @@ describe('MVP pages', () => {
     expect(await screen.findByText('还没有系统消息订阅')).toBeInTheDocument();
     expect(await screen.findByText('站内信')).toBeInTheDocument();
     expect(await screen.findByText('还没有站内信')).toBeInTheDocument();
+    expect(await screen.findByText('用户组')).toBeInTheDocument();
+    expect(await screen.findByText('还没有用户组')).toBeInTheDocument();
     expect(await screen.findByText('网域')).toBeInTheDocument();
     expect(await screen.findByText('还没有网域')).toBeInTheDocument();
     expect(await screen.findByText('登录 ACL')).toBeInTheDocument();
@@ -616,6 +624,7 @@ describe('MVP pages', () => {
 
     expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
     expect(await screen.findByText('运行时状态')).toBeInTheDocument();
+    expect(screen.queryByText('用户组')).not.toBeInTheDocument();
     expect(screen.queryByText('网域')).not.toBeInTheDocument();
     expect(screen.queryByText('登录 ACL')).not.toBeInTheDocument();
     expect(screen.queryByText('资源标签')).not.toBeInTheDocument();
@@ -650,6 +659,7 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(screen.queryByText('账号模板')).not.toBeInTheDocument();
+    expect(screen.queryByText('用户组')).not.toBeInTheDocument();
     expect(await screen.findByText('网域')).toBeInTheDocument();
     expect(await screen.findByText('还没有网域')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '创建网域' })).not.toBeInTheDocument();

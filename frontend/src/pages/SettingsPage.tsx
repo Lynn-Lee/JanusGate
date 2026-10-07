@@ -21,6 +21,7 @@ import {
   SystemMessageSubscriptionPanel
 } from './settings/NotificationChannelPanels';
 import { TicketFlowPanels } from './settings/TicketFlowPanels';
+import { UserGroupPanels } from './settings/UserGroupPanels';
 import type {
   AccountTemplate,
   Asset,
@@ -132,6 +133,19 @@ function canReadAcls(isSuperuser: boolean, permissions: string[]): boolean {
   return isSuperuser || permissions.includes('admin') || permissions.includes('acl:read');
 }
 
+function canReadUserGroups(isSuperuser: boolean, permissions: string[]): boolean {
+  return (
+    isSuperuser
+    || permissions.includes('admin')
+    || permissions.includes('rbac:read')
+    || permissions.includes('rbac:manage')
+  );
+}
+
+function canWriteUserGroups(isSuperuser: boolean, permissions: string[]): boolean {
+  return isSuperuser || permissions.includes('admin') || permissions.includes('rbac:manage');
+}
+
 function canWriteAcls(isSuperuser: boolean, permissions: string[]): boolean {
   return isSuperuser || permissions.includes('admin') || permissions.includes('acl:write');
 }
@@ -219,6 +233,8 @@ export function SettingsPage() {
   const permissions = effectivePermissions(user?.permissions, token);
   const showOverlayAcls = canReadAcls(Boolean(user?.is_superuser), permissions);
   const writeOverlayAcls = canWriteAcls(Boolean(user?.is_superuser), permissions);
+  const showUserGroups = canReadUserGroups(Boolean(user?.is_superuser), permissions);
+  const writeUserGroups = canWriteUserGroups(Boolean(user?.is_superuser), permissions);
   const showAccountTemplates = canReadAccountTemplates(Boolean(user?.is_superuser), permissions);
   const writeAccountTemplates = canWriteAccountTemplates(Boolean(user?.is_superuser), permissions);
   const showTicketFlows = canReadTicketFlows(Boolean(user?.is_superuser), permissions);
@@ -383,6 +399,7 @@ export function SettingsPage() {
         {showChannels ? <NotificationChannelPanel canWrite={writeChannels} /> : null}
         {showSubscriptions ? <SystemMessageSubscriptionPanel canWrite={writeSubscriptions} /> : null}
         <InAppMessagePanel />
+        {showUserGroups ? <UserGroupPanels canWrite={writeUserGroups} /> : null}
         {showOverlayAcls ? <ZonePanels canWrite={writeOverlayAcls} /> : null}
         {showOverlayAcls ? <OverlayAclPanels canWrite={writeOverlayAcls} /> : null}
       </div>

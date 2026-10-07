@@ -76,8 +76,8 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t60 迁移基线 | 完成 | Alembic 与 `scripts/check-migrations.sh`。一致性检查走 sqlite | 真 PostgreSQL 上的 `alembic check` 会因 REGCONFIG 失败 |
 | #t61 审计落库 | 完成 | `AuditEventModel`，每租户 hash chain。`AuditService` 自己管理会话 | — |
 | #t62 会话落库 | 完成 | HTTP 使用 `SqlAlchemySessionStore` | — |
-| #t63 RBAC | 完成 | 角色、绑定、对象权限、四个内置角色、`GET /api/v1/rbac/effective` | 用户组目录。`admin` 仍是通配符 |
-| #t64 资产树 | 完成 | 节点、`AssetPermission`、祖先继承 | 用户组目录 |
+| #t63 RBAC | 完成 | 角色、绑定、对象权限、四个内置角色、`GET /api/v1/rbac/effective`、用户组目录 CRUD/成员 | `admin` 仍是通配符（本切片未扩展 admin 绕过组资产门） |
+| #t64 资产树 | 完成 | 节点、`AssetPermission`、祖先继承、用户组主体授权与成员解析 | — |
 | #t65 ACL | 完成 | 命令过滤、脱敏、登录/资产登录/连接方式 overlay。SSH、K8s、PTY、SQL 在执行前判定 | 全局密码最小长度默认仍是 8。人脸核验不做 |
 | #t66 资产类型 | 完成 | 8 类资产，20 条协议（19 种对标协议加 `gpt` 占位） | GPT 不实现 AI 代理 |
 | #t67 网域 | 完成 | 网关必须是已批准主机密钥的 SSH 主机。无网关则「无法连接」 | — |
@@ -105,7 +105,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 1. #t70 **本刀已就绪**（代码门可合入）：后端 RDP NLA/TLS、控制台内 Guacamole 重放、MinIO smoke 与 fail-closed。**现场 blocker**：真/云 Windows 验收（**不能**用 Win Docker；Mac 与 Cursor 云端机均无法起 Windows 容器）；MinIO/OSS 需可写存储或自有 Compose/K8s（Cursor 云端机无 Docker/root，不能在云端机内起 MinIO 当正式证据）。详见 `13`。
 2. #t50/#t54 真实 AWS CMK 现场证据（wrap/unwrap + 否定用例；GenerateMac 签章与篡改验签）、非 dev Vault HTTPS；`EXTERNAL_HMAC_SECRET` 不算 #t54 云签章。
 3. #t53/#t55/#t56/#t57 真实 Kubernetes 多副本 + kill-pod token 主链路、真实压测证据包、Alertmanager 现场 firable 通知演练、准生产 helm upgrade + 破坏性迁移回滚演练（Studio 配置锁与脱敏证据契约已合入；无集群/无压测 URL/无目标 AM 时保持「代码已合入，现场未验收」）。
-4. 用户组目录、密码历史、登录申请和资产登录复核工单。
+4. 密码历史、登录申请和资产登录复核工单。（用户组目录已完成：后端成员表解析 + 设置页控制台；嵌套/LDAP/审批绑组/LoginACL 绑组不做）
 5. K8s 交互式 PTY 与 attach。
 6. 数据库 SCRAM、`caching_sha2_password`、Oracle、SQL Server。
 7. LDAP 自动开户、UKey、真实 IdP 联调。
@@ -121,11 +121,11 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 域 | 已有 | 缺口 |
 |----|------|------|
 | 身份认证 | 口令、TOTP、邮件/短信验证码、通行密钥、OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2 | 自动开户、UKey、真实 IdP |
-| 用户与用户组 | 用户和偏好；RBAC 读取 `group_ids` | 用户组目录、密码历史 |
+| 用户与用户组 | 用户和偏好；用户组目录 CRUD/成员；鉴权边界从成员表解析 `group_ids`（忽略 JWT 伪造） | 密码历史；嵌套/LDAP 同步 |
 | RBAC | 角色、绑定、对象权限、菜单 | `admin` 通配符仍在 |
 | 组织 | 组织/团队/项目和租户过滤 | 组织切换 |
 | 资产 | 八类资产、协议、网域、标签、资产树 | 收藏 |
-| 资产授权 | 节点继承和 AssetPermission | 用户组目录 |
+| 资产授权 | 节点继承和 AssetPermission；用户组主体；停用/移出立刻失效 | — |
 | ACL | 命令、脱敏、三类 overlay、命令复核 | 默认最小密码长度 8 |
 | 账号 | 八类作业、网关校验、备份和恢复；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
 | 会话 | SSH、K8s、数据库、图形租约、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪） |

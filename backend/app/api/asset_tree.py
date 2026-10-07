@@ -51,6 +51,7 @@ from app.policy.asset_tree_ops import (
     new_permission_id,
     nodes_by_id,
 )
+from app.models.user_group import UserGroupModel
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(tags=["资产树"])
@@ -533,6 +534,14 @@ async def _create_permission(
     inherited: bool,
     node: NodeModel | None,
 ) -> PermissionResponse:
+    if data.subject_type == "user_group":
+        group = await db.execute(
+            scoped_select(UserGroupModel, actor_scope).where(
+                UserGroupModel.id == data.subject_id
+            )
+        )
+        if group.scalar_one_or_none() is None:
+            raise HTTPException(status_code=400, detail="USER_GROUP_NOT_FOUND")
     permission = AssetPermissionModel(
         id=new_permission_id(),
         tenant_id=actor_scope.tenant_id,

@@ -21,6 +21,23 @@ export type Zone = {
   gateway_asset_ids: number[];
 };
 
+export type UserGroupRole = {
+  id: string;
+  name: string;
+  display_name: string;
+};
+
+export type UserGroup = {
+  id: string;
+  tenant_id: string;
+  name: string;
+  enabled: boolean;
+  member_count: number;
+  member_ids: number[];
+  role_ids: string[];
+  roles: UserGroupRole[];
+};
+
 export type GatewayCandidate = {
   id: number;
   name: string;

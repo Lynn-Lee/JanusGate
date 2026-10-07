@@ -41,6 +41,7 @@ from app.api import (
     ssh_certificate_authorities,
     ssh_certificates,
     webhook_endpoints,
+    user_groups,
     zones,
 )
 from app.api.audits.routes import router as audits_router
@@ -98,6 +99,7 @@ app.include_router(assets.router, prefix="/api/v1")
 app.include_router(protocols.router, prefix="/api/v1")
 app.include_router(asset_tree.router, prefix="/api/v1")
 app.include_router(rbac.router, prefix="/api/v1")
+app.include_router(user_groups.router, prefix="/api/v1")
 app.include_router(connectors.router, prefix="/api/v1")
 app.include_router(endpoints.router, prefix="/api/v1")
 app.include_router(file_transfers.router, prefix="/api/v1")

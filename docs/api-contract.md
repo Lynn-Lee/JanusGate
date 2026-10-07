@@ -1855,7 +1855,7 @@ active 会话必须同时匹配；成功响应只含 `join_id`、会话 ID、参
 
 `subject_type` 支持 `user` / `user_group`；空字符串或 `*` 的账号、协议为通配选择器。会话 `connect` 判定沿资产节点祖先链继承授权，跳过根节点授权和过期授权。策略命中返回 `ASSET_PERMISSION_ALLOWED`，并在 `explain_trace` 和 `obligations.permission_id` 中记录授权来源；无命中返回 `ASSET_PERMISSION_DENIED`。admin 不绕过该判定，跨租户管理请求统一按 404 处理。
 
-用户组成员 ID由身份层放入策略请求上下文 `group_ids`；#t64 提供用户组授权主体和判定接口。用户组管理与 RBAC 角色绑定 CRUD 由 #t63 提供。
+用户组成员 ID 由成员表在鉴权边界解析后放入策略请求上下文 `group_ids`（忽略 JWT 伪造声明；停用组不计入）。#t64 提供用户组授权主体和判定接口；用户组目录见 `/api/v1/user-groups/`。admin 不绕过 AssetPermission。
 
 ## Phase 6 RBAC（#t63）
 
@@ -2022,6 +2022,10 @@ metadata，不记录 token 或 secret 明文。
 | GET | `/api/v1/auth/passkeys/` | 只列出当前用户的公钥记录 |
 | POST | `/api/v1/auth/email-mfa/enable`、`disable`、`challenge` | 验证码只存 HMAC 摘要。响应不回显验证码 |
 | POST | `/api/v1/auth/sms-mfa/enable`、`disable`、`challenge` | 与邮件验证码隔离存储。优先级是 TOTP、短信、邮件 |
+| GET, POST | `/api/v1/user-groups/` | 当前租户的用户组目录；`?enabled=true` 只列启用组 |
+| GET, PATCH, DELETE | `/api/v1/user-groups/{group_id}` | 删除组时移除该组资产授权与角色绑定；成员账号保留 |
+| POST | `/api/v1/user-groups/{group_id}/members` | 批量加入成员 |
+| DELETE | `/api/v1/user-groups/{group_id}/members/{user_id}` | 移出成员 |
 | GET, POST | `/api/v1/zones/` | 当前租户的网域 |
 | GET | `/api/v1/zones/gateway-candidates/` | 只返回可做网关的主机类资产 |
 | GET, PATCH, DELETE | `/api/v1/zones/{zone_id}` | 删除网域不清空资产本身，只去掉所属关系 |

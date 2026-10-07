@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   Alert,
   Button,
@@ -28,8 +28,10 @@ import type {
   AssetGrant,
   AssetNode,
   ConnectImpact,
+  ListResponse,
   Platform,
   TreeAsset,
+  UserGroup,
   Zone
 } from './types';
 
@@ -737,9 +739,65 @@ function WhoCanConnectTab({
 }) {
   const { api } = useAuth();
   const [open, setOpen] = useState(false);
+  const groups = useApiData(() => api.get<ListResponse<UserGroup>>('/api/v1/user-groups/'), []);
+  const directoryUsers = useApiData(
+    () => api.get<{ items: Array<{ id: number | string; username: string; display_name?: string }>; total: number }>(
+      '/api/v1/users/'
+    ),
+    []
+  );
+  const groupById = useMemo(() => {
+    const map = new Map<string, UserGroup>();
+    for (const group of groups.data?.items ?? []) {
+      map.set(group.id, group);
+    }
+    return map;
+  }, [groups.data]);
+  const userById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const user of directoryUsers.data?.items ?? []) {
+      map.set(String(user.id), user.display_name ? `${user.username}（${user.display_name}）` : user.username);
+    }
+    return map;
+  }, [directoryUsers.data]);
+
+  const subjectLabel = (record: AssetGrant): { text: ReactNode; disabled: boolean } => {
+    if (record.subject_type === 'user_group') {
+      const group = groupById.get(record.subject_id);
+      const name = group?.name ?? record.subject_id;
+      const disabled = group ? !group.enabled : false;
+      return {
+        text: (
+          <Space>
+            <span style={disabled ? { color: 'rgba(0,0,0,0.45)' } : undefined}>{`组 ${name}`}</span>
+            {disabled ? <Tag>已停用</Tag> : null}
+          </Space>
+        ),
+        disabled
+      };
+    }
+    const label = userById.get(record.subject_id) ?? record.subject_id;
+    return { text: `用户 ${label}`, disabled: false };
+  };
 
   const remove = async (grant: AssetGrant) => {
     if (grant.inherited) {
+      return;
+    }
+    if (grant.subject_type === 'user_group') {
+      const group = groupById.get(grant.subject_id);
+      const name = group?.name ?? grant.subject_id;
+      const count = group?.member_count ?? 0;
+      Modal.confirm({
+        title: `确定移出 组 ${name}（${count} 人）？`,
+        okText: '移出',
+        okType: 'danger',
+        cancelText: '取消',
+        onOk: async () => {
+          await api.delete(`/api/v1/asset-permissions/${grant.id}`);
+          onReload();
+        }
+      });
       return;
     }
     await api.delete(`/api/v1/asset-permissions/${grant.id}`);
@@ -762,8 +820,7 @@ function WhoCanConnectTab({
           columns={[
             {
               title: '主体',
-              render: (_: unknown, record: AssetGrant) =>
-                `${record.subject_type === 'user_group' ? '用户组' : '用户'}: ${record.subject_id}`
+              render: (_: unknown, record: AssetGrant) => subjectLabel(record).text
             },
             {
               title: '来源',
@@ -782,7 +839,7 @@ function WhoCanConnectTab({
               render: (_: unknown, record: AssetGrant) =>
                 record.inherited ? null : (
                   <Button type="link" danger onClick={() => void remove(record)}>
-                    删除
+                    移出
                   </Button>
                 )
             }
@@ -819,6 +876,13 @@ function AddGrantModal({
   const { api } = useAuth();
   const notify = useApiMessage();
   const [form] = Form.useForm();
+  const allGroups = useApiData(() => api.get<ListResponse<UserGroup>>('/api/v1/user-groups/'), []);
+  const enabledOptions = (allGroups.data?.items ?? [])
+    .filter((group) => group.enabled)
+    .map((group) => ({
+      value: group.id,
+      label: `组 ${group.name}`
+    }));
 
   return (
     <Modal
@@ -857,14 +921,20 @@ function AddGrantModal({
           }
         }}
       >
-        <Form.Item name="subject_type" label="主体类型" initialValue="user">
+        <Form.Item name="subject_type" label="主体" initialValue="user">
           <Select options={[{ value: 'user', label: '用户' }, { value: 'user_group', label: '用户组' }]} />
         </Form.Item>
         <Form.Item noStyle shouldUpdate={(prev, next) => prev.subject_type !== next.subject_type}>
           {({ getFieldValue }) =>
             getFieldValue('subject_type') === 'user_group' ? (
-              <Form.Item name="subject_id" label="主体 ID" rules={[{ required: true, message: '请输入主体 ID' }]}>
-                <Input placeholder="用户组 ID" />
+              <Form.Item name="subject_id" label="用户组" rules={[{ required: true, message: '请选择用户组' }]}>
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="只列启用组"
+                  options={enabledOptions}
+                  loading={allGroups.loading}
+                />
               </Form.Item>
             ) : (
               <Form.Item name="subject_id" label="用户" rules={[{ required: true, message: '请选择用户' }]}>

@@ -22,10 +22,12 @@ from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.models.rbac import (
     SCOPE_ORGANIZATION,
+    SUBJECT_USER_GROUP,
     RoleBindingModel,
     RoleModel,
     RoleObjectPermissionModel,
 )
+from app.models.user_group import UserGroupModel
 from app.rbac.ops import dump_json_list, new_binding_id, new_object_permission_id, new_role_id
 from app.rbac.repository import (
     ensure_builtin_roles,
@@ -265,6 +267,14 @@ async def create_role_binding(
     role = await RbacResolver.get_role(db, actor_scope, data.role_id)
     if role is None:
         _not_found("ROLE_NOT_FOUND")
+    if data.subject_type == SUBJECT_USER_GROUP:
+        group = await db.execute(
+            scoped_select(UserGroupModel, actor_scope).where(
+                UserGroupModel.id == data.subject_id
+            )
+        )
+        if group.scalar_one_or_none() is None:
+            raise HTTPException(status_code=400, detail="USER_GROUP_NOT_FOUND")
     if (
         role.scope_type == SCOPE_ORGANIZATION
         and data.scope_type == SCOPE_ORGANIZATION

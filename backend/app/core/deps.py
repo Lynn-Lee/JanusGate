@@ -17,6 +17,7 @@ from app.core.database import get_read_db
 from app.core.redis import create_redis_client
 from app.core.security import decode_token
 from app.models.user import User
+from app.services.user_groups import resolve_enabled_group_ids
 
 security_scheme = HTTPBearer()
 
@@ -69,14 +70,20 @@ async def current_user(
     if not issued_at or (password_changed_at and issued_at < password_changed_at):
         raise _UNAUTHORIZED
 
+    tenant_id = getattr(db_user, "tenant_id", None) or "default"
+    # 只信成员表；忽略 JWT 中可能被伪造的 group_ids。
+    group_ids = await resolve_enabled_group_ids(
+        db, user_id=db_user.id, tenant_id=tenant_id
+    )
     return {
         "id": db_user.id,
         "username": db_user.username,
-        "tenant_id": getattr(db_user, "tenant_id", None) or "default",
+        "tenant_id": tenant_id,
         "organization_id": getattr(db_user, "organization_id", None),
         "team_id": getattr(db_user, "team_id", None),
         "project_id": getattr(db_user, "project_id", None),
         "permissions": payload.get("permissions", []),
+        "group_ids": list(group_ids),
     }
 
 

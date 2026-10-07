@@ -13,6 +13,7 @@ from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
 from app.main import app
 from app.models.asset import Asset
+from app.models.user_group import UserGroupModel
 
 
 @pytest.fixture
@@ -150,6 +151,17 @@ async def test_hang_ungroup_permissions_and_move_impact(
         labels = {item["id"]: item["location_label"] for item in picker.json()["items"]}
         assert labels[10].startswith("现位于节点")
         assert labels[11] == "未分组"
+
+        async with session_factory() as session:
+            session.add(
+                UserGroupModel(
+                    id="ops",
+                    tenant_id="tenant-a",
+                    name="ops",
+                    enabled=True,
+                )
+            )
+            await session.commit()
 
         granted = client.post(
             f"/api/v1/asset-nodes/{folder_id}/permissions",

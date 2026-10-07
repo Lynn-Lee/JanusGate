@@ -38,6 +38,7 @@ from app.schemas.auth import (
     UserMeResponse,
 )
 from app.services.auth import AuthService
+from app.services.user_groups import resolve_enabled_group_ids
 from app.services.email_mfa import (
     EmailMfaSender,
     HttpsEmailGatewaySender,
@@ -598,9 +599,13 @@ async def _token_data_for_user(
         await ensure_default_user_binding(db, tenant_id=tenant_id, user_id=str(user.id))
 
     actor_scope = ActorScope(user_id=str(user.id), tenant_id=tenant_id)
+    group_ids = await resolve_enabled_group_ids(
+        db, user_id=user.id, tenant_id=tenant_id
+    )
     effective = await RbacResolver.resolve(
         db,
         actor_scope=actor_scope,
+        group_ids=group_ids,
         is_superuser=user.is_superuser,
     )
     token_data: dict[str, Any] = {
