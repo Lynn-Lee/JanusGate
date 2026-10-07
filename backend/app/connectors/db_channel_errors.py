@@ -4,6 +4,43 @@ from __future__ import annotations
 
 _OUTPUT_EXCERPT_LIMIT = 4096
 
+# Design：建连失败用户可见文案（控制台）；错误码仍供日志 / QA。
+DB_CONNECT_DENIED_COPY = "无法连接"
+DB_TLS_CA_DENIED_COPY = "无法连接（需要 CA）"
+
+# 映射到「无法连接（需要 CA）」的稳定错误码。
+_TLS_CA_CODES = frozenset(
+    {
+        "PG_TLS_CA_MISSING",
+        "PG_TLS_CA_INVALID",
+        "MYSQL_TLS_CA_MISSING",
+        "MYSQL_TLS_CA_INVALID",
+    }
+)
+
+# 映射到「无法连接」的稳定错误码（Auth 不支持 / DENY·REVIEW / 建连失败等）。
+_CONNECT_DENIED_CODES = frozenset(
+    {
+        "PG_AUTH_UNSUPPORTED",
+        "PG_AUTH_FAILED",
+        "PG_COMMAND_DENIED",
+        "PG_CREDENTIAL_MISSING",
+        "PG_CONNECT_FAILED",
+        "PG_CONNECT_TIMEOUT",
+        "PG_TLS_HANDSHAKE_FAILED",
+        "PG_TLS_NOT_AVAILABLE",
+        "MYSQL_AUTH_PLUGIN_UNSUPPORTED",
+        "MYSQL_AUTH_FAILED",
+        "MYSQL_COMMAND_DENIED",
+        "MYSQL_CREDENTIAL_MISSING",
+        "MYSQL_CONNECT_FAILED",
+        "MYSQL_CONNECT_TIMEOUT",
+        "MYSQL_TLS_HANDSHAKE_FAILED",
+        "MYSQL_HANDSHAKE_INVALID",
+        "MYSQL_PROTOCOL_INVALID",
+    }
+)
+
 
 class DbChannelError(RuntimeError):
     """数据库代理通道错误，携带稳定错误码且不承载凭据上下文。
@@ -17,6 +54,16 @@ class DbChannelError(RuntimeError):
         self.detail = detail
         self.audit_event_id = audit_event_id
         super().__init__(f"{code}: {detail}")
+
+    @property
+    def user_facing_copy(self) -> str:
+        """控制台建连失败文案：缺 CA →「无法连接（需要 CA）」；其余 →「无法连接」。"""
+
+        if self.code in _TLS_CA_CODES:
+            return DB_TLS_CA_DENIED_COPY
+        if self.code in _CONNECT_DENIED_CODES:
+            return DB_CONNECT_DENIED_COPY
+        return DB_CONNECT_DENIED_COPY
 
 
 def merge_output_excerpt(stdout: str, stderr: str) -> str:

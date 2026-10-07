@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import secrets
 import datetime
 import ipaddress
 import ssl
@@ -27,6 +29,7 @@ from app.connectors.session_runtime import (
     InMemorySessionConnectionResolver,
     SessionConnectionSpec,
 )
+from app.connectors.db_channel_errors import DB_CONNECT_DENIED_COPY, DB_TLS_CA_DENIED_COPY
 from app.connectors.postgres_proxy import (
     PostgresChannelError,
     PostgresCredential,
@@ -34,6 +37,10 @@ from app.connectors.postgres_proxy import (
     PostgresTarget,
     _pack_message,
     _read_message,
+    _scram_h,
+    _scram_hi,
+    _scram_hmac,
+    _scram_xor,
 )
 from app.connectors.ssh_channel import CommandEvent
 from app.models.acl import CommandFilterAction
@@ -419,3 +426,234 @@ async def test_session_runtime_opens_postgres_channel(pg_server) -> None:
     event = await record.channel.run_query("SELECT 1", _RecordingSink(), sequence=0)
     assert event.exit_code == 0
     await runtime.close(record.connector_session_id)
+
+
+
+# ---------------------------------------------------------------------------
+# #t71 SCRAM-SHA-256 fake server + regressions
+# ---------------------------------------------------------------------------
+
+
+def _scram_server_stored(password: str, salt: bytes, iterations: int) -> tuple[bytes, bytes]:
+    salted = _scram_hi(password.encode("utf-8"), salt, iterations)
+    client_key = _scram_hmac(salted, b"Client Key")
+    stored_key = _scram_h(client_key)
+    server_key = _scram_hmac(salted, b"Server Key")
+    return stored_key, server_key
+
+
+async def _pg_scram_session(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    *,
+    captured: list[_CapturedStartup],
+    password: str = "s3cret",
+) -> None:
+    (length,) = struct.unpack("!I", await reader.readexactly(4))
+    payload = await reader.readexactly(length - 4)
+    idx = 4
+    user = "postgres"
+    database = "postgres"
+    while idx < len(payload):
+        end = payload.find(b"\x00", idx)
+        if end == -1:
+            break
+        key = payload[idx:end].decode("ascii")
+        idx = end + 1
+        end = payload.find(b"\x00", idx)
+        if end == -1:
+            break
+        value = payload[idx:end].decode("utf-8")
+        idx = end + 1
+        if key == "user":
+            user = value
+        elif key == "database":
+            database = value
+
+    # AuthenticationSASL
+    writer.write(_pack_message(b"R", struct.pack("!I", 10) + b"SCRAM-SHA-256\x00\x00"))
+    await writer.drain()
+
+    msg_type, init_payload = await _read_message(reader)
+    assert msg_type == b"p"
+    assert init_payload.startswith(b"SCRAM-SHA-256\x00")
+    rest = init_payload[len(b"SCRAM-SHA-256\x00") :]
+    (client_first_len,) = struct.unpack("!i", rest[:4])
+    client_first = rest[4 : 4 + client_first_len]
+    assert client_first.startswith(b"n,,")
+    client_first_bare = client_first[3:]
+    client_nonce = client_first_bare.split(b"r=", 1)[1]
+
+    salt = secrets.token_bytes(16)
+    iterations = 4096
+    server_nonce = client_nonce + base64.b64encode(secrets.token_bytes(12))
+    server_first = (
+        b"r="
+        + server_nonce
+        + b",s="
+        + base64.b64encode(salt)
+        + b",i="
+        + str(iterations).encode("ascii")
+    )
+    writer.write(_pack_message(b"R", struct.pack("!I", 11) + server_first))
+    await writer.drain()
+
+    msg_type, final_payload = await _read_message(reader)
+    assert msg_type == b"p"
+    # client-final: c=...,r=...,p=...
+    attrs = {}
+    for part in final_payload.split(b","):
+        if b"=" in part:
+            k, v = part.split(b"=", 1)
+            attrs[k] = v
+    proof_b64 = attrs[b"p"]
+    client_proof = base64.b64decode(proof_b64)
+    client_final_without_proof = b"c=" + attrs[b"c"] + b",r=" + attrs[b"r"]
+    auth_message = client_first_bare + b"," + server_first + b"," + client_final_without_proof
+    stored_key, server_key = _scram_server_stored(password, salt, iterations)
+    client_signature = _scram_hmac(stored_key, auth_message)
+    client_key = _scram_xor(client_proof, client_signature)
+    if _scram_h(client_key) != stored_key:
+        writer.write(
+            _pack_message(b"E", b"SFATAL\x00C28P01\x00Mpassword authentication failed\x00\x00")
+        )
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+        return
+    server_signature = _scram_hmac(server_key, auth_message)
+    writer.write(_pack_message(b"R", struct.pack("!I", 12) + b"v=" + base64.b64encode(server_signature)))
+    await writer.drain()
+    writer.write(_pack_message(b"R", struct.pack("!I", 0)))
+    await writer.drain()
+    writer.write(_pack_message(b"Z", b"I"))
+    await writer.drain()
+
+    captured.append(_CapturedStartup(user=user, database=database, password=None))
+
+    while True:
+        try:
+            msg_type, query_payload = await _read_message(reader)
+        except asyncio.IncompleteReadError:
+            break
+        if msg_type == b"Q":
+            sql = query_payload.rstrip(b"\x00").decode("utf-8")
+            if sql.strip().upper().startswith("SELECT"):
+                writer.write(
+                    _pack_message(
+                        b"D",
+                        struct.pack("!h", 1) + struct.pack("!i", 7) + b"row-one",
+                    )
+                )
+                await writer.drain()
+            writer.write(_pack_message(b"C", b"SELECT 1\x00"))
+            await writer.drain()
+            writer.write(_pack_message(b"Z", b"I"))
+            await writer.drain()
+        elif msg_type == b"X":
+            break
+    writer.close()
+    await writer.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_postgres_scram_sha256_query_emits_masked_command_event() -> None:
+    captured: list[_CapturedStartup] = []
+
+    async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await _pg_scram_session(reader, writer, captured=captured)
+
+    server = await asyncio.start_server(handler, host="127.0.0.1", port=0)
+    host, port = server.sockets[0].getsockname()[:2]
+    try:
+        channel = await PostgresQueryChannel.open(
+            PostgresTarget(host=host, port=port, database="appdb", username="alice"),
+            PostgresCredential(password="s3cret"),
+            policy=_guard(_FakePolicy(mask_replace=("row-one", "***"))),
+        )
+        event = await channel.run_query("SELECT 1", _RecordingSink(), sequence=1)
+        assert event.exit_code == 0
+        assert "***" in event.output_excerpt
+        assert "row-one" not in event.output_excerpt
+        assert captured[0].user == "alice"
+        assert captured[0].password is None  # SCRAM 不传明文口令
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_postgres_unsupported_auth_fail_closed() -> None:
+    async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        (length,) = struct.unpack("!I", await reader.readexactly(4))
+        await reader.readexactly(length - 4)
+        # MD5 (type 5) — 本刀 Out
+        writer.write(_pack_message(b"R", struct.pack("!I", 5) + b"abcd"))
+        await writer.drain()
+        await asyncio.sleep(0.05)
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(handler, host="127.0.0.1", port=0)
+    host, port = server.sockets[0].getsockname()[:2]
+    try:
+        channel = await PostgresQueryChannel.open(
+            PostgresTarget(host=host, port=port, database="appdb", username="alice"),
+            PostgresCredential(password="s3cret"),
+            policy=_guard(_FakePolicy()),
+        )
+        with pytest.raises(PostgresChannelError, match="PG_AUTH_UNSUPPORTED") as excinfo:
+            await channel.run_query("SELECT 1", _RecordingSink(), sequence=1)
+        assert excinfo.value.code == "PG_AUTH_UNSUPPORTED"
+        assert excinfo.value.user_facing_copy == DB_CONNECT_DENIED_COPY
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_postgres_tls_ca_missing_user_copy() -> None:
+    with pytest.raises(PostgresChannelError, match="PG_TLS_CA_MISSING") as excinfo:
+        await PostgresQueryChannel.open(
+            PostgresTarget(
+                host="127.0.0.1",
+                port=5432,
+                database="appdb",
+                username="alice",
+                require_tls=True,
+            ),
+            PostgresCredential(password="s3cret"),
+            policy=_guard(_FakePolicy()),
+        )
+    assert excinfo.value.user_facing_copy == DB_TLS_CA_DENIED_COPY
+
+
+@pytest.mark.asyncio
+async def test_postgres_policy_block_user_copy_before_connect(pg_server) -> None:
+    """DENY / REVIEW（allowed=False）建连前阻断，用户文案「无法连接」。"""
+
+    from app.connectors.command_policy import CommandPolicyDecision
+
+    host, port, captured = pg_server
+    sink = _RecordingSink()
+    guard = _guard(_FakePolicy())
+
+    async def _blocked(command: str):
+        return CommandPolicyDecision(
+            allowed=False,
+            effect=CommandFilterEffect.REVIEW,
+            reason_code="command_review_pending",
+            audit_event_id="aud_review",
+        )
+
+    guard.authorize = _blocked  # type: ignore[method-assign]
+    channel = await PostgresQueryChannel.open(
+        PostgresTarget(host=host, port=port, database="appdb", username="alice"),
+        PostgresCredential(password="s3cret"),
+        policy=guard,
+    )
+    with pytest.raises(PostgresChannelError, match="PG_COMMAND_DENIED") as excinfo:
+        await channel.run_query("SELECT 1", sink, sequence=1)
+    assert excinfo.value.user_facing_copy == DB_CONNECT_DENIED_COPY
+    assert sink.events == []
+    assert captured == []

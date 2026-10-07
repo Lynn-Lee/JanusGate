@@ -1,7 +1,11 @@
-"""连接器侧 PostgreSQL Simple Query 代理通道（#t71 M3：数据库协议代理）。
+"""连接器侧 PostgreSQL Simple Query 代理通道（#t71：数据库协议代理）。
 
-实现 PostgreSQL 前端/后端协议的 **Simple Query**（``Q`` 消息）子集与明文密码认证
-（AuthenticationCleartextPassword），把每条 SQL 映射为对齐 #t46 命令事件管线的
+实现 PostgreSQL 前端/后端协议的 **Simple Query**（``Q`` 消息）子集，以及：
+
+- ``AuthenticationCleartextPassword``（auth_type=3）
+- ``AuthenticationSASL`` / SCRAM-SHA-256（auth_type=10/11/12）
+
+把每条 SQL 映射为对齐 #t46 命令事件管线的
 :class:`~app.connectors.ssh_channel.CommandEvent`。纯 Python ``asyncio`` 实现，不 fork
 ``psql``、不依赖 ``psycopg`` / ``asyncpg``。
 
@@ -12,20 +16,31 @@
   ``check_hostname`` + ``CERT_REQUIRED``，拒绝 TOFU。
 - **凭据仅内存**：密码不经命令行 / URL；:class:`PostgresCredential` 的 ``repr`` 屏蔽密码。
 - **结果脱敏**：查询输出经 :meth:`CommandPolicyGuard.mask_text`（#t65 ``PolicyDecisionService.mask``）。
+- **Auth fail-closed**：未实现的认证类型抛 ``PG_AUTH_UNSUPPORTED``，无半开连接。
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import hashlib
+import hmac
 import ipaddress
+import secrets
 import ssl
 import struct
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.connectors.command_policy import CommandPolicyGuard, default_command_policy_guard
-from app.connectors.db_channel_errors import DbChannelError, merge_output_excerpt
+from app.connectors.db_channel_errors import (
+    DB_CONNECT_DENIED_COPY,
+    DB_TLS_CA_DENIED_COPY,
+    DbChannelError,
+    merge_output_excerpt,
+)
 from app.connectors.ssh_channel import CommandEvent, CommandEventSink
 from app.policy.schemas import ResourceRef, SubjectRef
 
@@ -40,6 +55,15 @@ _MSG_DATA_ROW = b"D"
 _MSG_COMMAND_COMPLETE = b"C"
 _MSG_ERROR = b"E"
 _MSG_READY = b"Z"
+
+_AUTH_OK = 0
+_AUTH_CLEARTEXT = 3
+_AUTH_SASL = 10
+_AUTH_SASL_CONTINUE = 11
+_AUTH_SASL_FINAL = 12
+
+_SCRAM_SHA_256 = "SCRAM-SHA-256"
+_SCRAM_GS2_HEADER = b"n,,"
 
 
 class PostgresChannelError(DbChannelError):
@@ -76,7 +100,7 @@ class PostgresCredential:
         if not self.password:
             raise PostgresChannelError(
                 "PG_CREDENTIAL_MISSING",
-                "must supply an in-memory database password",
+                DB_CONNECT_DENIED_COPY,
             )
 
     def __repr__(self) -> str:  # pragma: no cover - 简单的敏感信息屏蔽
@@ -159,7 +183,7 @@ def _build_ssl_context(target: PostgresTarget) -> ssl.SSLContext | None:
     if not ca:
         raise PostgresChannelError(
             "PG_TLS_CA_MISSING",
-            "target requires TLS but has no trusted server CA; refusing to trust on first use",
+            DB_TLS_CA_DENIED_COPY,
         )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = True
@@ -167,8 +191,144 @@ def _build_ssl_context(target: PostgresTarget) -> ssl.SSLContext | None:
     try:
         context.load_verify_locations(cadata=ca)
     except ssl.SSLError as exc:
-        raise PostgresChannelError("PG_TLS_CA_INVALID", str(exc)) from exc
+        raise PostgresChannelError("PG_TLS_CA_INVALID", DB_TLS_CA_DENIED_COPY) from exc
     return context
+
+
+def _saslprep_password(password: str) -> str:
+    """PostgreSQL 风格：合法 UTF-8 时做 NFC；否则退回原串（与服务端存口令语义对齐）。"""
+
+    try:
+        normalized = unicodedata.normalize("NFKC", password)
+    except Exception:
+        return password
+    return normalized
+
+
+def _scram_hi(password: bytes, salt: bytes, iterations: int) -> bytes:
+    return hashlib.pbkdf2_hmac("sha256", password, salt, iterations)
+
+
+def _scram_hmac(key: bytes, msg: bytes) -> bytes:
+    return hmac.new(key, msg, hashlib.sha256).digest()
+
+
+def _scram_h(data: bytes) -> bytes:
+    return hashlib.sha256(data).digest()
+
+
+def _scram_xor(a: bytes, b: bytes) -> bytes:
+    return bytes(x ^ y for x, y in zip(a, b, strict=True))
+
+
+def _parse_sasl_mechanisms(payload: bytes) -> list[str]:
+    """AuthenticationSASL 载荷：NUL 分隔机制名，空串结尾。"""
+
+    mechanisms: list[str] = []
+    for part in payload.split(b"\x00"):
+        if not part:
+            break
+        mechanisms.append(part.decode("ascii", errors="replace"))
+    return mechanisms
+
+
+def _build_sasl_initial_response(mechanism: str, client_first: bytes) -> bytes:
+    body = mechanism.encode("ascii") + b"\x00"
+    body += struct.pack("!i", len(client_first))
+    body += client_first
+    return body
+
+
+@dataclass
+class _ScramClientState:
+    client_nonce: bytes
+    client_first_bare: bytes
+    client_first: bytes
+    server_first: bytes | None = None
+    server_nonce: bytes | None = None
+    salt_b64: bytes | None = None
+    iterations: int | None = None
+    server_key: bytes | None = None
+    auth_message: bytes | None = None
+
+
+def _scram_start() -> _ScramClientState:
+    nonce = base64.b64encode(secrets.token_bytes(18))
+    bare = b"n=,r=" + nonce
+    return _ScramClientState(
+        client_nonce=nonce,
+        client_first_bare=bare,
+        client_first=_SCRAM_GS2_HEADER + bare,
+    )
+
+
+def _scram_parse_server_first(state: _ScramClientState, server_first: bytes) -> None:
+    attrs: dict[bytes, bytes] = {}
+    for part in server_first.split(b","):
+        if len(part) < 2 or part[1:2] != b"=":
+            raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+        attrs[part[:1]] = part[2:]
+    server_nonce = attrs.get(b"r")
+    salt_b64 = attrs.get(b"s")
+    iterations_raw = attrs.get(b"i")
+    if not server_nonce or not salt_b64 or not iterations_raw:
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+    if not server_nonce.startswith(state.client_nonce):
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+    try:
+        iterations = int(iterations_raw)
+    except ValueError as exc:
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY) from exc
+    if iterations < 1:
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+    state.server_first = server_first
+    state.server_nonce = server_nonce
+    state.salt_b64 = salt_b64
+    state.iterations = iterations
+
+
+def _scram_client_final(state: _ScramClientState, password: str) -> bytes:
+    assert (
+        state.server_first is not None
+        and state.server_nonce is not None
+        and state.salt_b64 is not None
+        and state.iterations is not None
+    )
+    try:
+        salt = base64.b64decode(state.salt_b64)
+    except Exception as exc:
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY) from exc
+    normalized = _saslprep_password(password)
+    salted = _scram_hi(normalized.encode("utf-8"), salt, state.iterations)
+    client_key = _scram_hmac(salted, b"Client Key")
+    stored_key = _scram_h(client_key)
+    server_key = _scram_hmac(salted, b"Server Key")
+    cbind_b64 = base64.b64encode(_SCRAM_GS2_HEADER)
+    client_final_without_proof = b"c=" + cbind_b64 + b",r=" + state.server_nonce
+    auth_message = state.client_first_bare + b"," + state.server_first + b"," + client_final_without_proof
+    client_signature = _scram_hmac(stored_key, auth_message)
+    client_proof = _scram_xor(client_key, client_signature)
+    state.server_key = server_key
+    state.auth_message = auth_message
+    return client_final_without_proof + b",p=" + base64.b64encode(client_proof)
+
+
+def _scram_verify_server_final(state: _ScramClientState, server_final: bytes) -> None:
+    if state.server_key is None or state.auth_message is None:
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+    if server_final.startswith(b"e="):
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+    attrs: dict[bytes, bytes] = {}
+    for part in server_final.split(b","):
+        if len(part) < 2 or part[1:2] != b"=":
+            continue
+        attrs[part[:1]] = part[2:]
+    verifier = attrs.get(b"v")
+    if verifier is None:
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+    expected = base64.b64encode(_scram_hmac(state.server_key, state.auth_message))
+    if not hmac.compare_digest(verifier, expected):
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
 
 
 class PostgresQueryChannel:
@@ -239,17 +399,17 @@ class PostgresQueryChannel:
         if not decision.allowed:
             raise PostgresChannelError(
                 "PG_COMMAND_DENIED",
-                decision.reason_code,
+                DB_CONNECT_DENIED_COPY,
                 audit_event_id=decision.audit_event_id,
             )
         try:
             stdout, stderr, exit_code = await self._execute_simple_query(sql)
         except ssl.SSLError as exc:
-            raise PostgresChannelError("PG_TLS_HANDSHAKE_FAILED", str(exc)) from exc
+            raise PostgresChannelError("PG_TLS_HANDSHAKE_FAILED", DB_CONNECT_DENIED_COPY) from exc
         except TimeoutError as exc:
-            raise PostgresChannelError("PG_CONNECT_TIMEOUT", "connection timed out") from exc
+            raise PostgresChannelError("PG_CONNECT_TIMEOUT", DB_CONNECT_DENIED_COPY) from exc
         except OSError as exc:
-            raise PostgresChannelError("PG_CONNECT_FAILED", str(exc)) from exc
+            raise PostgresChannelError("PG_CONNECT_FAILED", DB_CONNECT_DENIED_COPY) from exc
 
         event = CommandEvent(
             sequence=sequence,
@@ -288,7 +448,7 @@ class PostgresQueryChannel:
                 if response != b"S":
                     raise PostgresChannelError(
                         "PG_TLS_NOT_AVAILABLE",
-                        "server refused SSLRequest; refusing plaintext fallback",
+                        DB_CONNECT_DENIED_COPY,
                     )
                 await writer.start_tls(
                     self._ssl,
@@ -303,18 +463,21 @@ class PostgresQueryChannel:
         finally:
             writer.close()
             with contextlib.suppress(Exception):
-                await writer.wait_closed()
+                await asyncio.wait_for(writer.wait_closed(), timeout=2)
 
     async def _complete_startup(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        scram: _ScramClientState | None = None
         while True:
             msg_type, payload = await _read_message(reader)
             if msg_type == _MSG_AUTH_REQUEST:
+                if len(payload) < 4:
+                    raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
                 (auth_type,) = struct.unpack("!I", payload[:4])
-                if auth_type == 0:
+                if auth_type == _AUTH_OK:
                     continue
-                if auth_type == 3:
+                if auth_type == _AUTH_CLEARTEXT:
                     writer.write(
                         _pack_message(
                             _MSG_PASSWORD,
@@ -323,12 +486,41 @@ class PostgresQueryChannel:
                     )
                     await writer.drain()
                     continue
+                if auth_type == _AUTH_SASL:
+                    mechanisms = _parse_sasl_mechanisms(payload[4:])
+                    if _SCRAM_SHA_256 not in mechanisms:
+                        raise PostgresChannelError(
+                            "PG_AUTH_UNSUPPORTED",
+                            DB_CONNECT_DENIED_COPY,
+                        )
+                    scram = _scram_start()
+                    writer.write(
+                        _pack_message(
+                            _MSG_PASSWORD,
+                            _build_sasl_initial_response(_SCRAM_SHA_256, scram.client_first),
+                        )
+                    )
+                    await writer.drain()
+                    continue
+                if auth_type == _AUTH_SASL_CONTINUE:
+                    if scram is None:
+                        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+                    _scram_parse_server_first(scram, payload[4:])
+                    client_final = _scram_client_final(scram, self._credential.password)
+                    writer.write(_pack_message(_MSG_PASSWORD, client_final))
+                    await writer.drain()
+                    continue
+                if auth_type == _AUTH_SASL_FINAL:
+                    if scram is None:
+                        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
+                    _scram_verify_server_final(scram, payload[4:])
+                    continue
                 raise PostgresChannelError(
                     "PG_AUTH_UNSUPPORTED",
-                    f"unsupported authentication type {auth_type}",
+                    DB_CONNECT_DENIED_COPY,
                 )
             if msg_type == _MSG_ERROR:
-                raise PostgresChannelError("PG_AUTH_FAILED", _parse_error(payload))
+                raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
             if msg_type == _MSG_READY:
                 return
 
