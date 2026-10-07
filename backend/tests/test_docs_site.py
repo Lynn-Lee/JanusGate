@@ -215,11 +215,11 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "scripts/phase5-docs-browser-screenshots-smoke.sh" in workflow
     assert "API 前缀" in api_contract
     assert "#t59" in roadmap
-    assert "OpenAPI 自动生成 foundation" in roadmap
-    assert "静态站点发布 smoke" in roadmap
-    assert "真实浏览器截图流水线 foundation" in roadmap
-    assert "live PNG 已在真实 Vite 前端环境刷新" in roadmap
+    assert "scripts/export-openapi-json.sh" in roadmap
+    assert "scripts/build-docs-site.sh" in roadmap
+    assert "scripts/phase5-docs-browser-screenshots-smoke.sh" in roadmap
+    assert "docs/site/assets/screenshots/live-screenshots/" in roadmap
     assert "真实浏览器 PNG 已完成刷新" in docs_readme
-    assert "操作 runbook evidence manifest" in roadmap
-    assert "license operations evidence manifest" in roadmap
-    assert "runtime alert evidence manifest" in roadmap
+    assert "docs/site/fixtures/operation-runbook-evidence.json" in roadmap
+    assert "docs/site/fixtures/license-operations-evidence.json" in roadmap
+    assert "docs/site/fixtures/runtime-alert-evidence.json" in roadmap
