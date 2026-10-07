@@ -318,23 +318,23 @@ JumpServer 上游在 2026-06-26 → 07-01 期间进行了重大技术栈升级�
 
 ### 4.2 已实现模块
 
-> 下表「行数」列是 2026-07-18 快照，不再代表当前文件长度。当前规模见 §4.1。能力描述若与 §11.4 / §14 冲突，以后者为准。
+> 行数于 2026-10-07 用 `wc -l` 统计。能力以 §11.4 为准。
 
 | 模块 | 文件 | 行数 | 能力 |
 |------|------|------|------|
-| **核心基础设施** | `core/config.py` | 64 | pydantic-settings，fail-closed SECRET_KEY 校验（<32 字符拒绝启动） |
-| **安全基座** | `core/security.py` | 117 | bcrypt(rounds=12) 密码哈希、JWT access/refresh/mfa token(jti)、AES-256-GCM 字段加密 |
-| **数据库** | `core/database.py` | 41 | SQLAlchemy async + asyncpg |
-| **异常处理** | `core/exceptions.py` | 41 | 统一 ErrorResponse（code/message/detail/request_id） |
-| **依赖注入** | `core/deps.py` | 106 | current_user 查库、JWT 黑名单、MFA token 拒绝 |
-| **Identity/Auth** | `api/auth.py` | 238 | 登录、MFA challenge（Redis SET NX EX 原子消费）、API Key 哈希存储 |
-| **Inventory** | `api/assets.py` + `models/asset.py` | 160 | Asset/Platform 模型与 API、SSRF 防护、DNS rebinding 防护 |
-| **PolicyDecisionService** | `policy/decision.py` | 181 | deny-by-default、MFA/审批/租户/connector trust 校验、explain_trace、obligations |
-| **Connector API v2** | `connectors/registry.py` | 153 | enrollment token digest 存储、一次性消费、短期 jgt_ token、policy deny fail-closed |
-| **Credential Vault** | `vault/provider.py` | 94 | AES-GCM(32字节 key + 12字节 nonce + secret_id 作 AAD)、revoke/rotate |
-| **Session Gateway** | `api/sessions/service.py` | 634 | 会话创建、策略校验、短期 connection token、状态流转、grant 绑定 |
-| **Workflow/JIT** | `api/workflows/service.py` + `workflows/repository.py` + `models/workflow.py` | 1590 | JIT 申请/审批/Grant 状态机、SQLAlchemy 持久化、防自审批、grant revoke 断连 |
-| **Audit/SIEM** | `api/audits/service.py` | 171 | append-only sequence/hash chain、SIEM 投递、metadata 脱敏 |
+| **核心基础设施** | `core/config.py` | 204 | pydantic-settings，fail-closed SECRET_KEY 校验（<32 字符拒绝启动） |
+| **安全基座** | `core/security.py` | 120 | bcrypt(rounds=12) 密码哈希、JWT access/refresh/mfa token(jti)、AES-256-GCM 字段加密 |
+| **数据库** | `core/database.py` | 93 | SQLAlchemy async + asyncpg，可选只读副本 |
+| **异常处理** | `core/exceptions.py` | 139 | 统一 ErrorResponse（code/message/detail/request_id） |
+| **依赖注入** | `core/deps.py` | 109 | current_user 查库、JWT 黑名单、MFA token 拒绝 |
+| **Identity/Auth** | `api/auth.py` | 616 | 本地登录、TOTP、API Key；OIDC/OAuth2/RADIUS/CAS/SAML2/通行密钥和邮件短信 MFA 在相邻模块 |
+| **Inventory** | `api/assets.py` + `models/asset.py` | 356 | Asset/Platform 模型与 API、SSRF 防护、DNS rebinding 防护 |
+| **PolicyDecisionService** | `policy/decision.py` | 1306 | deny-by-default、命令 overlay、脱敏、MFA/审批/租户/connector trust、explain_trace |
+| **Connector API v2** | `connectors/registry.py` | 259 | enrollment token digest、心跳、mTLS/attestation、短期 jgt_ token |
+| **Credential Vault** | `vault/provider.py` | 565 | AES-GCM、envelope、Vault KV v2 HTTPS、外部 KMS gateway、break-glass |
+| **Session Gateway** | `api/sessions/service.py` | 985 | 会话创建、策略校验、短期 connection token、持久化会话、grant 绑定 |
+| **Workflow/JIT** | `api/workflows/service.py` + `workflows/repository.py` + `models/workflow.py` | 2256 | JIT 申请/审批/Grant、多级工单、防自审批、grant revoke 断连 |
+| **Audit/SIEM** | `api/audits/service.py` | 618 | 数据库 append-only hash chain、分类审计、SIEM 投递、metadata 脱敏 |
 | **CI/CD** | `.github/workflows/ci.yml` | — | ruff + mypy + pytest + bandit + pip-audit |
 | **部署** | `Dockerfile` + `deploy/helm/` | — | Docker/Compose/Helm，existingSecret 边界 |
 
@@ -1205,13 +1205,14 @@ P1（15 项）/ P2（18 项）：架构性问题（xpack 侵入、common 大杂�
 | 文档 | 状态 | 说明 |
 |------|------|------|
 | **`10-master-evaluation-and-roadmap.md`** | **当前权威** | **本文档：合并评估 + 架构 + 研发总计划** |
-| `api-contract.md` | 技术参考 | Phase 3 API 契约与错误码规范 |
-| `00-final-evaluation.md` | 历史参考 | v1.0 评估基线（2026-06-26）；结论已合并入本文档 |
-| `02-policy-decision-service.md` | 技术参考 | PolicyDecisionService 专项设计 |
-| `03-connector-api-v2.md` | 技术参考 | Connector API v2 专项设计 |
-| `04-credential-vault.md` | 技术参考 | Credential Vault 专项设计 |
-| `06-phase2-workflow-jit-prd-architecture.md` | 技术参考 | Phase 2 Workflow/JIT PRD 与架构 |
-| `08-phase3-mvp-prd-ia.md` | 技术参考 | Phase 3 MVP 页面与信息架构；路线图和任务状态以本文档为准 |
+| `api-contract.md` | 当前契约 | 联调契约与错误码；路径以 `docs/site/openapi.json` 为准 |
+| `00-final-evaluation.md` | JumpServer 评估 | 2026-06 对 JumpServer 的评估；不描述 JanusGate 当前完成度 |
+| `02-policy-decision-service.md` | 当前实现 | PolicyDecisionService，含命令 overlay 与脱敏 |
+| `03-connector-api-v2.md` | 当前实现 | 连接器注册、心跳，以及 SSH/K8s/数据库/图形通道 |
+| `04-credential-vault.md` | 当前实现 | envelope、Vault KV v2、外部 KMS adapter、break-glass |
+| `06-phase2-workflow-jit-prd-architecture.md` | 当前实现 | JIT，以及已落地的多级工单和通知 |
+| `08-phase3-mvp-prd-ia.md` | 当前实现 | 控制台现有路由 |
+| `11` / `12` / `13` | 当前实现 | 图形通道设计、实现说明和验收缺口 |
 | `01-rebuild-collaboration.md` | 已删除 | 过程协作文档，已由本文档第 13 章替代 |
 | `05-phase1-closure-baseline.md` | 已删除 | 阶段收口过程报告，已由本文档第 4 章吸收 |
 | `07-overall-rd-roadmap.md` | 已删除 | 旧路线图，已被本文档替代 |

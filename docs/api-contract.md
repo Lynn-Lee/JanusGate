@@ -3,7 +3,7 @@
 > 面向 #t36 前端控制台、#t38 E2E smoke 和 #t41 QA 门禁。本文件记录当前后端稳定契约，后续新增 API 默认沿用。
 
 更新时间：2026-07-06
-范围：Phase 3 MVP 前端/后端联调契约，Phase 4 多租户增量契约，以及 Phase 5 生产化增量契约。
+范围：已实现 API 的联调契约。机器可读的完整路径和请求体以 `docs/site/openapi.json` 为准。本文后面的章节按功能补充错误码和安全约束。
 
 ## 基础约定
 
@@ -1998,4 +1998,29 @@ metadata，不记录 token 或 secret 明文。
 2. 展示文案优先 `message`，必要时展开 `detail`。
 3. 422 表单错误按 `detail[].loc` 映射字段。
 4. 不要依赖未声明字段；新增字段必须先进入 OpenAPI 和本文件。
-5. `/accounts` 控制台页只消费 `secret_id` 引用和 rotation 状态，不展示或缓存凭据明文；调度轮换时调用 `POST /api/v1/accounts/{account_id}/rotations` 并使用固定业务原因或后续表单输入。
+5. `/accounts` 控制台页只消费 `secret_id` 引用和 rotation 状态，不展示或缓存凭据明文；调度轮换时调用 `POST /api/v1/accounts/{account_id}/rotations`。
+
+## 认证源、网域与文件传输
+
+这些路由已在 `docs/site/openapi.json` 中。请求体和响应字段以该文件为准。这里只固定安全约束。
+
+| 方法 | 路径 | 约束 |
+|---|---|---|
+| GET, PUT | `/api/v1/auth/oidc/settings` | 管理员配置。Issuer 必须 HTTPS。响应不回显 client secret |
+| GET, POST | `/api/v1/auth/oidc/start`、`callback`、`exchange` | PKCE 与一次性 state。只绑定已有用户 |
+| GET, PUT | `/api/v1/auth/oauth2/settings` | 同上，通用 OAuth2 |
+| GET, POST | `/api/v1/auth/oauth2/start`、`callback`、`exchange` | PKCE。只按已有用户邮箱绑定 |
+| GET, PUT | `/api/v1/auth/radius/settings` | 共享密钥 AES-256-GCM。响应不含密钥 |
+| GET, PUT | `/api/v1/auth/cas/settings` | CAS 服务器必须 HTTPS |
+| GET, POST | `/api/v1/auth/cas/start`、`callback`、`exchange` | 校验 service ticket。拒绝 DOCTYPE。只绑定已有用户名 |
+| GET, PUT | `/api/v1/auth/saml/settings` | IdP 必须 HTTPS。证书用于验签，不接收私钥 |
+| GET, POST | `/api/v1/auth/saml/start`、`acs`、`exchange` | 拒绝未签名断言和 DOCTYPE |
+| POST | `/api/v1/auth/passkeys/register`、`register/options`、`login`、`login/options` | ES256。挑战码只用一次 |
+| GET | `/api/v1/auth/passkeys/` | 只列出当前用户的公钥记录 |
+| POST | `/api/v1/auth/email-mfa/enable`、`disable`、`challenge` | 验证码只存 HMAC 摘要。响应不回显验证码 |
+| POST | `/api/v1/auth/sms-mfa/enable`、`disable`、`challenge` | 与邮件验证码隔离存储。优先级是 TOTP、短信、邮件 |
+| GET, POST | `/api/v1/zones/` | 当前租户的网域 |
+| GET | `/api/v1/zones/gateway-candidates/` | 只返回可做网关的主机类资产 |
+| GET, PATCH, DELETE | `/api/v1/zones/{zone_id}` | 删除网域不清空资产本身，只去掉所属关系 |
+| POST | `/api/v1/connectors/{connector_id}/file-transfers` | 写入 `session.file_transfer`。正文不含文件内容 |
+| GET | `/api/v1/audits/file-transfers` | 按当前租户列出文件传输审计 |

@@ -2,7 +2,7 @@
 
 > 策略驱动的 PAM / 零信任访问网关
 
-JanusGate 是企业级特权访问管理（PAM）平台，基于 JumpServer 业务功能参考，全新架构重写。提供统一、安全、可审计的 SSH、RDP、Kubernetes、数据库和远程应用访问入口。
+JanusGate 是企业级特权访问管理（PAM）平台，基于 JumpServer 的业务功能重新设计。当前代码提供 SSH、SFTP、RDP/VNC 图形租约、Kubernetes exec，以及 PostgreSQL/MySQL 协议代理。图形应用发布（Applet / RemoteApp）不在范围内。真实 Windows RDP 还没有目标环境验收。
 
 ## 架构
 
@@ -23,9 +23,10 @@ docker compose up -d
 
 ## 文档
 
-- [最终评估报告](docs/architecture/00-final-evaluation.md) — 基于 JumpServer 的完整评估与重构基线
-- [主基线文档与研发总计划](docs/architecture/10-master-evaluation-and-roadmap.md) — 当前唯一权威 roadmap
-- [Phase 3 API 契约](docs/api-contract.md) — 前后端联调契约与错误码规范
+- [研发总计划](docs/architecture/10-master-evaluation-and-roadmap.md) — 任务状态和完成度
+- [文档站](docs/site/index.md) — 安装、管理员和各功能说明
+- [API 契约](docs/api-contract.md) — 联调契约；完整路径以 `docs/site/openapi.json` 为准
+- [JumpServer 评估](docs/architecture/00-final-evaluation.md) — 2026-06 的评估记录，不描述当前完成度
 
 ## 技术栈
 
@@ -43,7 +44,7 @@ docker compose up -d
 
 ## Phase 3 前端控制台
 
-Phase 3 MVP 前端位于 `frontend/`，采用 React + TypeScript + Vite + Ant Design。当前范围按 `docs/architecture/08-phase3-mvp-prd-ia.md` 锁定为 6 个页面：登录、资产、会话、Workflow/JIT、审计日志、系统设置。
+前端位于 `frontend/`，采用 React + TypeScript + Vite + Ant Design。当前路由是登录、资产、账号、会话、Workflow、组织、SSH CA、审计、作业和设置。页面说明见 `docs/architecture/08-phase3-mvp-prd-ia.md`。
 
 ```bash
 npm --prefix frontend install

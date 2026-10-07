@@ -1,6 +1,6 @@
 # SSH 连接器通道
 
-#t69 已在 Connector 进程内实现真实的 SSH 执行通道，并作为生产 `AssetVaultSessionConnectionResolver` 的 SSH 路径。下文保留该通道的安全约束。原文里的「预研」只说明它是 M3 的第一刀，不表示尚未合入。（`backend/app/connectors/ssh_channel.py`），用于验证 Phase 6 最高技术风险点：能否在强安全约束下建立单协议端到端连接。通道基于纯 Python 的 `asyncssh`，不 fork 任何 `ssh` / `sshpass` 子进程；命令执行结果统一流经命令事件管线入库。
+#t69 的 SSH 执行通道在 `backend/app/connectors/ssh_channel.py`，并接到生产 `AssetVaultSessionConnectionResolver`。通道使用 `asyncssh`，不启动 `ssh` 或 `sshpass`。命令结果进入命令事件管线。
 
 ## 安全约束
 
@@ -50,7 +50,7 @@ POST /api/v1/connectors/{connector_id}/session-recordings/{recording_id}/command
 - **命令流解析（`InteractiveCommandParser`）**：从操作员的**键盘输入流**（而非终端回显）重建实际敲下的命令。堡垒机审计关注「用户到底执行了什么」，故以输入为准，并正确处理退格、`Ctrl-U` 清行、`Ctrl-C` 取消当前行（该行不作为命令产出）与 ANSI CSI 转义序列（方向键 / 颜色码等）的丢弃。
 - **输出归属（`SshInteractiveSession`）**：采用 **prompt 跟踪**切分每条命令的输出——`open` 消费到首个 prompt 后就绪，`run_command` 发送命令并读取到下一个 prompt 之间的内容作为该命令输出，并剥离 PTY 回显的命令行本身。真实部署应将目标 shell 的 `PS1` 设为一个唯一 prompt 标记，以便精确切分。
 
-交互会话产出的 `CommandEvent` 与 `exec` 路径同构（`exit_code` 为 `null`，交互 shell 不逐条回传退出码），复用同一命令事件入库端点。已知限制：暂不解释 Tab 补全与光标中间插入/移动，留待完整 #t69 细化。
+交互会话产出的 `CommandEvent` 与 `exec` 路径同构（`exit_code` 为 `null`，交互 shell 不逐条回传退出码），复用同一命令事件入库端点。已知限制：不解释 Tab 补全，也不解释在一行中间移动光标后再插入。
 
 ## SFTP 文件传输与传输审计
 
@@ -58,7 +58,7 @@ POST /api/v1/connectors/{connector_id}/session-recordings/{recording_id}/command
 
 - **审计字段**：`remote_path`、`direction`（`upload`/`download`）、`size_bytes`、`sha256`、`status`（`success`/`failed`）、`error_code`。携带 SHA-256 摘要与字节数，便于并入 #t61 的 hash chain 与 WORM 归档（#t78 约束）。
 - **失败可见**：传输失败时先投递一条 `status=failed` 的事件再抛出类型化错误（`SSH_SFTP_UPLOAD_FAILED` / `SSH_SFTP_DOWNLOAD_FAILED`），保证失败传输在审计中不丢失。
-- **落库**：#t78 的文件传输日志入库端点尚未建立（属 M6），本切片先以 `FileTransferEventSink` 协议解耦下游；待 #t78 端点落地后提供 HTTP sink 即可接线，无需改动传输通道（与命令事件 sink 一致）。
+- **落库**：`POST /api/v1/connectors/{connector_id}/file-transfers` 把传输事件写入审计 hash chain。列表接口是 `GET /api/v1/audits/file-transfers`。
 
 ## 主机密钥采集（scan → 审批 → 固定）
 
@@ -76,4 +76,4 @@ POST /api/v1/connectors/{connector_id}/session-recordings/{recording_id}/command
 - **进程边界**：`ConnectorScheduler` 这个协议就是连接器进程边界——生产环境 `dispatch` 是发往远端连接器的 RPC。`ConnectorRuntimeScheduler` 是它的**进程内实现**（dev / 单机 / 测试）：在同进程内解析目标 + 凭据并打开真实通道。要换远端形态，另写一个实现 `ConnectorScheduler` 的传输类即可，网关无需改动。
 - **凭据边界**：网关只向 `dispatch` 传身份（`ConnectorDispatchRequest`：tenant/subject/asset/account/protocol），**不持有凭据**；凭据仅在连接器侧经 `SessionConnectionResolver` 解析后出现。
 - **生命周期**：`ConnectorSessionRuntime` 按 `ConnectorSessionMode`（`exec`/`interactive`/`sftp`）打开对应通道并登记；网关会话 `close`/`revoke` 时通过 `release` 释放连接器会话（释放失败降级为审计事件，不阻断关闭，另有心跳租约兜底回收）。
-- **生产装配已 SHIP**：默认 HTTP 装配使用 `AssetVaultSessionConnectionResolver`（资产注册表 + Vault + 已批准主机密钥）替换 `NoopConnectorScheduler`；测试仍注入 `InMemorySessionConnectionResolver` 或 Noop。仅 SSH（exec / interactive / sftp）。主机密钥 scan-then-compare、fail-closed、无 TOFU。审批留在现有 WorkflowPage：未知「确认这台主机」、变更「这台主机的密钥变了」，无 type-to-confirm。未批准/拒绝/不匹配一律「无法连接」。连接列表展示 k8s（#t72）。机制与端到端测试见 `tests/connectors/test_session_runtime.py` 与 `tests/connectors/test_asset_vault_resolver.py`。
+- **生产装配**：默认 HTTP 装配使用 `AssetVaultSessionConnectionResolver`。SSH 使用已批准主机密钥，不信任第一次见到的密钥。同一 resolver 也解析 K8s、数据库和图形协议。测试可以注入 Noop 或假 resolver。未批准、拒绝或不匹配的主机密钥一律显示「无法连接」。

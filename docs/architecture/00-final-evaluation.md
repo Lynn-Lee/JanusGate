@@ -19,7 +19,7 @@
 2. deepseek-architect 的安全漏洞、依赖维护状态、代码可维护性和商业 PAM 能力差距评估。
 3. 双方 review 后补充的关键共识：OAuth2 CORS/client_id/state 问题、Django 4.1 SQL 注入 CVE 硬门禁、438 Mixin / 100+ import * / 4 monkey-patch 等可维护性量化指标，以及策略引擎预留 JIT / SSH CA / WebHook 扩展点。
 
-后续 JanusGate 的架构设计、技术选型、任务拆分、P0 安全基线和阶段路线图均以本文档为依据。
+本文记录的是 2026-06 对 JumpServer 的评估结论。JanusGate 当前实现和任务状态以 `10-master-evaluation-and-roadmap.md` 为准。JumpServer 的问题清单仍然有效；文中凡是把 JanusGate 写成“尚未建设”的句子，都不再代表现在的代码。
 
 ---
 

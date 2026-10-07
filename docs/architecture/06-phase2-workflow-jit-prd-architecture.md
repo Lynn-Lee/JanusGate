@@ -1,8 +1,8 @@
 # JanusGate Phase 2 Workflow / JIT PRD 与架构设计
 
-> 状态：正式版，已由 @tc-codex-architect 与 @deepseek-architect 双人复核确认  
-> 基线：`phase1-baseline` / `origin/dev`  
-> 适用任务：#t8 Workflow / JIT 审批流模块
+> 当前实现已经超过当初的 Phase 2 范围。JIT 申请、审批、Grant、防自审批和撤销断连仍在。另外已经有 `asset_grant` 与 `command_review` 多级审批、审批策略 DSL，以及钉钉、飞书、Lark、企微、Slack、短信、邮件和站内信。登录申请和资产登录复核工单还没有。外部 ITSM 双向同步和风险评分自动审批还没有。
+>
+> 下文第 3.1 节是当初必须交付的范围，这些项已经在代码里。第 3.2 节已按现在的代码改过。
 
 
 ## 0. 双人确认记录
@@ -68,18 +68,21 @@ Workflow/JIT 是 JanusGate 的 **临时特权授权控制面**，负责回答：
    - 提供 JIT request / approval / grant API。
    - 覆盖状态机、越权审批、grant 到期、grant revoke、Policy/Session 接入的核心测试。
 
-### 3.2 本阶段暂不实现
+### 3.2 当初范围之外、现在代码里的情况
 
-- 多级复杂 BPMN 流程设计器。
-- 复杂审批组织树与任意审批链编排。
-- 前端低代码审批表单。
+已有：
+
+- `TicketFlow` 多级审批，类型是 `asset_grant` 和 `command_review`。每条流 1–3 级，每级最多 3 个审批人。没有 BPMN 设计器。
+- 审批策略的版本、灰度和回滚。
+- 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关和站内信。
+- 审计事件落在数据库里的 hash chain。合规报表可以写入 WORM 归档；默认归档是内存 append-only，也可以接外部 HTTPS 归档。
+
+仍没有：
+
+- 登录申请和资产登录复核这两类工单。
 - 外部 ITSM 双向同步。
 - 风险评分自动审批。
-- Slack/飞书/钉钉真实通知发送。
-- 跨区域高可用审批队列。
-- 持久化 WORM 审计存储。
-
-这些进入 Phase 3 或专项任务。
+- 跨区域审批队列。
 
 ## 4. 角色与权限模型
 

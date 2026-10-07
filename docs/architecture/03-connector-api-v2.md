@@ -1,28 +1,24 @@
-# Connector API v2 设计
+# Connector API v2
 
-## 目标
+当前实现在 `backend/app/connectors/registry.py` 和 `backend/app/api/connectors.py`。每个连接器有独立 enrollment token，不使用共享 `BOOTSTRAP_TOKEN`。
 
-Connector API v2 替代 JumpServer 共享 `BOOTSTRAP_TOKEN` 模式，连接器必须具备独立身份、能力声明、状态管理和短期 token 申请流程。
+## 注册与 token
 
-## 注册流程
+管理端签发一次性 enrollment token，服务端只存摘要。连接器提交名称、环境、能力列表和公钥指纹。可选绑定 mTLS 证书指纹和 attestation nonce/digest。缺失或不匹配时拒绝注册。
 
-1. 管理端生成单连接器 enrollment token。
-2. 连接器提交名称、环境、能力列表、公钥指纹。
-3. 服务端验证 enrollment token、公钥指纹格式，以及可选的 mTLS 证书指纹绑定。
-4. 注册成功后生成 `connector_id`，记录状态为 `active`，并保存 enrollment token 绑定的 mTLS 证书指纹。
+connection token 签发前要求连接器为 `active`，心跳未过期，策略允许，并且 presented 证书指纹与绑定值一致。token 前缀是 `jgt_`。策略拒绝时不签发。
 
-## Token 签发流程
+公钥轮换记录 previous/current fingerprint。inactive 或 revoked 的连接器不能轮换。管理 API 不返回 enrollment token、attestation digest 或私钥。
 
-1. 连接器必须为 `active` 状态。
-2. 若连接器记录绑定了 mTLS 证书指纹，token 申请必须提供相同的 presented certificate fingerprint。
-3. token 申请必须调用 PolicyDecisionService。
-4. 策略拒绝时不签发 token。
-5. 策略允许时签发 `jgt_` 前缀短期 token，并绑定 `policy_audit_event_id`。
+## 会话通道
 
-## 扩展点
+生产 HTTP 装配使用 `AssetVaultSessionConnectionResolver`。网关只传租户、用户、资产、账号和协议。口令和私钥在 resolver 解开后留在内存。
 
-- mTLS 证书绑定（已接入 registry 注册与 token 签发路径）。
-- key rotation。
-- capability reporting。
-- heartbeat 与健康状态。
-- 审计事件批量投递。
+已接通的协议：
+
+- SSH exec、交互 PTY、SFTP。主机密钥必须预先批准，不信任第一次见到的密钥。
+- Kubernetes exec。需要 HTTPS、预置 CA 和单一 namespace。
+- PostgreSQL Simple Query 与 MySQL `COM_QUERY`。配置了 `server_ca` 时强制 TLS。
+- RDP/VNC 图形租约。浏览器不提交目标口令。真实 Windows RDP 还没有目标环境验收。
+
+`ConnectorSdkClient` 覆盖创建、心跳和轮换密钥。SDK 异常不带 bearer token。

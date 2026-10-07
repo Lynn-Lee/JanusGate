@@ -9,7 +9,7 @@ Scope: Phase 3 MVP acceptance gate from `docs/architecture/10-master-evaluation-
 
 Phase 3 is ready to close for the current MVP scope. The repository now has evidence for the 6-page console surface, the API-level JIT-to-session main chain, security fail-closed cases, backend coverage gate, frontend quality gates, Compose `/health` smoke, Helm render smoke, and updated API/deploy documentation.
 
-The GO decision is scoped to the Phase 3 MVP. Phase 4 must still replace in-memory MVP seams with production-grade multi-tenant enforcement, credential rotation, SSH CA, connector trust, and shared Vault/session/token stores.
+The GO decision is scoped to the Phase 3 MVP as of 2026-07-02. Later code replaced those seams: sessions persist in `SessionModel`, audits persist in `AuditEventModel`, tenancy uses `scoped_select()`, accounts rotate through Vault references, SSH CA issues short certificates, and connectors require heartbeat plus enrollment tokens. This file does not re-score those later phases.
 
 ## Product acceptance
 
