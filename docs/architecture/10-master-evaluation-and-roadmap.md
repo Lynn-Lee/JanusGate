@@ -6,9 +6,9 @@
 > 后续所有架构决策、任务拆分、验收标准均以本文档为依据。
 >
 > - 评估基线：jumpserver `dev` 分支提交 `77eb299`（2026-07-18 复核；v2.0 原基线为 `87f3b2b`）
-> - JanusGate 基线：`dev` 分支，提交 `ecc9edcff`（2026-07-25）
-> - 文档版本：v2.4
-> - 日期：2026-08-31（v2.4 修订；v2.3 为 2026-07-18）
+> - JanusGate 基线：`dev` 分支，提交 `43bb187e0`（2026-10-03；v2.4 基线为 `ecc9edcff`）
+> - 文档版本：v2.5
+> - 日期：2026-10-07（v2.5 按代码回写任务状态；v2.4 为 2026-08-31）
 > - 编制：opencode-glm-5.2（v1.0-v2.0）、Claude Code（v2.1-v2.4）
 >
 > **产品定位边界（必读）**：JanusGate 是 **JumpServer 核心 PAM 能力的安全重构版**，
@@ -20,6 +20,10 @@
 > 以及 M1 #t65 的命令过滤 ACL、数据脱敏规则、登录/资产登录/连接方式 overlay ACL、租户 scope 持久化加载，以及 SSH/K8s/PTY/DB 执行前守卫与交互式登录/连接 overlay 守卫（QA SHIP）。
 > **#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**（`AssetVaultSessionConnectionResolver` 为默认 HTTP 装配；K8s 走 API URL + 预置 CA + namespace + Vault token；数据库走地址/端口/Vault 密码，有 `server_ca` 则强制 TLS）。本次修订按实际代码状态回写
 > §2 阶段表、§11.4 任务表、§11.4.4 里程碑表与 §14 完成度矩阵。**#t69 作为全局单点关键路径已解除**（见 §14.4）。
+>
+> **v2.5 修订说明**：对照 `dev` `43bb187e0` 回写已合入、但 v2.4 矩阵与里程碑仍写「未开始 / 未合入」的任务。
+> #t63 RBAC、#t73 备份恢复、#t76 RADIUS/CAS/SAML2/通行密钥/邮件短信 MFA、#t77 作业中心、#t78 分类审计与文件传输入库、#t70 图形通道代码切片均已在该提交中。
+> 真机未验收项（Windows RDP、浏览器图形重放、MinIO 镜像环境、真实 IdP / 云 KMS）继续标为未完成。§4.1 / §15.2 的行数统计仍是 2026-07-18 快照，不作为完成度依据。
 
 ---
 
@@ -79,8 +83,8 @@ JanusGate 定位为**面向企业和云原生环境的策略驱动 PAM / 零信�
 > **上表只反映阶段推进，不代表产品完成度。** 本项目并行推进两条独立的完成度，必须分开计量，
 > 否则安全重构的进展会掩盖功能替代的缺口。二者的权威视图见 **§14 JumpServer 功能等价矩阵**：
 >
-> - **安全重构完成度**：P0 级 13/20 ≈ 65%（§14.1）
-> - **功能替代完成度**：纳入目标的 19 个功能域中 0 个达到等价、13 个部分实现（§14.3）
+> - **安全重构完成度**：P0 级 19/20 ≈ 95%（§14.1）
+> - **功能替代完成度**：纳入目标的 19 个功能域中 0 个达到等价、19 个部分实现（§14.3）
 > - 两条路线曾在 **#t69 真实连接通道**上强耦合；该单点关键路径已于 v2.4 解除，#t69 / #t71 / #t72 生产 resolver 亦已 QA SHIP（§14.4）
 
 ### 1.4 第一闭环
@@ -293,7 +297,8 @@ JumpServer 上游在 2026-06-26 → 07-01 期间进行了重大技术栈升级�
 
 ## 4. JanusGate 当前实现状态
 
-> 基于 `dev` 分支，提交 `abe3e9a6c`，2026-07-18 实测核实。
+> 本节代码行数基于 `dev` 提交 `abe3e9a6c`，2026-07-18 实测，保留为历史快照。
+> 任务完成状态以 §11.4 与 §14 为准，v2.5 对齐提交 `43bb187e0`。
 
 ### 4.1 代码规模
 
@@ -385,7 +390,7 @@ JumpServer 上游在 2026-06-26 → 07-01 期间进行了重大技术栈升级�
 | **覆盖** | §3.6.1 中 19 个核心 PAM 功能域（身份、RBAC、资产授权、ACL、账号治理、会话网关、审计、工单、通知、作业、K8s 纳管等） |
 | **排除** | 图形应用发布（Applet / RemoteApp / VirtualApp）、商业插件体系（xpack）——见 §3.6.2 |
 | **超越** | 策略决策 + explain、JIT 即时权限、审计链式哈希 + WORM、连接器零信任、envelope 加密——JumpServer 不具备（§3.5） |
-| **当前进度** | **19 个纳入目标的功能域中 0 个达到等价**，17 个部分实现、2 个未开始（§14.3） |
+| **当前进度** | **19 个纳入目标的功能域中 0 个达到等价**，19 个部分实现、0 个未开始（§14.3） |
 
 **排除项的实际影响**：依赖「把 Windows 图形客户端（如 Navicat、SSMS、专有工控软件）以单窗口形式发布给用户并录屏」的场景，JanusGate 不覆盖。
 需要区分的是——**Windows RDP 直连、数据库访问、K8s 容器纳管三项均不受影响**，它们是与 Applet 并列的独立路径（§3.6.2）。
@@ -848,8 +853,8 @@ User ──┬── WorkflowRequest ──── JitGrant
 
 | 任务 ID | 任务 | Owner | 范围 | 优先级 |
 |---------|------|-------|------|--------|
-| **#t69** | SSH / SFTP 通道 | backend + security | **✅ 已完成**：Connector 侧真实 SSH 通道（`asyncssh`）；PTY 交互、命令流解析并接入 #t46 命令事件；SFTP 文件传输并接入 #t78 文件传输审计。**约束**：强制现代算法套件、主机密钥强校验、私钥仅内存传递不落盘、凭据不经命令行（对应关闭 P0#7 / P0#15 / P0#16 / P0#17）。**连接器层已收口**：7 个模块全部落地并有进程内端到端测试（asyncssh 进程内 server，无外部依赖）——`ssh_channel`（exec 通道，四条安全约束逐条有断言）、`ssh_session`（会话编排）、`command_event_sink`（命令事件投递 #t46 端点）、`ssh_interactive`（PTY + 从键盘输入流重建命令 + 读超时）、`ssh_sftp`（传输 + 带 sha256 的 `FileTransferEvent`，失败也发事件）、`ssh_hostkey`（scan → 审批 → 固定，闭环补齐 P0#17 前提）、`session_runtime`（接线到会话网关，`ConnectorScheduler` 即连接器进程边界，网关只传身份、凭据在 resolver 侧）。**生产 SessionConnectionResolver 已 QA SHIP**：`AssetVaultSessionConnectionResolver`（资产注册表 + Vault + 已批准主机密钥）为默认 HTTP 装配，测试仍注入 Noop/Fake；仅 SSH（exec / interactive / sftp）。主机密钥 scan-then-compare、fail-closed、无 TOFU。审批留在现有 WorkflowPage：未知密钥轻确认「确认这台主机」，密钥变更加重警告「这台主机的密钥变了」，无 type-to-confirm。未批准/拒绝/不匹配一律「无法连接」，从不「没有权限」。连接列表展示 k8s（#t72），无新页面。#t78 文件传输日志入库端点未建（属 M6），现以 sink 协议解耦 | 高 |
-| **#t70** | RDP / VNC 图形通道与录像 | backend + devops | 图形协议网关；会话录像采集、转码与回放；录像存储后端抽象（本地 / S3 / OSS）。**注**：本任务是 Windows 资产直连的前提，与 §3.6.2 不做的 Applet 发布层无关。**排期说明（v2.4）**：本任务需 FreeRDP / guacd 等外部二进制与录像转码存储后端，无法沿用 #t69/#t72 已验证的「进程内、无外部依赖端到端」模式，成本结构与 M3 其余任务不同量级，建议独立立项而非排入常规切片队列 | 高 |
+| **#t69** | SSH / SFTP 通道 | backend + security | **✅ 已完成**：Connector 侧真实 SSH 通道（`asyncssh`）；PTY 交互、命令流解析并接入 #t46 命令事件；SFTP 文件传输并接入 #t78 文件传输审计。**约束**：强制现代算法套件、主机密钥强校验、私钥仅内存传递不落盘、凭据不经命令行（对应关闭 P0#7 / P0#15 / P0#16 / P0#17）。**连接器层已收口**：7 个模块全部落地并有进程内端到端测试（asyncssh 进程内 server，无外部依赖）——`ssh_channel`（exec 通道，四条安全约束逐条有断言）、`ssh_session`（会话编排）、`command_event_sink`（命令事件投递 #t46 端点）、`ssh_interactive`（PTY + 从键盘输入流重建命令 + 读超时）、`ssh_sftp`（传输 + 带 sha256 的 `FileTransferEvent`，失败也发事件）、`ssh_hostkey`（scan → 审批 → 固定，闭环补齐 P0#17 前提）、`session_runtime`（接线到会话网关，`ConnectorScheduler` 即连接器进程边界，网关只传身份、凭据在 resolver 侧）。**生产 SessionConnectionResolver 已 QA SHIP**：`AssetVaultSessionConnectionResolver`（资产注册表 + Vault + 已批准主机密钥）为默认 HTTP 装配，测试仍注入 Noop/Fake；仅 SSH（exec / interactive / sftp）。主机密钥 scan-then-compare、fail-closed、无 TOFU。审批留在现有 WorkflowPage：未知密钥轻确认「确认这台主机」，密钥变更加重警告「这台主机的密钥变了」，无 type-to-confirm。未批准/拒绝/不匹配一律「无法连接」，从不「没有权限」。连接列表展示 k8s（#t72），无新页面。#t78 文件传输已入库：`POST /api/v1/connectors/{connector_id}/file-transfers` 写入 `session.file_transfer` 并入 #t61 hash chain，`GET /api/v1/audits/file-transfers` 按类别列出 | 高 |
+| **#t70** | RDP / VNC 图形通道与录像 | backend + devops | **代码切片已合入 `dev`，真机验收未完成**。已落地：`GraphicalSessionLeaseService` 一次性 ticket（只存 SHA-256）、`GraphicalGatewayService` 与 guacd 协议适配、浏览器 WebSocket 代理（服务端替换 connect 参数）、本地录像 begin/finalize 与 playback manifest、`S3CompatibleGraphicalRecordingStore`（S3Mock smoke）、图形会话签发/关闭/失败写入 `SessionModel` 与审计链（`session.graphical.issued|closed|failed`，不含 ticket）。`scripts/phase6-guacd-handshake-smoke.sh` 已对固定 `guacamole/guacd:1.6.0` 验证 RDP/VNC `select → args`；`scripts/phase6-guacd-vnc-target-smoke.sh` 对最小 RFB server 验证 VNC `connect` 返回 `ready`。**仍未验收**：真实 Windows RDP（NLA/TLS/断线）、浏览器 Guacamole 图形重放、可拉取固定 MinIO 镜像时的 `scripts/phase6-s3-minio-smoke.sh`。与 §3.6.2 不做的 Applet 发布层无关。证据见 `docs/architecture/13-phase6-t70-integration.md` | 高 |
 | **#t71** | 数据库协议代理 | backend | **✅ 已完成**：PostgreSQL Simple Query（`Q`）+ MySQL/MariaDB `COM_QUERY`（`mysql_native_password`）；`postgres_proxy.py` / `mysql_proxy.py`。SQL 执行前走 `CommandPolicyGuard`（DENY/REVIEW 不落远端），结果走 `#t65` `PolicyDecisionService.mask`，命令事件对齐 #t46。TLS：SSLRequest + 预置 CA + `check_hostname`/`CERT_REQUIRED`，禁止 TOFU。凭据仅内存、`repr` 屏蔽。生产 `AssetVaultSessionConnectionResolver` 分流 `postgresql`/`mysql`/`mariadb`（资产 `namespace` 作默认库名；有 `server_ca` 则强制 TLS）。进程内假 server 测试，无外部数据库。文档 `docs/site/connectors-db.md`。**已知边界**：无 prepared statement / SCRAM / `caching_sha2_password` / Oracle / SQL Server；列级 AST 脱敏不做 | 中 |
 | **#t72** | K8s exec 通道 | backend | **✅ 已完成**：`kubectl exec` 语义通道（SPDY / WebSocket），命令审计复用统一管线；namespace 作用域强制生效。`app/connectors/k8s_exec.py` 走 WebSocket `v4.channel.k8s.io` 子协议（stdin/stdout/stderr/error 单字节通道帧多路复用），每条 exec 命令复用 #t69 已建的 `CommandEvent` 管线；退出码从 error 通道 `metav1.Status` 解析。三条安全约束逐条有测试：**namespace 作用域在建连前强制**（越权抛 `K8S_NAMESPACE_FORBIDDEN`，服务端收不到请求）、**API Server TLS 强校验**（预置 CA + check_hostname，缺 CA 拒绝 TOFU，https-only）、**token 仅内存经 Authorization 头**（绝不进 URL/argv，repr 屏蔽）。端到端测试用 `websockets` 进程内 wss server + 自签证书，无外部集群依赖。**生产 SessionConnectionResolver（K8s）已 QA SHIP**：`AssetVaultSessionConnectionResolver` 在 `protocol=k8s` 时从资产读取 API URL、预置 CA、单一 namespace，从建连弹层接收 pod（必选）与 container（可选），并从 Vault 解开 token（仅内存）；HTTPS/CA 缺失一律「无法连接（需要 HTTPS 和 CA）」且不打开弹层；缺 namespace 或 namespace 越权一律「无法连接」；连接列表在 AssetPermission connect + 连接方式 ACL 允许时展示 k8s；pod 不落库。**仍待**：交互式 PTY exec（stdin+tty+resize）与 attach（短期 token 签发已由 #t68 TokenRequest QA SHIP） | 中 |
 
@@ -896,17 +901,16 @@ User ──┬── WorkflowRequest ──── JitGrant
 | M3-预研：单协议通道验证 | 1-2 周 | #t69 技术切片 | ✅ **完成** | **与 M1 并行启动**，尽早暴露最高技术风险 |
 | M1：授权与访问控制内核 | 4-6 周 | #t63 + #t64 + #t65 | ✅ **3/3 完成** | 差距最大，优先级最高 |
 | M2：资产与协议广度 | 3-4 周 | #t66 + #t67 + #t68 | ✅ **3/3 完成** | 依赖 M1 授权模型 |
-| M3：真实连接通道 | 6-8 周 | #t69 + #t70 + #t71 + #t72 | 🟡 #t69/#t71/#t72 完成；#t70 未开始 | 风险最高，#t70 图形通道为其中最重 |
-| M4：账号自动化 | 3-4 周 | #t73 | 🟡 **八类作业已接入** | 仍可补更广风险类型与备份恢复 API |
-| M5：工单、通知、认证源 | 4-5 周 | #t74 + #t75 + #t76 | 🟡 **#t74/#t75 完成；#t76 基础切片完成** | #t76 仍需真实 OAuth2 provider 联调及 SAML2/CAS/RADIUS/passkey/MFA 扩展 |
-| M6：运维与平台治理 | 3-4 周 | #t77 + #t78 + #t79 | 🟡 #t79 完成；#t77/#t78 未合入 `dev` | 收口阶段 |
+| M3：真实连接通道 | 6-8 周 | #t69 + #t70 + #t71 + #t72 | 🟡 #t69/#t71/#t72 完成；#t70 代码已合入，真机未验收 | SSH/K8s/DB 已 QA SHIP；#t70 缺 Windows RDP、浏览器重放、MinIO 镜像环境 |
+| M4：账号自动化 | 3-4 周 | #t73 | 🟡 **八类作业、网关校验、备份与恢复已接入** | 恢复 API 已在 `dev`；更广风险类型可后续切片 |
+| M5：工单、通知、认证源 | 4-5 周 | #t74 + #t75 + #t76 | 🟡 **#t74/#t75 完成；#t76 协议切片已合入** | 已覆盖 OIDC、LDAP、OAuth2 登录、RADIUS、CAS、SAML2、通行密钥、邮件/短信 MFA。仍缺真实 IdP 联调、LDAP 自动开户、UKey；人脸核验不做 |
+| M6：运维与平台治理 | 3-4 周 | #t77 + #t78 + #t79 | 🟡 **#t77/#t79 完成；#t78 分类审计与共享控制面已合入** | 作业中心与平台治理在 `dev`。#t78 已有操作/活动/文件传输/改密/作业/在线会话审计、会话共享与端点路由；集成应用日志与录像多存储现场验收仍待 |
 
 > **周期为规模估算而非承诺**，未考虑团队规模与并行度。M3 的估算不确定性最大，建议在预研切片完成后重估。
 
-> **v2.4 排期修订**：M3 预研切片（#t69）已完成并解除全局单点关键路径，M0 三项前置阻塞项全部关闭；**#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**。
-> M3 剩余 #t70 需外部图形基建，建议独立立项（见其任务行）。
-> 因此后续排序建议为：**#t77 作业中心**（#t66/#t67/#t68、#t69/#t71/#t72、**#t73 八类账号作业**、**#t74 asset_grant / command_review TicketFlow**、**#t75 通知渠道**、**#t76 OIDC 登录与 OAuth2 基础切片** 与 **#t79 平台治理** 已完成对应基础范围；#t70 建议独立立项；#t78 若尚未合入可并行），而非按里程碑编号顺序推进。
-> **下一切片**：#t70 真实 Windows RDP 目标与浏览器图形重放仍待环境验收。图形会话签发、关闭、失败已写入 `SessionModel` 与审计链。#t73 备份恢复已接入。#t76 认证源基础切片已覆盖 OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥和邮件/短信验证码。
+> **v2.5 状态修订**：M0–M2 与 #t69/#t71/#t72 维持完成。#t73 八类作业、网关校验、封存备份与恢复 API，#t74/#t75，#t76 的 OIDC/LDAP/OAuth2/RADIUS/CAS/SAML2/通行密钥/邮件短信 MFA，#t77 作业中心，#t78 分类审计、文件传输入库、会话共享与端点路由，#t79 平台治理，均已合入 `dev` `43bb187e0`。
+> #t70 的租约、guacd 握手、VNC 测试目标、本地录像与 S3 兼容适配器已在代码中；真实 Windows RDP、浏览器图形重放和 MinIO 镜像环境仍未验收。
+> 表中「周期」列保留为历史规模估算，v2.5 不再据此推断剩余日历时间。
 
 #### 11.4.5 Phase 6 验收标准
 
@@ -1060,21 +1064,21 @@ P1（15 项）/ P2（18 项）：架构性问题（xpack 侵入、common 大杂�
 
 | # | JumpServer 功能域 | JanusGate 当前状态 | 缺口 | 纳入目标 | Phase |
 |---|------------------|-------------------|------|----------|-------|
-| 1 | 身份认证 | 🟡 密码 + TOTP + **邮件/短信验证码** + **通行密钥** + API Key + JWT + **OIDC / LDAP / OAuth2 / RADIUS / CAS / SAML2（#t76）** | LDAP identity provisioning、真实 OAuth2 / SAML IdP 联调 | 是 | P1 已有 → **P6 #t76** |
-| 2 | 用户与用户组 | 🟡 `User` 模型 + **用户偏好（#t79 QA SHIP）** | 用户组、认证源绑定、密码历史 | 是 | **P6 #t63、#t79** |
-| 3 | RBAC 角色权限 | ⬜ 仅 `admin` / `workflow:admin` 字符串判断 | 角色模型、角色绑定、system/org 双 scope、对象级权限、内置角色、菜单权限 | 是 | **P6 #t63** |
-| 4 | 组织 / 多租户 | 🟡 `Organization`/`Team`/`Project` + `scoped_select()` 租户过滤 + 只读页 | 组织级角色绑定、组织切换、跨组织数据边界回归 | 是 | P4 #t42 → **P6 #t63** |
-| 5 | 资产管理 | 🟡 `Asset` + `Platform` + 八类资产类型/协议目录（#t66）+ **网域/网关 ProxyJump（#t67 QA SHIP）** + **K8s TokenRequest（#t68 QA SHIP）** + 资产树授权 | 收藏、标签 | 是 | P1 已有 → **P6 #t66、#t67、#t68** |
-| 6 | 资产授权 | 🟡 `NodeModel` / `AssetPermissionModel` + 祖先继承 + 使用面过滤 + `scoped_select()` | RBAC 角色/用户组管理、更多资产类型与协议 | 是 | **P6 #t64 已完成，域能力仍为部分实现** |
+| 1 | 身份认证 | 🟡 密码 + TOTP + **邮件/短信验证码** + **通行密钥** + API Key + JWT + **OIDC / LDAP / OAuth2 / RADIUS / CAS / SAML2（#t76，均已合入 `dev`）** | LDAP 自动开户、真实 IdP 联调、UKey；人脸核验不做 | 是 | P1 已有 → **P6 #t76** |
+| 2 | 用户与用户组 | 🟡 `User` 模型 + **用户偏好（#t79 QA SHIP）**；RBAC 消费 token 中的 `group_ids` | 用户组目录 CRUD、密码历史 | 是 | **P6 #t63、#t79** |
+| 3 | RBAC 角色权限 | 🟡 **#t63 已完成**：`RoleModel` / `RoleBindingModel` / 对象级权限，system/org 双 scope，四个内置角色，菜单权限，`GET /api/v1/rbac/effective` | 用户组目录；`admin` 通配符仍与角色守卫并存 | 是 | **P6 #t63 已完成，域能力仍为部分实现** |
+| 4 | 组织 / 多租户 | 🟡 `Organization`/`Team`/`Project` + `scoped_select()` 租户过滤 + 只读页 + 组织 scope 角色绑定 | 组织切换、跨组织数据边界回归 | 是 | P4 #t42 → **P6 #t63** |
+| 5 | 资产管理 | 🟡 `Asset` + `Platform` + 八类资产类型/协议目录（#t66）+ **网域/网关 ProxyJump（#t67 QA SHIP）** + **K8s TokenRequest（#t68 QA SHIP）** + 资产树授权 + **资产标签（#t79）** | 收藏 | 是 | P1 已有 → **P6 #t66、#t67、#t68、#t79** |
+| 6 | 资产授权 | 🟡 `NodeModel` / `AssetPermissionModel` + 祖先继承 + 使用面过滤 + `scoped_select()` + RBAC 角色 | 用户组目录 | 是 | **P6 #t64 已完成，域能力仍为部分实现** |
 | 7 | ACL 访问控制 | 🟡 命令过滤 ACL + 命令组 + 数据脱敏规则 + 登录/资产登录/连接方式 overlay ACL + 租户 CRUD + SSH/K8s/PTY 执行前守卫与登录/连接 overlay，判定统一进 PolicyDecisionService + **命令复核工单（#t74 command_review QA SHIP）** + **泄露密码库 / 租户最小长度 overlay（#t79 QA SHIP）** | 全局默认 min_length 仍为 8；人脸核验不做 | 是 | **P6 #t65 已完成，域能力仍为部分实现** |
-| 8 | 账号与凭据 | 🟡 `Account` + `CredentialRotation` + envelope 加密 + 审批后 unwrap + **八类账号作业（#t73，含 `account.verify_gateway` / `account.backup`）** + `AccountRisk(verify_failed/push_failed/check_failed/remove_failed/gather_failed/gateway_verify_failed/backup_failed)` | 更广账号风险类型、备份恢复 API、真实云 KMS/HSM | 是 | P4 #t43/#t50 → **P6 #t73** |
-| 9 | 会话网关 | 🟡 会话生命周期 + 策略校验 + 短期 connection token + grant 绑定 + **会话已持久化** + SSH/K8s/DB 真实通道 + **生产 `AssetVaultSessionConnectionResolver`（QA SHIP）** | RDP/VNC 通道、会话共享与监控、端点路由；连接列表展示 k8s（#t72 建连弹层选 Pod） | 是 | P1 已有 → **P6 #t62、#t69-72、#t78** |
-| 10 | 会话录制与命令检索 | 🟡 录制元数据 + 命令事件 + 全文检索 + 只读回放时间线 | 录像本体采集与回放、多存储后端（S3/OSS/ES） | 是 | P4 #t46 → **P6 #t70、#t78** |
-| 11 | 连接组件 / 终端 | 🟡 Connector Registry + 心跳租约 + mTLS 指纹 + attestation + key rotation + SDK + **SSH/SFTP/PTY、K8s exec 与 PostgreSQL/MySQL 协议代理** + #t65 执行前守卫 + **生产 `AssetVaultSessionConnectionResolver`** | RDP / VNC；连接列表展示 k8s（#t72 建连弹层选 Pod） | 是 | P4 #t45 → **P6 #t69-72** |
+| 8 | 账号与凭据 | 🟡 `Account` + `CredentialRotation` + envelope 加密 + 审批后 unwrap + **八类账号作业** + **`account.verify_gateway` / `account.backup` / 备份恢复 API（#t73）** + `AccountRisk`（含 `gateway_verify_failed` / `backup_failed` / `restore_failed`） | 更广账号风险类型、真实云 KMS/HSM | 是 | P4 #t43/#t50 → **P6 #t73** |
+| 9 | 会话网关 | 🟡 会话生命周期 + 策略校验 + 短期 connection token + grant 绑定 + **会话已持久化** + SSH/K8s/DB 真实通道 + **生产 resolver（QA SHIP）** + **图形租约/guacd 适配/WebSocket 代理（#t70 代码）** + **会话共享与端点路由（#t78）** | 真实 Windows RDP 与浏览器图形重放验收 | 是 | P1 已有 → **P6 #t62、#t69-72、#t78** |
+| 10 | 会话录制与命令检索 | 🟡 录制元数据 + 命令事件 + 全文检索 + 只读回放时间线 + **图形本地录像 manifest / `.guac` 下载** + **S3 兼容适配器（S3Mock smoke）** + ES/OpenSearch 检索适配器 | 真实 Windows 目标录像、浏览器 Guacamole 重放、MinIO 镜像环境与真实对象存储现场验收 | 是 | P4 #t46 → **P6 #t70、#t78** |
+| 11 | 连接组件 / 终端 | 🟡 Connector Registry + 心跳租约 + mTLS 指纹 + attestation + key rotation + SDK + **SSH/SFTP/PTY、K8s exec、PostgreSQL/MySQL** + **图形 guacd 适配** + #t65 执行前守卫 + **生产 `AssetVaultSessionConnectionResolver`** | 真实 Windows RDP 目标；K8s 交互式 PTY 与 attach | 是 | P4 #t45 → **P6 #t69-72** |
 | 12 | 工单与审批 | 🟡 JIT 申请/审批/Grant 状态机 + 审批策略 DSL + 灰度 + 版本回滚 + **`TicketFlow` / `TicketStep` 多级审批（#t74 asset_grant / command_review QA SHIP）** | 其余工单类型（登录申请 / 资产登录复核）、更广审批规则扩展 | 是 | P2 已有 / P4 #t48 → **P6 #t74** |
-| 13 | 审计 | 🟡 统一审计事件 + **已持久化 append-only** + 库层强制有序 hash chain + SIEM + 合规报表 + WORM 归档 | 分类日志（操作/活动/文件传输/改密/在线会话/作业）；#t78 文件传输日志端点未建 | 是 | P1 已有 → **P6 #t61、#t78** |
+| 13 | 审计 | 🟡 统一审计事件 + **已持久化 append-only** + 库层强制有序 hash chain + SIEM + 合规报表 + WORM + **操作/活动/文件传输/改密/作业/在线会话分类审计（#t78）**；文件传输 `POST /api/v1/connectors/{id}/file-transfers` | 集成应用日志 | 是 | P1 已有 → **P6 #t61、#t78** |
 | 14 | 通知 | 🟡 WebHook endpoint + 通知规则 + 投递队列 + 重试/死信 + HTTPS sender + **IM/SMS/邮件/站内信渠道与系统消息订阅（#t75 QA SHIP）** | 更广事件源自动扇出、消息模板与投递报表 | 是 | P4 #t47 → **P6 #t75** |
-| 15 | 作业中心 | 🟡 JSON-only 队列 + worker + Ansible runner + 执行记录 | 作业/Playbook 管理模型、临时命令、周期任务、参数化、执行身份策略 | 是 | P4 #t52 → **P6 #t77** |
+| 15 | 作业中心 | 🟡 **#t77 已完成**：`Job` / `JobPlaybook` / `JobVariable` / 执行记录，临时命令、周期 tick、参数化变量、runas，复用 #t52 JSON-only 队列 | 真实目标机批量执行的现场验收 | 是 | P4 #t52 → **P6 #t77 已完成，域能力仍为部分实现** |
 | 16 | 标签体系 | 🟡 **资源标签 + 资产绑定（#t79 QA SHIP）** | 更广资源类型标注 | 是 | **P6 #t79** |
 | 17 | 报表中心 | 🟡 审计汇总 API + SOC2 合规报表导出 + **报表目录 / 运行入口（#t79 QA SHIP）** | 自定义 SQL 报表 | 是 | P4 #t49 / P5 #t54 → **P6 #t79** |
 | 18 | 系统配置 | 🟡 环境变量 + License 配置持久化 + **白名单 TenantSetting 与变更审计（#t79 QA SHIP）** | 更广动态配置面 | 是 | P5 #t58 → **P6 #t79** |
@@ -1090,17 +1094,16 @@ P1（15 项）/ P2（18 项）：架构性问题（xpack 侵入、common 大杂�
 | 状态 | 数量 | 占比 |
 |------|------|------|
 | ✅ 等价或超越 | 0 | 0% |
-| 🟡 部分实现 | 18 | 95% |
-| ⬜ 未开始 | 1 | 5% |
+| 🟡 部分实现 | 19 | 100% |
+| ⬜ 未开始 | 0 | 0% |
 
 **功能替代完成度：0/19 达到等价。**
 
-> **v2.4 计数订正**：v2.3 表内记为 13 🟡 / 6 ⬜，与矩阵逐行实际符号（14 🟡 / 5 ⬜）不符，属统计错误，本次一并订正。
-> v2.4 的 18 🟡 / 1 ⬜ 中，#16 标签体系已纳入部分实现；剩余 1 个 ⬜ 为 #3 RBAC 角色权限（任务层 #t63 已完成，矩阵行待下一次同步）。
+> **v2.5 计数**：v2.4 记 18 🟡 / 1 ⬜，其中 ⬜ 是 #3 RBAC，与已完成的 #t63 不一致。v2.5 将该行改为 🟡。19 个纳入目标的功能域全部为部分实现，仍无等价项。历史计数错误见版本历史，不再作为当前口径。
 
 这个数字需要正确解读，否则容易误判两个方向：
 
-- **不要低估**：13 个域已有可运行的模型层、API 与测试，不是空白。JanusGate 在策略决策、JIT、审计链、连接器零信任、凭据加密五处**超越** JumpServer（见 3.5），这些是 JumpServer 没有的能力，不体现在本矩阵的分母里。
+- **不要低估**：19 个纳入目标的功能域都已有可运行切片。JanusGate 在策略决策、JIT、审计链、连接器零信任、凭据加密五处**超越** JumpServer（见 3.5），这些是 JumpServer 没有的能力，不体现在本矩阵的分母里。
 - **不要高估**：「部分实现」多数仍停在模型与 API 契约层。但 v2.3 时「**尚无一个功能域走通真实运行时**」的判断**已不再成立**——#t69 / #t71 / #t72 之后，SSH / SFTP / PTY、K8s exec 与 PostgreSQL / MySQL 协议代理已是可运行的真实协议通道，并有无外部依赖的进程内端到端测试。
 - **#t65 命令过滤/脱敏已接到 SSH exec、SSH PTY、K8s exec 与 DB SQL 执行前**；**登录 ACL / 资产登录 ACL / 连接方式 ACL overlay 已 SHIP**（交互式登录走 `evaluate_login`，connect 叠在 AssetPermission 之后；时段按租户时区求值，默认 Asia/Singapore）。**#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**：默认 HTTP 装配为 `AssetVaultSessionConnectionResolver`（资产注册表 + Vault），测试仍注入 Noop/Fake；SSH 走已批准主机密钥（scan-then-compare、fail-closed、无 TOFU）；K8s 走 API URL + 预置 CA + 单一 namespace + Vault token（仅内存）；数据库走地址/端口/Vault 密码（有 `server_ca` 则强制 TLS）；审批在现有 WorkflowPage（未知「确认这台主机」/变更「这台主机的密钥变了」）；未批准/拒绝/不匹配「无法连接」；缺 HTTPS/CA 为「无法连接（需要 HTTPS 和 CA）」；连接列表展示 k8s（#t72 建连弹层选 Pod）。
 
@@ -1108,17 +1111,16 @@ P1（15 项）/ P2（18 项）：架构性问题（xpack 侵入、common 大杂�
 
 | | 安全重构完成度 | 功能替代完成度 |
 |---|---|---|
-| 当前（v2.4 + #t71） | P0 19/20 ≈ 95% | 0/19 等价，18/19 部分 |
+| 当前（v2.5，`dev` `43bb187e0`） | P0 19/20 ≈ 95% | 0/19 等价，19/19 部分 |
 | v2.3 时 | P0 13/20 ≈ 65% | 0/19 等价，14/19 部分（原记 13，属统计错误） |
-| 剩余工作的性质 | P0 仅余 #13 部分关闭 | 19 个域全部需要 Phase 6 推进 |
+| 剩余工作的性质 | P0 仅余 #13 部分关闭 | 19 个域均有可运行切片，尚未达到等价 |
 | 原交汇点 | ~~**#t69 真实连接通道**~~——**已于 v2.4 解除**，4 项 P0 已关闭，SSH / K8s / DB 运行时已走通 | |
 
-**结论（v2.4 修订）**：v2.3 判定的全局单点关键路径 #t69 **已解除**。两条路线不再强耦合于同一任务——
-安全侧 P0#12 / P0#14 / P1#7 已由 **#t76 OIDC/OAuth2 基础登录接线** 关闭（强制 PKCE + state、HTTPS/`verify=True`、`safe_next_url`）；#t65 判定已接到 SSH/K8s/PTY/DB 执行前与交互式登录/资产连接 overlay。功能侧 #t63 RBAC、#t64 资产树与 AssetPermission、#t65 overlay ACL、#t66 资产类型与协议、**#t67 网域与网关 ProxyJump 已 QA SHIP**、**#t68 TokenRequest 已 QA SHIP**、**#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**、**#t73 AccountTemplate / account.verify 已 QA SHIP**、**#t74 asset_grant / command_review TicketFlow 已 QA SHIP**、**#t75 通知渠道已 QA SHIP**、**#t76 OIDC/LDAP 与 OAuth2 基础接线已完成**、**#t77 作业中心基础闭环已完成**、**#t79 平台治理已 QA SHIP**；当前继续 #t70 独立立项，并推进 #t78 会话共享控制面与 #t76 剩余认证源。
+**结论（v2.5）**：v2.3 判定的全局单点关键路径 #t69 **已解除**。安全侧 P0 为 19/20，仅余 P0#13 部分关闭。功能侧 #t63–#t79 的计划内基础切片均已合入 `dev` `43bb187e0`，其中包括 #t73 备份恢复、#t76 的 RADIUS/CAS/SAML2/通行密钥/邮件短信 MFA、#t77 作业中心、#t78 分类审计与会话共享。#t70 图形通道代码已合入，真实 Windows RDP、浏览器图形重放和 MinIO 镜像环境仍未验收。各域缺口以 §14.2 当前行的「缺口」列为准。
 
-**表述边界仍然有效**：#t69 的走通只解除了运行时前提，功能替代完成度仍为 **0/19 等价**。
+**表述边界仍然有效**：功能替代完成度仍为 **0/19 等价**。
 在 §14.2 矩阵出现第一个 ✅ 之前，「功能替代进度过半」的表述依然不成立；
-「安全重构已基本完成」现在可以在 **P0 口径下**成立（17/20），但不得引申为功能层面的完成度。
+「安全重构已基本完成」可以在 **P0 口径下**成立（19/20），但不得引申为功能层面的完成度。
 
 ---
 
@@ -1226,3 +1228,4 @@ P1（15 项）/ P2（18 项）：架构性问题（xpack 侵入、common 大杂�
 | **v2.3** | **2026-07-18** | **元信息与代码统计同步（Codex 复核意见）：头部基线更新为 jumpserver `77eb299` / JanusGate `abe3e9a6c`；§4.1 与 §15.2 代码统计全量重测（后端 81 文件 11,856 行、测试 44 文件 13,048 行、前端 25 文件 2,763 行）；新增 §5.1.1 替代关系边界声明与表述红线** |
 | v2.4+#t79 | 2026-09-14 | #t79 平台治理 QA SHIP：标签 / TenantSetting / 用户偏好 / 泄露密码库 / 报表目录；下一刀 #t71 |
 | v2.4+#t71 | 2026-09-14 | #t71 数据库协议代理 QA SHIP：PostgreSQL Simple Query / MySQL COM_QUERY、SQL 命令事件与 #t65 脱敏、TLS 强校验；下一刀 #t75 |
+| **v2.5** | **2026-10-07** | 按 `dev` `43bb187e0` 回写任务状态：RBAC、备份恢复、#t76 协议切片、作业中心、分类审计与文件传输入库、#t70 图形代码切片改为已合入；矩阵 19/19 部分实现、0 未开始、0 等价。未验收项保留：Windows RDP、浏览器图形重放、MinIO 镜像环境、真实 IdP、LDAP 自动开户、UKey、云 KMS/HSM |
