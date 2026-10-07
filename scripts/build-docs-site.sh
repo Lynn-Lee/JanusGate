@@ -22,6 +22,10 @@ cp "$repo_root/docs/site/runbooks.md" "$output_abs/runbooks.md"
 cp "$repo_root/docs/site/connectors-ssh.md" "$output_abs/connectors-ssh.md"
 cp "$repo_root/docs/site/connectors-k8s.md" "$output_abs/connectors-k8s.md"
 cp "$repo_root/docs/site/connectors-db.md" "$output_abs/connectors-db.md"
+cp "$repo_root/docs/site/connectors-graphical.md" "$output_abs/connectors-graphical.md"
+cp "$repo_root/docs/site/zones.md" "$output_abs/zones.md"
+cp "$repo_root/docs/site/rbac.md" "$output_abs/rbac.md"
+cp "$repo_root/docs/site/asset-types-protocols.md" "$output_abs/asset-types-protocols.md"
 cp "$repo_root/docs/site/acl-command-filter.md" "$output_abs/acl-command-filter.md"
 cp "$repo_root/docs/site/acl-data-masking.md" "$output_abs/acl-data-masking.md"
 cp "$repo_root/docs/site/asset-tree-authorization.md" "$output_abs/asset-tree-authorization.md"
@@ -109,6 +113,10 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "connectors-ssh.md",
     "connectors-k8s.md",
     "connectors-db.md",
+    "connectors-graphical.md",
+    "zones.md",
+    "rbac.md",
+    "asset-types-protocols.md",
     "acl-command-filter.md",
     "acl-data-masking.md",
     "asset-tree-authorization.md",

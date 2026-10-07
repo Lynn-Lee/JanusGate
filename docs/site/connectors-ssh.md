@@ -1,6 +1,6 @@
-# SSH 连接器预研通道
+# SSH 连接器通道
 
-#t69 预研切片在 Connector 进程内实现了真实的 SSH 执行通道（`backend/app/connectors/ssh_channel.py`），用于验证 Phase 6 最高技术风险点：能否在强安全约束下建立单协议端到端连接。通道基于纯 Python 的 `asyncssh`，不 fork 任何 `ssh` / `sshpass` 子进程；命令执行结果统一流经命令事件管线入库。
+#t69 已在 Connector 进程内实现真实的 SSH 执行通道，并作为生产 `AssetVaultSessionConnectionResolver` 的 SSH 路径。下文保留该通道的安全约束。原文里的「预研」只说明它是 M3 的第一刀，不表示尚未合入。（`backend/app/connectors/ssh_channel.py`），用于验证 Phase 6 最高技术风险点：能否在强安全约束下建立单协议端到端连接。通道基于纯 Python 的 `asyncssh`，不 fork 任何 `ssh` / `sshpass` 子进程；命令执行结果统一流经命令事件管线入库。
 
 ## 安全约束
 
