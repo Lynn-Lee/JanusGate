@@ -108,10 +108,13 @@ AUDIT_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/api/v1/audits/reports/summary"),
 }
 
-# #t70：图形录像 coordinator 自管 session factory 读取同租户 manifest，不挂请求级 DB 依赖。
+# #t70：图形录像 coordinator 自管 session factory 读取同租户录像/重放元数据，不挂请求级 DB 依赖。
 GRAPHICAL_RECORDING_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/session-recordings/{recording_id}/graphical-manifest"),
     ("GET", "/session-recordings/{recording_id}/graphical-content"),
+    ("GET", "/session-recordings/{recording_id}/graphical-playback"),
+    ("GET", "/sessions/{session_id}/graphical-recording"),
+    ("GET", "/session-recordings/graphical-replayable"),
 }
 
 SESSION_SHARING_DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
