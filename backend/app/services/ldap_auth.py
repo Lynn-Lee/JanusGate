@@ -52,7 +52,7 @@ class LdapAuthenticator:
     def authenticate(self, username: str, password: str) -> ExternalIdentity | None:
         if not username.strip() or not password:
             return None
-        import ldap.filter  # type: ignore[import-untyped]
+        import ldap.filter
 
         escaped_username = ldap.filter.escape_filter_chars(username)
         filter_string = self._user_filter.format(username=escaped_username)
@@ -99,7 +99,7 @@ class LdapAuthenticator:
     def _open_connection(self) -> Any:
         connection = self._connection_factory(self._url)
         try:
-            import ldap  # type: ignore[import-untyped]
+            import ldap
 
             connection.set_option(ldap.OPT_NETWORK_TIMEOUT, self._timeout_seconds)
             connection.set_option(ldap.OPT_TIMEOUT, self._timeout_seconds)
@@ -110,15 +110,15 @@ class LdapAuthenticator:
 
 
 def _default_connection_factory(url: str) -> Any:
-    import ldap  # type: ignore[import-untyped]
+    import ldap
 
     return ldap.initialize(url)
 
 
 def _scope_subtree() -> int:
-    import ldap  # type: ignore[import-untyped]
+    import ldap
 
-    return ldap.SCOPE_SUBTREE
+    return int(ldap.SCOPE_SUBTREE)
 
 
 def _safe_unbind(connection: Any) -> None:

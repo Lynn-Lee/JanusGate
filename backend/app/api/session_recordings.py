@@ -30,7 +30,11 @@ from app.api.sessions.routes import get_graphical_recording_coordinator
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
-from app.graphical.recording import GraphicalRecordingCoordinator, GraphicalRecordingError
+from app.graphical.recording import (
+    GraphicalPlaybackSession,
+    GraphicalRecordingCoordinator,
+    GraphicalRecordingError,
+)
 from app.models.connector import Connector
 from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.policy.repository import build_tenant_policy_service
@@ -61,7 +65,7 @@ def _graphical_http_status(code: str) -> int:
     return 404
 
 
-def _playback_response(session: object) -> GraphicalPlaybackSessionResponse:
+def _playback_response(session: GraphicalPlaybackSession) -> GraphicalPlaybackSessionResponse:
     return GraphicalPlaybackSessionResponse(
         recording_id=session.recording_id,
         tenant_id=session.tenant_id,

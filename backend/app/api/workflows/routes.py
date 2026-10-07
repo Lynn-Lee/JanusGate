@@ -496,12 +496,15 @@ async def create_asset_login_review(
             policy = await build_tenant_policy_service(db, actor_scope_from_user(user))
             decision = policy.evaluate(
                 PolicyDecisionRequest(
-                    subject=SubjectRef(id=actor["id"], tenant_id=actor["tenant_id"]),
+                    subject=SubjectRef(
+                        id=str(actor["id"]),
+                        tenant_id=str(actor["tenant_id"]),
+                    ),
                     action="session.connect",
                     resource=ResourceRef(
                         id=data.asset_id,
                         type="asset",
-                        tenant_id=actor["tenant_id"],
+                        tenant_id=str(actor["tenant_id"]),
                     ),
                     context={
                         "account_id": data.account_id,
