@@ -27,6 +27,16 @@ from app.services.endpoint_router import SqlAlchemyEndpointRouter
 EMPTY_ID = ""
 
 
+class PolicyDeniedError(PermissionError):
+    """PermissionError with policy code/obligations for route handlers."""
+
+    def __init__(self, reason_code: str, obligations: dict[str, Any] | None = None) -> None:
+        super().__init__(reason_code)
+        self.code = reason_code
+        self.obligations = obligations or {}
+
+
+
 class SessionStatus(StrEnum):
     REQUESTED = "requested"
     AUTHORIZED = "authorized"
@@ -706,14 +716,10 @@ class SessionGatewayService:
                     tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
                 )
                 return binding
-            permission_error = PermissionError(reason_code)
-            setattr(permission_error, "code", reason_code)
-            setattr(
-                permission_error,
-                "obligations",
+            raise PolicyDeniedError(
+                reason_code,
                 decision.get("obligations") or {},
             )
-            raise permission_error
         return binding
 
     async def create_session(
@@ -819,10 +825,7 @@ class SessionGatewayService:
                 await self._publish("session.denied", session, reason_code=reason_code)
                 # Attach obligations on the exception message via a typed code.
                 obligations = decision.get("obligations") or {}
-                permission_error = PermissionError(reason_code)
-                setattr(permission_error, "code", reason_code)
-                setattr(permission_error, "obligations", obligations)
-                raise permission_error
+                raise PolicyDeniedError(reason_code, obligations)
 
         try:
             token = await self.token_store.consume(connection_token, now)
