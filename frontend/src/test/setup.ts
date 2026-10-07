@@ -61,7 +61,8 @@ vi.mock('guacamole-common-js', () => {
     onseek: ((ms: number) => void) | null = null;
     private playing = false;
     private position = 0;
-    constructor(_source: Blob) {
+    constructor(source: Blob) {
+      void source;
       queueMicrotask(() => this.onload?.());
     }
     getDisplay() {

@@ -17,14 +17,14 @@ from app.graphical.object_storage import (
     S3CompatibleObjectStorageClient,
 )
 from app.graphical.proxy import GuacamoleWebSocketProxy
-from app.graphical.security import (
-    GRAPHICAL_CONNECT_DENIED_COPY,
-    apply_graphical_connect_parameters,
-)
 from app.graphical.recording import (
     GraphicalRecordingCoordinator,
     GraphicalRecordingError,
     LocalGraphicalRecordingStore,
+)
+from app.graphical.security import (
+    GRAPHICAL_CONNECT_DENIED_COPY,
+    apply_graphical_connect_parameters,
 )
 
 __all__ = [

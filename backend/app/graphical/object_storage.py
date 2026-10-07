@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import logging
-
 import asyncio
 import hashlib
 import hmac
 import json
+import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,8 +15,6 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-logger = logging.getLogger(__name__)
-
 from app.graphical.recording import (
     GraphicalRecordingError,
     GraphicalRecordingHandle,
@@ -25,6 +22,8 @@ from app.graphical.recording import (
     GraphicalRecordingStore,
     LocalGraphicalRecordingStore,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class S3ObjectClient(Protocol):

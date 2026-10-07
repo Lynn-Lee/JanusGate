@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.sessions.service import ConnectorDispatchRequest
-from app.graphical.security import apply_graphical_connect_parameters
 from app.connectors.host_key_trust import (
     SSH_CONNECT_PROTOCOLS,
     HostKeyScanner,
@@ -34,6 +33,7 @@ from app.connectors.postgres_proxy import PostgresCredential, PostgresTarget
 from app.connectors.session_runtime import ConnectorSessionMode, SessionConnectionSpec
 from app.connectors.ssh_channel import SshChannelError, SshCredential, SshTarget
 from app.connectors.ssh_hostkey import HostKeyScan
+from app.graphical.security import apply_graphical_connect_parameters
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.host_key import HostKeyPresentation

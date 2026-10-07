@@ -49,6 +49,7 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
 
   useEffect(() => {
     let cancelled = false;
+    const displayHost = displayHostRef.current;
     const clearTick = () => {
       if (tickTimerRef.current != null) {
         window.clearInterval(tickTimerRef.current);
@@ -121,8 +122,8 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
           /* ignore */
         }
       }
-      if (displayHostRef.current) {
-        displayHostRef.current.replaceChildren();
+      if (displayHost) {
+        displayHost.replaceChildren();
       }
     };
   }, [api, recordingId]);

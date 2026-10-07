@@ -11,8 +11,8 @@ from app.api.admin import router as admin_router
 from app.api.assets import router as assets_router
 from app.api.audits.routes import router as audits_router
 from app.api.auth import router as auth_router
-from app.api.cas import router as cas_router
 from app.api.automation import router as automation_router
+from app.api.cas import router as cas_router
 from app.api.connectors import router as connectors_router
 from app.api.endpoints import router as endpoints_router
 from app.api.governance import router as governance_router

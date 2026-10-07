@@ -37,6 +37,7 @@ from app.models.asset_tree import (
     AssetPermissionModel,
     NodeModel,
 )
+from app.models.user_group import UserGroupModel
 from app.policy.asset_permission import is_root, parse_ancestor_ids
 from app.policy.asset_tree_ops import (
     apply_move_in_memory,
@@ -51,7 +52,6 @@ from app.policy.asset_tree_ops import (
     new_permission_id,
     nodes_by_id,
 )
-from app.models.user_group import UserGroupModel
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(tags=["资产树"])

@@ -6,7 +6,11 @@ from fastapi.testclient import TestClient
 
 from app.api.session_recordings import get_graphical_recording_coordinator
 from app.core.deps import current_user
-from app.graphical.recording import GraphicalPlaybackSession, GraphicalRecordingError, GraphicalRecordingManifest
+from app.graphical.recording import (
+    GraphicalPlaybackSession,
+    GraphicalRecordingError,
+    GraphicalRecordingManifest,
+)
 from app.main import app
 
 

@@ -63,11 +63,11 @@ class HistoryDB:
         if isinstance(statement, Select):
             froms = [getattr(e, "name", str(e)) for e in statement.get_final_froms()]
             cols = [str(c) for c in statement.selected_columns]
-            if any("users" == f or f.endswith(".users") or f == "users" for f in froms) or any(
-                "users" in f for f in froms
+            if (
+                any(f == "users" or f.endswith(".users") or "users" in f for f in froms)
+                and not any("password_history" in f for f in froms)
             ):
-                if not any("password_history" in f for f in froms):
-                    return ScalarResult(self.user)
+                return ScalarResult(self.user)
             if any("password_history" in f for f in froms):
                 ordered = self._ordered()
                 if any("password_hash" in c for c in cols):

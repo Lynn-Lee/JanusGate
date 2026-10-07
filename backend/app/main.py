@@ -40,8 +40,8 @@ from app.api import (
     sessions,
     ssh_certificate_authorities,
     ssh_certificates,
-    webhook_endpoints,
     user_groups,
+    webhook_endpoints,
     zones,
 )
 from app.api.audits.routes import router as audits_router
