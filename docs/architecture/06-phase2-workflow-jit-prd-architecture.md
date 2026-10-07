@@ -129,7 +129,10 @@ Workflow/JIT 是 JanusGate 的 **临时特权授权控制面**，负责回答：
 - `decision_reason`
 - `approver_id`
 - `approver_username`
-- `metadata`
+- `metadata_json`
+- `ticket_flow_id`
+- `current_level`
+- `total_levels`
 
 ### 5.2 JitGrant
 
