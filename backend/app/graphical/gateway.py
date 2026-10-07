@@ -9,6 +9,10 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.graphical.lease import GRAPHICAL_PROTOCOLS, GraphicalSessionLeaseService
+from app.graphical.security import (
+    GraphicalSecurityError,
+    apply_graphical_connect_parameters,
+)
 
 _MAX_INSTRUCTION_BYTES = 64 * 1024
 
@@ -56,6 +60,10 @@ class GuacamoleGatewayAdapter:
 
         if protocol not in GRAPHICAL_PROTOCOLS:
             raise GraphicalGatewayError("GRAPHICAL_PROTOCOL_UNSUPPORTED")
+        try:
+            parameters = apply_graphical_connect_parameters(protocol, parameters)
+        except GraphicalSecurityError as exc:
+            raise GraphicalGatewayError(exc.code) from exc
         try:
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(self._host, self._port),

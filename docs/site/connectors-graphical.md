@@ -5,16 +5,17 @@
 ## 已落地
 
 - `POST /api/v1/sessions/graphical-token` 签发一次性 ticket。服务端只保存 SHA-256 摘要。
-- 签发时创建 `SessionModel`，并写入审计事件 `session.graphical.issued`。关闭与失败分别写入 `session.graphical.closed` 和 `session.graphical.failed`。审计不含 ticket。
+- 签发时创建 `SessionModel`，并写入审计事件 `session.graphical.issued`。关闭与失败分别写入 `session.graphical.closed` 和 `session.graphical.failed`（失败文案「无法连接」）。审计不含 ticket/口令。
 - WebSocket `/api/v1/sessions/graphical/{lease_id}/ws` 代理图形流。浏览器带来的 connect 参数会被服务端解析出的参数替换。
-- 本地录像在 finalize 之后才可播放。`GET /api/v1/session-recordings/{recording_id}/graphical-manifest` 只在同租户、状态为 completed、且 hash 与字节数一致时返回。
-- 控制台可以下载校验过的 `.guac` 文件。
-- S3 兼容存储适配器已用 S3Mock 做过 PUT/GET 与 hash 校验。固定 guacd `1.6.0` 的握手，以及最小 RFB 服务上的 VNC `connect`，已有脚本验证。
+- RDP 强制 NLA（`security=nla`）与 TLS 校验（`ignore-cert=false`）；明文或不校验证书 fail-closed。
+- 本地/S3 录像在 finalize 之后才可播放。pending / abort 半成品不可播。
+- 控制台内 Guacamole 图形重放：会话/审计列表行「重放」（仅可重放录像显示）。顶栏显示资产·用户·开始时间·协议；底栏播放/暂停、可拖进度、时间、倍速 1x/2x/4x；有审核标记才画刻度。空态「没有可重放的会话」/「暂无可重放内容」；错误「无法重放」。跨租户当不存在（404），不写「没权限」。
+- 相关 API：`GET /api/v1/session-recordings/{id}/graphical-playback`、`graphical-manifest`、`graphical-content`；`GET /api/v1/session-recordings/graphical-replayable`；`GET /api/v1/sessions/{session_id}/graphical-recording`。
+- S3 兼容存储适配器已用 S3Mock 与 MinIO smoke 脚本验证 PUT/GET/hash；认证失败与不可达 fail-closed。
 
-## 尚未验收
+## 现场 blocker
 
-- 真实 Windows RDP 的 NLA、TLS 和断线。
-- 浏览器里的 Guacamole 图形重放。
-- 在能拉取固定 MinIO 镜像的环境执行 `scripts/phase6-s3-minio-smoke.sh`。
+- 真实 Windows RDP 的 NLA/TLS/断线验收：`scripts/phase6-windows-rdp-smoke.sh`（需环境变量 `JANUSGATE_RDP_*`）。
+- 在能拉取固定 MinIO/`mc` 镜像的环境执行 `scripts/phase6-s3-minio-smoke.sh`。
 
-协议只接受 `rdp` 与 `vnc`。其他协议返回 `GRAPHICAL_PROTOCOL_UNSUPPORTED`。这条路径与不做的 Applet / RemoteApp 无关。
+协议只接受 `rdp` 与 `vnc`。其他协议返回 `GRAPHICAL_PROTOCOL_UNSUPPORTED`。这条路径与不做的 Applet / RemoteApp / 新主导航 / 原始录像下载入口 / 直播监看 / 人脸无关。

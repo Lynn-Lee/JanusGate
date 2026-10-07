@@ -63,3 +63,32 @@ class SessionCommandEventResponse(BaseModel):
 class SessionCommandEventListResponse(BaseModel):
     items: list[SessionCommandEventResponse]
     total: int
+
+
+class GraphicalAuditMark(BaseModel):
+    offset_ms: int = Field(ge=0)
+
+
+class GraphicalPlaybackSessionResponse(BaseModel):
+    """控制台内重放页顶栏 + 播放契约；跨租户调用方应收到 404。"""
+
+    recording_id: int
+    tenant_id: str
+    status: str
+    storage_uri: str
+    byte_count: int
+    content_sha256: str
+    started_at: datetime
+    ended_at: datetime
+    session_id: str
+    subject_id: str
+    asset_id: str
+    account_id: str
+    protocol: str
+    audit_marks: list[GraphicalAuditMark] = Field(default_factory=list)
+
+
+class GraphicalReplayableMapResponse(BaseModel):
+    """session_id → recording_id，仅含同租户可重放录像。"""
+
+    items: dict[str, int]

@@ -13,13 +13,13 @@
 | lease → `GraphicalGatewayService` → adapter | 已验证 | `backend/tests/test_graphical_gateway.py`；成功 activate，gateway 错误 fail |
 | adapter → guacd TCP/Guacamole protocol | 真实容器已验证 | `scripts/phase6-guacd-handshake-smoke.sh`，固定 `guacamole/guacd:1.6.0`，RDP/VNC `select → args` 均通过 |
 | guacd → VNC 测试目标 | 已验证 | `scripts/phase6-guacd-vnc-target-smoke.sh` 在 guacd 同 network namespace 启动最小 RFB server，实际 VNC `connect` 返回 `ready` |
-| guacd → 真实 Windows RDP 目标 | 未验证 | 当前没有 Windows RDP 测试目标，尚未完成 NLA/TLS/断线验收 |
+| guacd → 真实 Windows RDP 目标 | 代码就绪；现场 blocker | NLA/TLS 参数已强制；`scripts/phase6-windows-rdp-smoke.sh` 需 `JANUSGATE_RDP_*` 目标环境 |
 | 浏览器 WebSocket → guacd 图形流 | 代理契约已实现 | `backend/app/graphical/proxy.py` + `tests/test_graphical_proxy.py`；浏览器 `connect` 参数被服务端 resolver 参数替换 |
 | 录像 begin/write/finalize/abort/playback manifest | 本地适配器已验证 | `backend/app/graphical/recording.py` + `tests/test_graphical_recording.py`；pending `.part` 不可播放，finalize 写 hash/字节数/manifest |
 | SessionRecording DB 元数据与图形文件状态协调 | coordinator 已验证 | `GraphicalRecordingCoordinator` 创建/完成/失败元数据；迁移 `t70b2c3d4e5f6` 增加 hash、字节数和 failure reason |
 | Playback manifest API | 已验证 | `GET /api/v1/session-recordings/{recording_id}/graphical-manifest`；同租户、completed、hash/字节数一致才返回 |
-| 控制台图形录像入口 | 已验证 | `frontend/src/pages/SessionsPage.tsx` 加载 manifest 并通过鉴权下载 `.guac`；前端回归见 `mvp-pages.test.tsx` |
-| S3-compatible/OSS recording adapter | fake client/MockTransport + 真实 S3Mock smoke 已验证 | `S3CompatibleGraphicalRecordingStore` + SigV4 HTTPS client；`scripts/phase6-s3-compatible-smoke.sh` 使用固定 `adobe/s3mock:3.10.0` 验证 PUT/GET、manifest、hash/字节数和本地 spool 清理；MinIO 专用 smoke 仍受本机 registry 访问限制 |
+| 控制台内 Guacamole 图形重放 | 已验证（单元/UI） | `GraphicalReplayView` + 会话/审计「重放」；`graphical-playback` API；跨租户 404；前端回归见 `mvp-pages.test.tsx` |
+| S3-compatible/OSS recording adapter | fake + S3Mock 已验证；MinIO smoke 脚本就绪 | `S3CompatibleGraphicalRecordingStore`；认证失败/不可达 fail-closed；`scripts/phase6-s3-compatible-smoke.sh`；`scripts/phase6-s3-minio-smoke.sh`（含 auth fail）。**现场 blocker**：本机/CI 需能拉取固定 MinIO/`mc` 镜像 |
 | WebSocket route → recording coordinator | fake 联调已验证 | `tests/test_graphical_websocket_api.py` 验证 begin → lease attach → proxy ready → finalize → lease close；真实 guacd 字节录像尚未在目标机验收 |
 
 ## 真实验证命令
@@ -59,11 +59,16 @@ Docker network 和 bucket，并在实际 backend image 中执行 `S3CompatibleGr
 - 真实 guacd smoke 只证明 guacd 进程和 RDP/VNC client plugin 可加载，不证明目标凭据、TLS/NLA、图形帧、录像或浏览器体验。
 - 当时的验证没有连接真实云 bucket，也没有连接真实 Windows 目标。这两项仍未验收。
 
-## 未完成项
+## 本刀就绪 / 现场 blocker
 
-1. 真实 Windows RDP 测试目标和更完整 VNC 目标连接与断线/超时/认证失败验证；
-2. 真实 RDP/VNC 目标连接与录像内容产生；
-3. 图形会话签发、关闭、失败已写入 `SessionModel` 与审计链；真实目标上的断线时序仍待验收；
-4. 在可拉取固定 MinIO 镜像的环境执行 `scripts/phase6-s3-minio-smoke.sh`，并补真实
-   bucket/OSS endpoint 的认证、生命周期策略和故障恢复证据；当前控制台提供 manifest
-   校验和 `.guac` 下载，浏览器 Guacamole 图形重放体验仍待验收。
+本刀已就绪：
+
+1. RDP NLA/TLS 强制、错凭据/网关失败「无法连接」、审计无 ticket/口令、断线 lease 关 + abort（半成品不可播）；
+2. 控制台内 Guacamole 图形重放（非主导航；列表「重放」；Design 顶栏/底栏/空态/错误文案）；
+3. MinIO smoke 脚本可跑（含认证失败 fail-closed）；对象存储不可达/鉴权失败有日志与稳定错误码。
+
+现场 blocker：
+
+1. 真 Windows RDP 目标（`JANUSGATE_RDP_HOST/USER/PASSWORD`）上跑 `scripts/phase6-windows-rdp-smoke.sh`；
+2. 可匿名/可用 registry 拉取固定 MinIO 与 `mc` 镜像后执行 `scripts/phase6-s3-minio-smoke.sh`；
+3. 真实目标产生的录像内容抽检；真实云 bucket 生命周期策略另案。

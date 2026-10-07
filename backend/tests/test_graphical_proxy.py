@@ -105,3 +105,104 @@ async def test_proxy_rejects_protocol_mismatch_before_connecting() -> None:
     finally:
         server.close()
         await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_proxy_forces_rdp_nla_security_parameters() -> None:
+    seen_connect: list[list[str]] = []
+
+    async def guacd_handler(reader, writer) -> None:
+        opcode, args = await _read_instruction(reader)
+        assert opcode == "select"
+        writer.write(
+            _encode_instruction(
+                "args",
+                "VERSION_1_5_0",
+                "hostname",
+                "port",
+                "username",
+                "password",
+                "security",
+                "ignore-cert",
+                "disable-auth",
+            )
+        )
+        await writer.drain()
+        while True:
+            opcode, args = await _read_instruction(reader)
+            if opcode == "connect":
+                seen_connect.append(args)
+                writer.write(_encode_instruction("ready", "guacd-session-nla"))
+                await writer.drain()
+                break
+        await reader.read()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(guacd_handler, "127.0.0.1", 0)
+    host, port = server.sockets[0].getsockname()[:2]
+    try:
+        proxy = GuacamoleWebSocketProxy(host=host, port=port, timeout_seconds=1)
+        await proxy.run(
+            FakeWebSocket(_browser_handshake("rdp")),
+            protocol="rdp",
+            parameters={
+                "hostname": "10.0.0.8",
+                "port": "3389",
+                "username": "Administrator",
+                "password": "vault-secret",
+                "security": "rdp",
+                "ignore-cert": "true",
+            },
+        )
+        raise AssertionError("insecure RDP parameters must fail closed")
+    except ValueError as exc:
+        assert "GRAPHICAL_RDP_INSECURE" in str(exc)
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert seen_connect == []
+
+
+@pytest.mark.asyncio
+async def test_proxy_injects_nla_when_guacd_requests_security_args() -> None:
+    seen_connect: list[list[str]] = []
+
+    async def guacd_handler(reader, writer) -> None:
+        await _read_instruction(reader)
+        writer.write(
+            _encode_instruction(
+                "args",
+                "hostname",
+                "password",
+                "security",
+                "ignore-cert",
+                "disable-auth",
+            )
+        )
+        await writer.drain()
+        while True:
+            opcode, args = await _read_instruction(reader)
+            if opcode == "connect":
+                seen_connect.append(args)
+                writer.write(_encode_instruction("ready", "guacd-session-2"))
+                await writer.drain()
+                break
+        await reader.read()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(guacd_handler, "127.0.0.1", 0)
+    host, port = server.sockets[0].getsockname()[:2]
+    try:
+        proxy = GuacamoleWebSocketProxy(host=host, port=port, timeout_seconds=1)
+        await proxy.run(
+            FakeWebSocket(_browser_handshake("rdp")),
+            protocol="rdp",
+            parameters={"hostname": "10.0.0.8", "password": "vault-secret"},
+        )
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert seen_connect == [["10.0.0.8", "vault-secret", "nla", "false", "false"]]

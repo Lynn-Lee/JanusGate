@@ -86,3 +86,47 @@ async def test_s3_client_signs_https_requests_without_putting_secret_in_url() ->
     assert seen
     assert "secret-key" not in str(seen[0].url)
     assert seen[0].headers["authorization"].startswith("AWS4-HMAC-SHA256")
+
+
+@pytest.mark.asyncio
+async def test_s3_client_auth_failure_is_fail_closed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, request=request, content=b"denied")
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = S3CompatibleObjectStorageClient(
+        endpoint="https://storage.example",
+        region="us-east-1",
+        access_key="access-key",
+        secret_key="secret-key",
+        bucket="janusgate-recordings",
+        http_client=http_client,
+    )
+    try:
+        with pytest.raises(GraphicalRecordingError, match="AUTH_FAILED"):
+            await client.put_object(
+                "graphical/tenant-a/9.guac", b"frame", content_type="application/octet-stream"
+            )
+    finally:
+        await http_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_s3_client_unreachable_is_fail_closed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = S3CompatibleObjectStorageClient(
+        endpoint="https://storage.example",
+        region="us-east-1",
+        access_key="access-key",
+        secret_key="secret-key",
+        bucket="janusgate-recordings",
+        http_client=http_client,
+    )
+    try:
+        with pytest.raises(GraphicalRecordingError, match="UNREACHABLE"):
+            await client.get_object("graphical/tenant-a/9.guac")
+    finally:
+        await http_client.aclose()

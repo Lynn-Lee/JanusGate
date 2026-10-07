@@ -118,6 +118,7 @@ export type SessionRecord = {
   updated_at: string;
   closed_at: string | null;
   audit_event_ids: string[];
+  graphical_recording_id?: number;
 };
 
 export type SessionShare = {
@@ -200,6 +201,19 @@ export type GraphicalRecordingManifest = {
   content_sha256: string;
   started_at: string;
   ended_at: string;
+};
+
+export type GraphicalAuditMark = {
+  offset_ms: number;
+};
+
+export type GraphicalPlaybackSession = GraphicalRecordingManifest & {
+  session_id: string;
+  subject_id: string;
+  asset_id: string;
+  account_id: string;
+  protocol: string;
+  audit_marks: GraphicalAuditMark[];
 };
 
 export type AuditEvent = {

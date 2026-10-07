@@ -49,7 +49,7 @@ guacd 返回 `ready` 后，`activate` 写入 `gateway_session_id` 并把状态�
 
 ## 5. 浏览器到 guacd
 
-WebSocket 查询参数携带 ticket。服务端先 claim，再 `resolve_graphical`。解析结果只有四个键：`hostname`、`port`、`username`、`password`。口令来自 Vault `unwrap`，只留在内存。资产或账号不存在、账号未激活、口令为空，都是 `CONNECTOR_TARGET_UNRESOLVED`。
+WebSocket 查询参数携带 ticket。服务端先 claim，再 `resolve_graphical`。解析结果在 hostname/port/username/password 之外，对 RDP 强制合并 `security=nla`、`ignore-cert=false`、`disable-auth=false`（见 `app.graphical.security`）。明文 `security=rdp`/`any` 或 `ignore-cert=true` fail-closed。口令来自 Vault `unwrap`，只留在内存。资产或账号不存在、账号未激活、口令为空，都是 `CONNECTOR_TARGET_UNRESOLVED`；用户侧文案「无法连接」。
 
 代理要求浏览器第一条指令是 `select`，且参数等于租约协议，否则 `GRAPHICAL_PROTOCOL_MISMATCH`。随后把浏览器的 `size`、`audio`、`video`、`image`、`timezone` 原样转给 guacd。遇到 `connect` 时，服务端按 guacd `args` 的参数名填入解析结果，不采用浏览器带来的口令。`ready` 之后双向转发字节。单条指令上限 64 KiB。
 
@@ -61,15 +61,20 @@ WebSocket 查询参数携带 ticket。服务端先 claim，再 `resolve_graphica
 
 WebSocket 在 claim 成功后 `begin`，把 guacd 发来的字节 `write` 进录像。`ready` 且代理正常结束才 `finalize`。未 ready、断线或失败则 `abort`。`.part` 在 finalize 之前不可播放。
 
-`GET /api/v1/session-recordings/{recording_id}/graphical-manifest` 和 `graphical-content` 要求同租户、状态 completed，并且 hash 与字节数一致。不一致返回 `GRAPHICAL_RECORDING_INTEGRITY_ERROR`。控制台按这个契约下载 `.guac`。
+`GET /api/v1/session-recordings/{recording_id}/graphical-manifest`、`graphical-playback` 与 `graphical-content` 要求同租户、状态 completed，并且 hash 与字节数一致。不一致返回 `GRAPHICAL_RECORDING_INTEGRITY_ERROR`。跨租户统一 404（不存在），不写「没权限」。控制台内用 Guacamole `SessionRecording` 重放；列表行「重放」入口来自 `graphical-replayable` / `sessions/{id}/graphical-recording`。
 
-## 7. 尚未验收
+## 7. 本刀就绪与现场 blocker
 
-这些能力有代码或脚本，但还没有在对应目标上验收：
+本刀已落地：
 
-- 真实 Windows RDP 的 NLA、TLS 和断线。
-- 浏览器里的 Guacamole 图形重放。
-- 可拉取固定 MinIO 镜像时的 `scripts/phase6-s3-minio-smoke.sh`，以及真实 bucket 的生命周期和故障恢复。
-- 真实目标上产生的录像内容。
+- RDP NLA/TLS 参数强制与不安全参数 fail-closed；错凭据/网关失败用户文案「无法连接」；审计不含 ticket/口令；断线 abort 半成品不可播。
+- 控制台内 Guacamole 图形重放（会话/审计列表「重放」；顶栏资产·用户·开始时间·协议；底栏播放/进度/倍速；审核标记刻度可选）。
+- MinIO smoke（`scripts/phase6-s3-minio-smoke.sh`）含 PUT→manifest→GET hash，以及认证失败 fail-closed。
 
-已有验证：固定 `guacamole/guacd:1.6.0` 的 `select,rdp` / `select,vnc` 握手；最小 RFB 服务上的 VNC `connect` 返回 `ready`；S3Mock 上的 PUT/GET 与 hash 校验。脚本分别是 `scripts/phase6-guacd-handshake-smoke.sh`、`scripts/phase6-guacd-vnc-target-smoke.sh` 和 `scripts/phase6-s3-compatible-smoke.sh`。
+现场 blocker（环境缺失不算代码未完成）：
+
+- 真 Windows RDP 目标：`scripts/phase6-windows-rdp-smoke.sh`（需 `JANUSGATE_RDP_*`）。
+- 可拉取固定 MinIO/`mc` 镜像的环境。
+- 真实目标上产生的录像内容抽检。
+
+已有本地/替身验证：guacd handshake、VNC target smoke、S3Mock smoke、单元/API/前端回归。

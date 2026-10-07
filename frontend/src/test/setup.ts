@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import '@ant-design/v5-patch-for-react-19';
-import { afterEach } from 'vitest';
+import { afterEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 
 afterEach(() => {
@@ -43,4 +43,56 @@ Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, config
 Object.defineProperty(window, 'getComputedStyle', {
   value: () => ({ getPropertyValue: () => '', overflow: 'visible', overflowX: 'visible', overflowY: 'visible' }),
   configurable: true
+});
+
+vi.mock('guacamole-common-js', () => {
+  class FakeDisplay {
+    getElement() {
+      const el = document.createElement('div');
+      el.className = 'guacamole-display';
+      return el;
+    }
+    scale() {}
+  }
+  class FakeSessionRecording {
+    onload: (() => void) | null = null;
+    onplay: (() => void) | null = null;
+    onpause: (() => void) | null = null;
+    onseek: ((ms: number) => void) | null = null;
+    private playing = false;
+    private position = 0;
+    constructor(_source: Blob) {
+      queueMicrotask(() => this.onload?.());
+    }
+    getDisplay() {
+      return new FakeDisplay();
+    }
+    getDuration() {
+      return 4000;
+    }
+    getPosition() {
+      return this.position;
+    }
+    isPlaying() {
+      return this.playing;
+    }
+    play() {
+      this.playing = true;
+      this.onplay?.();
+    }
+    pause() {
+      this.playing = false;
+      this.onpause?.();
+    }
+    seek(position: number, callback?: () => void) {
+      this.position = position;
+      this.onseek?.(position);
+      callback?.();
+    }
+  }
+  return {
+    default: {
+      SessionRecording: FakeSessionRecording
+    }
+  };
 });

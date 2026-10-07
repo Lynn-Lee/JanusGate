@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.sessions.service import ConnectorDispatchRequest
+from app.graphical.security import apply_graphical_connect_parameters
 from app.connectors.host_key_trust import (
     SSH_CONNECT_PROTOCOLS,
     HostKeyScanner,
@@ -190,12 +191,15 @@ class AssetVaultSessionConnectionResolver:
                 "CONNECTOR_TARGET_UNRESOLVED",
                 f"no connection spec for asset={request.asset_id} account={request.account_id}",
             )
-        return {
-            "hostname": asset.address,
-            "port": str(asset.port),
-            "username": account.username,
-            "password": password,
-        }
+        return apply_graphical_connect_parameters(
+            protocol,
+            {
+                "hostname": asset.address,
+                "port": str(asset.port),
+                "username": account.username,
+                "password": password,
+            },
+        )
 
     async def list_k8s_pods(self, request: ConnectorDispatchRequest) -> tuple[str, list[K8sPodInfo]]:
         """列出资产单一 namespace 内可 exec 的 Pod；越权/缺 HTTPS+CA/缺 ns 在打开弹层前失败。"""

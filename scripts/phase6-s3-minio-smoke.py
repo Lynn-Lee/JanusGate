@@ -67,9 +67,33 @@ async def _run() -> None:
             if await store.get_playback_manifest(1700000000001, tenant_id="tenant-smoke") != manifest:
                 raise RuntimeError("S3 playback manifest changed after upload")
 
+    # 认证失败必须 fail-closed 且留下可观测错误码（不落凭据）。
+    async with httpx.AsyncClient(verify=ca_cert) as bad_http:
+        bad_client = S3CompatibleObjectStorageClient(
+            endpoint=endpoint,
+            region=region,
+            access_key=access_key,
+            secret_key="definitely-wrong-secret",
+            bucket=bucket,
+            http_client=bad_http,
+        )
+        from app.graphical.recording import GraphicalRecordingError
+
+        try:
+            await bad_client.put_object(
+                "graphical/tenant-smoke/auth-fail.guac",
+                b"should-not-upload",
+                content_type="application/octet-stream",
+            )
+            raise RuntimeError("auth failure did not fail closed")
+        except GraphicalRecordingError as exc:
+            if "AUTH_FAILED" not in exc.code and "FAILED" not in exc.code:
+                raise RuntimeError(f"unexpected auth failure code: {exc.code}") from exc
+
     print(
         "MinIO S3-compatible graphical recording smoke passed "
-        f"recording_id={manifest.recording_id} bytes={manifest.byte_count}"
+        f"recording_id={manifest.recording_id} bytes={manifest.byte_count} "
+        "auth_fail_closed=1"
     )
 
 

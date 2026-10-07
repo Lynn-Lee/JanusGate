@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 from uuid import uuid4
 
@@ -505,6 +506,15 @@ async def graphical_websocket(
             )
             await _sync_graphical_terminal(lease_service, lease, status="failed")
         if websocket.client_state.name != "DISCONNECTED":
+            from app.graphical.security import (
+                GRAPHICAL_CONNECT_DENIED_COPY,
+                is_graphical_connect_denied,
+            )
+
+            code = getattr(exc, "code", "GRAPHICAL_GATEWAY_FAILED")
+            if is_graphical_connect_denied(str(code)):
+                with suppress(Exception):
+                    await websocket.send_text(GRAPHICAL_CONNECT_DENIED_COPY)
             await websocket.close(code=1011)
 
 
@@ -518,7 +528,7 @@ async def _sync_graphical_terminal(
     if session_factory is None:
         return
     event_type = "session.graphical.closed" if status == "closed" else "session.graphical.failed"
-    message = "图形会话已关闭" if status == "closed" else "图形会话失败"
+    message = "图形会话已关闭" if status == "closed" else "无法连接"
     await sync_graphical_session(
         session_factory,
         session_id=str(getattr(lease, "session_id", "") or ""),

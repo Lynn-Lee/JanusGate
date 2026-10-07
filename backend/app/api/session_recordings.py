@@ -16,7 +16,10 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.session_recording_schemas import (
+    GraphicalAuditMark,
+    GraphicalPlaybackSessionResponse,
     GraphicalRecordingManifestResponse,
+    GraphicalReplayableMapResponse,
     SessionCommandEventCreate,
     SessionCommandEventListResponse,
     SessionCommandEventResponse,
@@ -48,6 +51,34 @@ from app.tenancy.scope import actor_scope_from_user
 
 router = APIRouter(tags=["会话录制"])
 logger = logging.getLogger(__name__)
+
+
+def _graphical_http_status(code: str) -> int:
+    """跨租户与缺失统一 404（不存在）；完整性冲突 409；永不返回「没权限」文案。"""
+
+    if code == "GRAPHICAL_RECORDING_INTEGRITY_ERROR":
+        return 409
+    return 404
+
+
+def _playback_response(session: object) -> GraphicalPlaybackSessionResponse:
+    return GraphicalPlaybackSessionResponse(
+        recording_id=session.recording_id,
+        tenant_id=session.tenant_id,
+        status=session.status,
+        storage_uri=session.storage_uri,
+        byte_count=session.byte_count,
+        content_sha256=session.content_sha256,
+        started_at=session.started_at,
+        ended_at=session.ended_at,
+        session_id=session.session_id,
+        subject_id=session.subject_id,
+        asset_id=session.asset_id,
+        account_id=session.account_id,
+        protocol=session.protocol,
+        audit_marks=[GraphicalAuditMark(offset_ms=offset) for offset in session.audit_marks_ms],
+    )
+
 
 _SECRET_ASSIGNMENT_PATTERN = re.compile(
     r"(?i)\b(token|password|secret|credential)=\S+"
@@ -165,6 +196,25 @@ async def close_session_recording(
     return _recording_response(recording)
 
 
+@router.get(
+    "/session-recordings/graphical-replayable",
+    response_model=GraphicalReplayableMapResponse,
+)
+async def list_graphical_replayable(
+    session_ids: str = Query(default="", max_length=8000),
+    user: dict[str, Any] = Depends(current_user),
+    coordinator: GraphicalRecordingCoordinator = Depends(get_graphical_recording_coordinator),
+) -> GraphicalReplayableMapResponse:
+    """批量查询哪些会话有可重放图形录像；用于列表行显示「重放」。"""
+
+    _require_recording_permission(user, "session-recordings:read")
+    ids = [part.strip() for part in session_ids.split(",") if part.strip()]
+    mapping = await coordinator.list_replayable_session_ids(
+        ids, tenant_id=str(user.get("tenant_id") or "default")
+    )
+    return GraphicalReplayableMapResponse(items=mapping)
+
+
 @router.get("/session-recordings/commands", response_model=SessionCommandEventListResponse)
 async def search_session_commands(
     query: str = Query(min_length=1, max_length=120),
@@ -228,8 +278,7 @@ async def get_graphical_recording_manifest(
             recording_id, tenant_id=str(user.get("tenant_id") or "default")
         )
     except GraphicalRecordingError as exc:
-        status_code = 409 if exc.code == "GRAPHICAL_RECORDING_INTEGRITY_ERROR" else 404
-        raise HTTPException(status_code=status_code, detail=exc.code) from exc
+        raise HTTPException(status_code=_graphical_http_status(exc.code), detail=exc.code) from exc
     return GraphicalRecordingManifestResponse(
         recording_id=manifest.recording_id,
         tenant_id=manifest.tenant_id,
@@ -256,13 +305,54 @@ async def download_graphical_recording(
             recording_id, tenant_id=str(user.get("tenant_id") or "default")
         )
     except GraphicalRecordingError as exc:
-        status_code = 409 if exc.code == "GRAPHICAL_RECORDING_INTEGRITY_ERROR" else 404
-        raise HTTPException(status_code=status_code, detail=exc.code) from exc
+        raise HTTPException(status_code=_graphical_http_status(exc.code), detail=exc.code) from exc
     return Response(
         content=content,
         media_type="application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="recording-{recording_id}.guac"'},
     )
+
+
+@router.get(
+    "/session-recordings/{recording_id}/graphical-playback",
+    response_model=GraphicalPlaybackSessionResponse,
+)
+async def get_graphical_playback_session(
+    recording_id: int,
+    user: dict[str, Any] = Depends(current_user),
+    coordinator: GraphicalRecordingCoordinator = Depends(get_graphical_recording_coordinator),
+) -> GraphicalPlaybackSessionResponse:
+    """控制台内重放：同租户 + completed + hash 一致才返回；跨租户 404。"""
+
+    _require_recording_permission(user, "session-recordings:read")
+    try:
+        session = await coordinator.get_playback_session(
+            recording_id, tenant_id=str(user.get("tenant_id") or "default")
+        )
+    except GraphicalRecordingError as exc:
+        raise HTTPException(status_code=_graphical_http_status(exc.code), detail=exc.code) from exc
+    return _playback_response(session)
+
+
+@router.get(
+    "/sessions/{session_id}/graphical-recording",
+    response_model=GraphicalPlaybackSessionResponse,
+)
+async def get_session_graphical_recording(
+    session_id: str,
+    user: dict[str, Any] = Depends(current_user),
+    coordinator: GraphicalRecordingCoordinator = Depends(get_graphical_recording_coordinator),
+) -> GraphicalPlaybackSessionResponse:
+    """会话/审计行「重放」入口：无可重放录像时 404（不存在）。"""
+
+    _require_recording_permission(user, "session-recordings:read")
+    session = await coordinator.find_replayable_by_session(
+        session_id, tenant_id=str(user.get("tenant_id") or "default")
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail="GRAPHICAL_RECORDING_NOT_FOUND")
+    return _playback_response(session)
+
 
 
 async def _persist_command_event(

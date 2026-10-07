@@ -156,6 +156,7 @@ function installFetch() {
     if (url.endsWith('/api/v1/workflows/requests') && method === 'GET') return Response.json({ items: [request], total: 1 });
     if (url.endsWith('/api/v1/workflows/grants/active')) return Response.json({ items: [grant], total: 1 });
     if (url.endsWith('/api/v1/sessions/') && method === 'GET') return Response.json({ items: [session], total: 1 });
+    if (url.includes('/api/v1/session-recordings/graphical-replayable')) return Response.json({ items: {} });
     if (url.endsWith('/api/v1/session-recordings/1/commands') && method === 'GET') return Response.json({ items: [sessionCommand], total: 1 });
     if (url.endsWith('/api/v1/audits/events')) return Response.json({ items: [audit], total: 1, limit: 50, offset: 0 });
     if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(auditReportSummary);
@@ -390,11 +391,14 @@ describe('MVP pages', () => {
     );
   });
 
-  it('loads a graphical recording manifest and downloads the verified guacamole file', async () => {
+  it('shows 重放 on session rows with replayable graphical recordings and opens in-console player', async () => {
     const fallback = installFetch();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith('/api/v1/session-recordings/7/graphical-manifest')) {
+      if (url.includes('/api/v1/session-recordings/graphical-replayable')) {
+        return Response.json({ items: { 'session-1': 7 } });
+      }
+      if (url.endsWith('/api/v1/session-recordings/7/graphical-playback')) {
         return Response.json({
           recording_id: 7,
           tenant_id: 'tenant-a',
@@ -403,7 +407,13 @@ describe('MVP pages', () => {
           byte_count: 12,
           content_sha256: 'a'.repeat(64),
           started_at: '2026-09-30T12:00:00Z',
-          ended_at: '2026-09-30T12:01:00Z'
+          ended_at: '2026-09-30T12:01:00Z',
+          session_id: 'session-1',
+          subject_id: 'user-1',
+          asset_id: 'asset-win',
+          account_id: 'Administrator',
+          protocol: 'rdp',
+          audit_marks: []
         });
       }
       if (url.endsWith('/api/v1/session-recordings/7/graphical-content')) {
@@ -415,32 +425,20 @@ describe('MVP pages', () => {
       return fallback(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const nativeURL = globalThis.URL;
-    const createObjectUrl = vi.fn(() => 'blob:graphical-recording');
-    const revokeObjectUrl = vi.fn();
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    class TestURL extends nativeURL {
-      static createObjectURL = createObjectUrl;
-      static revokeObjectURL = revokeObjectUrl;
-    }
-    vi.stubGlobal('URL', TestURL);
     history.pushState(null, '', '/sessions');
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '会话列表' })).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Graphical Recording ID'), '7');
-    await userEvent.click(screen.getByRole('button', { name: '加载图形录像 manifest' }));
-    expect(await screen.findByText('12 bytes')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '下载 .guac 录像' }));
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/session-recordings/7/graphical-content',
-        expect.any(Object)
-      )
-    );
-    expect(createObjectUrl).toHaveBeenCalled();
-    expect(revokeObjectUrl).toHaveBeenCalled();
-    vi.stubGlobal('URL', nativeURL);
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('graphical-replayable'))).toBe(true);
+    });
+    expect(await screen.findByText('当前有 1 条可重放录像。', {}, { timeout: 3000 })).toBeInTheDocument();
+    const replayButton = await screen.findByRole('button', { name: /重\s*放/ });
+    await userEvent.click(replayButton);
+    expect(await screen.findByLabelText('图形会话重放')).toBeInTheDocument();
+    expect(await screen.findByText(/asset-win/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /播\s*放/ })).toBeInTheDocument();
+    expect(screen.queryByText('下载 .guac 录像')).not.toBeInTheDocument();
   });
 
   it('creates and joins a session share without exposing connection data', async () => {

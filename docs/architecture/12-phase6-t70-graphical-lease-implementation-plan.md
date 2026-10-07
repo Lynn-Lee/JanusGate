@@ -54,7 +54,9 @@
 
 本地存储在 finalize 之前只有 `.part`。finalize 写出最终文件、SHA-256 和字节数。读取 manifest 时核对租户、完成状态、hash 和字节数。
 
-`GRAPHICAL_RECORDING_STORE=s3` 走 SigV4 HTTPS 客户端。缺 endpoint、region、bucket 或密钥时配置校验失败。endpoint 不是 HTTPS 时拒绝启动。
+`GRAPHICAL_RECORDING_STORE=s3` 走 SigV4 HTTPS 客户端。缺 endpoint、region、bucket 或密钥时配置校验失败。endpoint 不是 HTTPS 时拒绝启动。对象存储认证失败 / 不可达 fail-closed，写错误日志，错误码含 `AUTH_FAILED` / `UNREACHABLE`。
+
+RDP 连接参数经 `apply_graphical_connect_parameters` 强制 NLA/TLS。控制台重放契约：`graphical-playback`、`graphical-replayable`、`sessions/{session_id}/graphical-recording`。
 
 ## 测试
 
@@ -66,6 +68,7 @@
 | WebSocket 代理与录像联调 | `backend/tests/test_graphical_proxy.py`、`backend/tests/test_graphical_websocket_api.py` |
 | 录像存储 | `backend/tests/test_graphical_recording.py` |
 | 参数解析 | `backend/tests/connectors/test_graphical_resolver.py` |
-| 控制台下载 | `frontend/src/pages/mvp-pages.test.tsx` |
+| 控制台内重放 | `frontend/src/components/GraphicalReplayView.tsx`、`mvp-pages.test.tsx` |
+| RDP 安全参数 | `backend/tests/test_graphical_security.py` |
 
-这些测试使用 fake guacd 或内存存储。它们证明状态机、参数替换和 hash 校验。它们不证明真实 Windows RDP 或浏览器重放。
+这些测试使用 fake guacd 或内存存储。它们证明状态机、NLA 参数强制、参数替换、hash 校验与重放入口。真 Windows RDP / MinIO 镜像拉取仍是现场 blocker。

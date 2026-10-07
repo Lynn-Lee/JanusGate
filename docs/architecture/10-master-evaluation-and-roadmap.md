@@ -27,7 +27,7 @@
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
 | Phase 4 | 代码已落地 | 多租户、账号轮换、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope、Prometheus、JSON 作业队列 | 真实云 KMS/HSM 现场联调 |
 | Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA 模板、合规导出、压测脚本、SBOM/Cosign/Trivy、发布检查、License、文档站 | 真实集群、真实压测证据包、Alertmanager 演练、生产发布演练 |
-| Phase 6 | 基础切片已合入 | #t60–#t79 见第 3 节 | 真实 Windows RDP、浏览器图形重放，以及第 4 节的缺口 |
+| Phase 6 | 基础切片已合入；#t70 本刀代码就绪 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO blocker，以及第 4 节其余缺口 |
 
 ## 3. 任务状态
 
@@ -83,7 +83,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t67 网域 | 完成 | 网关必须是已批准主机密钥的 SSH 主机。无网关则「无法连接」 | — |
 | #t68 K8s TokenRequest | 完成 | 短期令牌，失败不回退长期 token | — |
 | #t69 SSH/SFTP | 完成 | `asyncssh`。现代算法、内存私钥、无 TOFU。文件传输写入审计 | — |
-| #t70 图形 | 代码已合入，现场未验收 | 一次性 ticket、guacd 代理、本地录像、S3 兼容适配器、会话和审计。详见 `11`、`12`、`13` | 真实 Windows RDP、浏览器重放、MinIO 镜像环境 |
+| #t70 图形 | 本刀代码已就绪；现场 Windows/MinIO 为 blocker | 一次性 ticket、guacd 代理、RDP NLA/TLS 强制、断线 finalize/abort、控制台内 Guacamole 重放、本地/S3 录像、MinIO smoke（含认证失败 fail-closed）。详见 `11`、`12`、`13` | **现场 blocker**：真 Windows RDP 目标（`scripts/phase6-windows-rdp-smoke.sh`）；可拉取固定 MinIO 镜像的环境（`scripts/phase6-s3-minio-smoke.sh`） |
 | #t71 数据库 | 完成 | PostgreSQL Simple Query、MySQL `COM_QUERY`。有 CA 则强制 TLS | SCRAM、`caching_sha2_password`、Oracle、SQL Server、列级 AST 脱敏 |
 | #t72 K8s exec | 完成 | WebSocket exec，namespace 与 TLS 在建连前强制 | 交互式 PTY 和 attach |
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore | 更广风险类型。恢复失败已记 `restore_failed` |
@@ -102,7 +102,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 这些是代码或验收里仍然空着的部分，按这个顺序继续：
 
-1. #t70 真实 Windows RDP、浏览器 Guacamole 重放、可拉取的 MinIO 镜像环境。
+1. #t70 **本刀已就绪**：后端 RDP NLA/TLS、控制台内 Guacamole 重放、MinIO smoke 脚本与 fail-closed。**现场 blocker**：真 Windows RDP 目标、可拉取 MinIO 镜像的环境。
 2. 真实云 KMS/HSM、非 dev Vault、合规报表的云签章。
 3. 真实 Kubernetes 多副本、压测证据包、Alertmanager 演练、生产发布演练。
 4. 用户组目录、密码历史、登录申请和资产登录复核工单。
@@ -128,8 +128,8 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 资产授权 | 节点继承和 AssetPermission | 用户组目录 |
 | ACL | 命令、脱敏、三类 overlay、命令复核 | 默认最小密码长度 8 |
 | 账号 | 八类作业、网关校验、备份和恢复 | 更广风险类型、真实云 KMS |
-| 会话 | SSH、K8s、数据库、图形租约、共享、端点路由 | 真实 Windows RDP 和浏览器重放 |
-| 录制 | 命令时间线、本地图形录像、S3 兼容适配器、ES/OpenSearch | 真实目标录像和 MinIO |
+| 会话 | SSH、K8s、数据库、图形租约、控制台内重放、共享、端点路由 | 真 Windows RDP 现场验收（代码已就绪） |
+| 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像与 MinIO 镜像拉取环境 |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec、数据库代理、guacd | K8s 交互式 PTY |
 | 工单 | JIT、资产授权多级、命令复核 | 登录申请、资产登录复核 |
 | 审计 | hash chain、分类日志、文件传输、在线会话 | 集成应用日志 |

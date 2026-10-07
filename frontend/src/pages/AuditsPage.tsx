@@ -1,6 +1,7 @@
-import { Button, Card, Descriptions, Drawer, Input, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { Button, Card, Descriptions, Drawer, Input, Modal, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import { GraphicalReplayView } from '../components/GraphicalReplayView';
 import { ErrorState, LoadingState } from '../components/StatusView';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
 import { GovernanceReportCard } from './settings/GovernancePanels';
@@ -61,6 +62,38 @@ export function AuditsPage() {
   const passwordChanges = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/password-changes'), []);
   const jobLogs = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/job-logs'), []);
   const onlineSessions = useApiData(() => api.get<OnlineSessionListResponse>('/api/v1/audits/online-sessions'), []);
+  const [replayRecordingId, setReplayRecordingId] = useState<number | null>(null);
+  const [replayableBySession, setReplayableBySession] = useState<Record<string, number>>({});
+
+
+  useEffect(() => {
+    const sessionIds = new Set<string>();
+    for (const source of [events.data, operateLogs.data, activityLogs.data]) {
+      for (const item of source?.items ?? []) {
+        if (item.session_id) sessionIds.add(item.session_id);
+      }
+    }
+    for (const item of onlineSessions.data?.items ?? []) {
+      sessionIds.add(item.id);
+    }
+    if (!sessionIds.size) {
+      setReplayableBySession({});
+      return;
+    }
+    const ids = Array.from(sessionIds).join(',');
+    let cancelled = false;
+    void api
+      .get<{ items: Record<string, number> }>(`/api/v1/session-recordings/graphical-replayable?session_ids=${encodeURIComponent(ids)}`)
+      .then((payload) => {
+        if (!cancelled) setReplayableBySession(payload.items ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setReplayableBySession({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, events.data, operateLogs.data, activityLogs.data, onlineSessions.data]);
 
   const typedSources: Record<string, ReturnType<typeof useApiData<AuditListResponse>>> = {
     operate: operateLogs,
@@ -99,7 +132,10 @@ export function AuditsPage() {
       {!source.loading && !source.error ? (
         <Table
           rowKey="id"
-          dataSource={source.data?.items ?? []}
+          dataSource={(source.data?.items ?? []).map((item) => ({
+            ...item,
+            graphical_recording_id: item.session_id ? replayableBySession[item.session_id] : undefined
+          }))}
           pagination={{ pageSize: 10 }}
           locale={{ emptyText }}
           columns={[
@@ -109,7 +145,26 @@ export function AuditsPage() {
             { title: '资源', render: (_: unknown, record: AuditEvent) => `${record.resource_type}:${record.resource_id}` },
             { title: '级别', dataIndex: 'severity', render: (value: string) => <Tag color={value === 'critical' || value === 'high' ? 'red' : 'blue'}>{value}</Tag> },
             { title: '结果', dataIndex: 'message', render: (value: string | null) => value || '-' },
-            { title: '详情', render: (_: unknown, record: AuditEvent) => <a onClick={() => setSelected(record)}>查看脱敏 metadata</a> }
+            {
+              title: '操作',
+              render: (_: unknown, record: AuditEvent) => (
+                <Space>
+                  {(record as AuditEvent & { graphical_recording_id?: number }).graphical_recording_id ? (
+                    <Button
+                      size="small"
+                      onClick={() =>
+                        setReplayRecordingId(
+                          (record as AuditEvent & { graphical_recording_id?: number }).graphical_recording_id ?? null
+                        )
+                      }
+                    >
+                      重放
+                    </Button>
+                  ) : null}
+                  <a onClick={() => setSelected(record)}>查看脱敏 metadata</a>
+                </Space>
+              )
+            }
           ]}
         />
       ) : null}
@@ -215,6 +270,20 @@ export function AuditsPage() {
           </Descriptions>
         ) : null}
       </Drawer>
+      <Modal
+        title={null}
+        open={replayRecordingId != null}
+        footer={null}
+        width="90vw"
+        destroyOnHidden
+        closable={false}
+        styles={{ body: { padding: 0 } }}
+        onCancel={() => setReplayRecordingId(null)}
+      >
+        {replayRecordingId != null ? (
+          <GraphicalReplayView recordingId={replayRecordingId} onClose={() => setReplayRecordingId(null)} />
+        ) : null}
+      </Modal>
     </section>
   );
 }

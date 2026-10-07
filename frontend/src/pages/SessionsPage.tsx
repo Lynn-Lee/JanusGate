@@ -1,10 +1,10 @@
 import { Alert, Button, Card, Input, InputNumber, Modal, Space, Table, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import { GraphicalReplayView } from '../components/GraphicalReplayView';
 import { ErrorState, LoadingState } from '../components/StatusView';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
 import type {
-  GraphicalRecordingManifest,
   ListResponse,
   SessionCommandEvent,
   SessionJoinRecord,
@@ -19,10 +19,8 @@ export function SessionsPage() {
   const [closing, setClosing] = useState('');
   const [recordingIdInput, setRecordingIdInput] = useState<number | null>(null);
   const [activeRecordingId, setActiveRecordingId] = useState<number | null>(null);
-  const [graphicalRecordingIdInput, setGraphicalRecordingIdInput] = useState<number | null>(null);
-  const [graphicalManifest, setGraphicalManifest] = useState<GraphicalRecordingManifest | null>(null);
-  const [graphicalManifestLoading, setGraphicalManifestLoading] = useState(false);
-  const [graphicalManifestError, setGraphicalManifestError] = useState('');
+  const [replayRecordingId, setReplayRecordingId] = useState<number | null>(null);
+  const [replayableBySession, setReplayableBySession] = useState<Record<string, number>>({});
   const [shareSession, setShareSession] = useState<SessionRecord | null>(null);
   const [participantUserId, setParticipantUserId] = useState<number | null>(null);
   const [shareToken, setShareToken] = useState('');
@@ -132,40 +130,31 @@ export function SessionsPage() {
 
   useEffect(() => () => observationSocket.current?.close(), []);
 
-  const loadGraphicalManifest = async () => {
-    if (!graphicalRecordingIdInput) return;
-    setGraphicalManifestLoading(true);
-    setGraphicalManifestError('');
-    try {
-      const manifest = await api.get<GraphicalRecordingManifest>(
-        `/api/v1/session-recordings/${graphicalRecordingIdInput}/graphical-manifest`
-      );
-      setGraphicalManifest(manifest);
-    } catch (err) {
-      setGraphicalManifestError(getErrorMessage(err));
-      setGraphicalManifest(null);
-    } finally {
-      setGraphicalManifestLoading(false);
-    }
-  };
+  const sessionIdsKey = (sessions.data?.items ?? []).map((item) => item.id).join(',');
 
-  const downloadGraphicalRecording = async () => {
-    if (!graphicalManifest) return;
-    try {
-      const content = await api.getBlob(
-        `/api/v1/session-recordings/${graphicalManifest.recording_id}/graphical-content`
-      );
-      const objectUrl = URL.createObjectURL(content);
-      const anchor = document.createElement('a');
-      anchor.href = objectUrl;
-      anchor.download = `recording-${graphicalManifest.recording_id}.guac`;
-      anchor.click();
-      URL.revokeObjectURL(objectUrl);
-      msg.success('图形录像已开始下载');
-    } catch (err) {
-      msg.error(getErrorMessage(err));
+  useEffect(() => {
+    if (!sessionIdsKey) {
+      setReplayableBySession({});
+      return;
     }
-  };
+    let cancelled = false;
+    void api
+      .get<{ items: Record<string, number> }>(
+        `/api/v1/session-recordings/graphical-replayable?session_ids=${encodeURIComponent(sessionIdsKey)}`
+      )
+      .then((payload) => {
+        if (!cancelled) setReplayableBySession(payload.items ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setReplayableBySession({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, sessionIdsKey]);
+
+
+
 
   return (
     <section className="jg-page">
@@ -181,7 +170,10 @@ export function SessionsPage() {
         <Table
           rowKey="id"
           loading={sessions.loading}
-          dataSource={sessions.data?.items ?? []}
+          dataSource={(sessions.data?.items ?? []).map((item) => ({
+            ...item,
+            graphical_recording_id: replayableBySession[item.id]
+          }))}
           locale={{ emptyText: '当前尚无会话。请在 Workflow/JIT 页面使用 active grant 创建会话。' }}
           columns={[
             { title: '会话 ID', dataIndex: 'id', ellipsis: true },
@@ -198,6 +190,9 @@ export function SessionsPage() {
                 <Space>
                   <Button disabled={record.status !== 'active'} loading={closing === record.id} onClick={() => void closeSession(record)}>关闭会话</Button>
                   <Button disabled={record.status !== 'active'} onClick={() => { setShareSession(record); setParticipantUserId(null); setShareToken(''); }}>创建共享</Button>
+                  {record.graphical_recording_id ? (
+                    <Button onClick={() => setReplayRecordingId(record.graphical_recording_id ?? null)}>重放</Button>
+                  ) : null}
                   <Button href="/audits">查看审计</Button>
                 </Space>
               )
@@ -273,40 +268,31 @@ export function SessionsPage() {
         />
       </Card>
 
-      <Card title="图形录像回放">
+      <Card title="图形会话重放">
         <Typography.Paragraph type="secondary">
-          先校验同租户 manifest、字节数和 SHA-256，再下载 Guacamole `.guac` 文件；浏览器图形重放仍需后续客户端适配。
+          在会话列表行点击「重放」打开控制台内 Guacamole 图形回放。仅同租户、已完成且 hash 一致的录像可播；跨租户视为不存在。
         </Typography.Paragraph>
-        {graphicalManifestError ? <Alert type="error" showIcon message={graphicalManifestError} /> : null}
-        <Space className="jg-toolbar" wrap>
-          <InputNumber
-            aria-label="Graphical Recording ID"
-            min={1}
-            precision={0}
-            placeholder="Graphical Recording ID"
-            value={graphicalRecordingIdInput}
-            onChange={(value) => setGraphicalRecordingIdInput(value)}
-          />
-          <Button
-            type="primary"
-            disabled={!graphicalRecordingIdInput}
-            loading={graphicalManifestLoading}
-            onClick={() => void loadGraphicalManifest()}
-          >
-            加载图形录像 manifest
-          </Button>
-        </Space>
-        {graphicalManifest ? (
-          <Space className="jg-toolbar" wrap>
-            <Tag color="green">{graphicalManifest.status}</Tag>
-            <Tag>{graphicalManifest.byte_count} bytes</Tag>
-            <Typography.Text code ellipsis={{ tooltip: graphicalManifest.content_sha256 }}>
-              SHA-256: {graphicalManifest.content_sha256}
-            </Typography.Text>
-            <Button onClick={() => void downloadGraphicalRecording()}>下载 .guac 录像</Button>
-          </Space>
-        ) : null}
+        {!Object.keys(replayableBySession).length ? (
+          <Typography.Text type="secondary">没有可重放的会话</Typography.Text>
+        ) : (
+          <Typography.Text type="secondary">当前有 {Object.keys(replayableBySession).length} 条可重放录像。</Typography.Text>
+        )}
       </Card>
+
+      <Modal
+        title={null}
+        open={replayRecordingId != null}
+        footer={null}
+        width="90vw"
+        destroyOnHidden
+        closable={false}
+        styles={{ body: { padding: 0 } }}
+        onCancel={() => setReplayRecordingId(null)}
+      >
+        {replayRecordingId != null ? (
+          <GraphicalReplayView recordingId={replayRecordingId} onClose={() => setReplayRecordingId(null)} />
+        ) : null}
+      </Modal>
 
       <Modal
         title="创建会话共享"

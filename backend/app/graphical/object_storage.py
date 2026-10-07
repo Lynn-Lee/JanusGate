@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import hashlib
 import hmac
@@ -13,6 +15,8 @@ from typing import Protocol
 from urllib.parse import quote, urlsplit
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 from app.graphical.recording import (
     GraphicalRecordingError,
@@ -117,13 +121,43 @@ class S3CompatibleObjectStorageClient(S3ObjectClient):
         )
         client = self._http_client or httpx.AsyncClient()
         owns_client = self._http_client is None
+        operation = "GET" if method == "GET" else "PUT"
         try:
-            response = await client.request(method, url, content=data, headers=headers)
+            try:
+                response = await client.request(method, url, content=data, headers=headers)
+            except httpx.HTTPError as exc:
+                logger.error(
+                    "graphical object storage %s unreachable endpoint=%s bucket=%s error=%s",
+                    operation,
+                    self._endpoint,
+                    self._bucket,
+                    type(exc).__name__,
+                )
+                raise GraphicalRecordingError(
+                    f"GRAPHICAL_OBJECT_STORAGE_{operation}_UNREACHABLE"
+                ) from exc
         finally:
             if owns_client:
                 await client.aclose()
+        if response.status_code in {401, 403}:
+            logger.error(
+                "graphical object storage %s auth failed status=%s endpoint=%s bucket=%s",
+                operation,
+                response.status_code,
+                self._endpoint,
+                self._bucket,
+            )
+            raise GraphicalRecordingError(
+                f"GRAPHICAL_OBJECT_STORAGE_{operation}_AUTH_FAILED"
+            )
         if response.status_code >= 300:
-            operation = "GET" if method == "GET" else "PUT"
+            logger.error(
+                "graphical object storage %s failed status=%s endpoint=%s bucket=%s",
+                operation,
+                response.status_code,
+                self._endpoint,
+                self._bucket,
+            )
             raise GraphicalRecordingError(f"GRAPHICAL_OBJECT_STORAGE_{operation}_FAILED")
         return response
 

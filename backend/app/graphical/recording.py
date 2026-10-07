@@ -15,7 +15,7 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.models.session_recording import SessionRecording
+from app.models.session_recording import SessionCommandEvent, SessionRecording
 
 _SAFE_TENANT = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -77,6 +77,26 @@ class GraphicalRecordingHandle:
     content_sha256: hashlib._Hash = field(repr=False)
     byte_count: int = 0
     finalized: bool = False
+
+
+@dataclass(frozen=True)
+class GraphicalPlaybackSession:
+    """控制台重放所需的脱敏会话元数据 + 已校验 manifest。"""
+
+    recording_id: int
+    tenant_id: str
+    status: str
+    storage_uri: str
+    byte_count: int
+    content_sha256: str
+    started_at: datetime
+    ended_at: datetime
+    session_id: str
+    subject_id: str
+    asset_id: str
+    account_id: str
+    protocol: str
+    audit_marks_ms: tuple[int, ...] = ()
 
 
 class LocalGraphicalRecordingStore:
@@ -380,6 +400,111 @@ class GraphicalRecordingCoordinator:
         if len(data) != manifest.byte_count or hashlib.sha256(data).hexdigest() != manifest.content_sha256:
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_INTEGRITY_ERROR")
         return data
+
+
+    async def get_playback_session(
+        self, recording_id: int, *, tenant_id: str
+    ) -> GraphicalPlaybackSession:
+        """同租户 + completed + hash 一致才返回；跨租户视为不存在。"""
+
+        manifest = await self.get_playback_manifest(recording_id, tenant_id=tenant_id)
+        async with self._session_factory() as session:
+            recording = await self._load(session, recording_id, tenant_id)
+            marks = await self._audit_marks_ms(session, recording)
+        return GraphicalPlaybackSession(
+            recording_id=manifest.recording_id,
+            tenant_id=manifest.tenant_id,
+            status=manifest.status,
+            storage_uri=manifest.storage_uri,
+            byte_count=manifest.byte_count,
+            content_sha256=manifest.content_sha256,
+            started_at=manifest.started_at,
+            ended_at=manifest.ended_at,
+            session_id=recording.session_id,
+            subject_id=recording.subject_id,
+            asset_id=recording.asset_id,
+            account_id=recording.account_id,
+            protocol=recording.protocol,
+            audit_marks_ms=marks,
+        )
+
+    async def find_replayable_by_session(
+        self, session_id: str, *, tenant_id: str
+    ) -> GraphicalPlaybackSession | None:
+        """按会话查找可重放图形录像；不存在或未完成返回 None（调用方映射 404）。"""
+
+        if not session_id.strip():
+            return None
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(SessionRecording)
+                .where(SessionRecording.tenant_id == tenant_id)
+                .where(SessionRecording.session_id == session_id)
+                .where(SessionRecording.status == "completed")
+                .where(SessionRecording.protocol.in_(("rdp", "vnc")))
+                .where(SessionRecording.content_sha256 != "")
+                .where(SessionRecording.byte_count > 0)
+                .order_by(SessionRecording.id.desc())
+                .limit(1)
+            )
+            recording = result.scalar_one_or_none()
+            if recording is None:
+                return None
+            recording_id = recording.id
+        try:
+            return await self.get_playback_session(recording_id, tenant_id=tenant_id)
+        except GraphicalRecordingError:
+            return None
+
+    async def list_replayable_session_ids(
+        self, session_ids: list[str], *, tenant_id: str
+    ) -> dict[str, int]:
+        """批量返回 session_id → recording_id（仅 completed 且可播）。"""
+
+        cleaned = [item for item in session_ids if item and item.strip()]
+        if not cleaned:
+            return {}
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(SessionRecording)
+                .where(SessionRecording.tenant_id == tenant_id)
+                .where(SessionRecording.session_id.in_(cleaned))
+                .where(SessionRecording.status == "completed")
+                .where(SessionRecording.protocol.in_(("rdp", "vnc")))
+                .where(SessionRecording.content_sha256 != "")
+                .where(SessionRecording.byte_count > 0)
+                .order_by(SessionRecording.id.desc())
+            )
+            mapping: dict[str, int] = {}
+            for recording in result.scalars().all():
+                if recording.session_id not in mapping:
+                    mapping[recording.session_id] = recording.id
+            return mapping
+
+    @staticmethod
+    async def _audit_marks_ms(
+        session: AsyncSession, recording: SessionRecording
+    ) -> tuple[int, ...]:
+        """审核/命令标记相对录像开始的毫秒偏移；无标记则空。"""
+
+        if recording.started_at is None:
+            return ()
+        result = await session.execute(
+            select(SessionCommandEvent)
+            .where(SessionCommandEvent.tenant_id == recording.tenant_id)
+            .where(SessionCommandEvent.recording_id == recording.id)
+            .order_by(SessionCommandEvent.sequence.asc(), SessionCommandEvent.id.asc())
+        )
+        marks: list[int] = []
+        start = recording.started_at
+        for event in result.scalars().all():
+            if event.occurred_at is None:
+                continue
+            delta = int((event.occurred_at - start).total_seconds() * 1000)
+            if delta >= 0:
+                marks.append(delta)
+        return tuple(marks)
+
 
     @staticmethod
     async def _load(

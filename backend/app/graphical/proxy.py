@@ -16,6 +16,10 @@ from app.graphical.gateway import (
     _write_instruction,
 )
 from app.graphical.lease import GRAPHICAL_PROTOCOLS
+from app.graphical.security import (
+    GraphicalSecurityError,
+    apply_graphical_connect_parameters,
+)
 
 
 class GraphicalWebSocket(Protocol):
@@ -47,6 +51,10 @@ class GuacamoleWebSocketProxy:
 
         if protocol not in GRAPHICAL_PROTOCOLS:
             raise GraphicalGatewayError("GRAPHICAL_PROTOCOL_UNSUPPORTED")
+        try:
+            parameters = apply_graphical_connect_parameters(protocol, parameters)
+        except GraphicalSecurityError as exc:
+            raise GraphicalGatewayError(exc.code) from exc
         buffer = bytearray()
         client_opcode, client_args = await self._receive_instruction(websocket, buffer)
         if client_opcode != "select" or client_args != [protocol]:
