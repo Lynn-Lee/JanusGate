@@ -13,8 +13,9 @@ def test_phase5_core_api_load_test_runner_is_wired_to_capacity_model() -> None:
 
     assert script_path.exists()
     script = script_path.read_text()
-    assert "JANUSGATE_LOAD_TEST_BASE_URL is required" in script
-    assert "JANUSGATE_LOAD_TEST_ACCESS_TOKEN is required" in script
+    assert "FIELD BLOCKER: JANUSGATE_LOAD_TEST_BASE_URL is unset" in script
+    assert "FIELD BLOCKER: JANUSGATE_LOAD_TEST_ACCESS_TOKEN is unset" in script
+    assert "phase5-load-test-fill-evidence.sh" in script
     assert "JANUSGATE_LOAD_TEST_DURATION_SECONDS" in script
     assert "JANUSGATE_LOAD_TEST_CONCURRENCY" in script
     assert "GET /api/v1/auth/me" in script
@@ -57,13 +58,22 @@ def test_phase5_load_test_evidence_archive_contract_is_wired() -> None:
         "capacity_model",
         "artifact_manifest",
         "redaction_policy",
+        "field_acceptance",
     ):
         assert required_field in template
+    assert "studio_contract_only" in template
+    assert "field_blocker" in template
 
     script = evidence_smoke.read_text()
     assert "JANUSGATE_LOAD_TEST_EVIDENCE_FILE" in script
     assert "phase5-load-test-evidence-template.json" in script
     assert "disallowed sensitive field" in script
+    assert "field_acceptance" in script
+    assert "studio_contract_only" in script
+    fill_helper = (REPO_ROOT / "scripts/phase5-load-test-fill-evidence.sh").read_text()
+    assert "JANUSGATE_LOAD_TEST_EVIDENCE_OUT" in fill_helper
+    assert "field_acceptance" in fill_helper
+    assert "FIELD BLOCKER" in capacity_doc or "Field blocker" in capacity_doc
     assert "password" not in template.lower()
     assert "secret" not in template.lower()
     assert "token" not in template.lower()

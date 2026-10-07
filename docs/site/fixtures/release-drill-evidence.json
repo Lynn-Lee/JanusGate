@@ -1,0 +1,85 @@
+{
+  "schema_version": "janusgate.docs.release-drill-evidence.v1",
+  "purpose": "Machine-readable evidence contract for Phase 5 #t57 version gate, quasi-prod helm upgrade, destructive migration rollback boundary, and restored /health after helm rollback.",
+  "source": "docs/site/runbooks.md",
+  "evidence": [
+    {
+      "id": "version_gate",
+      "runbook_section": "Release checklist",
+      "required_commands": [
+        "scripts/phase5-release-readiness-smoke.sh",
+        "scripts/check-migrations.sh"
+      ],
+      "required_records": [
+        "backend/pyproject.toml version",
+        "backend/app/main.py FastAPI and /health version",
+        "deploy/helm/janusgate/Chart.yaml version and appVersion",
+        "deploy/helm/janusgate/values.yaml image.tag",
+        "CI release tag trigger for v*"
+      ],
+      "secret_handling": [
+        "Do not print SECRET_KEY, DATABASE_URL, Redis passwords, license keys, or signing secrets during version checks."
+      ]
+    },
+    {
+      "id": "helm_upgrade_rollback_drill",
+      "runbook_section": "Release upgrade and destructive migration drill",
+      "required_commands": [
+        "scripts/phase5-release-upgrade-rollback-drill.sh",
+        "helm upgrade --install",
+        "helm history",
+        "helm rollback",
+        "kubectl rollout status",
+        "curl -fsS http://127.0.0.1:<port>/health"
+      ],
+      "required_records": [
+        "pre-upgrade Helm revision",
+        "pre-upgrade /health payload or status",
+        "post-upgrade Helm revision and image tag",
+        "post-upgrade /health payload or status",
+        "destructive migration backup object/time/operator decision",
+        "schema backward-compatibility decision",
+        "post-rollback /health payload or status",
+        "rollback_restored_service confirmation"
+      ],
+      "secret_handling": [
+        "Do not put emergency database credentials in Helm values or drill notes.",
+        "Drill notes under artifacts/phase5-release-drill must omit passwords, tokens, and connection strings."
+      ],
+      "studio_redacted_drill": {
+        "purpose": "Studio-controlled release drill contract example for #t57. Not field acceptance.",
+        "target_environment": "studio-contract-only (Lynn Mac; no kube current-context)",
+        "pre_upgrade_helm_revision": "n/a-studio",
+        "pre_upgrade_health": "studio_wiring_validated; live /health not executed",
+        "post_upgrade_helm_revision": "n/a-studio",
+        "post_upgrade_health": "studio_wiring_validated; live upgrade not executed",
+        "destructive_migration_backup_decision": "studio_contract_only; field backup object pending",
+        "schema_backward_compatible": "unknown-pending-field",
+        "post_rollback_health": "studio_wiring_validated; live rollback not executed",
+        "rollback_restored_service": "not_executed",
+        "drill_notes_path": "artifacts/phase5-release-drill/drill-notes.txt",
+        "field_blocker": "No kube context / JANUSGATE_RELEASE_DRILL_LIVE!=1 on executor Mac; keep status 代码已合入，现场未验收"
+      }
+    },
+    {
+      "id": "destructive_migration_boundary",
+      "runbook_section": "Release upgrade and destructive migration drill",
+      "required_configuration": [
+        "PostgreSQL backup recorded before alembic upgrade on destructive schema changes",
+        "alembic is the only approved production DDL path",
+        "helm rollback is not treated as a data rollback"
+      ],
+      "required_records": [
+        "backup object identifier",
+        "backup timestamp",
+        "operator",
+        "alembic revision before and after",
+        "restore or down-migration decision when schema is incompatible"
+      ],
+      "secret_handling": [
+        "Do not archive raw database dumps with customer data into Git.",
+        "Do not commit connection strings or backup credentials."
+      ]
+    }
+  ]
+}

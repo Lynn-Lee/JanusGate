@@ -10,7 +10,9 @@
         "git diff --check",
         "scripts/phase5-release-readiness-smoke.sh",
         "scripts/build-docs-site.sh dist/docs-site",
-        "scripts/phase5-docs-browser-screenshots-smoke.sh"
+        "scripts/phase5-docs-browser-screenshots-smoke.sh",
+        "scripts/phase5-release-upgrade-rollback-drill.sh",
+        "scripts/check-migrations.sh"
       ],
       "required_records": [
         "CI result",
@@ -21,6 +23,44 @@
       ],
       "secret_handling": [
         "Do not print SECRET_KEY, DATABASE_URL, Redis password, license key, or signing secret."
+      ]
+    },
+    {
+      "id": "release_upgrade_rollback_drill_checklist",
+      "runbook_section": "Release upgrade and destructive migration drill",
+      "required_commands": [
+        "scripts/phase5-release-readiness-smoke.sh",
+        "scripts/check-migrations.sh",
+        "scripts/phase5-release-upgrade-rollback-drill.sh"
+      ],
+      "required_records": [
+        "pre-upgrade Helm revision and /health",
+        "post-upgrade Helm revision and /health",
+        "destructive migration backup decision",
+        "schema backward-compatibility decision",
+        "post-rollback /health and rollback_restored_service (or documented FIELD BLOCKER when no cluster)"
+      ],
+      "secret_handling": [
+        "Do not put database passwords, tokens, or connection strings in drill notes or Git."
+      ]
+    },
+    {
+      "id": "capacity_load_test_checklist",
+      "runbook_section": "Capacity load-test checklist",
+      "required_commands": [
+        "scripts/phase5-capacity-model-smoke.sh",
+        "scripts/phase5-load-test-evidence-smoke.sh",
+        "scripts/phase5-core-api-load-test.sh",
+        "scripts/phase5-load-test-fill-evidence.sh"
+      ],
+      "required_records": [
+        "field_acceptance.status",
+        "aggregate_results rps/p95/error_rate (or documented FIELD BLOCKER when no URL)",
+        "capacity_model.result",
+        "redaction_policy confirmation"
+      ],
+      "secret_handling": [
+        "Inject JANUSGATE_LOAD_TEST_ACCESS_TOKEN from environment only; never commit tokens or request/response bodies."
       ]
     },
     {

@@ -226,3 +226,13 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "docs/site/fixtures/operation-runbook-evidence.json" in roadmap
     assert "docs/site/fixtures/license-operations-evidence.json" in roadmap
     assert "docs/site/fixtures/runtime-alert-evidence.json" in roadmap
+    assert "docs/site/fixtures/release-drill-evidence.json" in roadmap
+    release_drill_evidence = (
+        REPO_ROOT / "docs/site/fixtures/release-drill-evidence.json"
+    ).read_text()
+    assert "janusgate.docs.release-drill-evidence.v1" in release_drill_evidence
+    assert "studio_redacted_drill" in release_drill_evidence
+    assert "helm_upgrade_rollback_drill" in release_drill_evidence
+    assert "phase5-release-upgrade-rollback-drill.sh" in runbook_evidence
+    assert "capacity_load_test_checklist" in runbook_evidence
+    assert "release_upgrade_rollback_drill_checklist" in runbook_evidence

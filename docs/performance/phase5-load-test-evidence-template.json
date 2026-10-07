@@ -1,7 +1,7 @@
 {
   "evidence_version": "phase5-t55-load-test-evidence-v1",
   "target_environment": {
-    "environment_name": "staging",
+    "environment_name": "studio-template-placeholder",
     "base_url": "https://janusgate.example.internal",
     "janusgate_version": "0.1.0",
     "deployed_at": "2026-07-06T00:00:00Z",
@@ -18,7 +18,7 @@
   "run_metadata": {
     "started_at": "2026-07-06T00:10:00Z",
     "ended_at": "2026-07-06T00:20:00Z",
-    "operator": "release-engineer",
+    "operator": "studio-contract",
     "git_sha": "0000000000000000000000000000000000000000",
     "runner": "scripts/phase5-core-api-load-test.sh"
   },
@@ -80,5 +80,13 @@
     "request_bodies": "not-recorded",
     "response_bodies": "not-recorded",
     "trace_identifiers": "allowlisted-only"
+  },
+  "field_acceptance": {
+    "status": "studio_contract_only",
+    "purpose": "Studio evidence-shape contract for #t55. Example aggregate_results are placeholders, not a live run.",
+    "live_runner": "scripts/phase5-core-api-load-test.sh",
+    "fill_helper": "scripts/phase5-load-test-fill-evidence.sh",
+    "evidence_smoke": "scripts/phase5-load-test-evidence-smoke.sh",
+    "field_blocker": "JANUSGATE_LOAD_TEST_BASE_URL / bearer credential unset on executor Mac; no real target URL. Keep status 代码已合入，现场未验收. Do not treat template numbers as field acceptance."
   }
 }

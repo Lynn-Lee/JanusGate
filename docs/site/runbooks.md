@@ -83,7 +83,37 @@ License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operat
 4. 捕获后复核 `docs/site/assets/screenshots/live-screenshots/*.png`，不得包含 bearer token、license key、signing secret、连接串、私钥或真实客户数据；根目录 SVG 资产保留为静态发布包脱敏基线证据。
 5. 重新运行 `scripts/build-docs-site.sh dist/docs-site`，确认 manifest 仍包含截图资产和 `screenshotCapture`。
 
+## Capacity load-test checklist
+
+#t55 Studio 锁覆盖压测 runner、证据模板与脱敏 fill helper；无真实 `JANUSGATE_LOAD_TEST_BASE_URL` 时保持「代码已合入，现场未验收」。
+
+1. 离线校验证据合约与容量模型：
+
+   ```bash
+   scripts/phase5-capacity-model-smoke.sh
+   scripts/phase5-load-test-evidence-smoke.sh
+   ```
+
+2. 有真实目标 URL 与环境注入的 access token 时执行：
+
+   ```bash
+   JANUSGATE_LOAD_TEST_BASE_URL=https://janusgate.example.internal \
+   JANUSGATE_LOAD_TEST_ACCESS_TOKEN=<from-env-only> \
+   JANUSGATE_LOAD_TEST_EVIDENCE_OUT=artifacts/phase5-load-test/evidence.json \
+   scripts/phase5-core-api-load-test.sh
+   ```
+
+3. 无 URL 时 runner 以 **FIELD BLOCKER** 退出；可用 fill helper 仅生成 studio/pending 证据，不得把模板占位数字当成现场验收：
+
+   ```bash
+   scripts/phase5-load-test-fill-evidence.sh
+   ```
+
+4. 证据不得包含 password/secret/token/private_key/connection_string 字段名或明文。
+5. **现场 blocker**：无真实压测目标时任务行保持「代码已合入，现场未验收」。
+
 ## Multi-replica smoke checklist
+
 
 多副本部署必须先满足共享 token store 和数据库读副本条件。默认 `values.yaml` 保持 `replicaCount: 1`；多副本使用 `deploy/helm/janusgate/values-ha.yaml` overlay。
 
@@ -106,7 +136,32 @@ License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operat
 7. 再跑登录到 connection token 消费的主链路 smoke，确认 kill 后 token 签发和消费不丢（Redis GETDEL 路径，不落回单进程假设）。
 8. **现场 blocker**：`kubectl config current-context` 未设置或无可达集群时，记录 FIELD BLOCKER，任务行保持「代码已合入，现场未验收」；Studio 配置锁不等于现场验收。
 
+## Release upgrade and destructive migration drill
+
+#t57 Studio 锁覆盖版本门禁与升级/回滚演练路径；无真实集群时保持「代码已合入，现场未验收」。
+
+1. 先跑离线门禁：
+
+   ```bash
+   scripts/phase5-release-readiness-smoke.sh
+   scripts/check-migrations.sh
+   ```
+
+2. 在目标（准）生产 kube context 中执行演练（默认拒绝改集群，需显式打开 live）：
+
+   ```bash
+   JANUSGATE_RELEASE_DRILL_LIVE=1 \
+   JANUSGATE_RELEASE_NAMESPACE=janusgate \
+   JANUSGATE_RELEASE_NAME=janusgate \
+   scripts/phase5-release-upgrade-rollback-drill.sh
+   ```
+
+3. 记录升级前/后 Helm revision 与 `/health`、破坏性迁移备份决策、回滚后 `/health` 与 `rollback_restored_service`。
+4. 按 `docs/site/fixtures/release-drill-evidence.json` 归档（含 `studio_redacted_drill` 字段契约）；不要归档数据库密码、连接串或客户数据备份。
+5. **现场 blocker**：无 kube context 或未设 `JANUSGATE_RELEASE_DRILL_LIVE=1` 时记录 FIELD BLOCKER；Studio 配置锁不等于现场验收。
+
 ## Rollback checklist
+
 
 应用回滚：
 

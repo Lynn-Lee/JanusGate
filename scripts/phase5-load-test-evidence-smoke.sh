@@ -24,6 +24,12 @@ REQUIRED_TOP_LEVEL_FIELDS = {
     "capacity_model",
     "artifact_manifest",
     "redaction_policy",
+    "field_acceptance",
+}
+ALLOWED_FIELD_ACCEPTANCE_STATUS = {
+    "studio_contract_only",
+    "field_run_pending",
+    "field_accepted",
 }
 REQUIRED_RESULT_FIELDS = {"requests", "rps", "p95_ms", "error_rate_percent"}
 REQUIRED_CAPACITY_FIELDS = {
@@ -107,9 +113,31 @@ for index, artifact in enumerate(artifact_manifest):
     if not artifact_map.get("path"):
         fail(f"artifact_manifest[{index}] must include path")
 
+field_acceptance = ensure_mapping(evidence["field_acceptance"], "field_acceptance")
+if "status" not in field_acceptance:
+    fail("field_acceptance is missing status")
+if field_acceptance["status"] not in ALLOWED_FIELD_ACCEPTANCE_STATUS:
+    fail(
+        "field_acceptance.status must be one of "
+        + ", ".join(sorted(ALLOWED_FIELD_ACCEPTANCE_STATUS))
+    )
+if field_acceptance["status"] in {"studio_contract_only", "field_run_pending"}:
+    blocker = field_acceptance.get("field_blocker")
+    if not isinstance(blocker, str) or not blocker.strip():
+        fail(
+            "field_acceptance.field_blocker is required when status is "
+            f"{field_acceptance['status']}"
+        )
+    if "代码已合入，现场未验收" not in blocker and "FIELD BLOCKER" not in blocker.upper():
+        fail(
+            "field_acceptance.field_blocker must mention FIELD BLOCKER or "
+            "代码已合入，现场未验收"
+        )
+
 print("Phase 5 #t55 load-test evidence smoke")
 print(f"evidence_file={evidence_path}")
 print(f"endpoint_count={len(endpoint_mix)}")
 print(f"artifact_count={len(artifact_manifest)}")
 print(f"capacity_result={capacity_model['result']}")
+print(f"field_acceptance_status={field_acceptance['status']}")
 PY

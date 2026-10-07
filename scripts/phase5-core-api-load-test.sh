@@ -4,11 +4,14 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ -z "${JANUSGATE_LOAD_TEST_BASE_URL:-}" ]]; then
-  printf 'JANUSGATE_LOAD_TEST_BASE_URL is required.\n' >&2
+  printf 'FIELD BLOCKER: JANUSGATE_LOAD_TEST_BASE_URL is unset; cannot run live #t55 core API load test.\n' >&2
+  printf 'Keep #t55 status as 代码已合入，现场未验收. Validate the evidence contract offline with scripts/phase5-load-test-evidence-smoke.sh.\n' >&2
+  printf 'Fill helper (after a real run): scripts/phase5-load-test-fill-evidence.sh\n' >&2
   exit 1
 fi
 if [[ -z "${JANUSGATE_LOAD_TEST_ACCESS_TOKEN:-}" ]]; then
-  printf 'JANUSGATE_LOAD_TEST_ACCESS_TOKEN is required.\n' >&2
+  printf 'FIELD BLOCKER: JANUSGATE_LOAD_TEST_ACCESS_TOKEN is unset; cannot run live #t55 core API load test.\n' >&2
+  printf 'Keep #t55 status as 代码已合入，现场未验收. Do not commit tokens; inject from environment only.\n' >&2
   exit 1
 fi
 
@@ -135,3 +138,11 @@ source "$summary_file"
 set +a
 
 "$repo_root/scripts/phase5-capacity-model-smoke.sh"
+
+if [[ -n "${JANUSGATE_LOAD_TEST_EVIDENCE_OUT:-}" ]]; then
+  JANUSGATE_LOAD_TEST_SUMMARY_FILE="$summary_file" \
+  JANUSGATE_LOAD_TEST_FIELD_MODE="${JANUSGATE_LOAD_TEST_FIELD_MODE:-field_run_pending}" \
+  "$repo_root/scripts/phase5-load-test-fill-evidence.sh"
+  JANUSGATE_LOAD_TEST_EVIDENCE_FILE="${JANUSGATE_LOAD_TEST_EVIDENCE_OUT}" \
+    "$repo_root/scripts/phase5-load-test-evidence-smoke.sh"
+fi

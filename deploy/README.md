@@ -278,6 +278,19 @@ curl -fsS http://localhost:8000/health
 - 回滚后重复执行 `/health`、登录、JIT grant、connection token 和审计写入 smoke，确认旧版本应用仍能读写当前 schema。
 - 如回滚仍失败，优先缩容入口流量或恢复上一版镜像 tag；不要在事故中临时把密钥写入 values 或日志。
 
+### 破坏性迁移演练（#t57）
+
+Studio 配置锁提供可重复的版本门禁与演练脚本；**无真实集群时不得声称现场验收**。
+
+1. 离线门禁：`scripts/phase5-release-readiness-smoke.sh`（版本一致性、release tag、迁移/回滚文档、演练脚本与证据契约）。
+2. 现场/准生产演练脚本：`scripts/phase5-release-upgrade-rollback-drill.sh`
+   - 无 `kubectl` current-context 时以 **FIELD BLOCKER** 退出，并保持 #t57「代码已合入，现场未验收」。
+   - 有 context 时仍默认拒绝改集群；显式设置 `JANUSGATE_RELEASE_DRILL_LIVE=1` 后才执行：记录升级前版本与 `/health` → `helm upgrade --install` → 升级后 `/health` → 破坏性迁移检查点（备份/兼容性）→ `helm rollback` → 恢复后 `/health`。
+3. 证据契约：`docs/site/fixtures/release-drill-evidence.json`（含 `studio_redacted_drill`，**不是**现场验收）。
+4. 数据边界：破坏性 schema 变更必须先记录 PostgreSQL 备份对象/时间/操作者；`helm rollback` **不是**数据回滚；不兼容时按备份恢复或显式 down migration。
+
+**现场 blocker**：无可用 kube context / 未设 `JANUSGATE_RELEASE_DRILL_LIVE=1` 时，只能保留 Studio 锁；任务行保持「代码已合入，现场未验收」。
+
 ## 6. 密钥与环境变量边界
 
 - `.env`、真实 Helm values、Kubernetes Secret 明文不得提交仓库。

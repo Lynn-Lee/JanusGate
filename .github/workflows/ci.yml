@@ -268,6 +268,17 @@ jobs:
       - name: Phase 6 graphical gateway config smoke
         run: scripts/phase6-graphical-gateway-smoke.sh
 
+      - name: Phase 5 release upgrade/rollback drill
+        # Live cluster mutation only when explicitly enabled. Offline Studio lock is
+        # covered by phase5-release-readiness-smoke.sh (checks scripts/phase5-release-upgrade-rollback-drill.sh).
+        if: vars.JANUSGATE_RUN_RELEASE_DRILL == '1'
+        env:
+          JANUSGATE_RELEASE_DRILL_LIVE: "1"
+          JANUSGATE_RELEASE_NAMESPACE: ${{ vars.JANUSGATE_RELEASE_NAMESPACE || 'janusgate' }}
+          JANUSGATE_RELEASE_NAME: ${{ vars.JANUSGATE_RELEASE_NAME || 'janusgate' }}
+          JANUSGATE_IMAGE_TAG: ${{ github.sha }}
+        run: scripts/phase5-release-upgrade-rollback-drill.sh
+
       - name: Phase 5 Kubernetes multi-replica smoke
         if: vars.JANUSGATE_RUN_K8S_SMOKE == '1'
         env:

@@ -80,6 +80,20 @@ JANUSGATE_LOAD_TEST_EVIDENCE_FILE=artifacts/phase5-load-test/evidence.json scrip
 
 The smoke rejects missing required fields and disallowed sensitive field names such as password, secret, token, private key, or connection string.
 
+## Field blocker / Studio lock
+
+Without `JANUSGATE_LOAD_TEST_BASE_URL` and an environment-injected access token, `scripts/phase5-core-api-load-test.sh` exits with **FIELD BLOCKER**. Keep #t55 as 「代码已合入，现场未验收」. Offline Studio lock is:
+
+```bash
+scripts/phase5-capacity-model-smoke.sh
+scripts/phase5-load-test-evidence-smoke.sh
+scripts/phase5-load-test-fill-evidence.sh   # writes studio_contract_only evidence; not field acceptance
+```
+
+The template `docs/performance/phase5-load-test-evidence-template.json` carries `field_acceptance.status=studio_contract_only` and an honest `field_blocker`. Placeholder aggregate numbers are **not** field acceptance.
+
+After a real run, set `JANUSGATE_LOAD_TEST_EVIDENCE_OUT=artifacts/phase5-load-test/evidence.json` on the runner (or call the fill helper with live RPS/p95/error-rate env vars) and re-validate with the evidence smoke. Never commit tokens, passwords, or request/response bodies.
+
 ## Next Slice
 
 Run the repeatable endpoint mix against a target environment, fill the evidence archive from the real output, and store the validated evidence with the release or performance package. A later slice can replace this standard-library runner with k6 or Locust when the team needs richer scenarios, ramping profiles, or distributed load generation.

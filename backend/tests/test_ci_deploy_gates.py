@@ -153,8 +153,14 @@ def test_phase5_release_readiness_smoke_covers_versioning_migrations_and_rollbac
     workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text()
     script = (REPO_ROOT / "scripts/phase5-release-readiness-smoke.sh").read_text()
     deploy_readme = (REPO_ROOT / "deploy/README.md").read_text()
+    drill = (REPO_ROOT / "scripts/phase5-release-upgrade-rollback-drill.sh").read_text()
+    evidence = (
+        REPO_ROOT / "docs/site/fixtures/release-drill-evidence.json"
+    ).read_text()
 
     assert "scripts/phase5-release-readiness-smoke.sh" in workflow
+    assert "scripts/phase5-release-upgrade-rollback-drill.sh" in workflow
+    assert "JANUSGATE_RUN_RELEASE_DRILL" in workflow
     assert "backend/pyproject.toml" in script
     assert "backend/app/main.py" in script
     assert "deploy/helm/janusgate/Chart.yaml" in script
@@ -162,8 +168,20 @@ def test_phase5_release_readiness_smoke_covers_versioning_migrations_and_rollbac
     assert "release tag" in script
     assert "helm rollback" in script
     assert "alembic" in script
+    assert "phase5-release-upgrade-rollback-drill.sh" in script
+    assert "release-drill-evidence.json" in script
+    assert "破坏性迁移演练" in script
     assert "版本发布与回滚 runbook" in deploy_readme
     assert "迁移前备份" in deploy_readme
+    assert "破坏性迁移演练" in deploy_readme
+    assert "FIELD BLOCKER" in deploy_readme
+    assert "FIELD BLOCKER" in drill
+    assert "JANUSGATE_RELEASE_DRILL_LIVE" in drill
+    assert "helm upgrade" in drill
+    assert "helm rollback" in drill
+    assert "janusgate.docs.release-drill-evidence.v1" in evidence
+    assert "studio_redacted_drill" in evidence
+    assert "field_blocker" in evidence
 
 
 def test_compose_internal_dependencies_do_not_bind_fixed_host_ports() -> None:
