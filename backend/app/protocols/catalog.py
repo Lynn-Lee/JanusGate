@@ -96,6 +96,7 @@ WIRED_CONNECT_PROTOCOLS: Final[frozenset[str]] = frozenset(
         "mysql",
         "mariadb",
         "sqlserver",
+        "oracle",
     }
 )
 

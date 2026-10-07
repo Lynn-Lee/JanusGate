@@ -43,4 +43,4 @@
 
 ## 已接线通道 vs 目录种子
 
-协议目录种子（含 Oracle、DB2、MongoDB 等）**不等于**已接线建连通道。可执行通道集合为 `WIRED_CONNECT_PROTOCOLS`（`ssh` / `sftp` / `rdp` / `vnc` / `k8s` / `postgresql` / `mysql` / `mariadb` / `sqlserver` 等）。Platform / 资产连接列表中未接线协议灰显「尚未支持」；API 直连未接线协议仍「无法连接」。数据库细节见 [connectors-db.md](connectors-db.md)。
+协议目录种子（含 DB2、MongoDB 等）**不等于**已接线建连通道。可执行通道集合为 `WIRED_CONNECT_PROTOCOLS`（`ssh` / `sftp` / `rdp` / `vnc` / `k8s` / `postgresql` / `mysql` / `mariadb` / `sqlserver` / `oracle` 等）。Platform / 资产连接列表中未接线协议灰显「尚未支持」；API 直连未接线协议仍「无法连接」。数据库细节见 [connectors-db.md](connectors-db.md)。

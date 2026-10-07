@@ -208,15 +208,25 @@ async def test_resolver_returns_sqlserver_spec(
 
 
 @pytest.mark.asyncio
-async def test_resolver_oracle_still_unsupported(
+async def test_resolver_returns_oracle_spec(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    from app.connectors.ssh_channel import SshChannelError
-
     scanner = FakeScanner()
     asset = await _seed_database_asset(
-        session_factory, protocol="oracle", address="10.0.0.60", port=1521
+        session_factory,
+        protocol="oracle",
+        address="10.0.0.60",
+        port=1521,
+        namespace="ORCLPDB1",
+        server_ca="-----BEGIN CERTIFICATE-----\noracle-ca\n-----END CERTIFICATE-----",
     )
-    with pytest.raises(SshChannelError, match="CONNECTOR_PROTOCOL_UNSUPPORTED"):
-        await _resolver(session_factory, scanner).resolve(_dispatch(asset.id, "oracle"))
+    spec = await _resolver(session_factory, scanner).resolve(_dispatch(asset.id, "oracle"))
+    assert spec.mode is ConnectorSessionMode.DB_ORACLE
+    assert spec.oracle_target is not None
+    assert spec.oracle_target.host == "10.0.0.60"
+    assert spec.oracle_target.service == "ORCLPDB1"
+    assert spec.oracle_target.require_tls is True
+    assert spec.oracle_credential is not None
+    assert spec.oracle_credential.password == "db-pass"
+    assert "db-pass" not in repr(spec.oracle_credential)
     assert scanner.calls == 0

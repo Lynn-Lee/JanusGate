@@ -51,7 +51,8 @@ export const WIRED_CONNECT_PROTOCOLS = new Set([
   'postgresql',
   'mysql',
   'mariadb',
-  'sqlserver'
+  'sqlserver',
+  'oracle'
 ]);
 
 export function isWiredConnectProtocol(protocol: string): boolean {

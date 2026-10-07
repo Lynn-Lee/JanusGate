@@ -33,6 +33,7 @@ from app.connectors.k8s_interactive import (
     normalize_k8s_stream_mode,
 )
 from app.connectors.mysql_proxy import MysqlCredential, MysqlTarget
+from app.connectors.oracle_proxy import OracleCredential, OracleTarget
 from app.connectors.postgres_proxy import PostgresCredential, PostgresTarget
 from app.connectors.session_runtime import ConnectorSessionMode, SessionConnectionSpec
 from app.connectors.sqlserver_proxy import SqlServerCredential, SqlServerTarget
@@ -46,7 +47,7 @@ from app.models.zone import Zone, ZoneGateway
 from app.protocols.catalog import PROTOCOL_CATALOG
 
 K8S_CONNECT_PROTOCOLS = frozenset({"k8s", "kubernetes"})
-DB_CONNECT_PROTOCOLS = frozenset({"postgresql", "mysql", "mariadb", "sqlserver"})
+DB_CONNECT_PROTOCOLS = frozenset({"postgresql", "mysql", "mariadb", "sqlserver", "oracle"})
 GRAPHICAL_CONNECT_PROTOCOLS = frozenset({"rdp", "vnc"})
 K8S_HTTPS_CA_DENIED_COPY = "无法连接（需要 HTTPS 和 CA）"
 K8S_CONNECT_DENIED_COPY = "无法连接"
@@ -69,6 +70,7 @@ PROTOCOL_MODES: dict[str, ConnectorSessionMode] = {
     "mysql": ConnectorSessionMode.DB_MYSQL,
     "mariadb": ConnectorSessionMode.DB_MYSQL,
     "sqlserver": ConnectorSessionMode.DB_SQLSERVER,
+    "oracle": ConnectorSessionMode.DB_ORACLE,
 }
 
 
@@ -103,8 +105,8 @@ class AssetVaultSessionConnectionResolver:
 
     SSH 走已批准主机密钥（fail-closed，禁止 TOFU）。K8s 走 API URL + 预置 CA +
     单一 namespace（建连前强制，仅资产上的 ns），Bearer token 仅内存持有。
-    数据库（postgresql / mysql / mariadb / sqlserver）走地址 + 端口 + Vault 密码；资产
-    ``namespace`` 复用为默认库名（空则 ``postgres`` / ``mysql`` / ``master``）；预置 ``server_ca``
+    数据库（postgresql / mysql / mariadb / sqlserver / oracle）走地址 + 端口 + Vault 密码；资产
+    ``namespace`` 复用为默认库名（空则 ``postgres`` / ``mysql`` / ``master`` / ``ORCL``）；预置 ``server_ca``
     时强制 TLS 且拒绝 TOFU。
     账号 ``use_token_request`` 开启时：Vault 仅提供 bootstrap，经 K8s TokenRequest
     签发短期会话令牌；失败 fail-closed「无法连接」，不回退长期 Vault token。
@@ -270,10 +272,22 @@ class AssetVaultSessionConnectionResolver:
             engine = "mysql"
         elif protocol == "sqlserver":
             engine = "sqlserver"
+        elif protocol == "oracle":
+            engine = "oracle"
         else:
             engine = "postgresql"
-        default_db = {"mysql": "mysql", "sqlserver": "master", "postgresql": "postgres"}[engine]
-        default_port = {"mysql": 3306, "sqlserver": 1433, "postgresql": 5432}[engine]
+        default_db = {
+            "mysql": "mysql",
+            "sqlserver": "master",
+            "oracle": "ORCL",
+            "postgresql": "postgres",
+        }[engine]
+        default_port = {
+            "mysql": 3306,
+            "sqlserver": 1433,
+            "oracle": 1521,
+            "postgresql": 5432,
+        }[engine]
         database = (getattr(asset, "namespace", None) or "").strip() or default_db
         server_ca = (getattr(asset, "server_ca", None) or "").strip() or None
         require_tls = bool(server_ca)
@@ -305,6 +319,19 @@ class AssetVaultSessionConnectionResolver:
                     server_ca=server_ca,
                 ),
                 sqlserver_credential=SqlServerCredential(password=password),
+            )
+        if engine == "oracle":
+            return SessionConnectionSpec(
+                mode=ConnectorSessionMode.DB_ORACLE,
+                oracle_target=OracleTarget(
+                    host=host,
+                    port=port,
+                    service=database,
+                    username=username,
+                    require_tls=require_tls,
+                    server_ca=server_ca,
+                ),
+                oracle_credential=OracleCredential(password=password),
             )
         return SessionConnectionSpec(
             mode=ConnectorSessionMode.DB_POSTGRESQL,

@@ -84,7 +84,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t68 K8s TokenRequest | 完成 | 短期令牌，失败不回退长期 token | — |
 | #t69 SSH/SFTP | 完成 | `asyncssh`。现代算法、内存私钥、无 TOFU。文件传输写入审计 | — |
 | #t70 图形 | 本刀代码已就绪；现场 Windows/MinIO 为 blocker | 一次性 ticket、guacd 代理、RDP NLA/TLS 强制、断线 finalize/abort、控制台内 Guacamole 重放、本地/S3 录像、MinIO smoke（含认证失败 fail-closed）。详见 `11`、`12`、`13` | **现场 blocker（环境约束）**：真/云 Windows（**禁 Win Docker**；Mac/Cursor 云端机无法起 Windows 容器）；可写 OSS 或自有 Compose/K8s 跑 MinIO smoke（**云端机无 Docker/root，不可在云端内起 MinIO 当正式证据**）。代码门可合入；现场证据挂起 |
-| #t71 数据库 | 完成（含 SQL Server 瘦刀） | PostgreSQL Simple Query + SCRAM-SHA-256；MySQL/MariaDB `COM_QUERY` + `caching_sha2_password`（及 native）；**SQL Server TDS SQL Batch**（Login7）。有 CA 则强制 TLS | Oracle、列级 AST 脱敏、MD5/GSSAPI/SSPI/其它 Auth 插件 |
+| #t71 数据库 | 完成（含 Oracle 瘦刀） | PostgreSQL Simple Query + SCRAM-SHA-256；MySQL/MariaDB `COM_QUERY` + `caching_sha2_password`（及 native）；**SQL Server TDS SQL Batch**（Login7）；**Oracle TNS/Net 查询子集**。有 CA 则强制 TLS | 列级 AST 脱敏、MD5/GSSAPI/SSPI/其它 Auth 插件；真 Oracle TTC 现场证据 |
 | #t72 K8s exec | 代码已合入，现场未验收 | WebSocket exec + 交互 PTY（默认）+ attach；namespace/TLS/容器建连前强制；弹层「方式」 | 真集群现场交互证据；浏览器完整 xterm 桥接若需另刀 |
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore | 更广风险类型。恢复失败已记 `restore_failed` |
 | #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
@@ -107,7 +107,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 3. #t53/#t55/#t56/#t57 真实 Kubernetes 多副本 + kill-pod token 主链路、真实压测证据包、Alertmanager 现场 firable 通知演练、准生产 helm upgrade + 破坏性迁移回滚演练（Studio 配置锁与脱敏证据契约已合入；无集群/无压测 URL/无目标 AM 时保持「代码已合入，现场未验收」）。
 4. ~~登录申请和资产登录复核工单~~（已完成：`login_request` / `asset_login_review` TicketFlow；LoginAcl/LoginAssetAcl `review`；8h allow；登录页申请与资产连接拦截申请。嵌套/LDAP/审批绑组/LoginACL 绑组/人脸/ITSM 不做）
 5. ~~K8s 交互式 PTY 与 attach~~（代码已合入：`k8s_interactive` PTY/attach + 弹层「方式」；真集群现场证据不足时保持未验收）。
-6. ~~数据库 SCRAM、`caching_sha2_password`、SQL Server~~（代码已合入：PG SCRAM-SHA-256 + MySQL `caching_sha2_password` + SQL Server TDS SQL Batch；假 server 证据）。仍缺：Oracle 协议代理。
+6. ~~数据库 SCRAM、`caching_sha2_password`、SQL Server、Oracle~~（代码已合入：PG SCRAM-SHA-256 + MySQL `caching_sha2_password` + SQL Server TDS SQL Batch + Oracle TNS/Net 查询子集；假 server 证据）。§4 第 6 项 DB 深化代码侧收口。
 7. LDAP 自动开户、UKey、真实 IdP 联调。
 8. OpenTelemetry 与 Loki。
 9. 集成应用日志、自定义 SQL 报表、更多资源类型的标签。
@@ -128,9 +128,9 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 资产授权 | 节点继承和 AssetPermission；用户组主体；停用/移出立刻失效 | — |
 | ACL | 命令、脱敏、三类 overlay（含登录/资产登录 review）、命令复核 | 默认最小密码长度 8 |
 | 账号 | 八类作业、网关校验、备份和恢复；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
-| 会话 | SSH、K8s、数据库（PG SCRAM + MySQL caching_sha2 + SQL Server TDS）、图形租约、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪）；Oracle 另刀；真 SQL Server 现场证据另补 |
+| 会话 | SSH、K8s、数据库（PG SCRAM + MySQL caching_sha2 + SQL Server TDS + Oracle TNS 子集）、图形租约、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪）；真 SQL Server / 真 Oracle 现场证据另补 |
 | 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
-| 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理（SCRAM + caching_sha2 + SQL Server）、guacd | 真集群 PTY 现场证据；协议目录种子 ≠ 已接线通道（Oracle 等未接线；UI 灰显「尚未支持」） |
+| 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理（SCRAM + caching_sha2 + SQL Server + Oracle）、guacd | 真集群 PTY 现场证据；协议目录种子 ≠ 已接线通道（DB2/MongoDB 等未接线；UI 灰显「尚未支持」） |
 | 工单 | JIT、资产授权多级、命令复核、登录申请、资产登录复核 | 人脸、ITSM |
 | 审计 | hash chain、分类日志、文件传输、在线会话 | 集成应用日志 |
 | 通知 | WebHook、IM、短信、邮件、站内信 | 模板和投递报表 |

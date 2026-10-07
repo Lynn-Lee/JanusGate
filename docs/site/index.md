@@ -11,7 +11,7 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 - [操作 Runbook](runbooks.md)：发布、多副本 smoke、回滚、密钥处理、License 运营和运行时告警演练清单；配套 `fixtures/operation-runbook-evidence.json`、`fixtures/license-operations-evidence.json` 与 `fixtures/runtime-alert-evidence.json` 固定操作证据归档字段。
 - [SSH 连接器通道](connectors-ssh.md)：#t69 已合入的 SSH / SFTP / PTY 通道、安全约束（P0#7/15/16/17）和命令事件入库端点。
 - [K8s 连接器通道](connectors-k8s.md)：#t72 `exec` / 交互 PTY / `attach`（WebSocket `v4.channel.k8s.io`）的 namespace 与容器建连前强制、TLS 强校验、凭据仅内存、会话级审计摘要。
-- [数据库协议代理](connectors-db.md)：#t71 PostgreSQL / MySQL / MariaDB / SQL Server 代理、SQL 语句级命令事件、#t65 过滤/脱敏联动与 TLS 强校验（Oracle 另刀）。
+- [数据库协议代理](connectors-db.md)：#t71 PostgreSQL / MySQL / MariaDB / SQL Server / Oracle 代理、SQL 语句级命令事件、#t65 过滤/脱敏联动与 TLS 强校验。
 - [图形通道](connectors-graphical.md)：#t70 的 RDP/VNC 一次性 ticket、guacd 代理、本地录像与尚未验收的真实 Windows 目标。
 - [网域与网关](zones.md)：#t67 的网域、主机类网关和 ProxyJump。
 - [命令过滤 ACL](acl-command-filter.md)：#t65 ACL 体系首个派生类型——命令过滤 ACL + 命令组的数据模型、优先级/动作/复核人语义，以及统一进 `PolicyDecisionService.evaluate_command` 的 deny-overlay 判定。

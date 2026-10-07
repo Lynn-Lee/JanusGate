@@ -12,7 +12,7 @@
 生产装配用资产注册表 + Vault 的 :class:`~app.connectors.asset_vault_resolver.AssetVaultSessionConnectionResolver`
 替换 :class:`~app.api.sessions.service.NoopConnectorScheduler`。测试可继续注入
 :class:`InMemorySessionConnectionResolver` 或 Noop。主机密钥 fail-closed，须有已批准公钥，绝不 TOFU。
-数据库协议（postgresql / mysql / mariadb / sqlserver）走同一 resolver，密码仅内存。
+数据库协议（postgresql / mysql / mariadb / sqlserver / oracle）走同一 resolver，密码仅内存。
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from app.connectors.k8s_interactive import (
     normalize_k8s_stream_mode,
 )
 from app.connectors.mysql_proxy import MysqlCredential, MysqlQueryChannel, MysqlTarget
+from app.connectors.oracle_proxy import OracleCredential, OracleQueryChannel, OracleTarget
 from app.connectors.postgres_proxy import PostgresCredential, PostgresQueryChannel, PostgresTarget
 from app.connectors.sqlserver_proxy import (
     SqlServerCredential,
@@ -71,6 +72,7 @@ class ConnectorSessionMode(StrEnum):
     DB_POSTGRESQL = "db_postgresql"
     DB_MYSQL = "db_mysql"
     DB_SQLSERVER = "db_sqlserver"
+    DB_ORACLE = "db_oracle"
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,8 @@ class SessionConnectionSpec:
     :param mysql_credential: MySQL 密码（仅内存）。
     :param sqlserver_target: SQL Server 目标（仅 DB_SQLSERVER 模式）。
     :param sqlserver_credential: SQL Server 密码（仅内存）。
+    :param oracle_target: Oracle 目标（仅 DB_ORACLE 模式）。
+    :param oracle_credential: Oracle 密码（仅内存）。
     """
 
     mode: ConnectorSessionMode
@@ -111,6 +115,8 @@ class SessionConnectionSpec:
     mysql_credential: MysqlCredential | None = None
     sqlserver_target: SqlServerTarget | None = None
     sqlserver_credential: SqlServerCredential | None = None
+    oracle_target: OracleTarget | None = None
+    oracle_credential: OracleCredential | None = None
 
 
 # 已打开通道的联合类型：均提供 async close()，故运行时可统一关闭。
@@ -124,6 +130,7 @@ OpenChannel = (
     | PostgresQueryChannel
     | MysqlQueryChannel
     | SqlServerQueryChannel
+    | OracleQueryChannel
 )
 
 
@@ -275,6 +282,8 @@ class ConnectorSessionRuntime:
             return await self._open_mysql_channel(spec, request, policy)
         if spec.mode is ConnectorSessionMode.DB_SQLSERVER:
             return await self._open_sqlserver_channel(spec, request, policy)
+        if spec.mode is ConnectorSessionMode.DB_ORACLE:
+            return await self._open_oracle_channel(spec, request, policy)
         if spec.target is None or spec.credential is None:
             raise SshChannelError(
                 "CONNECTOR_TARGET_UNRESOLVED",
@@ -456,6 +465,33 @@ class ConnectorSessionRuntime:
                 f"no connection spec for asset={request.asset_id} account={request.account_id}",
             )
         return await SqlServerQueryChannel.open(
+            target,
+            credential,
+            policy=policy,
+            subject=SubjectRef(id=request.subject_id, tenant_id=request.tenant_id),
+            resource=ResourceRef(
+                id=request.asset_id, type=request.protocol or "asset", tenant_id=request.tenant_id
+            ),
+            account_id=request.account_id,
+            session_id=request.session_id,
+            session_factory=self._session_factory,
+        )
+
+
+    async def _open_oracle_channel(
+        self,
+        spec: SessionConnectionSpec,
+        request: ConnectorDispatchRequest,
+        policy: CommandPolicyGuard,
+    ) -> OpenChannel:
+        target = spec.oracle_target
+        credential = spec.oracle_credential
+        if not isinstance(target, OracleTarget) or not isinstance(credential, OracleCredential):
+            raise SshChannelError(
+                "CONNECTOR_TARGET_UNRESOLVED",
+                f"no connection spec for asset={request.asset_id} account={request.account_id}",
+            )
+        return await OracleQueryChannel.open(
             target,
             credential,
             policy=policy,
