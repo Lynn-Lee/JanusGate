@@ -87,3 +87,8 @@ External license service evidence 固定在 `docs/site/fixtures/license-operatio
 - Tenancy - organization inventory：确认 Organization、Team、Project 和租户边界可见，且不出现跨租户或真实客户域名。
 - Accounts - credential rotation custody：确认 Vault secret 引用、轮换记录和调度动作可见，且不出现凭据明文。
 - SSH CA - trust bundle and certificates：确认 SSH CA、公钥 trust bundle 和 issued certificate 可见，且不出现 CA 私钥或 Vault 私钥引用。
+
+
+## 登录申请与资产登录复核
+
+控制台「审批流」可配置类型「登录申请」「资产登录复核」（同类型最多一启用，只绑用户）。登录 ACL / 资产登录 ACL 动作可选「复核」。登录页命中复核显示「登录待复核」并可「申请登录」；资产连接拦截显示「资产登录待复核」并可「申请资产登录复核」。通过后需在 8 小时内自行重新登录/重新连接（不代登代连）。

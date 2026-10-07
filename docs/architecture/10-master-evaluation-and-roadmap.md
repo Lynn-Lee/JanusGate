@@ -87,7 +87,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t71 数据库 | 完成 | PostgreSQL Simple Query、MySQL `COM_QUERY`。有 CA 则强制 TLS | SCRAM、`caching_sha2_password`、Oracle、SQL Server、列级 AST 脱敏 |
 | #t72 K8s exec | 完成 | WebSocket exec，namespace 与 TLS 在建连前强制 | 交互式 PTY 和 attach |
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore | 更广风险类型。恢复失败已记 `restore_failed` |
-| #t74 工单 | 完成 | `asset_grant`、`command_review`。每流 1–3 级 | 登录申请、资产登录复核 |
+| #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
 | #t76 认证 | 代码已合入，现场未验收 | OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码。只绑定已有用户。TOTP 优先于短信，短信优先于邮件 | LDAP 自动开户、UKey、真实 IdP 联调。人脸不做 |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据 | 真实目标机批量执行验收 |
@@ -105,7 +105,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 1. #t70 **本刀已就绪**（代码门可合入）：后端 RDP NLA/TLS、控制台内 Guacamole 重放、MinIO smoke 与 fail-closed。**现场 blocker**：真/云 Windows 验收（**不能**用 Win Docker；Mac 与 Cursor 云端机均无法起 Windows 容器）；MinIO/OSS 需可写存储或自有 Compose/K8s（Cursor 云端机无 Docker/root，不能在云端机内起 MinIO 当正式证据）。详见 `13`。
 2. #t50/#t54 真实 AWS CMK 现场证据（wrap/unwrap + 否定用例；GenerateMac 签章与篡改验签）、非 dev Vault HTTPS；`EXTERNAL_HMAC_SECRET` 不算 #t54 云签章。
 3. #t53/#t55/#t56/#t57 真实 Kubernetes 多副本 + kill-pod token 主链路、真实压测证据包、Alertmanager 现场 firable 通知演练、准生产 helm upgrade + 破坏性迁移回滚演练（Studio 配置锁与脱敏证据契约已合入；无集群/无压测 URL/无目标 AM 时保持「代码已合入，现场未验收」）。
-4. 登录申请和资产登录复核工单。（用户组目录与本地密码历史已完成：近 5 条 bcrypt、改密/管理员重置/创建入密走同一 helper；嵌套/LDAP/审批绑组/LoginACL 绑组不做）
+4. ~~登录申请和资产登录复核工单~~（已完成：`login_request` / `asset_login_review` TicketFlow；LoginAcl/LoginAssetAcl `review`；8h allow；登录页申请与资产连接拦截申请。嵌套/LDAP/审批绑组/LoginACL 绑组/人脸/ITSM 不做）
 5. K8s 交互式 PTY 与 attach。
 6. 数据库 SCRAM、`caching_sha2_password`、Oracle、SQL Server。
 7. LDAP 自动开户、UKey、真实 IdP 联调。
@@ -126,12 +126,12 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 组织 | 组织/团队/项目和租户过滤 | 组织切换 |
 | 资产 | 八类资产、协议、网域、标签、资产树 | 收藏 |
 | 资产授权 | 节点继承和 AssetPermission；用户组主体；停用/移出立刻失效 | — |
-| ACL | 命令、脱敏、三类 overlay、命令复核 | 默认最小密码长度 8 |
+| ACL | 命令、脱敏、三类 overlay（含登录/资产登录 review）、命令复核 | 默认最小密码长度 8 |
 | 账号 | 八类作业、网关校验、备份和恢复；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
 | 会话 | SSH、K8s、数据库、图形租约、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪） |
 | 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec、数据库代理、guacd | K8s 交互式 PTY |
-| 工单 | JIT、资产授权多级、命令复核 | 登录申请、资产登录复核 |
+| 工单 | JIT、资产授权多级、命令复核、登录申请、资产登录复核 | 人脸、ITSM |
 | 审计 | hash chain、分类日志、文件传输、在线会话 | 集成应用日志 |
 | 通知 | WebHook、IM、短信、邮件、站内信 | 模板和投递报表 |
 | 作业中心 | Playbook、临时命令、周期、runas | 真实目标机验收 |

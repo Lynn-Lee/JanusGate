@@ -22,6 +22,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorState, LoadingState } from '../components/StatusView';
 import { UserSelect } from '../components/UserSelect';
+import type { ApiError } from '../api/client';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
 import type {
   Asset,
@@ -158,6 +159,12 @@ function AssetConnectPanel() {
     return protocols.length > 0;
   });
   const [connectError, setConnectError] = useState('');
+  const [assetLoginReview, setAssetLoginReview] = useState<{
+    assetId: string;
+    accountId: string;
+    protocol: string;
+  } | null>(null);
+  const [assetApplyLoading, setAssetApplyLoading] = useState(false);
   const [k8sOpen, setK8sOpen] = useState(false);
   const [k8sLoading, setK8sLoading] = useState(false);
   const [k8sAsset, setK8sAsset] = useState<Asset | null>(null);
@@ -169,6 +176,7 @@ function AssetConnectPanel() {
 
   const openK8sModal = async (asset: Asset, protocol: string) => {
     setConnectError('');
+    setAssetLoginReview(null);
     const blocked = k8sConnectBlockedCopy(asset);
     if (blocked) {
       setConnectError(blocked);
@@ -189,8 +197,28 @@ function AssetConnectPanel() {
       setContainer(undefined);
       setK8sOpen(true);
     } catch (err) {
-      const copy = getErrorMessage(err);
-      setConnectError(copy);
+      const apiErr = err as ApiError;
+      const detail = apiErr?.detail;
+      const code =
+        apiErr?.code ||
+        (detail && typeof detail === 'object' && detail !== null && 'code' in detail
+          ? String((detail as { code?: string }).code || '')
+          : '');
+      if (code === 'ASSET_LOGIN_REVIEW_REQUIRED') {
+        setConnectError(
+          (detail && typeof detail === 'object' && detail !== null && 'message' in detail
+            ? String((detail as { message?: string }).message || '')
+            : '') || '资产登录待复核'
+        );
+        setAssetLoginReview({
+          assetId: String(asset.id),
+          accountId: asset.username || 'default',
+          protocol
+        });
+      } else {
+        setConnectError(getErrorMessage(err));
+        setAssetLoginReview(null);
+      }
       setK8sOpen(false);
     } finally {
       setK8sLoading(false);
@@ -220,7 +248,44 @@ function AssetConnectPanel() {
     <Card>
       {assets.loading ? <LoadingState /> : null}
       {assets.error ? <ErrorState message={assets.error} onRetry={assets.reload} /> : null}
-      {connectError ? <Alert type="error" showIcon message={connectError} style={{ marginBottom: 16 }} /> : null}
+      {connectError ? (
+        <Alert
+          type={assetLoginReview ? 'warning' : 'error'}
+          showIcon
+          message={connectError}
+          style={{ marginBottom: 16 }}
+          action={
+            assetLoginReview ? (
+              <Button
+                size="small"
+                type="primary"
+                loading={assetApplyLoading}
+                onClick={async () => {
+                  setAssetApplyLoading(true);
+                  try {
+                    await api.post('/api/v1/workflows/asset-login-reviews', {
+                      asset_id: assetLoginReview.assetId,
+                      account_id: assetLoginReview.accountId,
+                      protocol: assetLoginReview.protocol,
+                      action: 'asset_login.review',
+                      reason: '资产登录复核',
+                      requested_ttl_seconds: 28800,
+                      metadata: {}
+                    });
+                    setConnectError('资产登录待复核');
+                  } catch (err) {
+                    setConnectError(getErrorMessage(err));
+                  } finally {
+                    setAssetApplyLoading(false);
+                  }
+                }}
+              >
+                申请资产登录复核
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : null}
       {!assets.loading && !assets.error && rows.length === 0 ? (
         <Empty description="没有可连接的资产。" />
       ) : null}

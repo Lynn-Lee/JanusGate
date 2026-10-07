@@ -54,6 +54,7 @@ from app.models.acl import (
     DataMaskingRuleModel,
     LoginAclModel,
     LoginAssetAclModel,
+    OverlayAclAction,
 )
 from app.models.user import User
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
@@ -318,6 +319,7 @@ async def create_login_acl(
         name=_overlay_name(data.name, data.subject_id),
         priority=data.priority,
         action=data.action,
+        reviewer_subject_ids_json=_dump_ids(data.reviewer_subject_ids),
         subject_id=data.subject_id,
     )
     db.add(acl)
@@ -353,6 +355,8 @@ async def update_login_acl(
         acl.priority = data.priority
     if data.action is not None:
         acl.action = data.action
+    if data.reviewer_subject_ids is not None:
+        acl.reviewer_subject_ids_json = _dump_ids(data.reviewer_subject_ids)
     if data.subject_id is not None:
         await _require_existing_login_subject(db, actor_scope, data.subject_id)
         acl.subject_id = data.subject_id
@@ -412,6 +416,7 @@ async def create_login_asset_acl(
         name=_overlay_name(data.name, data.resource_id),
         priority=data.priority,
         action=data.action,
+        reviewer_subject_ids_json=_dump_ids(data.reviewer_subject_ids),
         resource_type=data.resource_type,
         resource_id=data.resource_id,
         ip_cidr=_empty_to_none(data.ip_cidr),
@@ -461,6 +466,8 @@ async def update_login_asset_acl(
         acl.priority = data.priority
     if data.action is not None:
         acl.action = data.action
+    if data.reviewer_subject_ids is not None:
+        acl.reviewer_subject_ids_json = _dump_ids(data.reviewer_subject_ids)
     if data.resource_type is not None:
         acl.resource_type = data.resource_type
     if data.resource_id is not None:
@@ -515,6 +522,7 @@ async def create_connect_method_acl(
     user: dict[str, Any] = Depends(current_user),
 ) -> ConnectMethodAclResponse:
     _require_acl_permission(user, "acl:write")
+    _reject_connect_method_review(data.action)
     resource_type, resource_id = _validate_connect_method_fields(
         protocol=data.protocol,
         resource_type=data.resource_type,
@@ -556,6 +564,8 @@ async def update_connect_method_acl(
     user: dict[str, Any] = Depends(current_user),
 ) -> ConnectMethodAclResponse:
     _require_acl_permission(user, "acl:write")
+    if data.action is not None:
+        _reject_connect_method_review(data.action)
     acl = await _get_scoped_connect_method_acl(db, actor_scope_from_user(user), acl_id)
     updates = data.model_dump(exclude_unset=True)
     protocol = updates.get("protocol", acl.protocol)
@@ -789,6 +799,7 @@ async def _login_acl_response(db: AsyncSession, acl: LoginAclModel) -> LoginAclR
         action=acl.action,
         subject_id=acl.subject_id,
         subject_username=user.username if user else "",
+        reviewer_subject_ids=_load_ids(acl.reviewer_subject_ids_json),
         created_at=_as_utc(acl.created_at),
         updated_at=_as_utc(acl.updated_at),
     )
@@ -806,6 +817,7 @@ def _login_asset_acl_response(acl: LoginAssetAclModel) -> LoginAssetAclResponse:
         ip_cidr=acl.ip_cidr,
         time_start=acl.time_start,
         time_end=acl.time_end,
+        reviewer_subject_ids=_load_ids(acl.reviewer_subject_ids_json),
         created_at=_as_utc(acl.created_at),
         updated_at=_as_utc(acl.updated_at),
     )
@@ -864,6 +876,12 @@ def _validate_login_asset_fields(
             raise HTTPException(status_code=400, detail="时间窗口格式必须为 HH:MM")
         if start > end:
             raise HTTPException(status_code=400, detail="时间窗口不能跨天")
+
+
+
+def _reject_connect_method_review(action: OverlayAclAction | str) -> None:
+    if str(action) == OverlayAclAction.REVIEW:
+        raise HTTPException(status_code=400, detail="连接方式 ACL 不支持 review 动作")
 
 
 def _validate_connect_method_fields(

@@ -128,12 +128,20 @@ def _request_id(request: Request) -> str:
 
 
 def _error_code(status_code: int, detail: Any) -> str:
+    if isinstance(detail, dict):
+        raw = detail.get("code")
+        if isinstance(raw, str) and _BUSINESS_CODE_PATTERN.match(raw):
+            return raw
     if isinstance(detail, str) and _BUSINESS_CODE_PATTERN.match(detail):
         return detail
     return _STATUS_CODE_TO_ERROR_CODE.get(status_code, "INTERNAL_ERROR")
 
 
 def _error_message(status_code: int, detail: Any) -> str:
+    if isinstance(detail, dict):
+        raw = detail.get("message")
+        if isinstance(raw, str) and raw:
+            return raw
     if isinstance(detail, str):
         return detail
     return _STATUS_CODE_TO_ERROR_CODE.get(status_code, "INTERNAL_ERROR")

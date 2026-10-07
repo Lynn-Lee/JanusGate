@@ -177,8 +177,23 @@ class PolicyDecisionService:
                 trace.append(f"login_acl:{acl.id}:subject_not_matched")
                 continue
             trace.append(f"login_acl:{acl.id}:matched")
-            if str(acl.action) == OverlayAclAction.REJECT:
+            action = str(acl.action)
+            if action == OverlayAclAction.REJECT:
                 return self._deny("LOGIN_ACL_REJECTED", trace)
+            if action == OverlayAclAction.REVIEW:
+                reviewers = self._load_json_list(
+                    getattr(acl, "reviewer_subject_ids_json", "[]")
+                )
+                return self._deny(
+                    "LOGIN_ACL_REVIEW_REQUIRED",
+                    trace,
+                    obligations={
+                        "matched_acl_id": acl.id,
+                        "reviewer_subject_ids": reviewers,
+                        "workflow_required": True,
+                        "ticket_type": "login_request",
+                    },
+                )
             return self._response(
                 decision=PolicyDecision.ALLOW,
                 reason_code="LOGIN_ACL_ACCEPTED",
@@ -968,6 +983,7 @@ class PolicyDecisionService:
             label="login_asset_acl",
             reject_code="LOGIN_ASSET_ACL_REJECTED",
             accept_code="LOGIN_ASSET_ACL_ACCEPTED",
+            review_code="LOGIN_ASSET_ACL_REVIEW_REQUIRED",
         )
         if overlay is not None:
             return overlay
@@ -1006,8 +1022,9 @@ class PolicyDecisionService:
         label: str,
         reject_code: str,
         accept_code: str,
+        review_code: str = "",
     ) -> PolicyDecisionResponse | None:
-        """Deny-overlay：无命中放行（返回 None）；reject 拒绝；accept 放行本层并停止。"""
+        """Deny-overlay：无命中放行（返回 None）；reject/review 拒绝；accept 放行本层并停止。"""
 
         candidates = sorted(
             (acl for acl in acls if acl.tenant_id == request.subject.tenant_id),
@@ -1018,8 +1035,23 @@ class PolicyDecisionService:
                 trace.append(f"{label}:{acl.id}:selector_not_matched")
                 continue
             trace.append(f"{label}:{acl.id}:matched")
-            if str(acl.action) == OverlayAclAction.REJECT:
+            action = str(acl.action)
+            if action == OverlayAclAction.REJECT:
                 return self._deny(reject_code, trace)
+            if action == OverlayAclAction.REVIEW and review_code:
+                reviewers = self._load_json_list(
+                    getattr(acl, "reviewer_subject_ids_json", "[]")
+                )
+                return self._deny(
+                    review_code,
+                    trace,
+                    obligations={
+                        "matched_acl_id": acl.id,
+                        "reviewer_subject_ids": reviewers,
+                        "workflow_required": True,
+                        "ticket_type": "asset_login_review",
+                    },
+                )
             # accept：本层放行并停止，不改写 AssetPermission 的最终 reason。
             trace.append(f"{label}:{acl.id}:{accept_code}")
             return None

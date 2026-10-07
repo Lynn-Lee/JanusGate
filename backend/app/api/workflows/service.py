@@ -35,6 +35,17 @@ from app.workflows.command_review import (
     command_from_request,
     is_command_review_request,
 )
+from app.workflows.login_review import (
+    ASSET_LOGIN_ALLOW_ACTION,
+    ASSET_LOGIN_REVIEW_ACTION,
+    LOGIN_ALLOW_ACTION,
+    LOGIN_REQUEST_ACTION,
+    LOGIN_REVIEW_TTL_SECONDS,
+    build_asset_login_review_metadata,
+    build_login_request_metadata,
+    is_asset_login_review_request,
+    is_login_request,
+)
 from app.workflows.ticket_flows import TicketFlowSnapshot, step_to_dict
 
 MAX_GRANT_TTL_SECONDS = 86_400
@@ -644,7 +655,8 @@ def _validate_grant_for_session(
         raise PermissionError("JIT_GRANT_ACTION_MISMATCH")
     used_count = int(grant.constraints.get("used_count", 0))
     max_uses = int(grant.constraints.get("max_uses", 1))
-    if used_count >= max_uses:
+    # max_uses <= 0 means time-window / unlimited within expiry (login.allow).
+    if max_uses > 0 and used_count >= max_uses:
         raise PermissionError("JIT_GRANT_USAGE_EXHAUSTED")
 
 
@@ -657,7 +669,8 @@ def _comparable_datetime(value: datetime, reference: datetime) -> datetime:
 def _consume_grant(grant: JitGrantRecord) -> None:
     used_count = int(grant.constraints.get("used_count", 0)) + 1
     grant.constraints["used_count"] = used_count
-    if used_count >= int(grant.constraints.get("max_uses", 1)):
+    max_uses = int(grant.constraints.get("max_uses", 1))
+    if max_uses > 0 and used_count >= max_uses:
         grant.status = JitGrantStatus.USED
 
 
@@ -811,8 +824,22 @@ class WorkflowService:
                 grant_ttl_seconds=grant_ttl_seconds,
             )
         if is_command_review_request(request):
-            self._require_command_review_approver(request, actor)
+            self._require_overlay_review_approver(request, actor, mismatch_code="COMMAND_REVIEW_APPROVER_MISMATCH", admin_code="COMMAND_REVIEW_ADMIN_REQUIRED")
             ttl = min(grant_ttl_seconds, COMMAND_REVIEW_TTL_SECONDS)
+            return await self._finalize_approval(
+                request,
+                actor=actor,
+                decision_reason=decision_reason,
+                grant_ttl_seconds=ttl,
+            )
+        if is_login_request(request) or is_asset_login_review_request(request):
+            self._require_overlay_review_approver(
+                request,
+                actor,
+                mismatch_code="LOGIN_REVIEW_APPROVER_MISMATCH",
+                admin_code="LOGIN_REVIEW_ADMIN_REQUIRED",
+            )
+            ttl = LOGIN_REVIEW_TTL_SECONDS
             return await self._finalize_approval(
                 request,
                 actor=actor,
@@ -912,6 +939,55 @@ class WorkflowService:
                     "used_count": 0,
                 },
             )
+        elif is_login_request(request):
+            # 8h window: multi-login, NOT consumed by a successful login.
+            ttl = LOGIN_REVIEW_TTL_SECONDS
+            grant = JitGrantRecord(
+                id=self.grant_id_factory(),
+                tenant_id=request.tenant_id,
+                workflow_request_id=request.id,
+                subject_id=request.requester_id,
+                asset_id=request.asset_id or "*",
+                account_id=request.account_id or "*",
+                protocol=request.protocol or "*",
+                action=LOGIN_ALLOW_ACTION,
+                issued_at=now,
+                expires_at=now + timedelta(seconds=ttl),
+                max_session_ttl_seconds=ttl,
+                constraints={
+                    "subject_id": request.requester_id,
+                    "action": LOGIN_ALLOW_ACTION,
+                    "usage": "time-window",
+                    "max_uses": 0,
+                    "used_count": 0,
+                },
+            )
+        elif is_asset_login_review_request(request):
+            # 8h window OR one successful connect (whichever first).
+            ttl = LOGIN_REVIEW_TTL_SECONDS
+            grant = JitGrantRecord(
+                id=self.grant_id_factory(),
+                tenant_id=request.tenant_id,
+                workflow_request_id=request.id,
+                subject_id=request.requester_id,
+                asset_id=request.asset_id,
+                account_id=request.account_id or "*",
+                protocol=request.protocol or "*",
+                action=ASSET_LOGIN_ALLOW_ACTION,
+                issued_at=now,
+                expires_at=now + timedelta(seconds=ttl),
+                max_session_ttl_seconds=ttl,
+                constraints={
+                    "subject_id": request.requester_id,
+                    "asset_id": request.asset_id,
+                    "account_id": request.account_id or "*",
+                    "protocol": request.protocol or "*",
+                    "action": ASSET_LOGIN_ALLOW_ACTION,
+                    "usage": "single-use",
+                    "max_uses": 1,
+                    "used_count": 0,
+                },
+            )
         else:
             grant = JitGrantRecord(
                 id=self.grant_id_factory(),
@@ -988,7 +1064,19 @@ class WorkflowService:
                     step.status = "not_started"
         else:
             if is_command_review_request(request):
-                self._require_command_review_approver(request, actor)
+                self._require_overlay_review_approver(
+                    request,
+                    actor,
+                    mismatch_code="COMMAND_REVIEW_APPROVER_MISMATCH",
+                    admin_code="COMMAND_REVIEW_ADMIN_REQUIRED",
+                )
+            elif is_login_request(request) or is_asset_login_review_request(request):
+                self._require_overlay_review_approver(
+                    request,
+                    actor,
+                    mismatch_code="LOGIN_REVIEW_APPROVER_MISMATCH",
+                    admin_code="LOGIN_REVIEW_ADMIN_REQUIRED",
+                )
             else:
                 self._require_approve_permission(actor)
         self._transition(request, WorkflowRequestStatus.REJECTED)
@@ -1158,7 +1246,24 @@ class WorkflowService:
     def _require_command_review_approver(
         self, request: WorkflowRequestRecord, actor: dict[str, Any]
     ) -> None:
-        """No-flow command_review: ACL reviewers, else admin-only."""
+        """Backward-compatible alias for command_review no-flow approver check."""
+
+        self._require_overlay_review_approver(
+            request,
+            actor,
+            mismatch_code="COMMAND_REVIEW_APPROVER_MISMATCH",
+            admin_code="COMMAND_REVIEW_ADMIN_REQUIRED",
+        )
+
+    def _require_overlay_review_approver(
+        self,
+        request: WorkflowRequestRecord,
+        actor: dict[str, Any],
+        *,
+        mismatch_code: str,
+        admin_code: str,
+    ) -> None:
+        """No-flow overlay review: ACL reviewers, else admin-only."""
 
         reviewers = (request.metadata or {}).get("reviewer_subject_ids") or []
         if not isinstance(reviewers, list):
@@ -1166,10 +1271,10 @@ class WorkflowService:
         actor_id = str(actor["id"])
         if reviewers:
             if actor_id not in {str(uid) for uid in reviewers}:
-                raise PermissionError("COMMAND_REVIEW_APPROVER_MISMATCH")
+                raise PermissionError(mismatch_code)
             return
         if not self._has_any_permission(actor, {"workflow:admin", "admin"}):
-            raise PermissionError("COMMAND_REVIEW_ADMIN_REQUIRED")
+            raise PermissionError(admin_code)
 
     async def ensure_command_review_ticket(
         self,
@@ -1302,6 +1407,195 @@ class WorkflowService:
             return grant
         return None
 
+    async def ensure_login_request_ticket(
+        self,
+        *,
+        actor: dict[str, Any],
+        reviewer_subject_ids: list[str] | None = None,
+        matched_acl_id: str = "",
+    ) -> WorkflowRequestRecord:
+        """Create or reuse in-progress login_request ticket (same key: tenant+subject)."""
+
+        tenant_id = str(actor.get("tenant_id", "default"))
+        subject_id = str(actor["id"])
+        existing = await self.find_pending_login_request(
+            tenant_id=tenant_id, subject_id=subject_id
+        )
+        if existing is not None:
+            return existing
+        metadata = build_login_request_metadata(
+            reviewer_subject_ids=reviewer_subject_ids,
+            matched_acl_id=matched_acl_id,
+        )
+        request = await self.create_request(
+            actor=actor,
+            asset_id="*",
+            account_id="*",
+            protocol="*",
+            action=LOGIN_REQUEST_ACTION,
+            reason="登录申请",
+            requested_ttl_seconds=LOGIN_REVIEW_TTL_SECONDS,
+            metadata=metadata,
+        )
+        return await self._submit_typed_review(request, actor=actor, flow_type="login_request")
+
+    async def ensure_asset_login_review_ticket(
+        self,
+        *,
+        actor: dict[str, Any],
+        asset_id: str,
+        account_id: str = "",
+        protocol: str = "",
+        reviewer_subject_ids: list[str] | None = None,
+        matched_acl_id: str = "",
+    ) -> WorkflowRequestRecord:
+        """Create or reuse in-progress asset_login_review ticket (key: subject+asset)."""
+
+        tenant_id = str(actor.get("tenant_id", "default"))
+        subject_id = str(actor["id"])
+        existing = await self.find_pending_asset_login_review(
+            tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
+        )
+        if existing is not None:
+            return existing
+        metadata = build_asset_login_review_metadata(
+            asset_id=asset_id,
+            account_id=account_id,
+            protocol=protocol,
+            reviewer_subject_ids=reviewer_subject_ids,
+            matched_acl_id=matched_acl_id,
+        )
+        request = await self.create_request(
+            actor=actor,
+            asset_id=asset_id,
+            account_id=account_id or "*",
+            protocol=protocol or "*",
+            action=ASSET_LOGIN_REVIEW_ACTION,
+            reason="资产登录复核",
+            requested_ttl_seconds=LOGIN_REVIEW_TTL_SECONDS,
+            metadata=metadata,
+        )
+        return await self._submit_typed_review(
+            request, actor=actor, flow_type="asset_login_review"
+        )
+
+    async def _submit_typed_review(
+        self,
+        request: WorkflowRequestRecord,
+        *,
+        actor: dict[str, Any],
+        flow_type: str,
+    ) -> WorkflowRequestRecord:
+        if request.status is not WorkflowRequestStatus.DRAFT:
+            raise ValueError(
+                f"INVALID_WORKFLOW_TRANSITION:{request.status}->{WorkflowRequestStatus.PENDING}"
+            )
+        self._transition(request, WorkflowRequestStatus.PENDING)
+        request.submitted_at = self.now()
+        flow = await self._resolve_enabled_flow(request.tenant_id, flow_type=flow_type)
+        if flow is not None and flow.levels:
+            request.ticket_flow_id = flow.id
+            request.total_levels = flow.level_count
+            request.current_level = 1
+            request.steps = [
+                TicketStepRecord(
+                    id=f"ts_{uuid.uuid4().hex}",
+                    level=level.level,
+                    status="pending" if level.level == 1 else "not_started",
+                    approver_user_ids=list(level.approver_user_ids),
+                )
+                for level in flow.levels
+            ]
+        else:
+            request.ticket_flow_id = ""
+            request.current_level = 0
+            request.total_levels = 0
+            request.steps = []
+        await self.store.save_request(request)
+        await self._publish("workflow.request.submitted", request, actor=actor)
+        await self.store.commit()
+        return request
+
+    async def find_pending_login_request(
+        self, *, tenant_id: str, subject_id: str
+    ) -> WorkflowRequestRecord | None:
+        requests = await self.store.list_requests(tenant_id=tenant_id, requester_id=subject_id)
+        for request in requests:
+            if request.status is not WorkflowRequestStatus.PENDING:
+                continue
+            if request.action != LOGIN_REQUEST_ACTION:
+                continue
+            return request
+        return None
+
+    async def find_pending_asset_login_review(
+        self, *, tenant_id: str, subject_id: str, asset_id: str
+    ) -> WorkflowRequestRecord | None:
+        requests = await self.store.list_requests(tenant_id=tenant_id, requester_id=subject_id)
+        for request in requests:
+            if request.status is not WorkflowRequestStatus.PENDING:
+                continue
+            if request.action != ASSET_LOGIN_REVIEW_ACTION:
+                continue
+            if request.asset_id != asset_id:
+                continue
+            return request
+        return None
+
+    async def has_login_allow_grant(
+        self, *, tenant_id: str, subject_id: str
+    ) -> JitGrantRecord | None:
+        """Return active login.allow grant in 8h window without consuming it."""
+
+        now = self.now()
+        grants = await self.store.list_active_grants(
+            tenant_id=tenant_id, now=now, subject_id=subject_id
+        )
+        for grant in grants:
+            if grant.action != LOGIN_ALLOW_ACTION:
+                continue
+            if grant.subject_id != subject_id:
+                continue
+            return grant
+        return None
+
+    async def consume_asset_login_allow_grant(
+        self, *, tenant_id: str, subject_id: str, asset_id: str
+    ) -> JitGrantRecord | None:
+        """Consume one-shot asset_login.allow (or return None if expired/missing)."""
+
+        now = self.now()
+        grants = await self.store.list_active_grants(
+            tenant_id=tenant_id, now=now, subject_id=subject_id
+        )
+        for grant in grants:
+            if grant.action != ASSET_LOGIN_ALLOW_ACTION:
+                continue
+            if grant.asset_id != asset_id:
+                continue
+            _consume_grant(grant)
+            await self.store.save_grant(grant)
+            await self.store.commit()
+            return grant
+        return None
+
+    async def peek_asset_login_allow_grant(
+        self, *, tenant_id: str, subject_id: str, asset_id: str
+    ) -> JitGrantRecord | None:
+        """Return active asset_login.allow without consuming (pre-connect check)."""
+
+        now = self.now()
+        grants = await self.store.list_active_grants(
+            tenant_id=tenant_id, now=now, subject_id=subject_id
+        )
+        for grant in grants:
+            if grant.action != ASSET_LOGIN_ALLOW_ACTION:
+                continue
+            if grant.asset_id != asset_id:
+                continue
+            return grant
+        return None
+
     def _require_approve_permission(self, actor: dict[str, Any]) -> None:
         if not self._has_any_permission(actor, {"workflow:approve", "workflow:admin", "admin"}):
             raise PermissionError("WORKFLOW_APPROVE_NOT_ALLOWED")
@@ -1382,3 +1676,28 @@ class WorkflowService:
                 "occurred_at": self.now().isoformat(),
             }
         )
+
+
+def build_workflow_service(db: AsyncSession, *, with_audit: bool = False) -> WorkflowService:
+    """Construct WorkflowService for an existing session (auth/session hooks)."""
+
+    from app.workflows.ticket_flows import TicketFlowRepository
+
+    repo = TicketFlowRepository(db)
+
+    async def loader(
+        tenant_id: str, flow_type: str = "asset_grant"
+    ) -> TicketFlowSnapshot | None:
+        return await repo.get_enabled_flow(tenant_id=tenant_id, flow_type=flow_type)
+
+    audit_sink = None
+    if with_audit:
+        from app.api.audits.service import audit_service
+        from app.workflows.audit import WorkflowAuditSink
+
+        audit_sink = WorkflowAuditSink(audit_service)
+    return WorkflowService(
+        store=SQLAlchemyWorkflowStore(db),
+        audit_sink=audit_sink,
+        ticket_flow_loader=loader,
+    )

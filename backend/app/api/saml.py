@@ -15,7 +15,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import _enforce_login_acl, _token_data_for_user
+from app.api.auth import _enforce_login_acl, _raise_or_bypass_login_review, _token_data_for_user
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
@@ -222,7 +222,9 @@ async def acs(
         user = result.scalar_one_or_none()
         if user is None:
             return _fail_redirect()
-        await _enforce_login_acl(db, user, request)
+        review = await _enforce_login_acl(db, user, request)
+        if review is not None:
+            await _raise_or_bypass_login_review(db, user, review)
         next_path = safe_next_url(str(state_payload.get("next") or "/assets"))
         if user.totp_enabled or user.sms_mfa_enabled or user.email_mfa_enabled:
             method = "totp" if user.totp_enabled else "sms" if user.sms_mfa_enabled else "email"

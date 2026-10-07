@@ -1,5 +1,6 @@
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Form, Input, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Space, Typography } from 'antd';
+import type { ApiError } from '../api/client';
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
@@ -28,6 +29,14 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [error, setError] = useState('');
+  const [loginReview, setLoginReview] = useState<{
+    message: string;
+    subtitle?: string;
+    canApply: boolean;
+    username: string;
+    password: string;
+  } | null>(null);
+  const [applyLoading, setApplyLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [oidcOption, setOidcOption] = useState<OidcLoginOption | null>(null);
   const [oauth2Option, setOauth2Option] = useState<OAuth2LoginOption | null>(null);
@@ -127,6 +136,49 @@ export function LoginPage() {
             : '进入 Phase 3 MVP 控制台，完成 JIT 申请、审批、会话和审计闭环。'}
         </Typography.Paragraph>
         {error ? <Alert showIcon type="error" message={error} className="jg-block" /> : null}
+        {loginReview ? (
+          <Alert
+            showIcon
+            type="warning"
+            className="jg-block"
+            message={loginReview.message}
+            description={
+              <Space direction="vertical" style={{ width: '100%' }}>
+                {loginReview.subtitle ? <span>{loginReview.subtitle}</span> : null}
+                {loginReview.canApply ? (
+                  <Button
+                    type="primary"
+                    loading={applyLoading}
+                    onClick={async () => {
+                      setApplyLoading(true);
+                      try {
+                        const result = await api.post<{
+                          message?: string;
+                          subtitle?: string;
+                          reused?: boolean;
+                        }>('/api/v1/auth/login-requests', {
+                          username: loginReview.username,
+                          password: loginReview.password
+                        });
+                        setLoginReview({
+                          ...loginReview,
+                          message: result.message || '登录待复核',
+                          subtitle: result.subtitle || (result.reused ? '已有待审申请' : '')
+                        });
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : '申请失败');
+                      } finally {
+                        setApplyLoading(false);
+                      }
+                    }}
+                  >
+                    申请登录
+                  </Button>
+                ) : null}
+              </Space>
+            }
+          />
+        ) : null}
         {pendingTwoFa ? (
           <Form
             layout="vertical"
@@ -179,6 +231,7 @@ export function LoginPage() {
               layout="vertical"
               onFinish={async (values: { username: string; password: string }) => {
                 setError('');
+                setLoginReview(null);
                 setLoading(true);
                 try {
                   const result = await login(values.username, values.password);
@@ -186,7 +239,35 @@ export function LoginPage() {
                     navigate('/assets');
                   }
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : '登录失败');
+                  const apiErr = err as ApiError;
+                  const detail = apiErr?.detail;
+                  const code =
+                    apiErr?.code ||
+                    (detail && typeof detail === 'object' && detail !== null && 'code' in detail
+                      ? String((detail as { code?: string }).code || '')
+                      : '');
+                  if (code === 'LOGIN_REVIEW_REQUIRED') {
+                    const message =
+                      (detail && typeof detail === 'object' && detail !== null && 'message' in detail
+                        ? String((detail as { message?: string }).message || '')
+                        : '') ||
+                      apiErr.message ||
+                      '登录待复核';
+                    const reused =
+                      detail && typeof detail === 'object' && detail !== null && 'reused' in detail
+                        ? Boolean((detail as { reused?: boolean }).reused)
+                        : false;
+                    setLoginReview({
+                      message,
+                      subtitle: reused ? '已有待审申请' : '',
+                      canApply: true,
+                      username: values.username,
+                      password: values.password
+                    });
+                    setError('');
+                  } else {
+                    setError(err instanceof Error ? err.message : '登录失败');
+                  }
                 } finally {
                   setLoading(false);
                 }

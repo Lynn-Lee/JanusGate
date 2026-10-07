@@ -160,10 +160,14 @@ class DataMaskingRuleModel(Base):
 
 
 class OverlayAclAction(StrEnum):
-    """登录 / 资产登录 / 连接方式 overlay ACL 的动作：仅拒绝或放行。"""
+    """登录 / 资产登录 / 连接方式 overlay ACL 的动作。
+
+    ``review`` 仅用于登录 ACL 与资产登录 ACL；连接方式 ACL 仍只有 accept/reject。
+    """
 
     REJECT = "reject"
     ACCEPT = "accept"
+    REVIEW = "review"
 
 
 class LoginAclModel(Base):
@@ -178,6 +182,7 @@ class LoginAclModel(Base):
     action: Mapped[OverlayAclAction] = mapped_column(
         String(16), nullable=False, default=OverlayAclAction.REJECT
     )
+    reviewer_subject_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     subject_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -188,7 +193,7 @@ class LoginAclModel(Base):
 
 
 class LoginAssetAclModel(Base):
-    """资产登录 ACL：叠加在 AssetPermission 之后，按节点/资产 + 可选 IP/时段拒绝连接。"""
+    """资产登录 ACL：叠加在 AssetPermission 之后，按节点/资产 + 可选 IP/时段拒绝/复核连接。"""
 
     __tablename__ = "login_asset_acls"
 
@@ -199,6 +204,7 @@ class LoginAssetAclModel(Base):
     action: Mapped[OverlayAclAction] = mapped_column(
         String(16), nullable=False, default=OverlayAclAction.REJECT
     )
+    reviewer_subject_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     resource_type: Mapped[str] = mapped_column(String(16), nullable=False)
     resource_id: Mapped[str] = mapped_column(String(64), nullable=False)
     ip_cidr: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)

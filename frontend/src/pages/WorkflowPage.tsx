@@ -44,6 +44,22 @@ function isCommandReview(request: WorkflowRequest): boolean {
   return request.action === 'command.review' || request.metadata?.ticket_type === 'command_review';
 }
 
+function isLoginRequest(request: WorkflowRequest): boolean {
+  return request.action === 'login.review' || request.metadata?.ticket_type === 'login_request';
+}
+
+function isAssetLoginReview(request: WorkflowRequest): boolean {
+  return request.action === 'asset_login.review' || request.metadata?.ticket_type === 'asset_login_review';
+}
+
+function ticketTypeLabel(request: WorkflowRequest): string {
+  if (isCommandReview(request)) return '命令复核';
+  if (isLoginRequest(request)) return '登录申请';
+  if (isAssetLoginReview(request)) return '资产登录复核';
+  if (hasTicketFlow(request)) return '资产授权';
+  return request.action || 'JIT';
+}
+
 function commandText(request: WorkflowRequest): string {
   const raw = request.metadata?.command;
   return typeof raw === 'string' ? raw : '';
@@ -125,12 +141,19 @@ export function WorkflowPage() {
 
   const decide = async (request: WorkflowRequest, action: 'approve' | 'reject') => {
     const hostKey = hostKeyMeta(request);
-    if (action === 'reject' && (hasTicketFlow(request) || isCommandReview(request))) {
+    if (
+      action === 'reject' &&
+      (hasTicketFlow(request) || isCommandReview(request) || isLoginRequest(request) || isAssetLoginReview(request))
+    ) {
       const confirmed = await new Promise<boolean>((resolve) => {
         Modal.confirm({
           title: isCommandReview(request)
             ? '确定拒绝？该命令将不会执行。'
-            : '确定拒绝？整单将关闭且不签发授权。',
+            : isLoginRequest(request)
+              ? '确定拒绝？申请人仍无法登录。'
+              : isAssetLoginReview(request)
+                ? '确定拒绝？申请人仍无法连接该资产。'
+                : '确定拒绝？整单将关闭且不签发授权。',
           okText: '拒绝',
           okType: 'danger',
           cancelText: '取消',
@@ -188,22 +211,36 @@ export function WorkflowPage() {
         action === 'approve'
           ? {
               decision_reason: 'MVP 控制台审批通过',
-              grant_ttl_seconds: isCommandReview(request) ? 600 : 1800
+              grant_ttl_seconds: isCommandReview(request)
+                ? 600
+                : isLoginRequest(request) || isAssetLoginReview(request)
+                  ? 28800
+                  : 1800
             }
           : { decision_reason: 'MVP 控制台拒绝' }
       );
       if (action === 'approve') {
-        if (isCommandReview(request) && updated.status === 'approved') {
-          msg.success('已通过，请重新执行该命令');
-        } else if (hasTicketFlow(request) && updated.status === 'pending') {
+        if (updated.status === 'pending' && hasTicketFlow(request)) {
           msg.success('本级已通过');
+        } else if (isCommandReview(request)) {
+          msg.success('已通过，请重新执行该命令');
+        } else if (isLoginRequest(request)) {
+          msg.success('已通过，请在 8 小时内重新登录');
+        } else if (isAssetLoginReview(request)) {
+          msg.success('已通过，请在 8 小时内重新连接');
         } else if (hasTicketFlow(request)) {
-          msg.success(isCommandReview(request) ? '已通过，请重新执行该命令' : '本级已通过');
+          msg.success('本级已通过');
         } else {
-          msg.success(isCommandReview(request) ? '已通过，请重新执行该命令' : '申请已批准');
+          msg.success('申请已批准');
         }
+      } else if (isCommandReview(request)) {
+        msg.success('命令未通过复核');
+      } else if (isLoginRequest(request)) {
+        msg.success('登录申请未通过');
+      } else if (isAssetLoginReview(request)) {
+        msg.success('资产登录未通过');
       } else {
-        msg.success(isCommandReview(request) ? '命令未通过复核' : '申请已拒绝');
+        msg.success('申请已拒绝');
       }
       refresh();
     } catch (err) {
@@ -288,6 +325,7 @@ export function WorkflowPage() {
             locale={{ emptyText: '暂无 JIT 申请。请先提交申请。' }}
             columns={[
               { title: '申请 ID', dataIndex: 'id', ellipsis: true },
+              { title: '类型', render: (_: unknown, record: WorkflowRequest) => ticketTypeLabel(record) },
               { title: '资产', dataIndex: 'asset_id' },
               {
                 title: '命令',

@@ -51,7 +51,7 @@ type LicenseConfigForm = {
   license_public_key?: string;
 };
 
-type OverlayAction = 'accept' | 'reject';
+type OverlayAction = 'accept' | 'reject' | 'review';
 type LoginAcl = {
   id: string;
   name: string;
@@ -59,6 +59,7 @@ type LoginAcl = {
   action: OverlayAction;
   subject_id: string;
   subject_username?: string;
+  reviewer_subject_ids?: string[];
 };
 type LoginAssetAcl = {
   id: string;
@@ -70,6 +71,7 @@ type LoginAssetAcl = {
   ip_cidr: string | null;
   time_start: string | null;
   time_end: string | null;
+  reviewer_subject_ids?: string[];
 };
 type ConnectMethodAcl = {
   id: string;
@@ -84,6 +86,11 @@ type ConnectMethodAcl = {
 const ACTION_OPTIONS = [
   { value: 'accept', label: '允许' },
   { value: 'reject', label: '拒绝' }
+];
+const LOGIN_OVERLAY_ACTION_OPTIONS = [
+  { value: 'accept', label: '允许' },
+  { value: 'reject', label: '拒绝' },
+  { value: 'review', label: '复核' }
 ];
 const PROTOCOL_OPTIONS = [
   { value: 'ssh', label: 'ssh' },
@@ -198,7 +205,9 @@ function canWriteNotifications(isSuperuser: boolean, permissions: string[]): boo
 
 
 function actionLabel(action: OverlayAction): string {
-  return action === 'accept' ? '允许' : '拒绝';
+  if (action === 'accept') return '允许';
+  if (action === 'review') return '复核';
+  return '拒绝';
 }
 
 function looksLikeUuid(value: string): boolean {
@@ -1029,7 +1038,8 @@ function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               name: values.name,
               priority: values.priority,
               action: values.action,
-              subject_id: String(values.subject_id)
+              subject_id: String(values.subject_id),
+              reviewer_subject_ids: values.action === 'review' ? values.reviewer_subject_ids || [] : []
             };
             if (loginEditing) {
               await api.patch(`/api/v1/login-acls/${loginEditing.id}`, payload);
@@ -1051,7 +1061,16 @@ function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
             <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
           </Form.Item>
           <Form.Item label="动作" name="action" rules={[{ required: true }]}>
-            <Select options={ACTION_OPTIONS} />
+            <Select options={LOGIN_OVERLAY_ACTION_OPTIONS} />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.action !== cur.action}>
+            {() =>
+              loginForm.getFieldValue('action') === 'review' ? (
+                <Form.Item label="复核人" name="reviewer_subject_ids">
+                  <UserSelect mode="multiple" placeholder="无 flow 时单步复核；空则仅管理员" />
+                </Form.Item>
+              ) : null
+            }
           </Form.Item>
         </Form>
       </Modal>
@@ -1077,7 +1096,8 @@ function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               resource_id: values.resource_id,
               ip_cidr: values.ip_cidr || null,
               time_start: window?.[0]?.format('HH:mm') ?? null,
-              time_end: window?.[1]?.format('HH:mm') ?? null
+              time_end: window?.[1]?.format('HH:mm') ?? null,
+              reviewer_subject_ids: values.action === 'review' ? values.reviewer_subject_ids || [] : []
             };
             if (payload.time_start && payload.time_end && payload.time_start > payload.time_end) {
               messages.error('时间窗口不能跨午夜');
@@ -1116,7 +1136,16 @@ function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
             <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
           </Form.Item>
           <Form.Item label="动作" name="action" rules={[{ required: true }]}>
-            <Select options={ACTION_OPTIONS} />
+            <Select options={LOGIN_OVERLAY_ACTION_OPTIONS} />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.action !== cur.action}>
+            {() =>
+              assetForm.getFieldValue('action') === 'review' ? (
+                <Form.Item label="复核人" name="reviewer_subject_ids">
+                  <UserSelect mode="multiple" placeholder="无 flow 时单步复核；空则仅管理员" />
+                </Form.Item>
+              ) : null
+            }
           </Form.Item>
         </Form>
       </Modal>

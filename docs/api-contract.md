@@ -2031,3 +2031,14 @@ metadata，不记录 token 或 secret 明文。
 | GET, PATCH, DELETE | `/api/v1/zones/{zone_id}` | 删除网域不清空资产本身，只去掉所属关系 |
 | POST | `/api/v1/connectors/{connector_id}/file-transfers` | 写入 `session.file_transfer`。正文不含文件内容 |
 | GET | `/api/v1/audits/file-transfers` | 按当前租户列出文件传输审计 |
+
+
+## 登录申请 / 资产登录复核（#t74 扩展）
+
+- TicketFlow `flow_type`：`login_request` | `asset_login_review`（另有既有 `asset_grant` | `command_review`）。同类型最多一个启用；只绑用户；1–3 级。
+- Login ACL / 资产登录 ACL 动作新增 `review`，可选 `reviewer_subject_ids`；连接方式 ACL 仍仅 `accept`/`reject`。判定只走 `PolicyDecisionService`。
+- `POST /api/v1/auth/login-requests`：登录页凭账号密码开/复用 `login_request` 工单，**不签发会话**。命中 review 登录返回 `LOGIN_REVIEW_REQUIRED`（文案「登录待复核」）。
+- 通过后签发 `login.allow`：默认 **8 小时**窗口内可多次登录（不因一次成功登录消费）；拒绝保持拦截；过期后再次命中可重开工单。
+- `POST /api/v1/workflows/asset-login-reviews`：资产连接拦截后开/复用 `asset_login_review`。命中 review 建连返回 `ASSET_LOGIN_REVIEW_REQUIRED`（「资产登录待复核」）。
+- 通过后签发 `asset_login.allow`：默认 8 小时，**一次成功建连即消费**，或 8h 先到失效。
+- 无启用 flow：单步，审批人为 ACL `reviewer_subject_ids`；空则仅 admin。反自批。

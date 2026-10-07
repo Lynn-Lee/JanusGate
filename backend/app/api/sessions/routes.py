@@ -144,6 +144,23 @@ def _raise_connect_denied(exc: BaseException) -> NoReturn:
         raise HTTPException(status_code=404, detail="资产不存在") from exc
     if reason in _K8S_HTTPS_CA_DENY_REASONS:
         raise HTTPException(status_code=403, detail=K8S_HTTPS_CA_DENIED_COPY) from exc
+    if reason == "LOGIN_ASSET_ACL_REVIEW_REQUIRED":
+        from app.workflows.login_review import USER_MSG_ASSET_LOGIN_PENDING
+
+        obligations = getattr(exc, "obligations", None) or {}
+        reviewers = obligations.get("reviewer_subject_ids") or []
+        if not isinstance(reviewers, list):
+            reviewers = []
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "ASSET_LOGIN_REVIEW_REQUIRED",
+                "message": USER_MSG_ASSET_LOGIN_PENDING,
+                "can_apply": True,
+                "reviewer_subject_ids": [str(item) for item in reviewers],
+                "matched_acl_id": str(obligations.get("matched_acl_id") or ""),
+            },
+        ) from exc
     if reason in _OVERLAY_CONNECT_DENY_REASONS:
         raise HTTPException(status_code=403, detail="无法连接") from exc
     if "没有权限" in str(reason) or "越权" in str(reason):
@@ -262,7 +279,19 @@ def _build_session_gateway_service(
         audit_sink=_workflow_audit_sink,
         session_revoker=_session_gateway_service,
     )
-    return SessionGatewayService(
+
+    async def _peek_allow(*, tenant_id: str, subject_id: str, asset_id: str) -> bool:
+        grant = await workflow_service.peek_asset_login_allow_grant(
+            tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
+        )
+        return grant is not None
+
+    async def _consume_allow(*, tenant_id: str, subject_id: str, asset_id: str) -> None:
+        await workflow_service.consume_asset_login_allow_grant(
+            tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
+        )
+
+    service = SessionGatewayService(
         policy_client=policy_client or _fail_closed_policy_client,
         token_store=_session_gateway_service.token_store,
         connector_scheduler=_session_gateway_service.connector_scheduler,
@@ -273,6 +302,9 @@ def _build_session_gateway_service(
         session_id_factory=_session_gateway_service.session_id_factory,
         endpoint_router=_endpoint_router,
     )
+    service.asset_login_allow_checker = _peek_allow
+    service.asset_login_allow_consumer = _consume_allow
+    return service
 
 
 def get_request_client_ip(request: Request) -> tuple[str, str]:

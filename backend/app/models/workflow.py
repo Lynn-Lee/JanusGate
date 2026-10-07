@@ -117,6 +117,8 @@ class ApprovalPolicyModel(Base):
 class TicketFlowType(StrEnum):
     asset_grant = "asset_grant"
     command_review = "command_review"
+    login_request = "login_request"
+    asset_login_review = "asset_login_review"
 
 
 class TicketStepStatus(StrEnum):
@@ -127,7 +129,7 @@ class TicketStepStatus(StrEnum):
 
 
 class TicketFlowModel(Base):
-    """#t74 multi-level approval flow definition (asset_grant / command_review)."""
+    """#t74 multi-level approval flow definition (asset_grant / command_review / login_request / asset_login_review)."""
 
     __tablename__ = "ticket_flows"
 

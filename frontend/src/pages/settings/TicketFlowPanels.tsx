@@ -64,8 +64,12 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
     });
   };
 
-  const flowTypeLabel = (flowType: string) =>
-    flowType === 'command_review' ? '命令复核' : '资产授权';
+  const flowTypeLabel = (flowType: string) => {
+    if (flowType === 'command_review') return '命令复核';
+    if (flowType === 'login_request') return '登录申请';
+    if (flowType === 'asset_login_review') return '资产登录复核';
+    return '资产授权';
+  };
 
   const columns: ColumnsType<TicketFlow> = [
     { title: '名称', dataIndex: 'name' },
@@ -206,7 +210,9 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
               disabled={Boolean(editing)}
               options={[
                 { value: 'asset_grant', label: '资产授权' },
-                { value: 'command_review', label: '命令复核' }
+                { value: 'command_review', label: '命令复核' },
+                { value: 'login_request', label: '登录申请' },
+                { value: 'asset_login_review', label: '资产登录复核' }
               ]}
             />
           </Form.Item>

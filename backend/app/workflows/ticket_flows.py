@@ -108,9 +108,26 @@ class TicketFlowRepository:
             tenant_id=tenant_id, flow_type=TicketFlowType.command_review
         )
 
+    async def get_enabled_login_request_flow(self, *, tenant_id: str) -> TicketFlowSnapshot | None:
+        return await self.get_enabled_flow(
+            tenant_id=tenant_id, flow_type=TicketFlowType.login_request
+        )
+
+    async def get_enabled_asset_login_review_flow(
+        self, *, tenant_id: str
+    ) -> TicketFlowSnapshot | None:
+        return await self.get_enabled_flow(
+            tenant_id=tenant_id, flow_type=TicketFlowType.asset_login_review
+        )
+
     def _normalize_flow_type(self, flow_type: str) -> str:
         value = str(flow_type or TicketFlowType.asset_grant).strip()
-        allowed = {TicketFlowType.asset_grant, TicketFlowType.command_review}
+        allowed = {
+            TicketFlowType.asset_grant,
+            TicketFlowType.command_review,
+            TicketFlowType.login_request,
+            TicketFlowType.asset_login_review,
+        }
         if value not in {str(item) for item in allowed}:
             raise ValueError("TICKET_FLOW_TYPE_INVALID")
         return value

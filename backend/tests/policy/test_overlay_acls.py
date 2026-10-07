@@ -476,3 +476,25 @@ async def test_build_tenant_policy_service_uses_live_tenant_timezone() -> None:
     finally:
         await engine.dispose()
 
+
+
+def test_login_asset_review_returns_obligations() -> None:
+    acl = _login_asset_acl("laa-review", action=OverlayAclAction.REVIEW, resource_id="10")
+    acl.reviewer_subject_ids_json = '["rev-9"]'
+    service = PolicyDecisionService(
+        asset_permissions=[_perm(asset_id="10")],
+        login_asset_acls=[acl],
+        asset_node_ids={"10": None},
+    )
+    result = service.evaluate(
+        PolicyDecisionRequest(
+            subject=SubjectRef(id="user-1", tenant_id="tenant-a"),
+            action="session.connect",
+            resource=ResourceRef(id="10", type="asset", tenant_id="tenant-a"),
+            context={"account_id": "root", "protocol": "ssh", "client_ip": "10.0.0.1"},
+            connector_trusted=True,
+        )
+    )
+    assert result.decision is PolicyDecision.DENY
+    assert result.reason_code == "LOGIN_ASSET_ACL_REVIEW_REQUIRED"
+    assert result.obligations["reviewer_subject_ids"] == ["rev-9"]

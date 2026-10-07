@@ -459,3 +459,77 @@ def _require_workflow_admin_permission(user: dict[str, Any]) -> None:
     if "admin" in permissions or "workflow:admin" in permissions:
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: workflow:admin")
+
+
+@router.post("/asset-login-reviews", response_model=WorkflowRequestResponse, status_code=status.HTTP_201_CREATED)
+async def create_asset_login_review(
+    data: WorkflowRequestCreate,
+    user: dict[str, Any] = Depends(current_user),
+    service: WorkflowService = Depends(get_workflow_service),
+) -> WorkflowRequestResponse:
+    """资产连接拦截后的主动申请：开/复用 asset_login_review 工单。"""
+
+    from app.core.database import get_db as _get_db  # noqa: F401 — db via service store
+    from app.policy.repository import build_tenant_policy_service
+    from app.policy.schemas import (
+        PolicyDecision,
+        PolicyDecisionRequest,
+        ResourceRef,
+        SubjectRef,
+    )
+    from app.tenancy.scope import actor_scope_from_user
+
+    actor = {
+        "id": str(user["id"]),
+        "username": str(user.get("username") or ""),
+        "tenant_id": str(user.get("tenant_id", "default")),
+        "permissions": list(user.get("permissions") or []),
+    }
+    # Resolve reviewers from current LoginAssetAcl review hit when possible.
+    reviewers: list[str] = []
+    matched_acl_id = ""
+    try:
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        db = service.store._session  # type: ignore[attr-defined]
+        if isinstance(db, AsyncSession):
+            policy = await build_tenant_policy_service(db, actor_scope_from_user(user))
+            decision = policy.evaluate(
+                PolicyDecisionRequest(
+                    subject=SubjectRef(id=actor["id"], tenant_id=actor["tenant_id"]),
+                    action="session.connect",
+                    resource=ResourceRef(
+                        id=data.asset_id,
+                        type="asset",
+                        tenant_id=actor["tenant_id"],
+                    ),
+                    context={
+                        "account_id": data.account_id,
+                        "protocol": data.protocol,
+                    },
+                    connector_trusted=True,
+                )
+            )
+            if (
+                decision.decision == PolicyDecision.DENY
+                and decision.reason_code == "LOGIN_ASSET_ACL_REVIEW_REQUIRED"
+            ):
+                obligations = decision.obligations or {}
+                raw = obligations.get("reviewer_subject_ids") or []
+                if isinstance(raw, list):
+                    reviewers = [str(item) for item in raw]
+                matched_acl_id = str(obligations.get("matched_acl_id") or "")
+    except Exception:
+        reviewers = []
+        matched_acl_id = ""
+
+    request = await service.ensure_asset_login_review_ticket(
+        actor=actor,
+        asset_id=data.asset_id,
+        account_id=data.account_id,
+        protocol=data.protocol,
+        reviewer_subject_ids=reviewers,
+        matched_acl_id=matched_acl_id,
+    )
+    return WorkflowRequestResponse.from_record(request)
+

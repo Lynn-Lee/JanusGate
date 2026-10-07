@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # Re-exported helpers used by auth.py login completion
 from app.api.auth import (  # noqa: E402
     _enforce_login_acl,
+    _raise_or_bypass_login_review,
     _token_data_for_user,
 )
 from app.core.database import get_db, get_read_db
@@ -174,7 +175,9 @@ async def oidc_callback(
         )
         if user is None:
             return _fail_redirect()
-        await _enforce_login_acl(db, user, request)
+        review = await _enforce_login_acl(db, user, request)
+        if review is not None:
+            await _raise_or_bypass_login_review(db, user, review)
     except HTTPException as exc:
         if exc.status_code == 403:
             return _fail_redirect()

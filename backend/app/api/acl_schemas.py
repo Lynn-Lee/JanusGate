@@ -141,6 +141,7 @@ class LoginAclCreate(BaseModel):
     priority: int = Field(default=50, ge=1, le=100)
     action: OverlayAclAction = OverlayAclAction.REJECT
     subject_id: str = Field(min_length=1, max_length=64)
+    reviewer_subject_ids: list[str] = Field(default_factory=list)
 
 
 class LoginAclUpdate(BaseModel):
@@ -148,6 +149,7 @@ class LoginAclUpdate(BaseModel):
     priority: int | None = Field(default=None, ge=1, le=100)
     action: OverlayAclAction | None = None
     subject_id: str | None = Field(default=None, min_length=1, max_length=64)
+    reviewer_subject_ids: list[str] | None = None
 
 
 class LoginAclResponse(BaseModel):
@@ -158,6 +160,7 @@ class LoginAclResponse(BaseModel):
     action: OverlayAclAction
     subject_id: str
     subject_username: str = ""
+    reviewer_subject_ids: list[str] = Field(default_factory=list)
     created_at: datetime | None
     updated_at: datetime | None
 
@@ -176,6 +179,7 @@ class LoginAssetAclCreate(BaseModel):
     ip_cidr: str | None = Field(default=None, max_length=64)
     time_start: str | None = Field(default=None, max_length=8)
     time_end: str | None = Field(default=None, max_length=8)
+    reviewer_subject_ids: list[str] = Field(default_factory=list)
 
 
 class LoginAssetAclUpdate(BaseModel):
@@ -187,6 +191,7 @@ class LoginAssetAclUpdate(BaseModel):
     ip_cidr: str | None = Field(default=None, max_length=64)
     time_start: str | None = Field(default=None, max_length=8)
     time_end: str | None = Field(default=None, max_length=8)
+    reviewer_subject_ids: list[str] | None = None
 
 
 class LoginAssetAclResponse(BaseModel):
@@ -200,6 +205,7 @@ class LoginAssetAclResponse(BaseModel):
     ip_cidr: str | None
     time_start: str | None
     time_end: str | None
+    reviewer_subject_ids: list[str] = Field(default_factory=list)
     created_at: datetime | None
     updated_at: datetime | None
 

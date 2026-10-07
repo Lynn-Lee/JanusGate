@@ -548,6 +548,8 @@ class SessionGatewayService:
         self.now = now or (lambda: datetime.now(UTC))
         self.session_id_factory = session_id_factory or (lambda: uuid.uuid4().hex)
         self.endpoint_router = endpoint_router
+        self.asset_login_allow_checker = None
+        self.asset_login_allow_consumer = None
 
     async def issue_connection_token(
         self,
@@ -606,6 +608,31 @@ class SessionGatewayService:
         )
         await self._publish_connection_token_issued(issue)
         return issue
+
+
+    async def _has_asset_login_allow(
+        self, *, tenant_id: str, subject_id: str, asset_id: str
+    ) -> bool:
+        checker = getattr(self, "asset_login_allow_checker", None)
+        if checker is None:
+            return False
+        try:
+            return bool(
+                await checker(tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id)
+            )
+        except Exception:
+            return False
+
+    async def _consume_asset_login_allow(
+        self, *, tenant_id: str, subject_id: str, asset_id: str
+    ) -> None:
+        consumer = getattr(self, "asset_login_allow_consumer", None)
+        if consumer is None:
+            return
+        try:
+            await consumer(tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id)
+        except Exception:
+            return
 
     async def authorize_graphical_session(
         self,
@@ -666,7 +693,18 @@ class SessionGatewayService:
             }
         )
         if decision.get("decision") != "allow":
-            raise PermissionError(str(decision.get("reason_code", "POLICY_DENY")))
+            reason_code = str(decision.get("reason_code", "POLICY_DENY"))
+            if reason_code == "LOGIN_ASSET_ACL_REVIEW_REQUIRED" and await self._has_asset_login_allow(
+                tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
+            ):
+                await self._consume_asset_login_allow(
+                    tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
+                )
+                return binding
+            exc = PermissionError(reason_code)
+            exc.code = reason_code
+            exc.obligations = decision.get("obligations") or {}
+            raise exc
         return binding
 
     async def create_session(
@@ -759,10 +797,22 @@ class SessionGatewayService:
                 "connector_trusted": True,
             }
         )
+        asset_login_allow = False
         if decision.get("decision") != "allow":
             reason_code = str(decision.get("reason_code", "POLICY_DENY"))
-            await self._publish("session.denied", session, reason_code=reason_code)
-            raise PermissionError(reason_code)
+            if reason_code == "LOGIN_ASSET_ACL_REVIEW_REQUIRED":
+                # 8h one-shot allow may bypass review without auto-login.
+                asset_login_allow = await self._has_asset_login_allow(
+                    tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
+                )
+            if not asset_login_allow:
+                await self._publish("session.denied", session, reason_code=reason_code)
+                # Attach obligations on the exception message via a typed code.
+                obligations = decision.get("obligations") or {}
+                exc = PermissionError(reason_code)
+                exc.code = reason_code
+                exc.obligations = obligations
+                raise exc
 
         try:
             token = await self.token_store.consume(connection_token, now)
@@ -798,6 +848,10 @@ class SessionGatewayService:
             self._transition(session, SessionStatus.ACTIVE)
             await self.session_store.save(session)
             await self._publish("session.active", session)
+            if asset_login_allow:
+                await self._consume_asset_login_allow(
+                    tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
+                )
             return session
         except Exception as exc:
             reason_code = str(exc)

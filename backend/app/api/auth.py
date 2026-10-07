@@ -38,7 +38,6 @@ from app.schemas.auth import (
     UserMeResponse,
 )
 from app.services.auth import AuthService
-from app.services.user_groups import resolve_enabled_group_ids
 from app.services.email_mfa import (
     EmailMfaSender,
     HttpsEmailGatewaySender,
@@ -53,6 +52,7 @@ from app.services.sms_mfa import (
     consume_sms_code,
     issue_sms_code,
 )
+from app.services.user_groups import resolve_enabled_group_ids
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/auth", tags=["认证"])
@@ -94,8 +94,9 @@ async def login(
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
 
-    await _enforce_login_acl(db, user, request)
-
+    review = await _enforce_login_acl(db, user, request)
+    if review is not None:
+        await _raise_or_bypass_login_review(db, user, review)
     if user.totp_enabled:
         return TokenResponse(
             requires_2fa=True,
@@ -369,7 +370,9 @@ async def login_2fa(
             raise HTTPException(status_code=400, detail="验证码错误")
     elif not await AuthService.verify_totp(db, user.id, data.totp_code):
         raise HTTPException(status_code=400, detail="TOTP 验证码错误")
-    await _enforce_login_acl(db, user, request)
+    review = await _enforce_login_acl(db, user, request)
+    if review is not None:
+        await _raise_or_bypass_login_review(db, user, review)
     token_data = await _token_data_for_user(db, user, extra={"2fa_verified": True})
     return TokenResponse(
         access_token=create_access_token(token_data),
@@ -545,13 +548,82 @@ def _require_users_directory(user: dict[str, Any]) -> None:
 
 
 
+
+
+@router.post("/login-requests")
+async def create_login_request(
+    data: LoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """登录页主动申请：凭账号密码开/复用 login_request 工单，不签发会话。"""
+
+    from app.api.workflows.service import build_workflow_service
+    from app.workflows.login_review import (
+        USER_MSG_LOGIN_PENDING,
+        USER_MSG_LOGIN_REUSE,
+    )
+
+    user = await AuthService.authenticate(db, data.username, data.password)
+    if user is None and settings.LDAP_ENABLED:
+        identity = await _authenticate_ldap(data.username, data.password)
+        if identity is not None:
+            user = await _find_ldap_user(db, identity)
+    if user is None:
+        user = await _authenticate_radius_user(db, data.username, data.password)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+
+    review = await _enforce_login_acl(db, user, request)
+    if review is None:
+        # 无 review 命中：不应走申请入口；账号可用则提示无法在此申请
+        raise HTTPException(status_code=400, detail="当前无需登录申请")
+
+    tenant_id = str(getattr(user, "tenant_id", None) or "default")
+    wf = build_workflow_service(db)
+    grant = await wf.has_login_allow_grant(tenant_id=tenant_id, subject_id=str(user.id))
+    if grant is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="登录申请已通过，请重新登录",
+        )
+
+    actor = {
+        "id": str(user.id),
+        "username": user.username,
+        "tenant_id": tenant_id,
+        "permissions": [],
+    }
+    before = await wf.find_pending_login_request(
+        tenant_id=tenant_id, subject_id=str(user.id)
+    )
+    ticket = await wf.ensure_login_request_ticket(
+        actor=actor,
+        reviewer_subject_ids=list(review.get("reviewer_subject_ids") or []),
+        matched_acl_id=str(review.get("matched_acl_id") or ""),
+    )
+    reused = before is not None and before.id == ticket.id
+    return {
+        "id": ticket.id,
+        "status": str(getattr(ticket.status, "value", ticket.status)),
+        "message": USER_MSG_LOGIN_PENDING,
+        "subtitle": USER_MSG_LOGIN_REUSE if reused else "",
+        "reused": reused,
+    }
+
+
 LOGIN_ACL_DENIED_COPY = "当前无法登录"
+LOGIN_ACL_NO_ACCOUNT_COPY = "无法登录"
 
 
 async def _enforce_login_acl(
     db: AsyncSession, user: User, request: Request | None = None
-) -> None:
-    """交互式登录 overlay。加载/判定失败 fail-closed。不作用于 API Key 路径。"""
+) -> dict[str, Any] | None:
+    """交互式登录 overlay。加载/判定失败 fail-closed。不作用于 API Key 路径。
+
+    命中 ``review`` 时返回 review 上下文（调用方负责查 allow grant / 抛结构化错误），
+    不直接签发会话。命中 ``reject`` 或加载失败抛 403。
+    """
 
     del request  # LoginACL 无 IP 条件；保留 Request 以便后续 overlay 扩展。
     from app.policy.repository import build_tenant_policy_service
@@ -566,8 +638,49 @@ async def _enforce_login_acl(
         decision = service.evaluate_login(str(user.id), str(tenant_id))
     except Exception:
         raise HTTPException(status_code=403, detail=LOGIN_ACL_DENIED_COPY) from None
-    if decision.decision == PolicyDecision.DENY:
-        raise HTTPException(status_code=403, detail=LOGIN_ACL_DENIED_COPY)
+    if decision.decision != PolicyDecision.DENY:
+        return None
+    if decision.reason_code == "LOGIN_ACL_REVIEW_REQUIRED":
+        obligations = decision.obligations or {}
+        reviewers = obligations.get("reviewer_subject_ids") or []
+        if not isinstance(reviewers, list):
+            reviewers = []
+        return {
+            "reason_code": decision.reason_code,
+            "matched_acl_id": str(obligations.get("matched_acl_id") or ""),
+            "reviewer_subject_ids": [str(item) for item in reviewers],
+        }
+    raise HTTPException(status_code=403, detail=LOGIN_ACL_DENIED_COPY)
+
+
+async def _raise_or_bypass_login_review(
+    db: AsyncSession, user: User, review: dict[str, Any]
+) -> None:
+    """If an 8h login.allow grant exists, allow login; else raise structured review required."""
+
+    from app.api.workflows.service import build_workflow_service
+    from app.workflows.login_review import USER_MSG_LOGIN_PENDING
+
+    tenant_id = str(getattr(user, "tenant_id", None) or "default")
+    wf = build_workflow_service(db)
+    grant = await wf.has_login_allow_grant(tenant_id=tenant_id, subject_id=str(user.id))
+    if grant is not None:
+        return
+    pending = await wf.find_pending_login_request(
+        tenant_id=tenant_id, subject_id=str(user.id)
+    )
+    raise HTTPException(
+        status_code=403,
+        detail={
+            "code": "LOGIN_REVIEW_REQUIRED",
+            "message": USER_MSG_LOGIN_PENDING,
+            "can_apply": True,
+            "reused": pending is not None,
+            "pending_request_id": pending.id if pending else "",
+            "reviewer_subject_ids": review.get("reviewer_subject_ids") or [],
+            "matched_acl_id": review.get("matched_acl_id") or "",
+        },
+    )
 
 
 def _coerce_timestamp(value: Any) -> datetime | None:
