@@ -180,3 +180,43 @@ async def test_resolver_maps_mariadb_to_mysql_channel(
     spec = await _resolver(session_factory, scanner).resolve(_dispatch(asset.id, "mariadb"))
     assert spec.mode is ConnectorSessionMode.DB_MYSQL
     assert spec.mysql_target is not None
+
+
+@pytest.mark.asyncio
+async def test_resolver_returns_sqlserver_spec(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    scanner = FakeScanner()
+    asset = await _seed_database_asset(
+        session_factory,
+        protocol="sqlserver",
+        address="10.0.0.50",
+        port=1433,
+        namespace="appdb",
+        server_ca="-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n",
+    )
+    spec = await _resolver(session_factory, scanner).resolve(_dispatch(asset.id, "sqlserver"))
+    assert spec.mode is ConnectorSessionMode.DB_SQLSERVER
+    assert spec.sqlserver_target is not None
+    assert spec.sqlserver_target.host == "10.0.0.50"
+    assert spec.sqlserver_target.database == "appdb"
+    assert spec.sqlserver_target.require_tls is True
+    assert spec.sqlserver_credential is not None
+    assert spec.sqlserver_credential.password == "db-pass"
+    assert "db-pass" not in repr(spec.sqlserver_credential)
+    assert scanner.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_resolver_oracle_still_unsupported(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from app.connectors.ssh_channel import SshChannelError
+
+    scanner = FakeScanner()
+    asset = await _seed_database_asset(
+        session_factory, protocol="oracle", address="10.0.0.60", port=1521
+    )
+    with pytest.raises(SshChannelError, match="CONNECTOR_PROTOCOL_UNSUPPORTED"):
+        await _resolver(session_factory, scanner).resolve(_dispatch(asset.id, "oracle"))
+    assert scanner.calls == 0

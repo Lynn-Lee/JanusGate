@@ -80,3 +80,27 @@ def validate_protocol_for_asset(asset_type: str, protocol_id: str) -> bool:
     if definition is None:
         return False
     return asset_type in definition.asset_types
+
+
+# 已接线可建连通道（目录种子 ≠ 通道）。Platform / 资产协议列表中未在此集合内的协议应灰显「尚未支持」。
+# API 对未接线协议仍返回「无法连接」（CONNECTOR_PROTOCOL_UNSUPPORTED）。
+WIRED_CONNECT_PROTOCOLS: Final[frozenset[str]] = frozenset(
+    {
+        "ssh",
+        "sftp",
+        "rdp",
+        "vnc",
+        "k8s",
+        "kubernetes",
+        "postgresql",
+        "mysql",
+        "mariadb",
+        "sqlserver",
+    }
+)
+
+
+def is_connect_protocol_wired(protocol_id: str) -> bool:
+    """协议是否已接线为可执行建连通道。"""
+
+    return protocol_id.lower() in WIRED_CONNECT_PROTOCOLS

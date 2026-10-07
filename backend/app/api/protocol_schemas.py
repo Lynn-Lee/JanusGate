@@ -27,6 +27,7 @@ class ProtocolResponse(BaseModel):
     credential_types: list[str]
     driver_module: str | None
     is_builtin: bool
+    channel_wired: bool = False
 
 
 class ProtocolListResponse(BaseModel):
@@ -41,6 +42,7 @@ class PlatformProtocolResponse(BaseModel):
     port: int
     credential_types: list[str]
     driver_module: str | None
+    channel_wired: bool = False
     is_primary: bool
     settings: dict[str, object] = Field(default_factory=dict)
 

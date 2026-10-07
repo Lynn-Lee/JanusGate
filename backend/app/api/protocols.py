@@ -20,7 +20,11 @@ from app.core.database import get_read_db
 from app.core.deps import require_permission
 from app.models.asset import Platform
 from app.models.protocol import ProtocolModel
-from app.protocols.catalog import PROTOCOL_CATALOG, protocols_for_asset_type
+from app.protocols.catalog import (
+    PROTOCOL_CATALOG,
+    is_connect_protocol_wired,
+    protocols_for_asset_type,
+)
 from app.protocols.repository import ensure_builtin_protocols
 from app.protocols.validation import list_platform_protocol_rows, load_json_list
 
@@ -37,6 +41,7 @@ def _protocol_response(row: ProtocolModel) -> ProtocolResponse:
         credential_types=load_json_list(row.credential_types_json),
         driver_module=row.driver_module,
         is_builtin=row.is_builtin,
+        channel_wired=is_connect_protocol_wired(row.id),
     )
 
 
@@ -50,6 +55,7 @@ def _catalog_response(definition: Any) -> ProtocolResponse:
         credential_types=list(definition.credential_types),
         driver_module=definition.driver_module,
         is_builtin=True,
+        channel_wired=is_connect_protocol_wired(definition.id),
     )
 
 
@@ -102,6 +108,7 @@ async def list_platform_protocols(
                 port=link.port or protocol.default_port,
                 credential_types=load_json_list(protocol.credential_types_json),
                 driver_module=protocol.driver_module,
+                channel_wired=is_connect_protocol_wired(protocol.id),
                 is_primary=link.is_primary,
                 settings=_load_settings(link.settings_json),
             )
@@ -121,6 +128,7 @@ async def list_platform_protocols(
                     port=definition.default_port,
                     credential_types=list(definition.credential_types),
                     driver_module=definition.driver_module,
+                    channel_wired=is_connect_protocol_wired(definition.id),
                     is_primary=index == 0,
                     settings={},
                 )

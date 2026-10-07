@@ -15,6 +15,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Tree,
   Typography
 } from 'antd';
@@ -38,6 +39,25 @@ import type {
 } from './types';
 
 type Surface = 'manage' | 'connect';
+
+/** 已接线可建连通道（与 backend WIRED_CONNECT_PROTOCOLS 对齐）。未接线灰显「尚未支持」。 */
+export const WIRED_CONNECT_PROTOCOLS = new Set([
+  'ssh',
+  'sftp',
+  'rdp',
+  'vnc',
+  'k8s',
+  'kubernetes',
+  'postgresql',
+  'mysql',
+  'mariadb',
+  'sqlserver'
+]);
+
+export function isWiredConnectProtocol(protocol: string): boolean {
+  return WIRED_CONNECT_PROTOCOLS.has(protocol.toLowerCase());
+}
+
 
 function tokenPermissions(token: string | null): string[] {
   if (!token) {
@@ -320,17 +340,30 @@ function AssetConnectPanel() {
                 const protocols = connectProtocolsForAsset(record, platformMap.get(record.platform_id));
                 return (
                   <Space>
-                    {protocols.map((protocol) =>
-                      isK8sProtocol(protocol) ? (
-                        <Button
-                          key={protocol}
-                          type="link"
-                          loading={k8sLoading}
-                          onClick={() => void openK8sModal(record, protocol)}
-                        >
-                          {protocols.length === 1 ? '连接' : `连接 ${protocol}`}
-                        </Button>
-                      ) : (
+                    {protocols.map((protocol) => {
+                      const label = protocols.length === 1 ? '连接' : `连接 ${protocol}`;
+                      if (!isWiredConnectProtocol(protocol)) {
+                        return (
+                          <Tooltip key={protocol} title="尚未支持">
+                            <Button type="link" disabled>
+                              {label}
+                            </Button>
+                          </Tooltip>
+                        );
+                      }
+                      if (isK8sProtocol(protocol)) {
+                        return (
+                          <Button
+                            key={protocol}
+                            type="link"
+                            loading={k8sLoading}
+                            onClick={() => void openK8sModal(record, protocol)}
+                          >
+                            {label}
+                          </Button>
+                        );
+                      }
+                      return (
                         <Link
                           key={protocol}
                           to="/workflow"
@@ -340,10 +373,10 @@ function AssetConnectPanel() {
                             protocol
                           }}
                         >
-                          <Button type="link">{protocols.length === 1 ? '连接' : `连接 ${protocol}`}</Button>
+                          <Button type="link">{label}</Button>
                         </Link>
-                      )
-                    )}
+                      );
+                    })}
                   </Space>
                 );
               }
