@@ -26,7 +26,7 @@ docker compose up -d
 - [研发总计划](docs/architecture/10-master-evaluation-and-roadmap.md) — 任务状态和完成度
 - [文档站](docs/site/index.md) — 安装、管理员和各功能说明
 - [API 契约](docs/api-contract.md) — 联调契约；完整路径以 `docs/site/openapi.json` 为准
-- [JumpServer 评估](docs/architecture/00-final-evaluation.md) — 2026-06 的评估记录，不描述当前完成度
+- [JumpServer 评估](docs/architecture/00-final-evaluation.md) — JumpServer 问题清单，以及 JanusGate 现在如何避开它们
 
 ## 技术栈
 

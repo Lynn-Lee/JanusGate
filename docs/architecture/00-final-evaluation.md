@@ -19,7 +19,7 @@
 2. deepseek-architect 的安全漏洞、依赖维护状态、代码可维护性和商业 PAM 能力差距评估。
 3. 双方 review 后补充的关键共识：OAuth2 CORS/client_id/state 问题、Django 4.1 SQL 注入 CVE 硬门禁、438 Mixin / 100+ import * / 4 monkey-patch 等可维护性量化指标，以及策略引擎预留 JIT / SSH CA / WebHook 扩展点。
 
-本文记录的是 2026-06 对 JumpServer 的评估结论。JanusGate 当前实现和任务状态以 `10-master-evaluation-and-roadmap.md` 为准。JumpServer 的问题清单仍然有效；文中凡是把 JanusGate 写成“尚未建设”的句子，都不再代表现在的代码。
+第 1–2 节是 2026-06 对 JumpServer 的问题清单，那些问题仍是 JumpServer 的问题。第 3 节起写的是 JanusGate 现在的代码，任务明细以 `10-master-evaluation-and-roadmap.md` 为准。
 
 ---
 
@@ -82,21 +82,20 @@ JumpServer 是一个功能完整、落地场景成熟的开源 PAM / 堡垒机�
 
 ---
 
-## 3. JanusGate 目标定位
+## 3. JanusGate 当前实现
 
-**面向企业和云原生环境的策略驱动 PAM / 零信任访问网关。**
+JanusGate 是策略驱动的 PAM / 零信任访问网关。后端是 FastAPI 和 SQLAlchemy，前端是 React。控制台有登录、资产、账号、会话、Workflow、组织、SSH CA、审计、作业和设置。
 
-核心叙事：不是单纯"阻断访问"，而是"让正确的人，在正确时间，以正确权限，经过正确审批和审计，安全连接正确资源"。
+已经落地的能力：
 
-核心能力：
-1. 身份统一认证
-2. 策略驱动授权
-3. 即时权限 JIT
-4. Secret / Vault 治理
-5. 多协议连接网关
-6. 全链路不可抵赖审计
-7. 连接器插件生态
-8. 安全默认、云原生部署、可观测治理
+1. 本地口令、TOTP、邮件/短信验证码、通行密钥，以及 OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2。只绑定已有用户。
+2. `PolicyDecisionService`：会话 deny-by-default，命令和登录 overlay，数据脱敏，审批策略 DSL。
+3. JIT，以及 `asset_grant` 和 `command_review` 多级工单。
+4. Vault envelope、Vault KV v2 HTTPS、外部 KMS gateway、break-glass、账号轮换、备份和恢复。真实云厂商 KMS 还没有现场联调。
+5. SSH/SFTP、K8s exec、PostgreSQL/MySQL，以及 RDP/VNC 图形租约。真实 Windows RDP 和浏览器图形重放还没有验收。
+6. 审计事件落库，带每租户 hash chain。分类日志覆盖操作、活动、文件传输、改密、作业和在线会话。
+7. 连接器独立 enrollment token、心跳、mTLS 指纹和公钥轮换。
+8. Redis token 存储、读副本、Prometheus `/metrics`、License 和文档站。OpenTelemetry 和 Loki 还没有。
 
 ---
 
@@ -137,77 +136,19 @@ JumpServer 是一个功能完整、落地场景成熟的开源 PAM / 堡垒机�
 
 ---
 
-## 6. 重构路线
+## 6. 这些建议在代码里的结果
 
-### Phase 0：紧急安全基线（1 周）
+| 当初要避开的问题 | 现在的代码 |
+|------------------|------------|
+| 空 SECRET_KEY | 少于 32 字符拒绝启动 |
+| 共享 BOOTSTRAP_TOKEN | 每个连接器独立 enrollment token |
+| AES-ECB | AES-256-GCM，secret 用 envelope |
+| Celery pickle | JSON 作业队列，拒绝敏感字段 |
+| OAuth state 不完整、OIDC 关 SSL | OIDC 和 OAuth2 强制 PKCE、HTTPS 和一次性 state |
+| SSH 弱算法和 TOFU | 现代算法白名单，主机密钥必须预先批准 |
+| 审计可篡改 | 每租户 hash chain，审计事件落库 |
 
-目标：新项目立项时直接避开 JumpServer 的 P0 风险。
-
-| # | 任务 |
-|---|------|
-| 1 | 强制 SECRET_KEY / bootstrap secret / DB secret 非空 |
-| 2 | 所有 token 比较使用恒定时间比较（hmac.compare_digest） |
-| 3 | Host 白名单显式配置 |
-| 4 | Secure Cookie 默认开启 |
-| 5 | 禁用全局 legacy SSH，改为资产级例外策略 |
-| 6 | 禁止 ECB，默认 AEAD（AES-256-GCM / ChaCha20-Poly1305） |
-| 7 | 禁止 pickle 任务序列化 |
-| 8 | 登录、TempToken、验证码、OAuth 回调独立限流 |
-| 9 | OAuth2 provider metadata 限制 CORS + 添加 state 参数验证 |
-
-### Phase 1：产品边界与核心模型（2-3 周）
-
-1. 定义 JanusGate 产品 PRD
-2. 定义开源版 / 企业版能力边界
-3. 定义核心领域模型：Identity、Resource、Credential、Policy、Session、AuditEvent
-4. 输出 API 风格规范、错误码规范、审计事件规范
-
-### Phase 2：策略引擎 MVP（4-6 周）
-
-1. 实现 PolicyDecisionService
-2. 支持 RBAC + ABAC + 时间窗口 + 来源 IP + MFA + 审批状态
-3. 支持 explain（权限诊断）
-4. 支持策略模拟
-5. 建立权限矩阵测试框架
-6. 预留 JIT 权限 / SSH CA / WebHook 扩展点
-
-### Phase 3：Credential Vault 与 SecretProvider（4-6 周）
-
-1. 设计 SecretProvider 接口
-2. 支持 DBEncryptedProvider、KMSProvider、VaultProvider
-3. 默认 envelope encryption
-4. Secret 读取强审计
-5. 凭据轮换、双写迁移、回滚
-
-### Phase 4：Connector API v2（6-8 周）
-
-1. Connector 注册和独立身份（API Key / 证书）
-2. 能力声明
-3. 版本兼容矩阵
-4. 短时连接 token（绑定 user/asset/account/source/connector）
-5. 连接前/连接中策略决策
-6. 审计事件上报（标准 schema、签名、重试）
-7. Connector SDK
-
-### Phase 5：会话与审计（6-8 周）
-
-1. SessionOrchestrator
-2. 命令审计
-3. 文件传输审计
-4. 会话录像元数据管理
-5. 审计链式哈希
-6. SIEM/Webhook/WORM 投递
-7. 审计失败补偿和告警
-
-### Phase 6：产品增强（长期）
-
-1. JIT 权限
-2. SSH CA
-3. 会话全文搜索
-4. 动态审批流
-5. CLI 客户端
-6. 多租户 / 多组织简化模式
-7. 安全运营 Dashboard
+JIT、SSH CA、命令检索、多级审批、多租户、WebHook 和文件传输审计都已经在代码里。还没有的是真实 Windows RDP 验收、真实云 KMS 现场联调、OpenTelemetry、Loki、CLI 客户端和安全运营 Dashboard。任务清单以 `10-master-evaluation-and-roadmap.md` 第 4 节为准。
 
 ---
 
@@ -215,15 +156,15 @@ JumpServer 是一个功能完整、落地场景成熟的开源 PAM / 堡垒机�
 
 | 领域 | 建议 |
 |------|------|
-| 后端框架 | Python 3.12+、Django LTS 或 FastAPI + SQLAlchemy（需团队决策） |
-| 数据库 | PostgreSQL 优先 |
-| 消息队列 | Redis Streams / RabbitMQ / NATS（禁止 pickle） |
-| 加密 | AES-256-GCM / ChaCha20-Poly1305；KMS/Vault 托管主密钥 |
-| 策略引擎 | 初期自研 PolicyDecisionService；中后期评估 OPA/Rego |
-| 前端 | Vue 3 / React，完全前后端分离 |
-| 部署 | Docker Compose + Helm + Kubernetes |
-| 可观测 | OpenTelemetry + Prometheus + Loki/ELK |
-| CI/CD | ruff、mypy、pytest、bandit、pip-audit、semgrep、SBOM、镜像扫描 |
+| 后端框架 | Python 3.12、FastAPI、SQLAlchemy 2.0 async |
+| 数据库 | PostgreSQL。测试用 sqlite。可选读副本 |
+| 消息队列 | Redis Streams 风格 JSON 队列，不用 pickle |
+| 加密 | AES-256-GCM。envelope DEK，本地 KMS、Vault KV v2 或外部 HTTPS KMS gateway |
+| 策略引擎 | 自研 `PolicyDecisionService` |
+| 前端 | React、TypeScript、Vite、Ant Design |
+| 部署 | Docker Compose 和 Helm。默认 1 副本，HPA 要求 Redis token 存储 |
+| 可观测 | Prometheus `/metrics`。OpenTelemetry 和 Loki 还没有 |
+| CI/CD | ruff、mypy、pytest、bandit、pip-audit、Trivy、SPDX SBOM、Cosign |
 
 ---
 
@@ -238,7 +179,7 @@ JanusGate 应避免变成 JumpServer 的"换皮重构"。建议采用：
 - Secret 和审计系统重新设计
 - 代码架构重新设计
 
-第一阶段最小闭环：
+这条闭环已经在代码里：
 
 ```
 用户登录 → 策略决策 → 资产授权 → 短时连接 token
@@ -246,4 +187,4 @@ JanusGate 应避免变成 JumpServer 的"换皮重构"。建议采用：
   → 会话结束 → 审计事件不可抵赖落库
 ```
 
-闭环打牢后，再逐步扩展 RDP、K8s、DB、JIT、SSH CA、Webhook 和企业版能力。
+同一套网关还接了 K8s exec、PostgreSQL/MySQL，以及 RDP/VNC 图形租约。JIT、SSH CA 和 WebHook 也已经落地。真实 Windows RDP 仍未验收。

@@ -170,4 +170,4 @@ CI 包含 ruff、mypy、pytest、bandit、pip-audit、Trivy，以及 Phase 5 的
 | `docs/architecture/11-phase6-t70-rdp-vnc-technical-design.md` | 图形通道实现 |
 | `docs/architecture/12-phase6-t70-graphical-lease-implementation-plan.md` | 图形租约 |
 | `docs/architecture/13-phase6-t70-integration.md` | 图形通道验收缺口 |
-| `docs/architecture/00-final-evaluation.md` | 2026-06 的 JumpServer 评估 |
+| `docs/architecture/00-final-evaluation.md` | JumpServer 问题清单，以及这些问题在当前代码里的结果 |
