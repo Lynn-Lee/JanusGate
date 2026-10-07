@@ -1943,6 +1943,9 @@ janusgate_http_request_duration_seconds_bucket{method="GET",path="/health",statu
 `KMS_TOKEN` 只进入 Authorization header，`KMS_KEY_ID` 绑定数据密钥；gateway 需要提供
 `POST /wrap` 与 `POST /unwrap` JSON contract。返回数据必须是 32 字节 data key 的 base64，
 非 2xx、无效响应或长度不符均 fail-closed，不把下游响应体或 token 写入日志。
+gateway 背后必须是真实云 CMK，禁止用本地 AES 伪装。
+
+`KMS_PROVIDER=aws-kms` 是默认正式云路径（厂商 AWS）：薄 boto3 适配器，同账号 CMK envelope。
 
 `BreakGlassAccessService` 提供连接器侧紧急访问 guard：actor 必须拥有 `admin` 或
 `vault:break-glass`，审批必须当前有效且 constraints 包含 `break_glass=true` 与目标 secret，
@@ -1961,7 +1964,8 @@ metadata，不记录 token 或 secret 明文。
 - `LocalKmsEnvelopeKeyProvider` 只接受 32 字节 master key；长度不匹配 fail-closed 为 `KMS_MASTER_KEY_MUST_BE_32_BYTES`。
 - wrapped DEK 使用带版本前缀的 AES-GCM 格式保存，不等于 DEK 明文或 hex 表示。
 - 错误 master key、损坏 wrapped key 或不支持格式均 fail-closed 为 `KMS_UNWRAP_DENIED`。
-- 真实云 KMS/HSM 现场联调与 Vault 非 dev 现场联调仍是后续切片；break-glass guard 已提供，但新增 API 仍不得返回 wrapped DEK、plaintext DEK 或凭据明文。
+- `KMS_PROVIDER=aws-kms` 装配 `AwsKmsEnvelopeKeyProvider`：`KMS_KEY_ID` + `KMS_AWS_REGION`（可选 `KMS_AWS_ENDPOINT_URL` HTTPS）。用 AWS KMS CMK `Encrypt`/`Decrypt` 包装 32 字节 DEK；wrapped 格式前缀 `aws-kms-v1:`。不可达、拒绝或错 key 时 fail-closed 为 `KMS_WRAP_FAILED` / `KMS_UNWRAP_DENIED`，异常信息不含明文 DEK 或 AWS 响应体。本地 AES adapter **不满足** #t50 云要求。
+- 真实 AWS CMK 现场联调与 Vault 非 dev 现场联调仍待目标环境证据；break-glass guard 已提供，但新增 API 仍不得返回 wrapped DEK、plaintext DEK 或凭据明文。
 
 ## Phase 5 Audit Compliance Report（#t54）
 
@@ -1975,8 +1979,8 @@ metadata，不记录 token 或 secret 明文。
 - `export_format`：当前为 `json`。
 - `content_type`：当前为 `application/vnd.janusgate.audit-compliance+json;version=1`。
 - `download_filename`：后端生成的安全文件名，格式为 `janusgate-<template>-<tenant>-<utc>.json`，只包含文件名安全字符。
-- `report_signature_algorithm`：默认本地实现为 `hmac-sha256`；配置 `COMPLIANCE_REPORT_SIGNER_PROVIDER=external-hmac` 后使用 `external-hmac-sha256`，后续真实 KMS/签章服务仍复用该字段标识算法。
-- `report_signature_key_id`：默认本地实现为 `local-secret-key`；外部 HMAC adapter 使用 `COMPLIANCE_REPORT_EXTERNAL_SIGNING_KEY_ID` 作为响应 key id，不回显真实 signing secret。
+- `report_signature_algorithm`：默认本地 `hmac-sha256`；`external-hmac` → `external-hmac-sha256`（**不算** #t54 云签章）；`aws-kms` → `aws-kms-hmac-sha256`（正式云路径，AWS KMS GenerateMac）。
+- `report_signature_key_id`：默认 `local-secret-key`；external-hmac 用 `COMPLIANCE_REPORT_EXTERNAL_SIGNING_KEY_ID`；aws-kms 用 `COMPLIANCE_REPORT_AWS_KMS_KEY_ID`（或回退 `KMS_KEY_ID`），不回显凭证。
 - `worm_storage_status`：当前为 `recorded`，表示本次导出已写入配置的 WORM 归档记录。
 - `worm_record_id`：本次归档记录 ID。
 - `worm_sequence_number`：WORM 归档序号，默认内存归档单调递增；`external-http` 模式使用外部归档服务返回的序号。
@@ -1988,7 +1992,8 @@ metadata，不记录 token 或 secret 明文。
 - 响应不返回原始 `metadata`、`message`、`resource_id`、`session_id`、凭据明文、token 或连接串。
 - 当前 WORM 归档支持默认内存 append-only store，以及配置驱动的 `external-http` adapter foundation。外部模式要求 `COMPLIANCE_REPORT_WORM_ARCHIVE_URL` 为 HTTPS URL，并通过 `COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN` 注入 bearer token；缺少 URL、非 HTTPS URL、缺少 token、非 2xx 响应或响应缺少 `record_id` / `sequence_number` 时 fail-closed。
 - 外部 WORM 请求 payload 只包含租户、模板、事件 ID、hash chain、报告期间、报表签名、签名算法/key id 和 `worm_content_hash`；不得发送原始 audit metadata、message、resource_id、session_id、token、secret 或连接串。
-- 签章支持本地 HMAC 与配置驱动 external HMAC adapter，后者缺少外部 key id 或 signing secret 时 fail-closed；真实云 KMS/证书签章服务仍是后续 Phase 5 切片。
+- 签章支持本地 HMAC、external HMAC（开发边界，**不满足** #t54 云要求）与 `aws-kms`（AWS KMS GenerateMac/VerifyMac）。aws-kms 缺少 key id/region 时 fail-closed；篡改报表摘要后 verify 必须失败。真实 CMK 现场证据仍待目标账号权限。
+- `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` 不得被表述为已满足 #t54 云 KMS 签章。
 
 ## 前端解析建议
 

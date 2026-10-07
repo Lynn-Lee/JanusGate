@@ -62,6 +62,40 @@ kubectl port-forward svc/janusgate 8000:8000 -n janusgate
 curl -fsS http://localhost:8000/health
 ```
 
+
+## Vault / 合规云 KMS（#t50 / #t54）
+
+正式云厂商默认 **AWS KMS**（同账号 CMK）。本地 AES 与 `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` **不满足**正式云要求。
+
+Vault envelope（DEK wrap/unwrap）：
+
+```bash
+KMS_PROVIDER=aws-kms
+KMS_KEY_ID=alias/janusgate-vault   # 或 CMK ARN；证据中可 redact
+KMS_AWS_REGION=ap-southeast-1
+# 可选：KMS_AWS_ENDPOINT_URL=https://kms.ap-southeast-1.amazonaws.com
+# 凭证：AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN 或 IAM 角色
+```
+
+SOC2 `report_signature`（GenerateMac / VerifyMac，需 **HMAC** 规格 CMK，可与 vault 对称 CMK 分离）：
+
+```bash
+COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms
+COMPLIANCE_REPORT_AWS_KMS_KEY_ID=alias/janusgate-compliance-mac
+COMPLIANCE_REPORT_AWS_KMS_REGION=ap-southeast-1
+COMPLIANCE_REPORT_AWS_KMS_MAC_ALGORITHM=HMAC_SHA_256
+```
+
+WORM 外部归档：
+
+```bash
+COMPLIANCE_REPORT_WORM_ARCHIVE_PROVIDER=external-http
+COMPLIANCE_REPORT_WORM_ARCHIVE_URL=https://worm.example.internal/archive
+COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN=...   # 仅 Secret 注入
+```
+
+现场 blocker：无 AWS CMK 权限时无法出具真实 wrap/unwrap 与云签章证据；非 dev Vault HTTPS 仍需目标集群。可用 `scripts/phase4-aws-kms-field-smoke.py` 探测环境并打印 redact 后的配置摘要。
+
 ## 多副本前置条件
 
 - `SESSION_CONNECTION_TOKEN_STORE=redis`。

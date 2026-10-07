@@ -69,11 +69,13 @@ class Settings(BaseSettings):
     VAULT_KV_PATH_PREFIX: str = "janusgate"
     VAULT_HTTP_TIMEOUT_SECONDS: float = 5.0
     VAULT_LOCAL_KMS_MASTER_KEY: str = ""
-    KMS_PROVIDER: Literal["local", "external-http"] = "local"
+    KMS_PROVIDER: Literal["local", "external-http", "aws-kms"] = "local"
     KMS_HTTP_ADDR: str = ""
     KMS_TOKEN: str = ""
     KMS_KEY_ID: str = ""
     KMS_HTTP_TIMEOUT_SECONDS: float = 5.0
+    KMS_AWS_REGION: str = ""
+    KMS_AWS_ENDPOINT_URL: str = ""
 
     # ── LDAP auth source (#t76) ──
     LDAP_ENABLED: bool = False
@@ -88,9 +90,13 @@ class Settings(BaseSettings):
     BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX: str = "janusgate:break-glass:"
 
     # ── Audit compliance report signing ──
-    COMPLIANCE_REPORT_SIGNER_PROVIDER: Literal["local-hmac", "external-hmac"] = "local-hmac"
+    COMPLIANCE_REPORT_SIGNER_PROVIDER: Literal["local-hmac", "external-hmac", "aws-kms"] = "local-hmac"
     COMPLIANCE_REPORT_EXTERNAL_SIGNING_KEY_ID: str = ""
     COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET: str = ""
+    COMPLIANCE_REPORT_AWS_KMS_KEY_ID: str = ""
+    COMPLIANCE_REPORT_AWS_KMS_REGION: str = ""
+    COMPLIANCE_REPORT_AWS_KMS_ENDPOINT_URL: str = ""
+    COMPLIANCE_REPORT_AWS_KMS_MAC_ALGORITHM: str = "HMAC_SHA_256"
     COMPLIANCE_REPORT_WORM_ARCHIVE_PROVIDER: Literal["memory", "external-http"] = "memory"
     COMPLIANCE_REPORT_WORM_ARCHIVE_URL: str = ""
     COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN: str = ""
@@ -181,6 +187,37 @@ class Settings(BaseSettings):
                 raise ValueError("KMS_TOKEN must be set when KMS_PROVIDER=external-http")
             if not self.KMS_KEY_ID.strip():
                 raise ValueError("KMS_KEY_ID must be set when KMS_PROVIDER=external-http")
+        if self.KMS_PROVIDER == "aws-kms":
+            if not self.KMS_KEY_ID.strip():
+                raise ValueError("KMS_KEY_ID must be set when KMS_PROVIDER=aws-kms")
+            if not self.KMS_AWS_REGION.strip():
+                raise ValueError("KMS_AWS_REGION must be set when KMS_PROVIDER=aws-kms")
+            if self.KMS_AWS_ENDPOINT_URL and not self.KMS_AWS_ENDPOINT_URL.startswith("https://"):
+                raise ValueError("KMS_AWS_ENDPOINT_URL must be HTTPS when set")
+        if self.COMPLIANCE_REPORT_SIGNER_PROVIDER == "aws-kms":
+            key_id = (
+                self.COMPLIANCE_REPORT_AWS_KMS_KEY_ID.strip()
+                or self.KMS_KEY_ID.strip()
+            )
+            region = (
+                self.COMPLIANCE_REPORT_AWS_KMS_REGION.strip()
+                or self.KMS_AWS_REGION.strip()
+            )
+            if not key_id:
+                raise ValueError(
+                    "COMPLIANCE_REPORT_AWS_KMS_KEY_ID or KMS_KEY_ID must be set "
+                    "when COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms"
+                )
+            if not region:
+                raise ValueError(
+                    "COMPLIANCE_REPORT_AWS_KMS_REGION or KMS_AWS_REGION must be set "
+                    "when COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms"
+                )
+            endpoint = self.COMPLIANCE_REPORT_AWS_KMS_ENDPOINT_URL.strip()
+            if endpoint and not endpoint.startswith("https://"):
+                raise ValueError("COMPLIANCE_REPORT_AWS_KMS_ENDPOINT_URL must be HTTPS when set")
+            if not self.COMPLIANCE_REPORT_AWS_KMS_MAC_ALGORITHM.strip():
+                raise ValueError("COMPLIANCE_REPORT_AWS_KMS_MAC_ALGORITHM must be set")
         if self.LDAP_ENABLED:
             if not self.LDAP_URL.startswith("ldaps://"):
                 raise ValueError("LDAP_URL must use ldaps:// when LDAP_ENABLED=true")

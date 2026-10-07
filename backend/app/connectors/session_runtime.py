@@ -418,8 +418,6 @@ def build_production_session_resolver(
 ) -> AssetVaultSessionConnectionResolver:
     """装配生产 SessionConnectionResolver：资产注册表 + Vault + 已批准主机密钥 / K8s CA。"""
 
-    from hashlib import sha256
-
     from app.connectors.asset_vault_resolver import (
         AssetVaultSessionConnectionResolver,
         CallableSecretUnwrapper,
@@ -429,11 +427,9 @@ def build_production_session_resolver(
     from app.core.database import AsyncSessionLocal
     from app.vault.provider import (
         AsyncEnvelopeEncryptedSecretProvider,
-        ExternalHttpKmsKeyProvider,
-        KmsKeyProvider,
-        LocalKmsEnvelopeKeyProvider,
         SqlAlchemySecretRecordStore,
         VaultHttpSecretUnwrapper,
+        build_kms_key_provider,
     )
 
     factory = session_factory or AsyncSessionLocal
@@ -449,20 +445,17 @@ def build_production_session_resolver(
             timeout_seconds=settings.VAULT_HTTP_TIMEOUT_SECONDS,
         )
     if secrets is None:
-        kms: KmsKeyProvider
-        if settings.KMS_PROVIDER == "external-http":
-            kms = ExternalHttpKmsKeyProvider(
-                endpoint=settings.KMS_HTTP_ADDR,
-                token=settings.KMS_TOKEN,
-                key_id=settings.KMS_KEY_ID,
-                timeout_seconds=settings.KMS_HTTP_TIMEOUT_SECONDS,
-            )
-        else:
-            master_key = settings.VAULT_LOCAL_KMS_MASTER_KEY.strip()
-            if master_key:
-                kms = LocalKmsEnvelopeKeyProvider.from_base64_master_key(master_key)
-            else:
-                kms = LocalKmsEnvelopeKeyProvider(master_key=sha256(settings.SECRET_KEY.encode()).digest())
+        kms = build_kms_key_provider(
+            provider=settings.KMS_PROVIDER,
+            key_id=settings.KMS_KEY_ID,
+            region_name=settings.KMS_AWS_REGION,
+            endpoint_url=settings.KMS_AWS_ENDPOINT_URL,
+            http_addr=settings.KMS_HTTP_ADDR,
+            token=settings.KMS_TOKEN,
+            timeout_seconds=settings.KMS_HTTP_TIMEOUT_SECONDS,
+            local_master_key_b64=settings.VAULT_LOCAL_KMS_MASTER_KEY,
+            secret_key=settings.SECRET_KEY,
+        )
 
         async def _unwrap(secret_id: str) -> str:
             async with factory() as session:

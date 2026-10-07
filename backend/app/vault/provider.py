@@ -7,7 +7,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
@@ -127,6 +127,93 @@ class ExternalHttpKmsKeyProvider:
         if not isinstance(body, dict):
             raise ValueError(f"{error_code}_RESPONSE_INVALID")
         return body
+
+
+
+class AwsKmsEnvelopeKeyProvider:
+    """AWS KMS CMK envelope adapter：用真实云 CMK Encrypt/Decrypt 包装 DEK。
+
+    本地 AES（``LocalKmsEnvelopeKeyProvider``）仅供开发/测试，不满足 #t50 云 KMS 要求。
+    凭证走标准 AWS 解析链（环境变量 / 共享配置 / IAM 角色），禁止把本地主密钥伪装成云 KMS。
+    失败只抛出稳定错误码，不把明文 DEK、密文原文或 AWS 响应体写入异常信息。
+    """
+
+    _WRAPPED_KEY_PREFIX = "aws-kms-v1"
+
+    def __init__(
+        self,
+        *,
+        key_id: str,
+        region_name: str,
+        endpoint_url: str | None = None,
+        client: Any | None = None,
+    ) -> None:
+        if not key_id.strip():
+            raise ValueError("KMS_KEY_ID must be set when KMS_PROVIDER=aws-kms")
+        if not region_name.strip():
+            raise ValueError("KMS_AWS_REGION must be set when KMS_PROVIDER=aws-kms")
+        self._key_id = key_id.strip()
+        self._region_name = region_name.strip()
+        self._endpoint_url = endpoint_url.strip() if endpoint_url and endpoint_url.strip() else None
+        self._client = client
+
+    def wrap_key(self, plaintext_key: bytes) -> str:
+        if len(plaintext_key) != 32:
+            raise ValueError("SECRET_DATA_KEY_INVALID")
+        try:
+            response = self._kms_client().encrypt(
+                KeyId=self._key_id,
+                Plaintext=plaintext_key,
+                EncryptionContext={"janusgate": "vault-dek"},
+            )
+            ciphertext = response.get("CiphertextBlob")
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("KMS_WRAP_FAILED") from exc
+        if not isinstance(ciphertext, (bytes, bytearray)) or not ciphertext:
+            raise ValueError("KMS_WRAP_RESPONSE_INVALID")
+        return ":".join(
+            [
+                self._WRAPPED_KEY_PREFIX,
+                base64.urlsafe_b64encode(bytes(ciphertext)).decode(),
+            ]
+        )
+
+    def unwrap_key(self, wrapped_key: str) -> bytes:
+        if not wrapped_key.strip():
+            raise ValueError("KMS_UNWRAP_DENIED")
+        try:
+            prefix, encoded = wrapped_key.split(":", maxsplit=1)
+            if prefix != self._WRAPPED_KEY_PREFIX:
+                raise ValueError("UNSUPPORTED_KMS_WRAPPED_KEY")
+            ciphertext = base64.urlsafe_b64decode(encoded.encode())
+            response = self._kms_client().decrypt(
+                CiphertextBlob=ciphertext,
+                EncryptionContext={"janusgate": "vault-dek"},
+            )
+            plaintext = response.get("Plaintext")
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — opaque fail-closed
+            raise ValueError("KMS_UNWRAP_DENIED") from exc
+        if not isinstance(plaintext, (bytes, bytearray)) or len(plaintext) != 32:
+            raise ValueError("SECRET_DATA_KEY_INVALID")
+        return bytes(plaintext)
+
+    def _kms_client(self) -> Any:
+        if self._client is not None:
+            return self._client
+        try:
+            import boto3
+        except ImportError as exc:  # pragma: no cover
+            raise ValueError("KMS_AWS_SDK_UNAVAILABLE") from exc
+        kwargs: dict[str, str] = {"region_name": self._region_name}
+        if self._endpoint_url:
+            kwargs["endpoint_url"] = self._endpoint_url
+        self._client = boto3.client("kms", **kwargs)
+        return self._client
+
 
 
 class VaultHttpSecretUnwrapper:
@@ -252,6 +339,47 @@ class LocalKmsEnvelopeKeyProvider:
         if len(data_key) != 32:
             raise ValueError("SECRET_DATA_KEY_INVALID")
         return data_key
+
+
+def build_kms_key_provider(
+    *,
+    provider: str,
+    key_id: str = "",
+    region_name: str = "",
+    endpoint_url: str = "",
+    http_addr: str = "",
+    token: str = "",
+    timeout_seconds: float = 5.0,
+    local_master_key_b64: str = "",
+    secret_key: str = "",
+    http_client: httpx.Client | None = None,
+    aws_client: Any | None = None,
+) -> KmsKeyProvider:
+    """按配置装配 KMS adapter；``local`` 仅开发，``aws-kms`` / ``external-http`` 才是云路径。"""
+
+    if provider == "aws-kms":
+        return AwsKmsEnvelopeKeyProvider(
+            key_id=key_id,
+            region_name=region_name,
+            endpoint_url=endpoint_url or None,
+            client=aws_client,
+        )
+    if provider == "external-http":
+        return ExternalHttpKmsKeyProvider(
+            endpoint=http_addr,
+            token=token,
+            key_id=key_id,
+            timeout_seconds=timeout_seconds,
+            http_client=http_client,
+        )
+    master_key = local_master_key_b64.strip()
+    if master_key:
+        return LocalKmsEnvelopeKeyProvider.from_base64_master_key(master_key)
+    if not secret_key:
+        raise ValueError("SECRET_KEY must be set for local KMS fallback")
+    from hashlib import sha256
+
+    return LocalKmsEnvelopeKeyProvider(master_key=sha256(secret_key.encode()).digest())
 
 
 class SecretRecordStore(Protocol):

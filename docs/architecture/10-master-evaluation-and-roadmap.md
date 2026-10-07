@@ -25,8 +25,8 @@
 | 阶段 | 状态 | 代码里已经有的 | 还没有的 |
 |------|------|----------------|----------|
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
-| Phase 4 | 代码已落地 | 多租户、账号轮换、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope、Prometheus、JSON 作业队列 | 真实云 KMS/HSM 现场联调 |
-| Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA 模板、合规导出、压测脚本、SBOM/Cosign/Trivy、发布检查、License、文档站 | 真实集群、真实压测证据包、Alertmanager 演练、生产发布演练 |
+| Phase 4 | 代码已落地 | 多租户、账号轮换、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
+| Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA 模板、合规导出（含 AWS KMS MAC 签章路径）、压测脚本、SBOM/Cosign/Trivy、发布检查、License、文档站 | 真实集群、真实压测证据包、Alertmanager 演练、生产发布演练；合规云签章现场 CMK |
 | Phase 6 | 基础切片已合入；#t70 本刀代码就绪 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`），以及第 4 节其余缺口 |
 
 ## 3. 任务状态
@@ -53,7 +53,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t47 通知基础 | 完成 | WebHook、规则、投递、重试和死信。渠道扩展在 #t75 | — |
 | #t48 审批策略 | 完成 | 模板、版本、灰度、回滚，以及第 3.4 节列出的 DSL | — |
 | #t49 审计报表 | 完成 | `GET /api/v1/audits/reports/summary`，审计页汇总卡 | 告警和 Dashboard |
-| #t50 Vault | 代码已合入，现场未验收 | envelope、本地 KMS、Vault KV v2 HTTPS、外部 KMS gateway、break-glass | 真实云 KMS/HSM，非 dev Vault |
+| #t50 Vault | 代码已合入，现场未验收 | envelope、本地 KMS（仅开发）、**AWS KMS CMK** `Encrypt`/`Decrypt` adapter、Vault KV v2 HTTPS、外部 KMS gateway、break-glass | 真实 AWS CMK 现场 wrap/unwrap + 否定用例；非 dev Vault HTTPS |
 | #t51 指标 | 完成 | `GET /metrics`，标签只有 method、路由模板和状态码 | OpenTelemetry、Loki |
 | #t52 作业队列 | 完成 | JSON-only Redis Streams。白名单见 #t73 和 #t77。拒绝敏感字段，不用 pickle | — |
 
@@ -62,7 +62,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 任务 | 状态 | 代码 | 未做 |
 |------|------|------|------|
 | #t53 高可用 | 代码已合入，现场未验收 | `SESSION_CONNECTION_TOKEN_STORE=redis`，Sentinel/Cluster，读副本，HPA 要求 Redis token 存储。默认 `replicaCount` 仍是 1 | 真实多副本主链路验收 |
-| #t54 合规报表 | 代码已合入，现场未验收 | SOC2 JSON 导出、HMAC 签名、内存或 HTTPS WORM | 真实云 KMS 签章 |
+| #t54 合规报表 | 代码已合入，现场未验收 | SOC2 JSON 导出、本地/external HMAC（**不算**云签章）、**AWS KMS GenerateMac/VerifyMac**、内存或 HTTPS WORM（含真实 TLS 往返测试） | 真实 AWS HMAC CMK 现场签章/篡改验签；外部 WORM 目标环境 HTTPS |
 | #t55 容量 | 代码已合入，现场未验收 | 真实压测脚本 `scripts/phase5-core-api-load-test.sh`，证据校验 `scripts/phase5-load-test-evidence-smoke.sh` | 填好的真实环境证据包 |
 | #t56 供应链与告警规则 | 代码已合入，现场未验收 | Trivy、SPDX SBOM、Cosign、`deploy/monitoring/phase5-runtime-alerts.yaml` | Alertmanager 现场演练 |
 | #t57 发布检查 | 代码已合入，现场未验收 | 版本号、迁移检查、`helm rollback` runbook 被 CI 覆盖 | 生产发布和破坏性迁移演练 |
@@ -103,7 +103,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 这些是代码或验收里仍然空着的部分，按这个顺序继续：
 
 1. #t70 **本刀已就绪**（代码门可合入）：后端 RDP NLA/TLS、控制台内 Guacamole 重放、MinIO smoke 与 fail-closed。**现场 blocker**：真/云 Windows 验收（**不能**用 Win Docker；Mac 与 Cursor 云端机均无法起 Windows 容器）；MinIO/OSS 需可写存储或自有 Compose/K8s（Cursor 云端机无 Docker/root，不能在云端机内起 MinIO 当正式证据）。详见 `13`。
-2. 真实云 KMS/HSM、非 dev Vault、合规报表的云签章。
+2. #t50/#t54 真实 AWS CMK 现场证据（wrap/unwrap + 否定用例；GenerateMac 签章与篡改验签）、非 dev Vault HTTPS；`EXTERNAL_HMAC_SECRET` 不算 #t54 云签章。
 3. 真实 Kubernetes 多副本、压测证据包、Alertmanager 演练、生产发布演练。
 4. 用户组目录、密码历史、登录申请和资产登录复核工单。
 5. K8s 交互式 PTY 与 attach。
@@ -127,7 +127,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 资产 | 八类资产、协议、网域、标签、资产树 | 收藏 |
 | 资产授权 | 节点继承和 AssetPermission | 用户组目录 |
 | ACL | 命令、脱敏、三类 overlay、命令复核 | 默认最小密码长度 8 |
-| 账号 | 八类作业、网关校验、备份和恢复 | 更广风险类型、真实云 KMS |
+| 账号 | 八类作业、网关校验、备份和恢复；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
 | 会话 | SSH、K8s、数据库、图形租约、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪） |
 | 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec、数据库代理、guacd | K8s 交互式 PTY |
@@ -136,7 +136,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 通知 | WebHook、IM、短信、邮件、站内信 | 模板和投递报表 |
 | 作业中心 | Playbook、临时命令、周期、runas | 真实目标机验收 |
 | 标签 | 资产标签 | 其他资源类型 |
-| 报表 | 汇总、SOC2、报表目录 | 自定义 SQL |
+| 报表 | 汇总、SOC2（AWS KMS MAC 签章路径）、报表目录 | 自定义 SQL；真实 HMAC CMK 现场签章证据 |
 | 系统配置 | 环境变量、License、四项租户设置 | 更广配置项 |
 | K8s | exec、TokenRequest、namespace、TLS | 交互式 PTY 和 attach |
 

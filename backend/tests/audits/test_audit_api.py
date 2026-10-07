@@ -40,6 +40,9 @@ class RecordingComplianceReportSigner:
         assert report.template == "soc2-access"
         return "external-signed-report"
 
+    def verify(self, report, signature: str) -> bool:
+        return signature == self.sign(report)
+
 
 class RecordingComplianceReportArchiveStore:
     def __init__(self) -> None:
