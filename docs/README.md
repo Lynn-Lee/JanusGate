@@ -8,4 +8,4 @@ Phase 5 #t59 文档站 foundation 从 [`docs/site/index.md`](site/index.md) 开�
 
 Phase 5 #t55 性能证据归档合约位于 [`performance/phase5-load-test-evidence-template.json`](performance/phase5-load-test-evidence-template.json)，用于真实 endpoint mix 压测后记录目标环境、runner 配置、聚合结果、容量模型结果和 artifact manifest；`scripts/phase5-load-test-evidence-smoke.sh` 会校验必填字段和敏感字段名边界。
 
-Phase 6 专项文档以 [`site/index.md`](site/index.md) 的导航为完整清单，并随 `scripts/build-docs-site.sh` 拷贝进 `manifest.json`。其中包括 SSH / K8s / 数据库 / 图形通道、网域、ACL、资产树、RBAC、资产类型与协议、审计类型、作业中心、通知渠道、平台治理、账号自动化，以及 RADIUS、邮件验证码、短信验证码、CAS、通行密钥和 SAML2。历史评估与专项设计（`architecture/00`、`02`、`03`、`04`、`06`、`08`、`11`、`12`）不描述当前完成度；图形通道的当前验收边界见 `architecture/13-phase6-t70-integration.md`。
+Phase 6 专项文档以 [`site/index.md`](site/index.md) 的导航为完整清单，并随 `scripts/build-docs-site.sh` 拷贝进 `manifest.json`。其中包括 SSH / K8s / 数据库 / 图形通道、网域、ACL、资产树、RBAC、资产类型与协议、审计类型、作业中心、通知渠道、平台治理、账号自动化，以及 RADIUS、邮件验证码、短信验证码、CAS、通行密钥和 SAML2。历史评估与专项设计（`architecture/00`、`02`、`03`、`04`、`06`、`08`）不描述当前完成度。图形通道的当前实现见 `architecture/11-phase6-t70-rdp-vnc-technical-design.md` 与 `architecture/12-phase6-t70-graphical-lease-implementation-plan.md`，验收缺口见 `architecture/13-phase6-t70-integration.md`。

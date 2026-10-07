@@ -1,5 +1,7 @@
 # Phase 6 #t70 集成记录
 
+> 实现说明见 [`11-phase6-t70-rdp-vnc-technical-design.md`](11-phase6-t70-rdp-vnc-technical-design.md)。本文件只记录哪些连接点已经验证、哪些还没有目标环境。
+
 ## 本轮连接点
 
 | 连接点 | 当前状态 | 证据 |
@@ -55,7 +57,7 @@ Docker network 和 bucket，并在实际 backend image 中执行 `S3CompatibleGr
 
 - 单元测试使用 fake Guacamole server，只证明 framing、错误映射和生命周期，不证明真实目标连接。
 - 真实 guacd smoke 只证明 guacd 进程和 RDP/VNC client plugin 可加载，不证明目标凭据、TLS/NLA、图形帧、录像或浏览器体验。
-- 本轮没有连接真实云 bucket、没有连接真实目标、没有部署 Helm，也没有修改远端 Git。
+- 当时的验证没有连接真实云 bucket，也没有连接真实 Windows 目标。这两项仍未验收。
 
 ## 未完成项
 
