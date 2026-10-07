@@ -71,16 +71,16 @@ The API contract, deployment guide, master roadmap, README, and this QA evidence
 
 CI executes the Phase 3 deploy smoke through `.github/workflows/ci.yml`: `docker compose config`, `scripts/phase3-compose-health-smoke.sh`, `helm lint deploy/helm/janusgate`, and `helm template janusgate deploy/helm/janusgate` with disposable test values for the required Helm secret fields.
 
-The Compose smoke starts backend plus dependencies, calls `/health`, and removes its containers and volumes on exit. Helm remains single-replica by default until Phase 4 introduces a shared connection-token/session store.
+The Compose smoke starts backend plus dependencies, calls `/health`, and removes its containers and volumes on exit. The Helm chart still defaults to `replicaCount: 1`. A shared Redis connection-token store and optional HPA already exist; enabling autoscaling requires `config.sessionConnectionTokenStore=redis`.
 
 ## Documentation evidence
 
 | Document | Status |
 | --- | --- |
-| `docs/architecture/10-master-evaluation-and-roadmap.md` | Tracks Phase 3 #t41 and Phase 4 startup condition |
-| `docs/api-contract.md` | Documents Phase 3 API and connection token contract |
-| `deploy/README.md` | Documents CI, Compose, Helm, and shared token-store deployment boundary |
-| `README.md` | Lists Phase 3 smoke and QA evidence entry points |
+| `docs/architecture/10-master-evaluation-and-roadmap.md` | Current task and completion record |
+| `docs/api-contract.md` | API contract; full paths are in `docs/site/openapi.json` |
+| `deploy/README.md` | CI, Compose, Helm, and the Redis token-store boundary |
+| `README.md` | Current console routes and smoke entry points |
 
 ## Next scope
 

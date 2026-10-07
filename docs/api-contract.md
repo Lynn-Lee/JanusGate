@@ -576,7 +576,7 @@ template=soc2-access
 
 - 模拟结果只基于当前租户策略；跨租户策略不会被读取或命中。
 - 响应只返回决策解释和 obligations，不返回凭据、连接 token、Webhook secret 或任何下游密钥。
-- 当前切片模拟已保存策略模板、`context_equals` / `context_in` / `context_number_gte` / `context_number_lte` / `context_number_between` / `context_number_not_between` / `context_not_equals` / `context_not_in` / `context_exists` / `context_contains` / `context_not_contains` / `context_starts_with` / `context_ends_with` / `context_matches_regex` / `context_ip_in_cidr` / `context_time_between` / `context_time_not_between` DSL 条件、`all` / `any` 组合表达式和 rollout 分桶；更多 DSL 操作符仍待后续切片。
+- 策略模拟使用当前代码里的全部 DSL 条件：`context_equals`、`context_in`、`context_number_gt`、`context_number_gte`、`context_number_lt`、`context_number_lte`、`context_number_between`、`context_number_not_between`、`context_not_equals`、`context_not_in`、`context_exists`、`context_contains`、`context_not_contains`、`context_starts_with`、`context_ends_with`、`context_matches_regex`、`context_ip_in_cidr`、`context_time_between`、`context_time_not_between`，以及 `all` / `any` 和 rollout 分桶。
 
 ## Phase 4 Webhook Endpoint API（#t47）
 
@@ -730,11 +730,9 @@ template=soc2-access
 当前提供 `LdapAuthenticator`：仅允许 `ldaps://`，使用服务账号搜索当前用户名，再用用户密码
 执行二次 bind；LDAP filter 会 escape 用户输入，连接设置网络/操作超时，异常不回显 LDAP 响应或
 用户密码。`POST /api/v1/auth/login` 在本地密码失败且 `LDAP_ENABLED=true` 时使用该 adapter，
-只绑定当前 `LDAP_TENANT_ID` 下已有 active 用户，不自动 provisioning。真实 LDAP 目标联调仍待后续切片。
+只绑定当前 `LDAP_TENANT_ID` 下已有 active 用户，不自动 provisioning。仓库里没有真实 LDAP 目录的现场联调记录。
 
-同时提供 `OAuth2Service` adapter foundation：authorization-code + mandatory PKCE S256、state/next
-参数边界、HTTPS authorization/token/userinfo endpoints、client secret 仅进入 token request body，
-userinfo 只接受 email identity；真实 provider 配置持久化和登录路由接入仍待后续切片。
+OAuth2 登录已经接入：租户级 `OAuth2Provider` 持久化配置，`GET/PUT /api/v1/auth/oauth2/settings`，以及 `start`、`callback`、`exchange`。授权码必须带 PKCE S256。authorization、token、userinfo 必须是 HTTPS。client secret 只进入 token 请求体，响应不回显。userinfo 只用 email 匹配已有用户。真实 IdP 的现场联调记录不在仓库里。
 
 ## Phase 6 通知渠道扩展 API（#t75）
 
@@ -1672,7 +1670,7 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 3. 服务端把浏览器的 `connect` 参数丢弃，使用 Asset/Account/Vault resolver 生成的参数向 guacd 建连；密码不回传浏览器。
 4. guacd 返回 `ready` 后租约进入 `active`；断开、超时或错误进入 `closed` / `failed`。
 
-当前实现已验证 fake WebSocket 与 fake guacd 的协议契约，以及固定 `guacamole/guacd:1.6.0` 的 `select → args` 真实握手；真实 RDP/VNC 目标连接、浏览器图形体验和完整录像链路仍待后续验收。
+已验证：fake WebSocket 与 fake guacd 的协议契约；固定 `guacamole/guacd:1.6.0` 的 `select → args` 握手；最小 RFB 服务上的 VNC `connect`；本地录像 finalize 与 manifest；S3Mock 上的对象存储适配器。尚未验收：真实 Windows RDP、浏览器里的图形重放、真实目标上产生的录像内容。
 
 ### GET `/api/v1/session-recordings/{recording_id}/graphical-manifest`
 
