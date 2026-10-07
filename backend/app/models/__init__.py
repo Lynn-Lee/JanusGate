@@ -45,7 +45,7 @@ from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.ssh_ca import SshCertificate, SshCertificateAuthority
 from app.models.tenancy import Organization, Project, Team, Tenant
-from app.models.user import ApiKey, User
+from app.models.user import ApiKey, PasswordHistory, User
 from app.models.user_group import UserGroupMembershipModel, UserGroupModel
 from app.models.vault import SecretRecordModel
 from app.models.webhook import (
@@ -132,6 +132,7 @@ __all__ = [
     "Tenant",
     "TenantSetting",
     "TenantSettingRevision",
+    "PasswordHistory",
     "User",
     "UserGroupMembershipModel",
     "UserGroupModel",

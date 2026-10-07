@@ -448,12 +448,20 @@ async def test_auth_service_password_totp_and_api_key_paths(monkeypatch: pytest.
     monkeypatch.setattr(auth_service_module, "password_min_length_for_tenant", _min_length)
     monkeypatch.setattr(auth_service_module, "reject_if_leaked", _no_leak)
 
+    async def _no_reuse(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def _no_enqueue(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(auth_service_module, "reject_if_password_reused", _no_reuse)
+    monkeypatch.setattr(auth_service_module, "enqueue_password_history", _no_enqueue)
+    monkeypatch.setattr(auth_service_module, "has_usable_local_password", lambda _user: True)
+
     with pytest.raises(ValueError, match="用户不存在"):
         await AuthService.change_password(FakeDB(ScalarResult(None)), 1, "old", "NewPass-123")
     with pytest.raises(ValueError, match="当前密码错误"):
         await AuthService.change_password(FakeDB(ScalarResult(user())), 1, "bad", "NewPass-123")
-    with pytest.raises(ValueError, match="新密码不能与当前密码相同"):
-        await AuthService.change_password(FakeDB(ScalarResult(user())), 1, "old", "old")
     with pytest.raises(ValueError, match="weak"):
         await AuthService.change_password(FakeDB(ScalarResult(user())), 1, "old", "weak")
 

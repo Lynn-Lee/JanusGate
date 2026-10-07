@@ -38,7 +38,7 @@ scripts/build-docs-site.sh dist/docs-site
 - Automation：`/api/v1/automation/jobs/asset-scans`、credential rotations、playbooks 和 job runs。
 - Account automation：`/api/v1/automation/jobs/account-verifies`、`account-pushes`、`account-checks`、`account-change-secrets`、`account-removes`、`account-gathers`；队列只携带账号/资产 ID，远端失败 fail-closed。
 - Admin：`/api/v1/admin/license-summary` 与 admin-only `POST /api/v1/admin/license-config`。
-- Governance：`/api/v1/governance/labels/`、`/settings`、`/preferences`、`/leak-passwords`、`/reports`；详见[平台治理](platform-governance.md)。
+- Governance：`/api/v1/governance/labels/`、`/settings`、`/preferences`、`/leak-passwords`、`/reports`；详见[平台治理](platform-governance.md)。本地密码历史见同页「本地密码历史」。
 - RBAC：`/api/v1/rbac/` 角色、绑定、对象权限与 `GET /api/v1/rbac/effective`。详见[RBAC 角色与权限](rbac.md)。
 - ACL：命令过滤、数据脱敏，以及登录、资产登录、连接方式 overlay。判定进入 PolicyDecisionService。SSH/K8s/PTY/DB 在执行前调用。详见[命令过滤 ACL](acl-command-filter.md)。
 - Asset tree / AssetPermission：`/api/v1/asset-nodes/`、`/api/v1/asset-nodes/{node_id}/assets`、`/api/v1/asset-nodes/{node_id}/permissions`、`/api/v1/asset-permissions/by-asset/{asset_id}` 和 `/api/v1/asset-permissions/{permission_id}`；详见[资产树与 AssetPermission](asset-tree-authorization.md)。

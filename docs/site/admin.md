@@ -69,6 +69,7 @@ External license service evidence 固定在 `docs/site/fixtures/license-operatio
 - SOC2 合规报表导出只返回事件 ID、hash chain 边界、签名和 WORM 归档元数据，不返回原始 metadata、message、resource_id 或 session_id 明细。
 - 正式 #t54 云签章配置 `COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms`（AWS KMS MAC）。`external-hmac` / `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` 仅开发边界，**不算**云 KMS 签章。篡改报表摘要后 `verify` 必须失败。
 - 设置页提供用户偏好、资源标签、白名单系统配置和泄露密码库（只展示 SHA-256）。
+- 本地密码历史：自助改密与管理员重置本地影子时拒绝复用当前或近 5 条；错误文案「不能使用最近用过的密码」；响应不回显 hash。
 
 ## 运维门禁
 

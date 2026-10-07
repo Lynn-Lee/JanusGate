@@ -18,6 +18,11 @@ from app.core.security import (
 )
 from app.models.user import ApiKey, User
 from app.services.leak_passwords import reject_if_leaked
+from app.services.password_history import (
+    enqueue_password_history,
+    has_usable_local_password,
+    reject_if_password_reused,
+)
 from app.services.tenant_settings import password_min_length_for_tenant
 
 
@@ -69,10 +74,10 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user:
             raise ValueError("用户不存在")
+        if not has_usable_local_password(user):
+            raise ValueError("当前账号未设置本地密码")
         if not verify_password(old_password, user.password_hash):
             raise ValueError("当前密码错误")
-        if old_password == new_password:
-            raise ValueError("新密码不能与当前密码相同")
         violations = password_policy_violations(new_password)
         if violations:
             raise ValueError("; ".join(violations))
@@ -80,6 +85,33 @@ class AuthService:
         if len(new_password) < min_length:
             raise ValueError(f"密码长度不能少于 {min_length} 位")
         await reject_if_leaked(db, tenant_id=user.tenant_id, password=new_password)
+        await reject_if_password_reused(db, user=user, new_password=new_password)
+        old_hash = user.password_hash
+        await enqueue_password_history(db, user=user, old_password_hash=old_hash)
+        user.password_hash = hash_password(new_password)
+        user.password_changed_at = datetime.now(UTC)
+        await db.commit()
+
+    @staticmethod
+    async def reset_local_password(
+        db: AsyncSession, user_id: int, new_password: str
+    ) -> None:
+        """管理员重置本地影子口令：有本地 hash 时入队历史；纯 IdP 无本地 hash 仅写入新影子。"""
+
+        result = await db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+        if not user:
+            raise ValueError("用户不存在")
+        violations = password_policy_violations(new_password)
+        if violations:
+            raise ValueError("; ".join(violations))
+        min_length = await password_min_length_for_tenant(db, user.tenant_id)
+        if len(new_password) < min_length:
+            raise ValueError(f"密码长度不能少于 {min_length} 位")
+        await reject_if_leaked(db, tenant_id=user.tenant_id, password=new_password)
+        await reject_if_password_reused(db, user=user, new_password=new_password)
+        if has_usable_local_password(user):
+            await enqueue_password_history(db, user=user, old_password_hash=user.password_hash)
         user.password_hash = hash_password(new_password)
         user.password_changed_at = datetime.now(UTC)
         await db.commit()

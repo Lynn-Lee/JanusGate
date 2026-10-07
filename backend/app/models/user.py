@@ -57,3 +57,16 @@ class ApiKey(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="api_keys")
+
+
+class PasswordHistory(Base):
+    """本地口令历史：只存与当前相同的 bcrypt 哈希，API/导出永不回显。"""
+
+    __tablename__ = "password_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

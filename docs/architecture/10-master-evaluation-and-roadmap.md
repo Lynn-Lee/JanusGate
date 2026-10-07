@@ -92,7 +92,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t76 认证 | 代码已合入，现场未验收 | OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码。只绑定已有用户。TOTP 优先于短信，短信优先于邮件 | LDAP 自动开户、UKey、真实 IdP 联调。人脸不做 |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据 | 真实目标机批量执行验收 |
 | #t78 审计与会话 | 代码已合入，现场未验收 | 操作、活动、文件传输、改密、作业、在线会话。会话共享和观察 WebSocket。端点路由。数据库或 Elasticsearch/OpenSearch 检索 | 集成应用日志。真实环境录像验收 |
-| #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录 | 其他资源标签、自定义 SQL、密码历史 |
+| #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
 
 审批 DSL 的条件是：`context_equals`、`context_in`、`context_number_gt`、`context_number_gte`、`context_number_lt`、`context_number_lte`、`context_number_between`、`context_number_not_between`、`context_not_equals`、`context_not_in`、`context_exists`、`context_contains`、`context_not_contains`、`context_starts_with`、`context_ends_with`、`context_matches_regex`、`context_ip_in_cidr`、`context_time_between`、`context_time_not_between`，以及 `all` / `any`。
 
@@ -105,7 +105,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 1. #t70 **本刀已就绪**（代码门可合入）：后端 RDP NLA/TLS、控制台内 Guacamole 重放、MinIO smoke 与 fail-closed。**现场 blocker**：真/云 Windows 验收（**不能**用 Win Docker；Mac 与 Cursor 云端机均无法起 Windows 容器）；MinIO/OSS 需可写存储或自有 Compose/K8s（Cursor 云端机无 Docker/root，不能在云端机内起 MinIO 当正式证据）。详见 `13`。
 2. #t50/#t54 真实 AWS CMK 现场证据（wrap/unwrap + 否定用例；GenerateMac 签章与篡改验签）、非 dev Vault HTTPS；`EXTERNAL_HMAC_SECRET` 不算 #t54 云签章。
 3. #t53/#t55/#t56/#t57 真实 Kubernetes 多副本 + kill-pod token 主链路、真实压测证据包、Alertmanager 现场 firable 通知演练、准生产 helm upgrade + 破坏性迁移回滚演练（Studio 配置锁与脱敏证据契约已合入；无集群/无压测 URL/无目标 AM 时保持「代码已合入，现场未验收」）。
-4. 密码历史、登录申请和资产登录复核工单。（用户组目录已完成：后端成员表解析 + 设置页控制台；嵌套/LDAP/审批绑组/LoginACL 绑组不做）
+4. 登录申请和资产登录复核工单。（用户组目录与本地密码历史已完成：近 5 条 bcrypt、改密/管理员重置/创建入密走同一 helper；嵌套/LDAP/审批绑组/LoginACL 绑组不做）
 5. K8s 交互式 PTY 与 attach。
 6. 数据库 SCRAM、`caching_sha2_password`、Oracle、SQL Server。
 7. LDAP 自动开户、UKey、真实 IdP 联调。
@@ -121,7 +121,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 域 | 已有 | 缺口 |
 |----|------|------|
 | 身份认证 | 口令、TOTP、邮件/短信验证码、通行密钥、OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2 | 自动开户、UKey、真实 IdP |
-| 用户与用户组 | 用户和偏好；用户组目录 CRUD/成员；鉴权边界从成员表解析 `group_ids`（忽略 JWT 伪造） | 密码历史；嵌套/LDAP 同步 |
+| 用户与用户组 | 用户和偏好；用户组目录 CRUD/成员；鉴权边界从成员表解析 `group_ids`（忽略 JWT 伪造）；本地密码历史近 5 条 | 嵌套/LDAP 同步 |
 | RBAC | 角色、绑定、对象权限、菜单 | `admin` 通配符仍在 |
 | 组织 | 组织/团队/项目和租户过滤 | 组织切换 |
 | 资产 | 八类资产、协议、网域、标签、资产树 | 收藏 |
