@@ -161,7 +161,7 @@ class AccountRemoveWorkerHandler:
             )
         except Exception as exc:
             async with self._session_factory() as session:
-                account = await session.get(Account, account_id)
+                failed_account = await session.get(Account, account_id)
                 session.add(
                     AccountRisk(
                         tenant_id=tenant_id,
@@ -180,16 +180,16 @@ class AccountRemoveWorkerHandler:
                     error_code=_safe_error_code(exc),
                     reason=REMOVE_FAILED_COPY,
                 )
-                if account is not None:
-                    account.updated_at = datetime.now(UTC)
+                if failed_account is not None:
+                    failed_account.updated_at = datetime.now(UTC)
                 await session.commit()
             raise ValueError("ACCOUNT_REMOVE_FAILED") from exc
 
         async with self._session_factory() as session:
-            account = await session.get(Account, account_id)
-            if account is not None:
-                account.status = "removed"
-                account.updated_at = datetime.now(UTC)
+            removed_account = await session.get(Account, account_id)
+            if removed_account is not None:
+                removed_account.status = "removed"
+                removed_account.updated_at = datetime.now(UTC)
             await _record_run(
                 session,
                 message_id=message_id,

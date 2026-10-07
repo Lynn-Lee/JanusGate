@@ -36,7 +36,7 @@ def actor_scope_from_user(user: dict[str, Any]) -> ActorScope:
     )
 
 
-def scoped_select[T](model: type[T], actor_scope: ActorScope) -> Select[tuple[T]]:
+def scoped_select[T](model: type[T], actor_scope: ActorScope) -> Select[T]:
     tenant_column = getattr(model, "tenant_id", None)
     if tenant_column is None:
         raise ValueError(f"{model.__name__} is not tenant scoped")

@@ -245,9 +245,11 @@ def _parse_prelogin_encryption(payload: bytes) -> int | None:
         if idx + 5 > len(payload):
             break
         offset, length = struct.unpack("!HH", payload[idx + 1 : idx + 5])
+        offset_i = int(offset)
+        length_i = int(length)
         idx += 5
-        if token == _PL_ENCRYPTION and length >= 1 and offset + 1 <= len(payload):
-            return payload[offset]
+        if token == _PL_ENCRYPTION and length_i >= 1 and offset_i + 1 <= len(payload):
+            return int(payload[offset_i])
     return None
 
 

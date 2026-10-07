@@ -148,7 +148,7 @@ class CredentialRotateWorkerHandler:
 
 def _due_rotation_query(
     now: datetime, limit: int
-) -> Select[tuple[CredentialRotation, Account]]:
+) -> Select[CredentialRotation, Account]:
     return (
         select(CredentialRotation, Account)
         .join(Account, CredentialRotation.account_id == Account.id)
