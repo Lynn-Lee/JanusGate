@@ -1,0 +1,37 @@
+# Phase 5 #t56 Alertmanager route baseline for JanusGate runtime alerts.
+# Wire with deploy/monitoring/phase5-prometheus.yaml (rule_files + alerting.alertmanagers)
+# and deploy/monitoring/phase5-runtime-alerts.yaml.
+# Replace the webhook placeholder and mount a receiver token via credentials_file.
+# Do not commit real receiver tokens, webhook URLs with secrets, or customer payloads.
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: janusgate-incident
+  group_by: [alertname, phase, component]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - phase="phase5"
+        - component="janusgate-backend"
+      receiver: janusgate-incident
+      continue: false
+    - matchers:
+        - alertname=~"JanusGateRuntimeHigh5xxRate|JanusGateRuntimeHighP95Latency|JanusGateRuntimeMetricsEndpointMissing"
+      receiver: janusgate-incident
+      continue: false
+
+receivers:
+  - name: janusgate-incident
+    webhook_configs:
+      - url: http://127.0.0.1:9/janusgate-incident-webhook-placeholder
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/secrets/receiver-token
+
+inhibit_rules: []

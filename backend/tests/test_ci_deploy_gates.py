@@ -43,12 +43,21 @@ def test_ci_runs_phase5_capacity_model_smoke_gate() -> None:
 
 def test_phase5_ha_config_smoke_covers_redis_hpa_and_read_replica() -> None:
     script = (REPO_ROOT / "scripts/phase5-ha-config-smoke.sh").read_text()
+    values_ha = (REPO_ROOT / "deploy/helm/janusgate/values-ha.yaml").read_text()
+    deployment = (
+        REPO_ROOT / "deploy/helm/janusgate/templates/deployment.yaml"
+    ).read_text()
 
     assert "autoscaling.enabled=true" in script
     assert "config.sessionConnectionTokenStore=redis" in script
     assert "DATABASE_READ_REPLICA_URL" in script
     assert "autoscaling requires config.sessionConnectionTokenStore=redis" in script
+    assert "replicaCount > 1 requires config.sessionConnectionTokenStore=redis" in script
+    assert "values-ha.yaml" in script
     assert "docker compose config" in script
+    assert "replicaCount: 2" in values_ha
+    assert "sessionConnectionTokenStore: redis" in values_ha
+    assert "replicaCount > 1 requires config.sessionConnectionTokenStore=redis" in deployment
 
 
 def test_phase5_k8s_multi_replica_smoke_verifies_live_cluster_rollout() -> None:
@@ -56,9 +65,11 @@ def test_phase5_k8s_multi_replica_smoke_verifies_live_cluster_rollout() -> None:
 
     assert "command -v kubectl" in script
     assert "kubectl auth can-i create namespace" in script
-    assert "autoscaling:" in script
-    assert "enabled: true" in script
-    assert "sessionConnectionTokenStore: redis" in script
+    assert "kubectl config current-context" in script
+    assert "FIELD BLOCKER" in script
+    assert "values-ha.yaml" in script
+    assert "JANUSGATE_SMOKE_KILL_POD" in script
+    assert "kubectl delete pod" in script
     assert "kubectl rollout status deployment/" in script
     assert "kubectl wait --for=condition=ready pod" in script
     assert "jsonpath='{.items[*].metadata.name}'" in script
@@ -104,14 +115,26 @@ def test_phase5_runtime_monitoring_smoke_covers_runtime_security_and_metrics() -
     assert "GET /metrics" in script
     assert "janusgate_http_requests_total" in script
     assert "phase5-runtime-alerts.yaml" in script
+    assert "phase5-alertmanager.yaml" in script
+    assert "phase5-prometheus.yaml" in script
     assert "JanusGateRuntimeHigh5xxRate" in script
     assert "JanusGateRuntimeHighP95Latency" in script
     assert "runtime-alert-evidence.json" in script
+    assert "studio_redacted_controlled_fire" in script
     assert "promtool check rules" in deploy_readme
     assert "Alertmanager" in deploy_readme
+    assert "phase5-alertmanager.yaml" in deploy_readme
     assert "janusgate.docs.runtime-alert-evidence.v1" in runtime_alert_evidence
     assert "alertmanager_route_drill" in runtime_alert_evidence
+    assert "studio_redacted_controlled_fire" in runtime_alert_evidence
     assert "receiver token" in runtime_alert_evidence
+    alertmanager = (
+        REPO_ROOT / "deploy/monitoring/phase5-alertmanager.yaml"
+    ).read_text()
+    prometheus = (REPO_ROOT / "deploy/monitoring/phase5-prometheus.yaml").read_text()
+    assert "janusgate-incident" in alertmanager
+    assert "phase5-runtime-alerts.yaml" in prometheus
+    assert "alertmanagers:" in prometheus
 
     alert_names = {
         rule["alert"]

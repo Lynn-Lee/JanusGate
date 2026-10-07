@@ -32,9 +32,11 @@
       ],
       "required_records": [
         "SESSION_CONNECTION_TOKEN_STORE=redis",
+        "deploy/helm/janusgate/values-ha.yaml overlay (replicaCount>=2)",
         "DATABASE_READ_REPLICA_URL readiness",
         "ready Pod count",
         "Service port-forward /health result",
+        "kill-one-pod /health continuity result (or documented FIELD BLOCKER when no cluster)",
         "connection token issue and consume smoke result"
       ],
       "secret_handling": [

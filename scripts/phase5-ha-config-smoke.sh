@@ -53,6 +53,17 @@ if helm template janusgate deploy/helm/janusgate \
 fi
 grep -q 'autoscaling requires config.sessionConnectionTokenStore=redis' "$failure_log"
 
+if helm template janusgate deploy/helm/janusgate \
+  --set secret.secretKey="$SECRET_KEY" \
+  --set secret.databaseUrl='postgresql+asyncpg://janusgate:janusgate-ha-smoke-postgres@postgres:5432/janusgate' \
+  --set replicaCount=2 \
+  --set config.sessionConnectionTokenStore=memory \
+  >"$rendered" 2>"$failure_log"; then
+  printf 'Phase 5 HA config smoke expected memory-token replicaCount>1 render to fail\n' >&2
+  exit 1
+fi
+grep -q 'replicaCount > 1 requires config.sessionConnectionTokenStore=redis' "$failure_log"
+
 helm template janusgate deploy/helm/janusgate \
   --set secret.secretKey="$SECRET_KEY" \
   --set secret.databaseUrl='postgresql+asyncpg://janusgate:janusgate-ha-smoke-postgres@postgres:5432/janusgate' \
@@ -73,4 +84,20 @@ grep -q 'REDIS_MODE: "sentinel"' "$rendered"
 grep -q 'DATABASE_READ_REPLICA_URL:' "$rendered"
 grep -q 'postgres-read:5432/janusgate' "$rendered"
 
-printf 'Phase 5 HA config smoke passed: Redis token store, HPA, and read-replica rendering verified.\n'
+# First-class HA profile overlay (values-ha.yaml): fixed replicaCount>=2 + Redis tokens + read replica.
+helm template janusgate deploy/helm/janusgate \
+  -f deploy/helm/janusgate/values.yaml \
+  -f deploy/helm/janusgate/values-ha.yaml \
+  --set secret.secretKey="$SECRET_KEY" \
+  --set secret.databaseUrl='postgresql+asyncpg://janusgate:janusgate-ha-smoke-postgres@postgres:5432/janusgate' \
+  --set secret.databaseReadReplicaUrl="$DATABASE_READ_REPLICA_URL" \
+  --set config.redisUrl='redis://redis-master:6379/0' \
+  >"$rendered"
+
+grep -q 'replicas: 2' "$rendered"
+grep -q 'SESSION_CONNECTION_TOKEN_STORE: "redis"' "$rendered"
+grep -q 'DATABASE_READ_REPLICA_URL:' "$rendered"
+grep -q 'postgres-read:5432/janusgate' "$rendered"
+grep -q 'REDIS_MODE: "single"' "$rendered"
+
+printf 'Phase 5 HA config smoke passed: Redis token store, HPA, values-ha overlay, and read-replica rendering verified.\n'

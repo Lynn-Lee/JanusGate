@@ -19,6 +19,8 @@ helm_values="$repo_root/deploy/helm/janusgate/values.yaml"
 helm_deployment="$repo_root/deploy/helm/janusgate/templates/deployment.yaml"
 metrics_test="$repo_root/backend/tests/test_observability_metrics.py"
 alert_rules="$repo_root/deploy/monitoring/phase5-runtime-alerts.yaml"
+alertmanager_config="$repo_root/deploy/monitoring/phase5-alertmanager.yaml"
+prometheus_config="$repo_root/deploy/monitoring/phase5-prometheus.yaml"
 runtime_alert_evidence="$repo_root/docs/site/fixtures/runtime-alert-evidence.json"
 
 require_file_text "$compose_file" "read_only: true" "Compose read-only backend filesystem"
@@ -41,11 +43,29 @@ require_file_text "$alert_rules" "JanusGateRuntimeHighP95Latency" "runtime p95 l
 require_file_text "$alert_rules" "JanusGateRuntimeMetricsEndpointMissing" "runtime metrics missing alert rule"
 require_file_text "$alert_rules" "janusgate_http_requests_total" "runtime alert request metric"
 require_file_text "$alert_rules" "janusgate_http_request_duration_seconds_bucket" "runtime alert latency metric"
+
+require_file_text "$prometheus_config" "phase5-runtime-alerts.yaml" "Prometheus rule_files wiring to Phase 5 runtime alerts"
+require_file_text "$prometheus_config" "alerting:" "Prometheus alerting handoff"
+require_file_text "$prometheus_config" "alertmanagers:" "Prometheus Alertmanager targets"
+require_file_text "$prometheus_config" "alertmanager:9093" "Prometheus Alertmanager static target"
+
+require_file_text "$alertmanager_config" "janusgate-incident" "Alertmanager JanusGate incident receiver"
+require_file_text "$alertmanager_config" 'phase="phase5"' "Alertmanager phase5 route matcher"
+require_file_text "$alertmanager_config" 'component="janusgate-backend"' "Alertmanager component route matcher"
+require_file_text "$alertmanager_config" "JanusGateRuntimeHigh5xxRate" "Alertmanager firable 5xx route"
+require_file_text "$alertmanager_config" "JanusGateRuntimeMetricsEndpointMissing" "Alertmanager firable metrics-missing route"
+require_file_text "$alertmanager_config" "credentials_file" "Alertmanager receiver token credentials_file boundary"
+
 require_file_text "$runtime_alert_evidence" "janusgate.docs.runtime-alert-evidence.v1" "runtime alert evidence schema"
 require_file_text "$runtime_alert_evidence" "deploy/monitoring/phase5-runtime-alerts.yaml" "runtime alert rule source"
+require_file_text "$runtime_alert_evidence" "deploy/monitoring/phase5-alertmanager.yaml" "Alertmanager route config source"
+require_file_text "$runtime_alert_evidence" "deploy/monitoring/phase5-prometheus.yaml" "Prometheus Alertmanager handoff source"
 require_file_text "$runtime_alert_evidence" "promtool check rules" "runtime alert rule validation record"
 require_file_text "$runtime_alert_evidence" "alertmanager_route_drill" "Alertmanager route drill evidence"
+require_file_text "$runtime_alert_evidence" "studio_redacted_controlled_fire" "controlled firable redacted notification record"
 require_file_text "$runtime_alert_evidence" "receiver token" "runtime alert receiver token redaction boundary"
 require_file_text "$runtime_alert_evidence" "Alertmanager webhook payload" "runtime alert webhook payload redaction boundary"
+require_file_text "$runtime_alert_evidence" "notification_delivery_result" "controlled fire notification delivery record field"
+require_file_text "$runtime_alert_evidence" "field_blocker" "Alertmanager field drill blocker record"
 
 printf 'Phase 5 runtime monitoring smoke passed\n'

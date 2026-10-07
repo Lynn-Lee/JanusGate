@@ -1,6 +1,6 @@
 {
   "schema_version": "janusgate.docs.runtime-alert-evidence.v1",
-  "purpose": "Machine-readable evidence contract for Phase 5 #t56 runtime alert routing, Alertmanager handoff, and target-environment drill review.",
+  "purpose": "Machine-readable evidence contract for Phase 5 #t56 runtime alert routing, Prometheus→Alertmanager handoff, controlled firable notification record, and target-environment drill review.",
   "source": "docs/site/runbooks.md",
   "evidence": [
     {
@@ -8,6 +8,7 @@
       "runbook_section": "Runtime alert evidence manifest",
       "required_configuration": [
         "deploy/monitoring/phase5-runtime-alerts.yaml is loaded by the target Prometheus or equivalent rule manager",
+        "deploy/monitoring/phase5-prometheus.yaml wires rule_files to phase5-runtime-alerts.yaml and alerting.alertmanagers",
         "janusgate_http_requests_total is scraped from the target JanusGate backend",
         "janusgate_http_request_duration_seconds_bucket is scraped from the target JanusGate backend"
       ],
@@ -29,6 +30,7 @@
       "runbook_section": "Runtime alert evidence manifest",
       "required_configuration": [
         "Alertmanager or equivalent notification router is configured for JanusGate runtime alerts",
+        "deploy/monitoring/phase5-alertmanager.yaml routes phase5/janusgate-backend alerts to janusgate-incident",
         "JanusGateRuntimeHigh5xxRate routes to the production incident receiver",
         "JanusGateRuntimeHighP95Latency routes to the production incident receiver",
         "JanusGateRuntimeMetricsEndpointMissing routes to the production incident receiver"
@@ -46,7 +48,22 @@
         "Record whether a receiver token is configured, but never record the receiver token value.",
         "Do not store Alertmanager webhook payload bodies when they include customer, token, or integration-secret data.",
         "Do not commit PagerDuty, Slack, email relay, webhook, or on-call platform secrets to Git."
-      ]
+      ],
+      "studio_redacted_controlled_fire": {
+        "purpose": "Studio-controlled firable contract example for #t56. Not field acceptance.",
+        "target_environment": "studio-contract-only (Lynn Mac; no target Prometheus/Alertmanager)",
+        "receiver_owner": "platform-sre-placeholder",
+        "routing_policy_name": "janusgate-phase5-runtime",
+        "test_alert_name": "JanusGateRuntimeMetricsEndpointMissing",
+        "test_alert_or_synthetic_drill_timestamp": "2026-10-07T17:00:00+08:00",
+        "notification_delivery_result": "studio_wiring_validated; field notification not executed",
+        "acknowledgement_owner": "pending-field",
+        "incident_escalation_contact": "oncall-placeholder@example.invalid",
+        "receiver_token_configured": true,
+        "receiver_token_value": "[REDACTED]",
+        "alertmanager_webhook_payload": "[REDACTED — do not archive Alertmanager webhook payload]",
+        "field_blocker": "No kube context / target Prometheus+Alertmanager on executor Mac; keep status 代码已合入，现场未验收"
+      }
     }
   ]
 }

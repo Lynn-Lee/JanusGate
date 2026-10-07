@@ -1,0 +1,27 @@
+# Phase 5 #t53 HA profile overlay.
+# Default values.yaml keeps replicaCount: 1 for single-replica safety.
+# Multi-replica path (Redis token store + optional read replica):
+#
+#   helm upgrade --install janusgate deploy/helm/janusgate \
+#     -n janusgate --create-namespace \
+#     -f deploy/helm/janusgate/values.yaml \
+#     -f deploy/helm/janusgate/values-ha.yaml \
+#     --set secret.secretKey="$SECRET_KEY" \
+#     --set secret.databaseUrl="$DATABASE_URL" \
+#     --set secret.databaseReadReplicaUrl="$DATABASE_READ_REPLICA_URL" \
+#     --set config.redisUrl="$REDIS_URL"
+#
+# For Sentinel/Cluster Redis, override config.redisMode and the matching URL fields.
+# For HPA instead of a fixed replicaCount, set autoscaling.enabled=true (still requires Redis tokens).
+# Do not commit real secret values into this file.
+
+replicaCount: 2
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+
+config:
+  sessionConnectionTokenStore: redis
+  redisMode: single

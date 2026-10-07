@@ -207,6 +207,9 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "janusgate.docs.runtime-alert-evidence.v1" in runtime_alert_evidence
     assert "alertmanager_route_drill" in runtime_alert_evidence
     assert "deploy/monitoring/phase5-runtime-alerts.yaml" in runtime_alert_evidence
+    assert "deploy/monitoring/phase5-alertmanager.yaml" in runtime_alert_evidence
+    assert "deploy/monitoring/phase5-prometheus.yaml" in runtime_alert_evidence
+    assert "studio_redacted_controlled_fire" in runtime_alert_evidence
     assert "promtool check rules" in runtime_alert_evidence
     assert "receiver token" in runtime_alert_evidence
     assert "Alertmanager webhook payload" in runtime_alert_evidence

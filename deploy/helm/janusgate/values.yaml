@@ -1,3 +1,4 @@
+# Default single-replica profile. For HA (replicaCount>=2 + Redis tokens), overlay values-ha.yaml.
 replicaCount: 1
 
 image:

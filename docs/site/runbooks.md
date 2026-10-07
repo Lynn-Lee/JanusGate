@@ -38,7 +38,11 @@ License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operat
 
 ## Runtime alert drill checklist
 
-目标环境接入运行时告警前，先确认 `deploy/monitoring/phase5-runtime-alerts.yaml` 已由目标 Prometheus 或等价规则管理器加载。
+目标环境接入运行时告警前，先确认：
+
+- `deploy/monitoring/phase5-runtime-alerts.yaml` 已由目标 Prometheus 或等价规则管理器加载
+- `deploy/monitoring/phase5-prometheus.yaml`（或等价配置）已把 `rule_files` 与 `alerting.alertmanagers` 接到 Alertmanager
+- `deploy/monitoring/phase5-alertmanager.yaml`（或等价路由）已把 phase5/janusgate-backend 与三条 JanusGateRuntime* 告警送到 incident receiver
 
 1. 运行仓库内 wiring smoke：
 
@@ -52,9 +56,10 @@ License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operat
    promtool check rules deploy/monitoring/phase5-runtime-alerts.yaml
    ```
 
-3. 确认 `JanusGateRuntimeHigh5xxRate`、`JanusGateRuntimeHighP95Latency` 和 `JanusGateRuntimeMetricsEndpointMissing` 都路由到生产 incident receiver。
-4. 触发一次测试告警或合成演练，记录通知送达、ack owner 和升级联系人。
-5. 按 `docs/site/fixtures/runtime-alert-evidence.json` 归档证据；不要归档 receiver token、Alertmanager webhook payload、通知平台 secret 或客户指标明细。
+3. 确认 `JanusGateRuntimeHigh5xxRate`、`JanusGateRuntimeHighP95Latency` 和 `JanusGateRuntimeMetricsEndpointMissing` 都路由到生产 incident receiver（对照 `phase5-alertmanager.yaml`）。
+4. 触发一次 controlled firable（推荐合成 `JanusGateRuntimeMetricsEndpointMissing`），确认通知有记录；归档目标环境、路由策略、时间戳、送达结果、ack owner 和升级联系人。
+5. 按 `docs/site/fixtures/runtime-alert-evidence.json` 归档证据（含 `studio_redacted_controlled_fire` 字段契约）；不要归档 receiver token、Alertmanager webhook payload、通知平台 secret 或客户指标明细。
+6. **现场 blocker**：无目标 Prometheus/Alertmanager 时只保留 Studio wiring；任务行保持「代码已合入，现场未验收」，不得用脱敏示例冒充现场演练。
 
 ## Docs screenshot checklist
 
@@ -80,11 +85,11 @@ License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operat
 
 ## Multi-replica smoke checklist
 
-多副本部署必须先满足共享 token store 和数据库读副本条件。
+多副本部署必须先满足共享 token store 和数据库读副本条件。默认 `values.yaml` 保持 `replicaCount: 1`；多副本使用 `deploy/helm/janusgate/values-ha.yaml` overlay。
 
 1. 设置 `SESSION_CONNECTION_TOKEN_STORE=redis`，并确认 Redis 可用。
 2. 如启用 `DATABASE_READ_REPLICA_URL`，确认读副本延迟不会影响写后读路径。
-3. 执行配置级 smoke：
+3. 执行配置级 smoke（含 values-ha 渲染与 `replicaCount>1` fail-closed）：
 
    ```bash
    scripts/phase5-ha-config-smoke.sh
@@ -97,7 +102,9 @@ License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operat
    ```
 
 5. 验证至少 2 个 ready Pod，并通过 Service port-forward 请求 `/health`。
-6. 再跑登录到 connection token 消费的主链路 smoke，确认 token 签发和消费不会落回单进程假设。
+6. 确认 kill-one-pod 后剩余副本仍可通过 Service 提供 `/health`（脚本默认开启；`JANUSGATE_SMOKE_KILL_POD=0` 可关闭）。
+7. 再跑登录到 connection token 消费的主链路 smoke，确认 kill 后 token 签发和消费不丢（Redis GETDEL 路径，不落回单进程假设）。
+8. **现场 blocker**：`kubectl config current-context` 未设置或无可达集群时，记录 FIELD BLOCKER，任务行保持「代码已合入，现场未验收」；Studio 配置锁不等于现场验收。
 
 ## Rollback checklist
 

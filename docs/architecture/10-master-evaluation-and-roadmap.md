@@ -26,7 +26,7 @@
 |------|------|----------------|----------|
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
 | Phase 4 | 代码已落地 | 多租户、账号轮换、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
-| Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA 模板、合规导出（含 AWS KMS MAC 签章路径）、压测脚本、SBOM/Cosign/Trivy、发布检查、License、文档站 | 真实集群、真实压测证据包、Alertmanager 演练、生产发布演练；合规云签章现场 CMK |
+| Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA/`values-ha` 多副本路径、合规导出（含 AWS KMS MAC 签章路径）、压测脚本、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查、License、文档站 | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、生产发布演练；合规云签章现场 CMK |
 | Phase 6 | 基础切片已合入；#t70 本刀代码就绪 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`），以及第 4 节其余缺口 |
 
 ## 3. 任务状态
@@ -61,10 +61,10 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 | 任务 | 状态 | 代码 | 未做 |
 |------|------|------|------|
-| #t53 高可用 | 代码已合入，现场未验收 | `SESSION_CONNECTION_TOKEN_STORE=redis`，Sentinel/Cluster，读副本，HPA 要求 Redis token 存储。默认 `replicaCount` 仍是 1 | 真实多副本主链路验收 |
+| #t53 高可用 | 代码已合入，现场未验收 | `SESSION_CONNECTION_TOKEN_STORE=redis`，Sentinel/Cluster，读副本；HPA 与 `replicaCount>1` 均要求 Redis token；一等公民 HA overlay `deploy/helm/janusgate/values-ha.yaml`（`replicaCount: 2`）；`phase5-ha-config-smoke` / `phase5-k8s-multi-replica-smoke`（含 kill-one-pod `/health`）；默认 `values.yaml` 仍 `replicaCount: 1` | **现场 blocker**：无可用 kube context / 真实集群时无法做多副本主链路与 kill-pod token 连续性验收（Studio 仅配置锁） |
 | #t54 合规报表 | 代码已合入，现场未验收 | SOC2 JSON 导出、本地/external HMAC（**不算**云签章）、**AWS KMS GenerateMac/VerifyMac**、内存或 HTTPS WORM（含真实 TLS 往返测试） | 真实 AWS HMAC CMK 现场签章/篡改验签；外部 WORM 目标环境 HTTPS |
 | #t55 容量 | 代码已合入，现场未验收 | 真实压测脚本 `scripts/phase5-core-api-load-test.sh`，证据校验 `scripts/phase5-load-test-evidence-smoke.sh` | 填好的真实环境证据包 |
-| #t56 供应链与告警规则 | 代码已合入，现场未验收 | Trivy、SPDX SBOM、Cosign、`deploy/monitoring/phase5-runtime-alerts.yaml` | Alertmanager 现场演练 |
+| #t56 供应链与告警规则 | 代码已合入，现场未验收 | Trivy、SPDX SBOM、Cosign；Prometheus 规则 `phase5-runtime-alerts.yaml`；Prometheus→Alertmanager wiring（`phase5-prometheus.yaml` + `phase5-alertmanager.yaml`）；`runtime-alert-evidence.json` 含脱敏 controlled-fire 记录契约；`phase5-runtime-monitoring-smoke` | **现场 blocker**：目标 Prometheus/Alertmanager 上的真实 firable→通知送达演练未执行 |
 | #t57 发布检查 | 代码已合入，现场未验收 | 版本号、迁移检查、`helm rollback` runbook 被 CI 覆盖 | 生产发布和破坏性迁移演练 |
 | #t58 License | 完成 | community 默认；enterprise 验签失败则回退。HMAC、Ed25519、external-http。响应不回显密钥 | — |
 | #t59 文档站 | 完成 | `scripts/export-openapi-json.sh` 导出 OpenAPI。`scripts/build-docs-site.sh` 做静态站点发布。`scripts/phase5-docs-browser-screenshots-smoke.sh` 校验截图。live PNG 在 `docs/site/assets/screenshots/live-screenshots/`。证据文件是 `docs/site/fixtures/operation-runbook-evidence.json`、`docs/site/fixtures/license-operations-evidence.json`、`docs/site/fixtures/runtime-alert-evidence.json` | — |
@@ -104,7 +104,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 1. #t70 **本刀已就绪**（代码门可合入）：后端 RDP NLA/TLS、控制台内 Guacamole 重放、MinIO smoke 与 fail-closed。**现场 blocker**：真/云 Windows 验收（**不能**用 Win Docker；Mac 与 Cursor 云端机均无法起 Windows 容器）；MinIO/OSS 需可写存储或自有 Compose/K8s（Cursor 云端机无 Docker/root，不能在云端机内起 MinIO 当正式证据）。详见 `13`。
 2. #t50/#t54 真实 AWS CMK 现场证据（wrap/unwrap + 否定用例；GenerateMac 签章与篡改验签）、非 dev Vault HTTPS；`EXTERNAL_HMAC_SECRET` 不算 #t54 云签章。
-3. 真实 Kubernetes 多副本、压测证据包、Alertmanager 演练、生产发布演练。
+3. #t53/#t56 真实 Kubernetes 多副本 + kill-pod token 主链路、压测证据包、Alertmanager 现场 firable 通知演练、生产发布演练（Studio 配置锁与脱敏证据契约已合入；无集群/无目标 AM 时保持「代码已合入，现场未验收」）。
 4. 用户组目录、密码历史、登录申请和资产登录复核工单。
 5. K8s 交互式 PTY 与 attach。
 6. 数据库 SCRAM、`caching_sha2_password`、Oracle、SQL Server。

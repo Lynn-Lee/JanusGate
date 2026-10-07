@@ -19,6 +19,9 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `scripts/phase5-supply-chain-security-smoke.sh`：校验 Phase 5 SBOM、镜像签名和漏洞扫描 CI wiring
 - `scripts/phase5-runtime-monitoring-smoke.sh`：校验 Phase 5 运行时加固配置和 `/metrics` 回归契约
 - `deploy/monitoring/phase5-runtime-alerts.yaml`：Prometheus 运行时异常告警规则基线，覆盖高 5xx、p95 延迟和 metrics 缺失
+- `deploy/monitoring/phase5-prometheus.yaml`：Prometheus `rule_files` + `alerting.alertmanagers` 接线片段
+- `deploy/monitoring/phase5-alertmanager.yaml`：Alertmanager 路由基线（phase5/janusgate-backend → `janusgate-incident`）
+- `deploy/helm/janusgate/values-ha.yaml`：Phase 5 #t53 HA overlay（`replicaCount: 2` + Redis token store；默认 `values.yaml` 仍为单副本）
 - Trivy high/critical vulnerability gate：对仓库文件系统执行高危/严重漏洞扫描
 - Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR
 - release tag SBOM：对已推送的 backend 镜像 digest 生成 SPDX JSON SBOM artifact
@@ -99,6 +102,21 @@ curl -fsS http://localhost:8000/health
 ## 4. Connection token store 与多副本部署
 
 默认 session connection token store 仍为后端进程内短期存储，适合本地开发和单副本部署。为避免 token 签发和消费落到不同 Pod，默认 Helm `replicaCount` 保持为 `1`。
+
+多副本一等公民路径使用 HA overlay（不改默认单副本安全值）：
+
+```bash
+helm upgrade --install janusgate deploy/helm/janusgate \
+  -n janusgate --create-namespace \
+  -f deploy/helm/janusgate/values.yaml \
+  -f deploy/helm/janusgate/values-ha.yaml \
+  --set secret.secretKey="$SECRET_KEY" \
+  --set secret.databaseUrl="$DATABASE_URL" \
+  --set secret.databaseReadReplicaUrl="$DATABASE_READ_REPLICA_URL" \
+  --set config.redisUrl="$REDIS_URL"
+```
+
+`values-ha.yaml` 将 `replicaCount` 设为 `2`，并启用 `config.sessionConnectionTokenStore=redis`。Helm 在 `replicaCount > 1` 或 `autoscaling.enabled=true` 且 token store 仍为 `memory` 时 fail-closed。
 
 Phase 5 #t53 起可通过共享 Redis token store 支撑无状态 Core 前置验证：
 
@@ -212,9 +230,9 @@ Phase 5 高可用配置 smoke 可在本地或 CI 运行：
 scripts/phase5-ha-config-smoke.sh
 ```
 
-该脚本执行 `docker compose config`，确认 Compose read-replica 环境变量可渲染；随后验证 Helm 在 `autoscaling.enabled=true` 且 `config.sessionConnectionTokenStore=memory` 时 fail-closed；最后渲染 Redis-backed connection token store、Sentinel Redis 配置、HPA 和 `DATABASE_READ_REPLICA_URL` Secret 注入的多副本配置。它是配置级 smoke，不会启动真实多副本集群；发布前仍需在目标 Kubernetes 环境执行 connection token 主链路和读副本延迟验收。
+该脚本执行 `docker compose config`，确认 Compose read-replica 环境变量可渲染；随后验证 Helm 在 `autoscaling.enabled=true` 或 `replicaCount>1` 且 `config.sessionConnectionTokenStore=memory` 时 fail-closed；再渲染 Redis-backed connection token store、Sentinel Redis 配置、HPA 和 `DATABASE_READ_REPLICA_URL` Secret 注入；最后用 `-f values.yaml -f values-ha.yaml` 确认一等公民 HA overlay（`replicas: 2` + Redis token + read replica）。它是配置级 smoke，不会启动真实多副本集群。
 
-真实 Kubernetes 多副本 smoke 使用当前 kube context 部署 Helm release，等待 Deployment rollout 和至少 2 个 ready Pod，并通过 Service port-forward 请求 `/health`：
+真实 Kubernetes 多副本 smoke 使用当前 kube context，按 `values-ha.yaml` 部署 Helm release，等待至少 2 个 ready Pod，通过 Service port-forward 请求 `/health`，并默认执行 kill-one-pod 后再次 `/health`（可用 `JANUSGATE_SMOKE_KILL_POD=0` 关闭）：
 
 ```bash
 export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
@@ -223,6 +241,8 @@ export DATABASE_READ_REPLICA_URL='postgresql+asyncpg://janusgate_reader:***@post
 export REDIS_URL='redis://redis-master:6379/0'
 scripts/phase5-k8s-multi-replica-smoke.sh
 ```
+
+**现场 blocker**：若 `kubectl config current-context` 未设置或无可达集群，脚本会以 `FIELD BLOCKER` 退出；此时 #t53 保持「代码已合入，现场未验收」，不得把 Studio 配置锁当成现场验收。kill-one-pod 的 `/health` 连续性不等于完整 connection-token 签发→消费主链路；带认证的主链路仍需现场补跑。
 
 脚本要求 `helm`、`kubectl` 和 `curl` 可用，当前 Kubernetes 身份可创建 namespace，并且外部 PostgreSQL writer/read replica 与 Redis 已可被集群内 Pod 访问。它会把敏感值写入本地权限为 `0600` 的临时 Helm values 文件，不通过命令行 `--set` 打印 secret；退出时会卸载 smoke release，并在本轮创建 namespace 时删除 namespace。GitHub Actions 中该 smoke 默认不运行；只有显式设置 repository variable `JANUSGATE_RUN_K8S_SMOKE=1` 且提供 `JANUSGATE_SMOKE_SECRET_KEY`、`JANUSGATE_SMOKE_DATABASE_URL`、`JANUSGATE_SMOKE_DATABASE_READ_REPLICA_URL` 和 `JANUSGATE_SMOKE_REDIS_URL` secrets 时才会执行。
 
@@ -268,14 +288,22 @@ curl -fsS http://localhost:8000/health
 
 ## 7. 运行时监控与告警
 
-Phase 5 #t56 提供 Prometheus 告警规则基线：`deploy/monitoring/phase5-runtime-alerts.yaml`。当前规则只依赖 JanusGate 后端 `/metrics` 已暴露的 HTTP request counter 和 latency histogram，避免读取请求体、响应体、token、secret 或连接串。
+Phase 5 #t56 提供 Prometheus 告警规则基线与 Alertmanager 接线：
+
+- 规则：`deploy/monitoring/phase5-runtime-alerts.yaml`
+- Prometheus handoff：`deploy/monitoring/phase5-prometheus.yaml`（`rule_files` → Alertmanager）
+- Alertmanager 路由：`deploy/monitoring/phase5-alertmanager.yaml`（phase5/janusgate-backend 与三条 JanusGateRuntime* 告警 → `janusgate-incident`）
+
+当前规则只依赖 JanusGate 后端 `/metrics` 已暴露的 HTTP request counter 和 latency histogram，避免读取请求体、响应体、token、secret 或连接串。
 
 最小告警覆盖：
 
 1. `JanusGateRuntimeHigh5xxRate`：5 分钟窗口内 5xx 比例高于 2%，持续 10 分钟。
 2. `JanusGateRuntimeHighP95Latency`：5 分钟窗口 p95 延迟高于 1.5 秒，持续 10 分钟。
-3. `JanusGateRuntimeMetricsEndpointMissing`：Prometheus 未收到 JanusGate HTTP 指标，持续 5 分钟。
+3. `JanusGateRuntimeMetricsEndpointMissing`：Prometheus 未收到 JanusGate HTTP 指标，持续 5 分钟（Studio controlled firable 优先选用此规则做合成演练）。
 
-部署到真实监控平台前，需要把该规则文件接入目标 Prometheus/Alertmanager 管理方式，并在目标环境记录一次 `promtool check rules` 或等价校验结果。仓库内 smoke 只校验规则文件与现有 `/metrics` 合约的 wiring，不假设本地存在 Prometheus。
+部署到真实监控平台前，需要把上述文件接入目标 Prometheus/Alertmanager，并在目标环境记录一次 `promtool check rules` 或等价校验结果，以及至少一次 controlled firable→通知送达（脱敏归档）。仓库内 `scripts/phase5-runtime-monitoring-smoke.sh` 校验规则、Prometheus/Alertmanager wiring 与证据契约，不假设本地存在 Prometheus。
 
-Phase 5 #t56 runtime alert evidence manifest 位于 `docs/site/fixtures/runtime-alert-evidence.json`，用于真实 Alertmanager route drill 时固定证据字段：目标环境、规则校验命令、receiver owner、路由策略、测试告警时间、通知送达结果、ack owner 和升级联系人。记录时只保存配置状态和演练结果，不保存 Prometheus 凭据、receiver token、Alertmanager webhook payload、通知平台 secret 或客户指标明细。该 manifest 会随 `scripts/build-docs-site.sh dist/docs-site` 发布，并由 `scripts/phase5-runtime-monitoring-smoke.sh` 检查 schema 和敏感字段边界。
+Phase 5 #t56 runtime alert evidence manifest 位于 `docs/site/fixtures/runtime-alert-evidence.json`，固定证据字段：目标环境、规则校验命令、receiver owner、路由策略、测试告警时间、通知送达结果、ack owner 和升级联系人；并包含 `studio_redacted_controlled_fire` 脱敏示例记录（**不是**现场验收）。记录时只保存配置状态和演练结果，不保存 Prometheus 凭据、receiver token、Alertmanager webhook payload、通知平台 secret 或客户指标明细。该 manifest 会随 `scripts/build-docs-site.sh dist/docs-site` 发布。
+
+**现场 blocker**：无目标 Prometheus/Alertmanager 时不得把 Studio wiring 当成现场演练完成；#t56 保持「代码已合入，现场未验收」。
