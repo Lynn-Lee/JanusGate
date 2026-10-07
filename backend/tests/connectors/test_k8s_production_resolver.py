@@ -139,7 +139,13 @@ async def _seed_k8s_asset(
         return asset
 
 
-def _dispatch(asset_id: int, *, pod: str = "web-0", container: str = "app") -> ConnectorDispatchRequest:
+def _dispatch(
+    asset_id: int,
+    *,
+    pod: str = "web-0",
+    container: str = "app",
+    k8s_stream_mode: str = "pty",
+) -> ConnectorDispatchRequest:
     return ConnectorDispatchRequest(
         session_id="sess-k8s",
         connector_id="conn-1",
@@ -150,6 +156,7 @@ def _dispatch(asset_id: int, *, pod: str = "web-0", container: str = "app") -> C
         protocol="k8s",
         pod=pod,
         container=container,
+        k8s_stream_mode=k8s_stream_mode,
     )
 
 
@@ -467,6 +474,7 @@ def test_k8s_session_create_allows_empty_container() -> None:
         ("K8S_NAMESPACE_FORBIDDEN", "无法连接"),
         ("K8S_NAMESPACE_MISSING", "无法连接"),
         ("K8S_POD_REQUIRED", "无法连接"),
+        ("K8S_CONTAINER_FORBIDDEN", "无法连接"),
         ("K8S_TARGET_INCOMPLETE", "无法连接"),
         ("CONNECT_METHOD_ACL_REJECTED", "无法连接"),
         ("HOST_KEY_UNAPPROVED", "无法连接"),
@@ -538,3 +546,53 @@ async def test_ssh_host_key_path_still_fail_closed(
         )
     assert scanner.calls == 1
     assert HostKeyPresentation.APPROVED.value == "approved"
+
+async def test_resolve_defaults_to_pty_stream_mode(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    asset = await _seed_k8s_asset(session_factory)
+    resolver, _ = _resolver(session_factory)
+    spec = await resolver.resolve(_dispatch(asset.id))
+    from app.connectors.k8s_interactive import K8sStreamMode
+
+    assert spec.k8s_stream_mode is K8sStreamMode.PTY
+
+
+async def test_resolve_attach_stream_mode(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    asset = await _seed_k8s_asset(session_factory)
+    resolver, _ = _resolver(session_factory)
+    spec = await resolver.resolve(_dispatch(asset.id, k8s_stream_mode="attach"))
+    from app.connectors.k8s_interactive import K8sStreamMode
+
+    assert spec.k8s_stream_mode is K8sStreamMode.ATTACH
+
+
+async def test_resolve_wrong_container_cannot_connect(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    asset = await _seed_k8s_asset(session_factory)
+    resolver, _ = _resolver(session_factory)
+    with pytest.raises(K8sChannelError) as excinfo:
+        await resolver.resolve(_dispatch(asset.id, container="missing-sidecar"))
+    assert excinfo.value.code == "K8S_CONTAINER_FORBIDDEN"
+    assert excinfo.value.detail == K8S_CONNECT_DENIED_COPY
+
+
+def test_k8s_session_create_passes_stream_mode() -> None:
+    response, scheduler = _post_session(
+        protocol="k8s",
+        scheduler=None,
+        json_body={
+            "asset_id": "1",
+            "account_id": "deploy",
+            "protocol": "k8s",
+            "connection_token": "token-1",
+            "pod": "web-0",
+            "container": "app",
+            "k8s_stream_mode": "attach",
+        },
+    )
+    assert response.status_code == 201
+    assert scheduler.requests[0].k8s_stream_mode == "attach"

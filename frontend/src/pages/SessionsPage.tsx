@@ -13,6 +13,18 @@ import type {
   SessionShare
 } from './types';
 
+
+function k8sModeFromConnectionUrl(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.searchParams.get('k8s_mode');
+  } catch {
+    const match = /[?&]k8s_mode=([^&]+)/.exec(url);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+}
+
 export function SessionsPage() {
   const { api } = useAuth();
   const sessions = useApiData(() => api.get<ListResponse<SessionRecord>>('/api/v1/sessions/'), []);
@@ -167,6 +179,16 @@ export function SessionsPage() {
       <Card>
         {sessions.loading ? <LoadingState /> : null}
         {sessions.error ? <ErrorState message={sessions.error} onRetry={sessions.reload} /> : null}
+        {(sessions.data?.items ?? []).some(
+          (item) => item.status === 'active' && k8sModeFromConnectionUrl(item.connection_url) === 'attach'
+        ) ? (
+          <Alert
+            type="info"
+            showIcon
+            message="已附加到容器"
+            style={{ marginBottom: 16 }}
+          />
+        ) : null}
         <Table
           rowKey="id"
           loading={sessions.loading}

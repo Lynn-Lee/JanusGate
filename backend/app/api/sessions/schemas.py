@@ -14,6 +14,7 @@ class SessionCreateRequest(BaseModel):
     jit_grant_id: str = Field(default="", max_length=64)
     pod: str = Field(default="", max_length=253)
     container: str = Field(default="", max_length=253)
+    k8s_stream_mode: str = Field(default="pty", max_length=32)
 
 
 class SessionConnectionTokenRequest(BaseModel):

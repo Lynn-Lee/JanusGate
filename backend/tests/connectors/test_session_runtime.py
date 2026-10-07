@@ -435,7 +435,8 @@ async def test_runtime_unavailable_store_does_not_reach_remote(server: _RunningS
 async def test_runtime_opens_k8s_channel_from_spec() -> None:
     from unittest.mock import AsyncMock, patch
 
-    from app.connectors.k8s_exec import K8sCredential, K8sExecChannel, K8sTarget, NamespaceScope
+    from app.connectors.k8s_exec import K8sCredential, K8sTarget, NamespaceScope
+    from app.connectors.k8s_interactive import K8sPtySession, K8sStreamMode
 
     resolver = InMemorySessionConnectionResolver()
     resolver.register(
@@ -445,6 +446,7 @@ async def test_runtime_opens_k8s_channel_from_spec() -> None:
         protocol="k8s",
         spec=SessionConnectionSpec(
             mode=ConnectorSessionMode.K8S,
+            k8s_stream_mode=K8sStreamMode.PTY,
             k8s_target=K8sTarget(
                 api_server="https://k8s.internal:6443",
                 namespace="prod",
@@ -458,8 +460,9 @@ async def test_runtime_opens_k8s_channel_from_spec() -> None:
     )
     channel = AsyncMock()
     channel.close = AsyncMock()
+    channel.mode = K8sStreamMode.PTY
     runtime = ConnectorSessionRuntime(resolver, id_factory=lambda: "cs-k8s")
-    with patch.object(K8sExecChannel, "open", AsyncMock(return_value=channel)) as opened:
+    with patch.object(K8sPtySession, "open", AsyncMock(return_value=channel)) as opened:
         record = await runtime.open(
             ConnectorDispatchRequest(
                 session_id="sess-k8s",

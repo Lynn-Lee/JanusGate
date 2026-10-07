@@ -9,7 +9,7 @@ import hashlib
 import json
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Protocol
@@ -136,6 +136,7 @@ class ConnectorDispatchRequest(BaseModel):
     protocol: str
     pod: str = ""
     container: str = ""
+    k8s_stream_mode: str = "pty"
 
 
 class ConnectorScheduler(Protocol):
@@ -548,8 +549,12 @@ class SessionGatewayService:
         self.now = now or (lambda: datetime.now(UTC))
         self.session_id_factory = session_id_factory or (lambda: uuid.uuid4().hex)
         self.endpoint_router = endpoint_router
-        self.asset_login_allow_checker = None
-        self.asset_login_allow_consumer = None
+        self.asset_login_allow_checker: (
+            Callable[..., Awaitable[bool]] | None
+        ) = None
+        self.asset_login_allow_consumer: (
+            Callable[..., Awaitable[None]] | None
+        ) = None
 
     async def issue_connection_token(
         self,
@@ -701,10 +706,14 @@ class SessionGatewayService:
                     tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
                 )
                 return binding
-            exc = PermissionError(reason_code)
-            exc.code = reason_code
-            exc.obligations = decision.get("obligations") or {}
-            raise exc
+            permission_error = PermissionError(reason_code)
+            setattr(permission_error, "code", reason_code)
+            setattr(
+                permission_error,
+                "obligations",
+                decision.get("obligations") or {},
+            )
+            raise permission_error
         return binding
 
     async def create_session(
@@ -722,6 +731,7 @@ class SessionGatewayService:
         jit_grant_id: str = "",
         pod: str = "",
         container: str = "",
+        k8s_stream_mode: str = "pty",
     ) -> SessionRecord:
         now = self.now()
         session = SessionRecord(
@@ -809,10 +819,10 @@ class SessionGatewayService:
                 await self._publish("session.denied", session, reason_code=reason_code)
                 # Attach obligations on the exception message via a typed code.
                 obligations = decision.get("obligations") or {}
-                exc = PermissionError(reason_code)
-                exc.code = reason_code
-                exc.obligations = obligations
-                raise exc
+                permission_error = PermissionError(reason_code)
+                setattr(permission_error, "code", reason_code)
+                setattr(permission_error, "obligations", obligations)
+                raise permission_error
 
         try:
             token = await self.token_store.consume(connection_token, now)
@@ -841,6 +851,7 @@ class SessionGatewayService:
                     protocol=session.protocol,
                     pod=pod,
                     container=container,
+                    k8s_stream_mode=k8s_stream_mode,
                 )
             )
             session.connector_session_id = dispatch_result.get("connector_session_id", "")

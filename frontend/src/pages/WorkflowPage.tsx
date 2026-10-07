@@ -15,7 +15,7 @@ type WorkflowFormValues = {
   requested_ttl_seconds: number;
 };
 
-type LocationState = { assetId?: string; accountId?: string; protocol?: string; pod?: string; container?: string } | null;
+type LocationState = { assetId?: string; accountId?: string; protocol?: string; pod?: string; container?: string; k8sStreamMode?: 'pty' | 'attach' | 'exec' } | null;
 
 const HOST_KEY_UNKNOWN_TITLE = '确认这台主机';
 const HOST_KEY_CHANGED_TITLE = '这台主机的密钥变了';
@@ -263,7 +263,7 @@ export function WorkflowPage() {
       const isK8s = grant.protocol.toLowerCase() === 'k8s' || grant.protocol.toLowerCase() === 'kubernetes';
       const extras =
         isK8s && (!state?.assetId || state.assetId === grant.asset_id)
-          ? { pod: state?.pod, container: state?.container }
+          ? { pod: state?.pod, container: state?.container, k8s_stream_mode: state?.k8sStreamMode || 'pty' }
           : {};
       const session = await createSessionWithConnectionToken(api, grant, extras);
       const next = [session, ...cache.read().filter((item) => item.id !== session.id)];

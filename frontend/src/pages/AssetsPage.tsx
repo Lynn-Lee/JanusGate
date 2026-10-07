@@ -8,6 +8,7 @@ import {
   Form,
   Input,
   Modal,
+  Radio,
   Segmented,
   Select,
   Space,
@@ -173,6 +174,7 @@ function AssetConnectPanel() {
   const [k8sPods, setK8sPods] = useState<K8sPodItem[]>([]);
   const [pod, setPod] = useState<string | undefined>();
   const [container, setContainer] = useState<string | undefined>();
+  const [k8sStreamMode, setK8sStreamMode] = useState<'pty' | 'attach'>('pty');
 
   const openK8sModal = async (asset: Asset, protocol: string) => {
     setConnectError('');
@@ -195,6 +197,7 @@ function AssetConnectPanel() {
       setK8sPods(data.items ?? []);
       setPod(undefined);
       setContainer(undefined);
+      setK8sStreamMode('pty');
       setK8sOpen(true);
     } catch (err) {
       const apiErr = err as ApiError;
@@ -236,7 +239,8 @@ function AssetConnectPanel() {
         accountId: k8sAsset.username || 'default',
         protocol: k8sProtocol,
         pod,
-        container: container || ''
+        container: container || '',
+        k8sStreamMode
       }
     });
   };
@@ -359,6 +363,20 @@ function AssetConnectPanel() {
         destroyOnHidden
       >
         <Form layout="vertical">
+          <Form.Item label="方式" htmlFor="k8s-connect-mode">
+            <Radio.Group
+              id="k8s-connect-mode"
+              aria-label="方式"
+              value={k8sStreamMode}
+              onChange={(event) => setK8sStreamMode(event.target.value)}
+              optionType="button"
+              buttonStyle="solid"
+              options={[
+                { label: '交互终端', value: 'pty' },
+                { label: '附加到容器', value: 'attach' }
+              ]}
+            />
+          </Form.Item>
           <Form.Item label="Namespace" htmlFor="k8s-connect-namespace">
             <Input id="k8s-connect-namespace" value={k8sNamespace} readOnly />
           </Form.Item>

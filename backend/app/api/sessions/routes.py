@@ -118,6 +118,7 @@ _OVERLAY_CONNECT_DENY_REASONS = frozenset(
         "K8S_NAMESPACE_MISSING",
         "K8S_TARGET_INCOMPLETE",
         "K8S_POD_REQUIRED",
+        "K8S_CONTAINER_FORBIDDEN",
         "K8S_TLS_CA_INVALID",
         "K8S_CREDENTIAL_MISSING",
         "K8S_COMMAND_DENIED",
@@ -609,6 +610,7 @@ async def create_session(
             jit_grant_id=data.jit_grant_id,
             pod=data.pod,
             container=data.container,
+            k8s_stream_mode=data.k8s_stream_mode,
         )
     except PermissionError as exc:
         _raise_connect_denied(exc)

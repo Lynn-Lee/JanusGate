@@ -28,6 +28,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.api.sessions.service import ConnectorDispatchRequest
 from app.connectors.command_policy import CommandPolicyGuard, default_command_policy_guard
 from app.connectors.k8s_exec import K8sCredential, K8sExecChannel, K8sTarget, NamespaceScope
+from app.connectors.k8s_interactive import (
+    K8sAttachSession,
+    K8sPtySession,
+    K8sStreamMode,
+    normalize_k8s_stream_mode,
+)
 from app.connectors.mysql_proxy import MysqlCredential, MysqlQueryChannel, MysqlTarget
 from app.connectors.postgres_proxy import PostgresCredential, PostgresQueryChannel, PostgresTarget
 from app.connectors.ssh_channel import (
@@ -73,6 +79,8 @@ class SessionConnectionSpec:
     :param k8s_target: K8s API Server 目标（仅 K8S 模式）。
     :param k8s_credential: K8s Bearer token（仅内存，仅 K8S 模式）。
     :param k8s_scope: 授权的单一 namespace 作用域（仅 K8S 模式）。
+    :param k8s_stream_mode: K8s 流形态（pty 默认 / attach / 一次性 exec）。
+    :param k8s_allowed_containers: 可选；显式 container 时用于建连前校验。
     :param postgres_target: PostgreSQL 目标（仅 DB_POSTGRESQL 模式）。
     :param postgres_credential: PostgreSQL 密码（仅内存）。
     :param mysql_target: MySQL/MariaDB 目标（仅 DB_MYSQL 模式）。
@@ -87,6 +95,8 @@ class SessionConnectionSpec:
     k8s_target: K8sTarget | None = None
     k8s_credential: K8sCredential | None = None
     k8s_scope: NamespaceScope | None = None
+    k8s_stream_mode: K8sStreamMode = K8sStreamMode.PTY
+    k8s_allowed_containers: tuple[str, ...] | None = None
     postgres_target: PostgresTarget | None = None
     postgres_credential: PostgresCredential | None = None
     mysql_target: MysqlTarget | None = None
@@ -99,6 +109,8 @@ OpenChannel = (
     | SshInteractiveSession
     | SftpChannel
     | K8sExecChannel
+    | K8sPtySession
+    | K8sAttachSession
     | PostgresQueryChannel
     | MysqlQueryChannel
 )
@@ -316,15 +328,47 @@ class ConnectorSessionRuntime:
                 "CONNECTOR_TARGET_UNRESOLVED",
                 f"no connection spec for asset={request.asset_id} account={request.account_id}",
             )
-        return await K8sExecChannel.open(
+        mode = spec.k8s_stream_mode
+        subject = SubjectRef(id=request.subject_id, tenant_id=request.tenant_id)
+        resource = ResourceRef(
+            id=request.asset_id, type=request.protocol or "asset", tenant_id=request.tenant_id
+        )
+        if mode is K8sStreamMode.ATTACH:
+            return await K8sAttachSession.open(
+                target,
+                credential,
+                scope,
+                sink=self._command_sink,
+                allowed_containers=spec.k8s_allowed_containers,
+                policy=policy,
+                subject=subject,
+                resource=resource,
+                account_id=request.account_id,
+                session_id=request.session_id,
+                session_factory=self._session_factory,
+            )
+        if mode is K8sStreamMode.EXEC:
+            return await K8sExecChannel.open(
+                target,
+                credential,
+                scope,
+                policy=policy,
+                subject=subject,
+                resource=resource,
+                account_id=request.account_id,
+                session_id=request.session_id,
+                session_factory=self._session_factory,
+            )
+        # 默认交互终端 PTY
+        return await K8sPtySession.open(
             target,
             credential,
             scope,
+            sink=self._command_sink,
+            allowed_containers=spec.k8s_allowed_containers,
             policy=policy,
-            subject=SubjectRef(id=request.subject_id, tenant_id=request.tenant_id),
-            resource=ResourceRef(
-                id=request.asset_id, type=request.protocol or "asset", tenant_id=request.tenant_id
-            ),
+            subject=subject,
+            resource=resource,
             account_id=request.account_id,
             session_id=request.session_id,
             session_factory=self._session_factory,
@@ -395,9 +439,17 @@ class ConnectorRuntimeScheduler:
 
     async def dispatch(self, request: ConnectorDispatchRequest) -> dict[str, str]:
         record = await self._runtime.open(request)
+        mode = ""
+        if record.mode is ConnectorSessionMode.K8S:
+            channel = record.channel
+            mode_value = getattr(getattr(channel, "mode", None), "value", None)
+            if mode_value:
+                mode = f"?k8s_mode={mode_value}"
+            else:
+                mode = f"?k8s_mode={normalize_k8s_stream_mode(request.k8s_stream_mode).value}"
         return {
             "connector_session_id": record.connector_session_id,
-            "connection_url": f"connector-runtime://{record.connector_session_id}",
+            "connection_url": f"connector-runtime://{record.connector_session_id}{mode}",
         }
 
     async def release(self, connector_session_id: str) -> None:

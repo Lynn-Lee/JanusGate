@@ -28,6 +28,10 @@ from app.connectors.k8s_exec import (
     list_namespaced_pods,
     request_service_account_token,
 )
+from app.connectors.k8s_interactive import (
+    assert_container_allowed,
+    normalize_k8s_stream_mode,
+)
 from app.connectors.mysql_proxy import MysqlCredential, MysqlTarget
 from app.connectors.postgres_proxy import PostgresCredential, PostgresTarget
 from app.connectors.session_runtime import ConnectorSessionMode, SessionConnectionSpec
@@ -458,11 +462,33 @@ class AssetVaultSessionConnectionResolver:
         pod = (request.pod or "").strip()
         if not pod:
             raise K8sChannelError("K8S_POD_REQUIRED", K8S_CONNECT_DENIED_COPY)
-        container = (request.container or "").strip() or None
+        stream_mode = normalize_k8s_stream_mode(getattr(request, "k8s_stream_mode", None))
         token = await self._k8s_session_token(
             request, account=account,
             api_server=api_server, server_ca=server_ca, namespace=namespace,
         )
+        credential = K8sCredential(token=token)
+        pods = await self._k8s_pod_lister(
+            api_server=api_server,
+            namespace=namespace,
+            server_ca=server_ca,
+            credential=credential,
+            scope=scope,
+        )
+        matched = next((item for item in pods if item.name == pod), None)
+        if matched is None:
+            # 建连前拒绝：列表中无此 Running Pod（含越权/错误名），不发起流式 WS。
+            raise K8sChannelError("K8S_POD_REQUIRED", K8S_CONNECT_DENIED_COPY)
+        allowed = tuple(matched.containers)
+        try:
+            container = assert_container_allowed(
+                (request.container or "").strip() or None,
+                allowed,
+            )
+        except K8sChannelError as exc:
+            if exc.code == "K8S_CONTAINER_FORBIDDEN":
+                raise K8sChannelError("K8S_CONTAINER_FORBIDDEN", K8S_CONNECT_DENIED_COPY) from exc
+            raise
         return SessionConnectionSpec(
             mode=ConnectorSessionMode.K8S,
             k8s_target=K8sTarget(
@@ -472,8 +498,10 @@ class AssetVaultSessionConnectionResolver:
                 container=container,
                 server_ca=server_ca,
             ),
-            k8s_credential=K8sCredential(token=token),
+            k8s_credential=credential,
             k8s_scope=scope,
+            k8s_stream_mode=stream_mode,
+            k8s_allowed_containers=allowed,
         )
 
 

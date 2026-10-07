@@ -20,6 +20,7 @@ export type ConnectionTokenGrantInput = Pick<JitGrant, 'id' | 'asset_id' | 'acco
 export type SessionCreateExtras = {
   pod?: string;
   container?: string;
+  k8s_stream_mode?: 'pty' | 'attach' | 'exec';
 };
 
 export async function issueConnectionToken(
@@ -53,6 +54,9 @@ export async function createSessionWithConnectionToken(
   }
   if (extras.container) {
     body.container = extras.container;
+  }
+  if (extras.k8s_stream_mode) {
+    body.k8s_stream_mode = extras.k8s_stream_mode;
   }
   return api.post<SessionRecord>('/api/v1/sessions/', body);
 }

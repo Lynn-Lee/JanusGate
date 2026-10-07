@@ -968,6 +968,8 @@ describe('#t69 host key overlay and connect list', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText('Namespace')).toHaveValue('prod');
     expect(within(dialog).getByLabelText('Namespace')).toHaveAttribute('readOnly');
+    expect(within(dialog).getByLabelText('方式')).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '交互终端' })).toBeChecked();
     expect(within(dialog).getByText('选择 Pod')).toBeInTheDocument();
     expect(within(dialog).getByText('默认容器')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: '连接' })).toBeDisabled();
@@ -983,7 +985,7 @@ describe('#t69 host key overlay and connect list', () => {
     expect(await screen.findByRole('heading', { name: 'Workflow/JIT 申请审批' })).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('button', { name: '创建会话' }));
     await waitFor(() => expect(sessionBodies).toHaveLength(1));
-    expect(sessionBodies[0]).toMatchObject({ protocol: 'k8s', pod: 'web-0' });
+    expect(sessionBodies[0]).toMatchObject({ protocol: 'k8s', pod: 'web-0', k8s_stream_mode: 'pty' });
     expect(sessionBodies[0]).not.toHaveProperty('namespace');
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/api/v1/assets/') && (call[1]?.method ?? 'GET') === 'PATCH')).toBe(false);
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();

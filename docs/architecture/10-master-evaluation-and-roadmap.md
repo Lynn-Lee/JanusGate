@@ -85,7 +85,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t69 SSH/SFTP | 完成 | `asyncssh`。现代算法、内存私钥、无 TOFU。文件传输写入审计 | — |
 | #t70 图形 | 本刀代码已就绪；现场 Windows/MinIO 为 blocker | 一次性 ticket、guacd 代理、RDP NLA/TLS 强制、断线 finalize/abort、控制台内 Guacamole 重放、本地/S3 录像、MinIO smoke（含认证失败 fail-closed）。详见 `11`、`12`、`13` | **现场 blocker（环境约束）**：真/云 Windows（**禁 Win Docker**；Mac/Cursor 云端机无法起 Windows 容器）；可写 OSS 或自有 Compose/K8s 跑 MinIO smoke（**云端机无 Docker/root，不可在云端内起 MinIO 当正式证据**）。代码门可合入；现场证据挂起 |
 | #t71 数据库 | 完成 | PostgreSQL Simple Query、MySQL `COM_QUERY`。有 CA 则强制 TLS | SCRAM、`caching_sha2_password`、Oracle、SQL Server、列级 AST 脱敏 |
-| #t72 K8s exec | 完成 | WebSocket exec，namespace 与 TLS 在建连前强制 | 交互式 PTY 和 attach |
+| #t72 K8s exec | 代码已合入，现场未验收 | WebSocket exec + 交互 PTY（默认）+ attach；namespace/TLS/容器建连前强制；弹层「方式」 | 真集群现场交互证据；浏览器完整 xterm 桥接若需另刀 |
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore | 更广风险类型。恢复失败已记 `restore_failed` |
 | #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
@@ -106,7 +106,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 2. #t50/#t54 真实 AWS CMK 现场证据（wrap/unwrap + 否定用例；GenerateMac 签章与篡改验签）、非 dev Vault HTTPS；`EXTERNAL_HMAC_SECRET` 不算 #t54 云签章。
 3. #t53/#t55/#t56/#t57 真实 Kubernetes 多副本 + kill-pod token 主链路、真实压测证据包、Alertmanager 现场 firable 通知演练、准生产 helm upgrade + 破坏性迁移回滚演练（Studio 配置锁与脱敏证据契约已合入；无集群/无压测 URL/无目标 AM 时保持「代码已合入，现场未验收」）。
 4. ~~登录申请和资产登录复核工单~~（已完成：`login_request` / `asset_login_review` TicketFlow；LoginAcl/LoginAssetAcl `review`；8h allow；登录页申请与资产连接拦截申请。嵌套/LDAP/审批绑组/LoginACL 绑组/人脸/ITSM 不做）
-5. K8s 交互式 PTY 与 attach。
+5. ~~K8s 交互式 PTY 与 attach~~（代码已合入：`k8s_interactive` PTY/attach + 弹层「方式」；真集群现场证据不足时保持未验收）。
 6. 数据库 SCRAM、`caching_sha2_password`、Oracle、SQL Server。
 7. LDAP 自动开户、UKey、真实 IdP 联调。
 8. OpenTelemetry 与 Loki。
@@ -130,7 +130,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 账号 | 八类作业、网关校验、备份和恢复；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
 | 会话 | SSH、K8s、数据库、图形租约、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪） |
 | 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
-| 连接器 | 注册、心跳、SSH/SFTP、K8s exec、数据库代理、guacd | K8s 交互式 PTY |
+| 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理、guacd | 真集群 PTY 现场证据 |
 | 工单 | JIT、资产授权多级、命令复核、登录申请、资产登录复核 | 人脸、ITSM |
 | 审计 | hash chain、分类日志、文件传输、在线会话 | 集成应用日志 |
 | 通知 | WebHook、IM、短信、邮件、站内信 | 模板和投递报表 |
@@ -138,7 +138,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 标签 | 资产标签 | 其他资源类型 |
 | 报表 | 汇总、SOC2（AWS KMS MAC 签章路径）、报表目录 | 自定义 SQL；真实 HMAC CMK 现场签章证据 |
 | 系统配置 | 环境变量、License、四项租户设置 | 更广配置项 |
-| K8s | exec、TokenRequest、namespace、TLS | 交互式 PTY 和 attach |
+| K8s | exec、交互 PTY、attach、TokenRequest、namespace、TLS | 真集群现场证据 |
 
 P0 已关闭 19 项。P0#13 只是架构上没有 SuperConnectionToken，对象级授权还没有单独的收口证明，所以仍算部分关闭。
 
