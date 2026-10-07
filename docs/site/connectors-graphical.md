@@ -15,7 +15,9 @@
 
 ## 现场 blocker
 
-- 真实 Windows RDP 的 NLA/TLS/断线验收：`scripts/phase6-windows-rdp-smoke.sh`（需环境变量 `JANUSGATE_RDP_*`）。
-- 在能拉取固定 MinIO/`mc` 镜像的环境执行 `scripts/phase6-s3-minio-smoke.sh`。
+代码门已可合入；下列现场证据挂起直至环境就绪。
+
+- **真 Windows RDP（NLA）**：必须用真实或云上 Windows（`scripts/phase6-windows-rdp-smoke.sh` + `JANUSGATE_RDP_*`）。**不能**用 Windows Docker。Mac 本机与 Cursor 云端研发机均无法起 Windows 容器。
+- **MinIO/OSS**：需要可写对象存储，或在自有 Compose/K8s 拉取固定 MinIO/`mc` 后跑 `scripts/phase6-s3-minio-smoke.sh`。Cursor 云端研发机无 Docker/root，不能在云端机内起 MinIO 当作正式现场证据。
 
 协议只接受 `rdp` 与 `vnc`。其他协议返回 `GRAPHICAL_PROTOCOL_UNSUPPORTED`。这条路径与不做的 Applet / RemoteApp / 新主导航 / 原始录像下载入口 / 直播监看 / 人脸无关。
