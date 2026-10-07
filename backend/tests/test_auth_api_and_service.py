@@ -195,7 +195,8 @@ def test_login_requires_2fa_when_totp_is_enabled(monkeypatch: pytest.MonkeyPatch
 
 
 def test_login_rejects_bad_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_db(FakeDB())
+    # Local auth miss falls through to RADIUS user lookup; stub empty user row.
+    install_db(FakeDB(ScalarResult(None)))
     monkeypatch.setattr(AuthService, "authenticate", async_value(None))
 
     with TestClient(app) as client:
@@ -375,7 +376,12 @@ async def test_current_user_returns_active_user_and_rejects_disabled_user() -> N
         credentials=create_access_token({"sub": "1", "permissions": ["assets:read"]}),
     )
 
-    authenticated = await current_user(credentials, FakeDB(ScalarResult(user())), FakeRedis())
+    # current_user now resolves enabled group_ids from DB membership (ignore JWT).
+    authenticated = await current_user(
+        credentials,
+        FakeDB(ScalarResult(user()), ScalarResult(values=[])),
+        FakeRedis(),
+    )
 
     assert authenticated == {
         "id": 1,
@@ -385,6 +391,7 @@ async def test_current_user_returns_active_user_and_rejects_disabled_user() -> N
         "team_id": None,
         "project_id": None,
         "permissions": ["assets:read"],
+        "group_ids": [],
     }
 
     with pytest.raises(HTTPException) as disabled_error:
