@@ -38,7 +38,7 @@ from app.connectors.sqlserver_proxy import (
     _decode_b_varchar,
     _decode_us_varchar,
     _pack_tds,
-    _parse_colmetadata_us,
+    _parse_colmetadata,
     _parse_error_token,
     _parse_login_response,
     _parse_prelogin_encryption,
@@ -86,7 +86,8 @@ def _colmeta(*type_infos: bytes) -> bytes:
     body = struct.pack("<H", len(type_infos))
     for index, type_info in enumerate(type_infos):
         name = _ucs2(f"c{index}")
-        body += struct.pack("<IH", 0, 0) + type_info + struct.pack("<H", len(name) // 2) + name
+        # ColName = B_VARCHAR（1 字节字符数 + UTF-16LE），按 MS-TDS COLMETADATA 编码。
+        body += struct.pack("<IH", 0, 0) + type_info + bytes([len(name) // 2]) + name
     return bytes([_TOKEN_COLMETADATA]) + body
 
 
@@ -236,10 +237,10 @@ def test_skip_type_info_rejects_unsupported_unknown_and_truncated_types() -> Non
 
 
 def test_colmetadata_parse_handles_no_metadata_and_truncation() -> None:
-    assert _parse_colmetadata_us(b"\xff\xff", 0) == ([], 2)
+    assert _parse_colmetadata(b"\xff\xff", 0) == ([], 2)
     for payload in (b"\x01", b"\x01\x00\x00\x00", b"\x01\x00" + b"\x00" * 6):
         with pytest.raises(SqlServerChannelError) as exc:
-            _parse_colmetadata_us(payload, 0)
+            _parse_colmetadata(payload, 0)
         assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
 
 
@@ -358,6 +359,76 @@ def test_tabular_response_decodes_nullable_int_column_end_to_end() -> None:
         + _done()
     )
     assert _parse_query_response(payload) == ("42\tok\t7\nNULL\tNULL\tNULL", "", 0)
+
+
+# 按 MS-TDS 逐字节手工构造（不经 _colmeta 助手）：SELECT CAST(42 AS int NULL) AS id, N'ok' AS name
+_SPEC_COLMETADATA = bytes.fromhex(
+    "81"  # COLMETADATA
+    "0200"  # Count = 2
+    "00000000"
+    "0900"  # col1 UserType(ULONG) + Flags(nullable)
+    "2604"  # TYPE_INFO: INTN, max length 4
+    "02"
+    "6900"
+    "6400"  # ColName B_VARCHAR: 2 chars "id"
+    "00000000"
+    "0900"  # col2 UserType + Flags
+    "e71400"
+    "0904d00034"  # TYPE_INFO: NVARCHAR(10), max length 20 bytes + COLLATION
+    "04"
+    "6e00"
+    "6100"
+    "6d00"
+    "6500"  # ColName B_VARCHAR: 4 chars "name"
+)
+_SPEC_ROW = bytes.fromhex(
+    "d1"  # ROW
+    "04"
+    "2a000000"  # INTN: length 4, 42
+    "0400"
+    "6f00"
+    "6b00"  # NVARCHAR: 4 bytes "ok"
+)
+_SPEC_DONE = bytes.fromhex("fd1000c1000100000000000000")
+
+
+def test_spec_encoded_colmetadata_with_b_varchar_colname_decodes_rows() -> None:
+    # 回归：旧实现按 US_VARCHAR 读 ColName，真 SQL Server 结果被静默解析为 ('', '', 0)。
+    assert _parse_query_response(_SPEC_COLMETADATA + _SPEC_ROW + _SPEC_DONE) == ("42\tok", "", 0)
+    columns, end = _parse_colmetadata(_SPEC_COLMETADATA, 1)
+    assert [c.type_id for c in columns] == [0x26, 0xE7]
+    assert end == len(_SPEC_COLMETADATA)
+
+
+def test_colname_missing_or_truncated_fails_closed() -> None:
+    for payload in (
+        _SPEC_COLMETADATA[:-1],  # ColName 字符被截断
+        _SPEC_COLMETADATA[:-9],  # ColName 长度字节缺失
+        _SPEC_COLMETADATA[:13],  # 第 1 列 ColName 越界（声明 2 字符仅剩 1 字节）
+    ):
+        with pytest.raises(SqlServerChannelError) as exc:
+            _parse_query_response(payload + _SPEC_ROW + _SPEC_DONE)
+        assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
+        with pytest.raises(SqlServerChannelError) as exc:
+            _parse_colmetadata(payload, 1)
+        assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
+
+
+def test_us_varchar_encoded_colname_is_not_silently_accepted() -> None:
+    # 旧假 server 的错误编码（2 字节长度）不得再被静默解析为空结果。
+    wrong = (
+        bytes([_TOKEN_COLMETADATA])
+        + struct.pack("<H", 1)
+        + struct.pack("<IH", 0, 0)
+        + b"\x26\x04"
+        + struct.pack("<H", 1)
+        + _ucs2("v")
+    )
+    with pytest.raises(SqlServerChannelError) as exc:
+        _parse_query_response(
+            wrong + bytes([_TOKEN_ROW]) + b"\x04" + struct.pack("<i", 42) + _done()
+        )
+    assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
 
 
 def test_tabular_response_rejects_unsupported_column_types() -> None:

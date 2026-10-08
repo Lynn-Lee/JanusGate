@@ -485,8 +485,22 @@ class _ColumnMeta:
     extra: bytes = b""
 
 
-def _parse_colmetadata_us(payload: bytes, idx: int) -> tuple[list[_ColumnMeta], int]:
-    """COLMETADATA with US_VARCHAR column names（真 TDS / 本假 server）。"""
+def _skip_col_name(payload: bytes, idx: int) -> int:
+    """跳过 ColName（B_VARCHAR：1 字节字符数 + UTF-16LE）；缺失或越界即 fail-closed。"""
+
+    if idx >= len(payload):
+        raise _protocol_invalid()
+    end = idx + 1 + payload[idx] * 2
+    if end > len(payload):
+        raise _protocol_invalid()
+    return end
+
+
+def _parse_colmetadata(payload: bytes, idx: int) -> tuple[list[_ColumnMeta], int]:
+    """COLMETADATA（MS-TDS 2.2.7.4，TDS 7.2+）：每列 UserType(ULONG) + Flags(USHORT)
+    + TYPE_INFO + ColName(B_VARCHAR)。TableName 仅随 text/ntext/image 出现，这些类型已在
+    TYPE_INFO 处显式拒绝；CekTable / CryptoMetaData 只在协商列加密后出现，本通道不协商。
+    """
 
     if idx + 2 > len(payload):
         raise SqlServerChannelError("SQLSERVER_PROTOCOL_INVALID", DB_CONNECT_DENIED_COPY)
@@ -506,7 +520,7 @@ def _parse_colmetadata_us(payload: bytes, idx: int) -> tuple[list[_ColumnMeta], 
         type_start = idx
         idx = _skip_type_info(payload, idx)
         columns.append(_ColumnMeta(type_id=type_id, extra=payload[type_start:idx]))
-        _, idx = _decode_us_varchar(payload, idx)
+        idx = _skip_col_name(payload, idx)
     return columns, idx
 
 
@@ -591,7 +605,7 @@ def _parse_tabular_response(payload: bytes) -> tuple[str, str, int | None, bool]
             (length,) = struct.unpack_from("<H", payload, idx)
             idx += 2 + length
         elif token == _TOKEN_COLMETADATA:
-            columns, idx = _parse_colmetadata_us(payload, idx)
+            columns, idx = _parse_colmetadata(payload, idx)
         elif token == _TOKEN_ROW:
             values: list[str] = []
             for col in columns:

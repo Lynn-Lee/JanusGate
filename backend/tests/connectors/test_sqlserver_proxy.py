@@ -177,12 +177,12 @@ def _deobfuscate_password(blob: bytes) -> str:
 
 
 def _loginack_token() -> bytes:
-    # LOGINACK: length + interface + TDSVersion(4) + progname US_VARCHAR + progversion(4)
+    # LOGINACK（MS-TDS）：length + interface + TDSVersion(4) + ProgName B_VARCHAR + ProgVersion(4)
     prog = _ucs2("FakeSQL")
     body = bytearray()
     body.append(0x01)  # interface
     body.extend(struct.pack("<I", 0x74000004))
-    body.extend(struct.pack("<H", len(prog) // 2))
+    body.append(len(prog) // 2)
     body.extend(prog)
     body.extend(struct.pack("<I", 0x01000000))
     return bytes([_TOKEN_LOGINACK]) + struct.pack("<H", len(body)) + bytes(body)
@@ -211,7 +211,8 @@ def _error_token(message: str) -> bytes:
 
 
 def _colmetadata_nvarchar(name: str = "col") -> bytes:
-    # count=1, UserType=0, Flags=0, NVARCHAR(0xE7), maxlen, collation(5), ColName US_VARCHAR
+    # count=1, UserType=0 (ULONG), Flags=0, NVARCHAR(0xE7), maxlen, collation(5),
+    # ColName B_VARCHAR（MS-TDS COLMETADATA：1 字节字符数 + UTF-16LE）
     col = _ucs2(name)
     body = bytearray()
     body.extend(struct.pack("<H", 1))
@@ -220,7 +221,7 @@ def _colmetadata_nvarchar(name: str = "col") -> bytes:
     body.append(0xE7)
     body.extend(struct.pack("<H", 256))
     body.extend(b"\x09\x04\x00\x00\x00")  # collation stub
-    body.extend(struct.pack("<H", len(col) // 2))
+    body.append(len(col) // 2)
     body.extend(col)
     return bytes([_TOKEN_COLMETADATA]) + bytes(body)
 
