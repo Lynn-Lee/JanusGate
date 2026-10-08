@@ -19,11 +19,12 @@ values_config="$(mktemp)"
 values_legacy="$(mktemp)"
 values_precedence="$(mktemp)"
 values_existing="$(mktemp)"
+values_disable="$(mktemp)"
 
 cleanup() {
   rm -f "$rendered" "$failure_log" \
     "$values_defaults" "$values_config" "$values_legacy" \
-    "$values_precedence" "$values_existing"
+    "$values_precedence" "$values_existing" "$values_disable"
 }
 trap cleanup EXIT
 
@@ -113,16 +114,29 @@ config:
   kmsKeyId: "key-sample"
 EOF
 
+cat >"$values_disable" <<EOF
+secret:
+  secretKey: "$secret_key"
+  databaseUrl: "$database_url"
+  kmsToken: "$kms_token"
+  ldapBindPassword: "$ldap_bind_password"
+  ldapEnabled: true
+  ldapAutoProvision: true
+config:
+  ldapEnabled: false
+  ldapAutoProvision: false
+EOF
+
 assert_render() {
   local label="$1"
   local values="$2"
   shift 2
   helm template janusgate deploy/helm/janusgate -f "$values" >"$rendered"
-  python3 - "$rendered" "$label" "$kms_token" "$ldap_bind_password" "$@" <<'PY'
+  python3 - "$rendered" "$label" "$kms_token" "$ldap_bind_password" "$secret_key" "$database_url" "$@" <<'PY'
 import sys
 from pathlib import Path
 
-path, label, kms_token, ldap_bind_password, *expect_args = sys.argv[1:]
+path, label, kms_token, ldap_bind_password, secret_key, database_url, *expect_args = sys.argv[1:]
 text = Path(path).read_text()
 docs = []
 current = []
@@ -221,7 +235,7 @@ if not no_secret:
 for doc in docs:
     if kind_of(doc) == "Secret":
         continue
-    if kms_token in doc or ldap_bind_password in doc:
+    if kms_token in doc or ldap_bind_password in doc or secret_key in doc or database_url in doc:
         raise SystemExit("%s: secret material rendered outside Secret" % label)
 PY
 }
@@ -262,7 +276,7 @@ assert_render "legacy-secret" "$values_legacy" \
   LDAP_TENANT_ID '"legacy-tenant"' \
   LDAP_USER_FILTER '"(uid={username})"' \
   LDAP_TIMEOUT_SECONDS '"12"' \
-  LDAP_AUTO_PROVISION '"true"' \
+  LDAP_AUTO_PROVISION '"false"' \
   KMS_PROVIDER '"aws-kms"' \
   KMS_HTTP_ADDR '"https://kms.legacy.test"' \
   KMS_KEY_ID '"legacy-key"' \
@@ -272,6 +286,11 @@ assert_render "config-precedence" "$values_precedence" \
   KMS_PROVIDER '"aws-kms"' \
   KMS_KEY_ID '"config-key-id"' \
   LDAP_ENABLED '"true"'
+
+# ldapEnabled: defaults → false; legacy-secret (config unset) → true; explicit false wins.
+assert_render "explicit-disable" "$values_disable" \
+  LDAP_ENABLED '"false"' \
+  LDAP_AUTO_PROVISION '"false"'
 
 assert_render "existing-secret" "$values_existing" --no-secret \
   LDAP_ENABLED '"true"' \
@@ -284,7 +303,10 @@ if helm template janusgate deploy/helm/janusgate >"$rendered" 2>"$failure_log"; 
   printf 'expected fail-closed render when secret.secretKey is missing\n' >&2
   exit 1
 fi
-grep -q 'secret.secretKey is required unless secret.existingSecret is set' "$failure_log"
+if ! grep -q 'secret.secretKey is required unless secret.existingSecret is set' "$failure_log"; then
+  printf 'fail-closed render did not report missing secret.secretKey\n' >&2
+  exit 1
+fi
 
 if helm template janusgate deploy/helm/janusgate \
   --set secret.secretKey="$secret_key" \
@@ -292,6 +314,9 @@ if helm template janusgate deploy/helm/janusgate \
   printf 'expected fail-closed render when secret.databaseUrl is missing\n' >&2
   exit 1
 fi
-grep -q 'secret.databaseUrl is required unless secret.existingSecret is set' "$failure_log"
+if ! grep -q 'secret.databaseUrl is required unless secret.existingSecret is set' "$failure_log"; then
+  printf 'fail-closed render did not report missing secret.databaseUrl\n' >&2
+  exit 1
+fi
 
 printf 'Helm LDAP/KMS values smoke passed.\n'

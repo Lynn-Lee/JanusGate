@@ -68,12 +68,13 @@ config:
   vaultKvPathPrefix: janusgate
   vaultHttpTimeoutSeconds: "5"
   # Non-sensitive LDAP/KMS. Empty string falls back to legacy secret.<key>, then the chart default.
-  # Booleans stay false here so a legacy secret.ldapEnabled=true still renders (Helm default treats false as empty).
+  # ldapEnabled is null so unset falls back to secret.ldapEnabled, while explicit false stays false.
+  # ldapAutoProvision is config-only.
   kmsProvider: "" # default: local
   kmsHttpAddr: ""
   kmsKeyId: ""
   kmsHttpTimeoutSeconds: "" # default: "5"
-  ldapEnabled: false
+  ldapEnabled: null
   ldapUrl: ""
   ldapBindDn: ""
   ldapBaseDn: ""
@@ -119,8 +120,9 @@ secret:
   # VAULT_TOKEN when VAULT_PROVIDER=http,
   # KMS_TOKEN when KMS_PROVIDER=external-http,
   # LDAP_BIND_PASSWORD when LDAP_ENABLED=true.
-  # Non-sensitive LDAP/KMS keys belong under config. Legacy secret.ldap*/secret.kms*
-  # (except kmsToken and ldapBindPassword) still render when the matching config value is empty.
+  # Non-sensitive LDAP/KMS keys belong under config. Legacy secret.ldap* / secret.kms*
+  # still render when the matching config value is empty. ldapAutoProvision is config-only.
+  # kmsToken and ldapBindPassword stay in this Secret.
   existingSecret: ""
   secretKey: ""
   databaseUrl: ""

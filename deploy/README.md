@@ -107,7 +107,9 @@ LDAP / KMS 的开关、URL、bind DN、base DN、用户过滤器、租户、超�
 --set secret.kmsToken="$KMS_TOKEN"
 ```
 
-`config.*` 已设值时优先。对应 `config` 为空时，旧的 `secret.ldap*` / `secret.kms*`（不含 `ldapBindPassword` 和 `kmsToken`）仍会渲染进 ConfigMap。Helm `default` 把布尔 `false` 视为空，因此只保留旧的 `secret.ldapEnabled=true` 或 `secret.ldapAutoProvision=true` 时仍会生效。`secret.secretKey` 与 `secret.databaseUrl` 在未设置 `secret.existingSecret` 时缺失即 fail-closed。
+`config.*` 已设值时优先。对应 `config` 为空时，升级前就写在 `secret` 下的 LDAP/KMS 非敏感项（口令与 token 除外）仍会渲染进 ConfigMap。自动开通只读 `config.ldapAutoProvision`，默认 false。显式 `config.ldapEnabled=false` 会关掉 LDAP，即使旧的 `secret.ldapEnabled=true` 还在。`secret.secretKey` 与 `secret.databaseUrl` 在未设置 `secret.existingSecret` 时缺失即 fail-closed。
+
+升级后，原先留在 `secret.ldap*` / `secret.kms*` 里、之前被忽略的非敏感值会开始生效。Deployment 没有 ConfigMap checksum 注解，修改 ConfigMap 后需要手动重启 Pod，例如 `kubectl rollout restart deployment/janusgate -n janusgate`。
 
 验证：
 

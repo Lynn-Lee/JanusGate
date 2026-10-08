@@ -44,13 +44,15 @@ data:
   KMS_HTTP_ADDR: {{ .Values.config.kmsHttpAddr | default .Values.secret.kmsHttpAddr | default "" | quote }}
   KMS_KEY_ID: {{ .Values.config.kmsKeyId | default .Values.secret.kmsKeyId | default "" | quote }}
   KMS_HTTP_TIMEOUT_SECONDS: {{ .Values.config.kmsHttpTimeoutSeconds | default .Values.secret.kmsHttpTimeoutSeconds | default "5" | quote }}
-  LDAP_ENABLED: {{ .Values.config.ldapEnabled | default .Values.secret.ldapEnabled | default false | quote }}
+  {{- $ldapEnabled := .Values.config.ldapEnabled }}
+  {{- if or (kindIs "invalid" $ldapEnabled) (eq (toString $ldapEnabled) "") }}{{- $ldapEnabled = .Values.secret.ldapEnabled | default false }}{{- end }}
+  LDAP_ENABLED: {{ $ldapEnabled | quote }}
   LDAP_URL: {{ .Values.config.ldapUrl | default .Values.secret.ldapUrl | default "" | quote }}
   LDAP_BIND_DN: {{ .Values.config.ldapBindDn | default .Values.secret.ldapBindDn | default "" | quote }}
   LDAP_BASE_DN: {{ .Values.config.ldapBaseDn | default .Values.secret.ldapBaseDn | default "" | quote }}
   LDAP_TENANT_ID: {{ .Values.config.ldapTenantId | default .Values.secret.ldapTenantId | default "default" | quote }}
   LDAP_USER_FILTER: {{ .Values.config.ldapUserFilter | default .Values.secret.ldapUserFilter | default "(uid={username})" | quote }}
   LDAP_TIMEOUT_SECONDS: {{ .Values.config.ldapTimeoutSeconds | default .Values.secret.ldapTimeoutSeconds | default "5" | quote }}
-  LDAP_AUTO_PROVISION: {{ .Values.config.ldapAutoProvision | default .Values.secret.ldapAutoProvision | default false | quote }}
+  LDAP_AUTO_PROVISION: {{ .Values.config.ldapAutoProvision | default false | quote }}
   BREAK_GLASS_TOKEN_STORE: {{ .Values.config.breakGlassTokenStore | quote }}
   BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX: {{ .Values.config.breakGlassTokenRedisKeyPrefix | quote }}
