@@ -20,11 +20,13 @@ values_legacy="$(mktemp)"
 values_precedence="$(mktemp)"
 values_existing="$(mktemp)"
 values_disable="$(mktemp)"
+values_empty_enabled="$(mktemp)"
 
 cleanup() {
   rm -f "$rendered" "$failure_log" \
     "$values_defaults" "$values_config" "$values_legacy" \
-    "$values_precedence" "$values_existing" "$values_disable"
+    "$values_precedence" "$values_existing" "$values_disable" \
+    "$values_empty_enabled"
 }
 trap cleanup EXIT
 
@@ -125,6 +127,17 @@ secret:
 config:
   ldapEnabled: false
   ldapAutoProvision: false
+EOF
+
+cat >"$values_empty_enabled" <<EOF
+secret:
+  secretKey: "$secret_key"
+  databaseUrl: "$database_url"
+  kmsToken: "$kms_token"
+  ldapBindPassword: "$ldap_bind_password"
+  ldapEnabled: true
+config:
+  ldapEnabled: ""
 EOF
 
 assert_render() {
@@ -291,6 +304,9 @@ assert_render "config-precedence" "$values_precedence" \
 assert_render "explicit-disable" "$values_disable" \
   LDAP_ENABLED '"false"' \
   LDAP_AUTO_PROVISION '"false"'
+
+assert_render "empty-ldap-enabled" "$values_empty_enabled" \
+  LDAP_ENABLED '"true"'
 
 assert_render "existing-secret" "$values_existing" --no-secret \
   LDAP_ENABLED '"true"' \

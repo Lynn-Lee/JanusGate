@@ -16,7 +16,7 @@
 - OAuth2 使用 authorization-code + PKCE；授权状态和登录 ticket 通过 Redis 一次性消费，回调只按当前租户的既有用户邮箱绑定，不自动创建用户。
 - LDAP 登录仅在显式启用 LDAPS 配置后作为本地密码认证失败时的 fallback，服务账号搜索和用户 bind 均有超时。
 - LDAP 首登自动开户由环境变量 `LDAP_AUTO_PROVISION` 控制，默认 `false`（行为不变：只绑定 `LDAP_TENANT_ID` 下已有 active 用户，目录里有但本地没有的人登录失败）。无设置页入口、无状态行，登录页不变。
-- Helm 暂不能通过 values 开启 LDAP_AUTO_PROVISION（values 键位待修，见路线图待办）。Docker Compose 可用同名环境变量开启。
+- Helm 用 `config.ldapAutoProvision`，Docker Compose 用同名环境变量开启。
 - 开关为 `true` 时，LDAP bind 成功且本地无同名用户，会在 `LDAP_TENANT_ID` 下创建 active 用户：来源 `auth_type=ldap`（`GET /api/v1/auth/me` 与用户目录 `GET /api/v1/users/` 返回该字段）、无本地口令（不能用本地密码登录）、非超管。邮箱取目录 `mail`（缺失或超长则留空），显示名取 `displayName`/`cn`。
 - 开关为 `true` 时用户名先做 Unicode NFKC 归一、去首尾空格、转小写，归一后只允许小写 ASCII 字母、数字和 `.` `_` `@` `-`，长度 1–30（与用户表 `username` 列宽、登录接口上限一致）；不符合的一律按「用户名或密码错误」拒绝（审计 `username_invalid`），例如 `älice`、含西里尔字母的 `аdmin`、带空格或 `+` 的名字。查找和建号都用归一后的值，所以全角 `ａｌｉｃｅ`、`ＡＬＩＣＥ` 与 `alice` 是同一个人：不会另建账号，也不能借此绕过停用或冒充本地 `admin`。新建用户的用户名一律存为归一后的小写形式。
 - 开关为 `true` 时只按用户名匹配本地用户，不再按邮箱匹配。开关关闭时靠邮箱绑上的本地用户（用户名与目录登录名不同、邮箱与目录 `mail` 相同），打开开关后按用户名找不到它，再查邮箱时发现已被占用，登录被拒绝（审计 `email_conflict`），不会自动改绑或另建账号；需要管理员先把本地用户名改成目录登录名并把 `auth_type` 设为 `ldap`。

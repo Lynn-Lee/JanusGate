@@ -118,7 +118,6 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
     - `_parse_error_token`（ERROR/INFO 令牌）边界检查差 2 字节：写的是 `idx + 4 > end`，应为 `idx + 6 > end`（number 4 + state 1 + class 1）；见 HEAD `eefe3fffb` 第 371 行（刀2 工作区为第 373 行）。规范合法的 ERROR/INFO 令牌体至少 14 字节，当前对结果无影响；仅畸形的 4–5 字节令牌体可能越过令牌边界读取。
 12. CAS（`backend/app/services/cas_auth.py`）解析应改为 defusedxml `fromstring(text, forbid_dtd=True)`：当前只禁实体/外部引用，不带实体的 DOCTYPE 仅靠解析前的字符串预检拦住。
 13. `docs/site/openapi.json`（`scripts/export-openapi-json.sh` 导出）已过期，缺约 9 个较新的端点；CI 不比对该文件，待专刀重新生成并加比对。
-14. Helm values 键位错误（owner：DevOps）：`deploy/helm/janusgate/values.yaml` 中 `ldap*`、`kms*` 键位于 `secret:` 下，而 `templates/configmap.yaml` 读的是 `.Values.config.*`，渲染出的 `LDAP_*`、`KMS_*` 为空值；因此 Helm 暂不能通过 values 开启 `LDAP_AUTO_PROVISION`（也不能可靠配置其他 LDAP/KMS 项）。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
