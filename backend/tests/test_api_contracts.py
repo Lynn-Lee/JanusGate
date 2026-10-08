@@ -1,12 +1,15 @@
 """Phase 3 API contract and error-response regression tests."""
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.workflows.routes import get_workflow_service
+from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.main import app
 from app.services.auth import AuthService
@@ -46,8 +49,18 @@ def test_openapi_exposes_error_response_contract_for_frontend_clients() -> None:
 
 def test_http_exception_uses_unified_shape_and_preserves_legacy_detail(
     monkeypatch: pytest.MonkeyPatch,
+    audit_db: async_sessionmaker[AsyncSession],
 ) -> None:
     monkeypatch.setattr(AuthService, "authenticate", async_value(None))
+
+    # 本地口令失败后 login 会继续走 RADIUS 回退（按用户名查 User），必须换成内存
+    # sqlite（空库），否则会连真实 Postgres（CI 无 5432 服务）。
+    async def override_db() -> AsyncGenerator[AsyncSession, None]:
+        async with audit_db() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_read_db] = override_db
 
     with TestClient(app) as client:
         response = client.post(
