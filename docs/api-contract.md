@@ -729,8 +729,29 @@ template=soc2-access
 
 当前提供 `LdapAuthenticator`：仅允许 `ldaps://`，使用服务账号搜索当前用户名，再用用户密码
 执行二次 bind；LDAP filter 会 escape 用户输入，连接设置网络/操作超时，异常不回显 LDAP 响应或
-用户密码。`POST /api/v1/auth/login` 在本地密码失败且 `LDAP_ENABLED=true` 时使用该 adapter，
-只绑定当前 `LDAP_TENANT_ID` 下已有 active 用户，不自动 provisioning。仓库里没有真实 LDAP 目录的现场联调记录。
+用户密码。`POST /api/v1/auth/login` 与 `POST /api/v1/auth/login-requests` 在本地密码失败且
+`LDAP_ENABLED=true` 时使用该 adapter。
+
+首登自动开户由 `LDAP_AUTO_PROVISION` 控制（默认 `false`）：
+
+- `false`：只绑定当前 `LDAP_TENANT_ID` 下已有 active 用户（用户名或邮箱匹配），本地无用户则 `401`。
+- `true`：bind 成功后，用户名先 NFKC 归一、去首尾空格、转小写，须匹配 `^[a-z0-9._@-]{1,30}$`，否则按
+  `username_invalid` 拒绝；然后只按归一后的用户名（不按邮箱）找本租户 `auth_type=ldap` 的 active 用户；没有则创建
+  （`auth_type=ldap`、`password_hash` 为空即无本地口令、非超管、开户不绑任何角色/用户组/资产授权）。
+  同名非 LDAP 用户、已停用或他租户的同名 LDAP 用户、邮箱被本租户占用、用户名不合规时返回与口令错误相同的
+  `401`「用户名或密码错误」，不修改既有用户，也不再回落 RADIUS。
+- 之后照常执行 LoginACL（reject `403`「当前无法登录」/ review `LOGIN_REVIEW_REQUIRED`）和本人 MFA。
+- 审计：`user.provisioned`（category `auth`，action `user.provision`，resource `user/<id>`，
+  metadata `source`/`username`/`tenant_id`）；`user.provision_denied`（resource 为登录用户名，metadata
+  `source`/`reason`/`tenant_id`）。不记录口令、DN、邮箱或目录属性原文。
+
+LDAP 来源用户（`auth_type=ldap`）不能本地改密/重置：`POST /api/v1/auth/password/change` 返回 `400`
+「LDAP 来源用户的密码由目录管理，不能在本地修改或重置」，不入密码历史；服务层 `reset_local_password`
+（无对外路由）同样拒绝。与是否遗留本地 hash 无关。
+
+用户来源字段：`GET /api/v1/auth/me` 与 `GET /api/v1/users/` 的每项均返回 `auth_type`（`local` / `ldap` 等，缺省 `local`）。
+
+仓库里没有真实 LDAP 目录的现场联调记录，测试使用假 LDAP 连接（`connection_factory` 注入）。
 
 OAuth2 登录已经接入：租户级 `OAuth2Provider` 持久化配置，`GET/PUT /api/v1/auth/oauth2/settings`，以及 `start`、`callback`、`exchange`。授权码必须带 PKCE S256。authorization、token、userinfo 必须是 HTTPS。client secret 只进入 token 请求体，响应不回显。userinfo 只用 email 匹配已有用户。真实 IdP 的现场联调记录不在仓库里。
 

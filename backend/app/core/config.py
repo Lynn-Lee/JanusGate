@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     LDAP_TENANT_ID: str = "default"
     LDAP_USER_FILTER: str = "(uid={username})"
     LDAP_TIMEOUT_SECONDS: float = 5.0
+    # #t76-A：首登自动开户（零权限、auth_type=ldap）；默认关闭＝只绑定已有用户。
+    LDAP_AUTO_PROVISION: bool = False
     BREAK_GLASS_TOKEN_STORE: Literal["memory", "redis"] = "memory"
     BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX: str = "janusgate:break-glass:"
 

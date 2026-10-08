@@ -25,6 +25,15 @@ from app.services.password_history import (
 )
 from app.services.tenant_settings import password_min_length_for_tenant
 
+# #t76-A：LDAP 来源用户的密码由目录管理；即使遗留了本地 bcrypt hash 也不允许本地改密/重置。
+_DIRECTORY_MANAGED_AUTH_TYPES = frozenset({"ldap"})
+DIRECTORY_MANAGED_MESSAGE = "LDAP 来源用户的密码由目录管理，不能在本地修改或重置"
+
+
+def _reject_directory_managed_password(user: User) -> None:
+    if (user.auth_type or "").strip().lower() in _DIRECTORY_MANAGED_AUTH_TYPES:
+        raise ValueError(DIRECTORY_MANAGED_MESSAGE)
+
 
 class AuthService:
 
@@ -74,6 +83,7 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user:
             raise ValueError("用户不存在")
+        _reject_directory_managed_password(user)
         if not has_usable_local_password(user):
             raise ValueError("当前账号未设置本地密码")
         if not verify_password(old_password, user.password_hash):
@@ -102,6 +112,7 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user:
             raise ValueError("用户不存在")
+        _reject_directory_managed_password(user)
         violations = password_policy_violations(new_password)
         if violations:
             raise ValueError("; ".join(violations))

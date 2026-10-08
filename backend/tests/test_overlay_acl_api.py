@@ -325,11 +325,15 @@ async def test_users_directory_lists_tenant_usernames(
 
     assert listed_a.status_code == 200
     assert listed_a.json()["total"] == 1
-    assert listed_a.json()["items"] == [{"id": 42, "username": "bob", "display_name": ""}]
+    assert listed_a.json()["items"] == [
+        {"id": 42, "username": "bob", "display_name": "", "auth_type": "local"}
+    ]
     assert "password" not in listed_a.json()["items"][0]
     assert "password_hash" not in listed_a.json()["items"][0]
     assert listed_b.status_code == 200
-    assert listed_b.json()["items"] == [{"id": 7, "username": "carol", "display_name": ""}]
+    assert listed_b.json()["items"] == [
+        {"id": 7, "username": "carol", "display_name": "", "auth_type": "local"}
+    ]
     assert denied.status_code == 404
     assert listed_assets.status_code == 200
     assert listed_assets.json()["items"][0]["username"] == "bob"

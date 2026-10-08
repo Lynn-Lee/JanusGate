@@ -1319,3 +1319,22 @@ describe('#t69 host key overlay and connect list', () => {
     expect(screen.getByText(/拒\s*绝/)).toBeInTheDocument();
   });
 });
+
+describe('#t76-A zero-permission user empty state', () => {
+  it('shows the connect empty state with the contact-admin hint', async () => {
+    const fetchMock = installFetch();
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/api/v1/auth/me')) {
+        return Response.json({ ...user, id: 7, username: 'alice', display_name: 'alice', is_superuser: false });
+      }
+      if (url.endsWith('/api/v1/assets/') && method === 'GET') return Response.json([]);
+      return fetchMock(input, init);
+    });
+    history.pushState(null, '', '/assets');
+    render(<App />);
+    expect(await screen.findByText('没有可连接的资产。')).toBeInTheDocument();
+    expect(screen.getByText('请联系管理员授权')).toBeInTheDocument();
+  });
+});

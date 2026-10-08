@@ -312,7 +312,14 @@ function AssetConnectPanel() {
         />
       ) : null}
       {!assets.loading && !assets.error && rows.length === 0 ? (
-        <Empty description="没有可连接的资产。" />
+        <Empty
+          description={
+            <Space direction="vertical" size={0}>
+              <span>没有可连接的资产。</span>
+              <Typography.Text type="secondary">请联系管理员授权</Typography.Text>
+            </Space>
+          }
+        />
       ) : null}
       {!assets.loading && !assets.error && rows.length > 0 ? (
         <Table

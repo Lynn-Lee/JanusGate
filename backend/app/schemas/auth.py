@@ -70,12 +70,15 @@ class UserMeResponse(BaseModel):
     sms_mfa_enabled: bool = False
     permissions: list[str] = Field(default_factory=list)
     timezone: str = "Asia/Singapore"
+    # 用户来源：local / ldap（#t76-A 首登自动开户为 ldap）。
+    auth_type: str = "local"
 
 
 class UserDirectoryItem(BaseModel):
     id: int
     username: str
     display_name: str = ""
+    auth_type: str = "local"
 
 
 class UserDirectoryListResponse(BaseModel):

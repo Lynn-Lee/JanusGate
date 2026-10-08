@@ -14,7 +14,19 @@
 
 - OIDC 和通用 OAuth2 配置只允许 `admin` 访问；Client Secret 只以密文保存，设置接口和页面不回显明文。
 - OAuth2 使用 authorization-code + PKCE；授权状态和登录 ticket 通过 Redis 一次性消费，回调只按当前租户的既有用户邮箱绑定，不自动创建用户。
-- LDAP 登录仅在显式启用 LDAPS 配置后作为本地密码认证失败时的 fallback，服务账号搜索和用户 bind 均有超时，且不自动 provisioning。
+- LDAP 登录仅在显式启用 LDAPS 配置后作为本地密码认证失败时的 fallback，服务账号搜索和用户 bind 均有超时。
+- LDAP 首登自动开户由环境变量 `LDAP_AUTO_PROVISION` 控制，默认 `false`（行为不变：只绑定 `LDAP_TENANT_ID` 下已有 active 用户，目录里有但本地没有的人登录失败）。无设置页入口、无状态行，登录页不变。
+- Helm 暂不能通过 values 开启 LDAP_AUTO_PROVISION（values 键位待修，见路线图待办）。Docker Compose 可用同名环境变量开启。
+- 开关为 `true` 时，LDAP bind 成功且本地无同名用户，会在 `LDAP_TENANT_ID` 下创建 active 用户：来源 `auth_type=ldap`（`GET /api/v1/auth/me` 与用户目录 `GET /api/v1/users/` 返回该字段）、无本地口令（不能用本地密码登录）、非超管。邮箱取目录 `mail`（缺失或超长则留空），显示名取 `displayName`/`cn`。
+- 开关为 `true` 时用户名先做 Unicode NFKC 归一、去首尾空格、转小写，归一后只允许小写 ASCII 字母、数字和 `.` `_` `@` `-`，长度 1–30（与用户表 `username` 列宽、登录接口上限一致）；不符合的一律按「用户名或密码错误」拒绝（审计 `username_invalid`），例如 `älice`、含西里尔字母的 `аdmin`、带空格或 `+` 的名字。查找和建号都用归一后的值，所以全角 `ａｌｉｃｅ`、`ＡＬＩＣＥ` 与 `alice` 是同一个人：不会另建账号，也不能借此绕过停用或冒充本地 `admin`。新建用户的用户名一律存为归一后的小写形式。
+- 开关为 `true` 时只按用户名匹配本地用户，不再按邮箱匹配。开关关闭时靠邮箱绑上的本地用户（用户名与目录登录名不同、邮箱与目录 `mail` 相同），打开开关后按用户名找不到它，再查邮箱时发现已被占用，登录被拒绝（审计 `email_conflict`），不会自动改绑或另建账号；需要管理员先把本地用户名改成目录登录名并把 `auth_type` 设为 `ldap`。
+- LDAP 来源用户的密码由目录管理，本地改密/重置会被拒绝：`auth_type=ldap` 的用户调用 `POST /api/v1/auth/password/change` 返回 `400`「LDAP 来源用户的密码由目录管理，不能在本地修改或重置」；服务层管理员重置（`reset_local_password`，目前没有对外路由）同样拒绝。判断依据是来源 `auth_type`，不看是否有本地 hash，遗留了本地 bcrypt hash 的 LDAP 账号也不能改。
+- 开关为 `true` 时的四条确认行为：
+  1. **严格模式，不接管本地同名用户**：只复用来源为 LDAP 的同名用户（用户名大小写不敏感）。管理员预建的同名本地用户不会被 LDAP 接管，该用户的 LDAP 登录被拒绝；要交给 LDAP 管理，管理员须先把该用户的 `auth_type` 改为 `ldap`。同名 LDAP 用户已停用或在其他租户、目录邮箱已被本租户其他用户占用、用户名不符合上面的字符/长度规则，同样拒绝。以上一律返回「用户名或密码错误」，且不修改既有用户。
+  2. **冲突不回落 RADIUS**：LDAP 认证成功但开户冲突时直接登录失败，不再尝试 RADIUS。
+  3. **只有内置「普通用户」角色基线**：开户本身不绑定任何角色、用户组或资产授权；登录链对所有非超管用户照常补内置「普通用户」角色（`assets:read`、`sessions:connect`，不含 `admin`），这只是调用接口的能力，不包含任何资产授权。资产页显示「没有可连接的资产。请联系管理员授权」，由管理员按需授权。
+  4. **MFA 按用户生效，没有租户级强制**：新用户默认未启用 MFA；该用户启用 TOTP/短信/邮件后，下次登录照常要求二次验证。LoginACL（reject / review）同样对新用户生效。
+- 审计写 `user.provisioned`（开户）和 `user.provision_denied`（冲突拒绝，`metadata.reason` 为 `username_conflict` / `user_disabled` / `email_conflict` / `username_invalid`）；审计不记录口令、DN、邮箱或目录原始属性。
 - OAuth2/OIDC 登录完成后复用现有 TOTP challenge；未完成配置或回调校验失败时 fail-closed 返回登录错误。
 
 ## 资产、账号与会话

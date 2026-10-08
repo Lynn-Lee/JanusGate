@@ -45,6 +45,7 @@ from app.services.email_mfa import (
     issue_email_code,
 )
 from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
+from app.services.ldap_provisioning import resolve_or_provision_ldap_user
 from app.services.radius_auth import RadiusAuthenticator
 from app.services.sms_mfa import (
     HttpsSmsGatewaySender,
@@ -86,9 +87,7 @@ async def login(
 ) -> TokenResponse:
     user = await AuthService.authenticate(db, data.username, data.password)
     if user is None and settings.LDAP_ENABLED:
-        identity = await _authenticate_ldap(data.username, data.password)
-        if identity is not None:
-            user = await _find_ldap_user(db, identity)
+        user = await _ldap_login_user(db, data.username, data.password)
     if user is None:
         user = await _authenticate_radius_user(db, data.username, data.password)
     if not user:
@@ -327,6 +326,20 @@ async def _authenticate_radius_user(db: AsyncSession, username: str, password: s
     return user
 
 
+async def _ldap_login_user(db: AsyncSession, username: str, password: str) -> User | None:
+    """LDAPS 认证后取本地用户。开户开关打开时冲突直接按登录失败拒绝，不再回落 RADIUS。"""
+
+    identity = await _authenticate_ldap(username, password)
+    if identity is None:
+        return None
+    if not settings.LDAP_AUTO_PROVISION:
+        return await _find_ldap_user(db, identity)
+    user = await resolve_or_provision_ldap_user(db, identity, tenant_id=settings.LDAP_TENANT_ID)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+    return user
+
+
 async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User | None:
     result = await db.execute(
         select(User)
@@ -442,6 +455,7 @@ async def get_me(
         sms_mfa_enabled=bool(getattr(db_user, "sms_mfa_enabled", False)),
         permissions=list(user.get("permissions") or []),
         timezone=timezone,
+        auth_type=db_user.auth_type or "local",
     )
 
 
@@ -534,6 +548,7 @@ async def list_tenant_users(
             id=item.id,
             username=item.username,
             display_name=item.display_name or "",
+            auth_type=item.auth_type or "local",
         )
         for item in users
     ]
@@ -566,9 +581,7 @@ async def create_login_request(
 
     user = await AuthService.authenticate(db, data.username, data.password)
     if user is None and settings.LDAP_ENABLED:
-        identity = await _authenticate_ldap(data.username, data.password)
-        if identity is not None:
-            user = await _find_ldap_user(db, identity)
+        user = await _ldap_login_user(db, data.username, data.password)
     if user is None:
         user = await _authenticate_radius_user(db, data.username, data.password)
     if not user:

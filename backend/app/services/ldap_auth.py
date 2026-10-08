@@ -1,6 +1,7 @@
 """#t76 LDAPS external authentication adapter。
 
-只负责外部目录 bind/search 契约，不负责本地 User provisioning；用户名/password 只存在
+只负责外部目录 bind/search 契约；本地 User 首登自动开户由 ``LDAP_AUTO_PROVISION`` 开关控制，
+见 :mod:`app.services.ldap_provisioning`（默认关闭＝只绑定已有用户）。用户名/password 只存在
 本次调用内存，异常不携带 LDAP 下游响应或用户密码。
 """
 
