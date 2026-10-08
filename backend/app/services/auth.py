@@ -30,8 +30,12 @@ _DIRECTORY_MANAGED_AUTH_TYPES = frozenset({"ldap"})
 DIRECTORY_MANAGED_MESSAGE = "LDAP 来源用户的密码由目录管理，不能在本地修改或重置"
 
 
+def _is_directory_managed(user: User) -> bool:
+    return (user.auth_type or "").strip().lower() in _DIRECTORY_MANAGED_AUTH_TYPES
+
+
 def _reject_directory_managed_password(user: User) -> None:
-    if (user.auth_type or "").strip().lower() in _DIRECTORY_MANAGED_AUTH_TYPES:
+    if _is_directory_managed(user):
         raise ValueError(DIRECTORY_MANAGED_MESSAGE)
 
 
@@ -42,6 +46,9 @@ class AuthService:
         result = await db.execute(select(User).where(User.username == username))
         user = result.scalar_one_or_none()
         if not user or not user.is_active:
+            return None
+        if _is_directory_managed(user):
+            # LDAP 来源用户只能走目录认证；遗留的本地 hash 不再可用。
             return None
         if not verify_password(password, user.password_hash):
             return None

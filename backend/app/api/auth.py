@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -45,7 +45,7 @@ from app.services.email_mfa import (
     issue_email_code,
 )
 from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
-from app.services.ldap_provisioning import resolve_or_provision_ldap_user
+from app.services.ldap_provisioning import LDAP_AUTH_TYPE, resolve_or_provision_ldap_user
 from app.services.radius_auth import RadiusAuthenticator
 from app.services.sms_mfa import (
     HttpsSmsGatewaySender,
@@ -341,13 +341,33 @@ async def _ldap_login_user(db: AsyncSession, username: str, password: str) -> Us
 
 
 async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User | None:
+    """开户开关关闭时：只绑定 LDAP 租户内 active 且 ``auth_type=ldap`` 的已有用户。
+
+    用户名或非空 email 任一匹配即可；空值不参与匹配（避免空 email 撞上本地用户）。
+    匹配到多行视为歧义，按登录失败拒绝（401，与口令错误一致），不回落 RADIUS。
+    """
+
+    username = identity.username.strip()
+    email = identity.email.strip()
+    matchers: list[ColumnElement[bool]] = []
+    if username:
+        matchers.append(User.username == username)
+    if email:
+        matchers.append(User.email == email)
+    if not matchers:
+        return None
     result = await db.execute(
         select(User)
         .where(User.tenant_id == settings.LDAP_TENANT_ID)
         .where(User.is_active.is_(True))
-        .where((User.username == identity.username) | (User.email == identity.email))
+        .where(User.auth_type == LDAP_AUTH_TYPE)
+        .where(or_(*matchers))
+        .limit(2)
     )
-    return result.scalar_one_or_none()
+    users = list(result.scalars().all())
+    if len(users) > 1:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+    return users[0] if users else None
 
 
 @router.post("/login/2fa", response_model=TokenResponse)

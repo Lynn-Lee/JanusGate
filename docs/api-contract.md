@@ -734,7 +734,8 @@ template=soc2-access
 
 首登自动开户由 `LDAP_AUTO_PROVISION` 控制（默认 `false`）：
 
-- `false`：只绑定当前 `LDAP_TENANT_ID` 下已有 active 用户（用户名或邮箱匹配），本地无用户则 `401`。
+- `false`：只绑定当前 `LDAP_TENANT_ID` 下 `auth_type=ldap` 且 active 的用户；用户名或
+  **非空**邮箱任一匹配，空邮箱不参与。匹配到多行或本地无对应用户时 `401`（与口令错误一致，不 500）。
 - `true`：bind 成功后，用户名先 NFKC 归一、去首尾空格、转小写，须匹配 `^[a-z0-9._@-]{1,30}$`，否则按
   `username_invalid` 拒绝；然后只按归一后的用户名（不按邮箱）找本租户 `auth_type=ldap` 的 active 用户；没有则创建
   （`auth_type=ldap`、`password_hash` 为空即无本地口令、非超管、开户不绑任何角色/用户组/资产授权）。

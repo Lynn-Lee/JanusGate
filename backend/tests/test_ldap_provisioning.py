@@ -17,6 +17,7 @@ from app.api import auth as auth_api
 from app.api.audits import service as audit_module
 from app.core.config import settings
 from app.core.database import Base, get_db, get_read_db
+from app.core.deps import get_redis
 from app.core.security import decode_token, hash_password
 from app.main import app
 from app.models.acl import LoginAclModel, OverlayAclAction
@@ -83,6 +84,13 @@ class FakeConnection:
         return None
 
 
+class FakeRedis:
+    """CI 不起 Redis：只实现 current_user 用到的 get，JWT 黑名单查询恒为未命中。"""
+
+    async def get(self, key: str) -> None:
+        return None
+
+
 class RecordingAudit:
     def __init__(self) -> None:
         self.events: list[tuple[Any, dict[str, Any]]] = []
@@ -130,6 +138,8 @@ def client(
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_read_db] = override_db
+    fake_redis = FakeRedis()
+    app.dependency_overrides[get_redis] = lambda: fake_redis
     monkeypatch.setattr(settings, "LDAP_ENABLED", True)
     monkeypatch.setattr(settings, "LDAP_TENANT_ID", TENANT)
     monkeypatch.setattr(settings, "LDAP_AUTO_PROVISION", True)
@@ -691,3 +701,181 @@ async def test_reset_local_password_rejects_ldap_user(
             )
     [user] = await _users(factory)
     assert user.password_hash == legacy_hash
+
+
+# ---- 安全热修：开关关闭时只绑定 auth_type=ldap；LDAP 用户不能走本地口令 ----
+
+
+@pytest.fixture
+def off_client(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.setattr(settings, "LDAP_AUTO_PROVISION", False)
+    yield client
+
+
+async def _seed_local(
+    factory: async_sessionmaker[AsyncSession], username: str, email: str = "", **extra: Any
+) -> None:
+    await _seed(
+        factory,
+        username=username,
+        email=email,
+        tenant_id=TENANT,
+        password_hash=hash_password("local-pw-123"),
+        auth_type="local",
+        **extra,
+    )
+
+
+async def _seed_ldap(
+    factory: async_sessionmaker[AsyncSession], username: str, email: str = "", **extra: Any
+) -> None:
+    await _seed(
+        factory,
+        username=username,
+        email=email,
+        tenant_id=TENANT,
+        password_hash="",
+        auth_type="ldap",
+        **extra,
+    )
+
+
+def _sub(response: Any) -> str:
+    return str(decode_token(response.json()["access_token"])["sub"])
+
+
+async def test_directory_user_without_mail_cannot_become_local_admin(
+    off_client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    directory: FakeDirectory,
+) -> None:
+    await _seed_local(factory, "admin", "", is_superuser=True)
+    directory.add("mallory", "ldap-pw")  # 无 mail → identity.email == ""
+
+    response = _login(off_client, "mallory", "ldap-pw")
+
+    assert response.status_code == 401
+    assert "access_token" not in response.json()
+    assert [u.username for u in await _users(factory)] == ["admin"]
+
+
+async def test_directory_mail_equal_to_local_user_is_rejected(
+    off_client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    directory: FakeDirectory,
+) -> None:
+    await _seed_local(factory, "bob", "bob@corp.test")
+    directory.add("bobby", "ldap-pw", mail="bob@corp.test")
+
+    assert _login(off_client, "bobby", "ldap-pw").status_code == 401
+
+
+@pytest.mark.parametrize("username", ["admin", "carol"])
+async def test_directory_username_equal_to_local_user_is_rejected(
+    off_client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    directory: FakeDirectory,
+    username: str,
+) -> None:
+    await _seed_local(factory, username, f"{username}@corp.test", is_superuser=username == "admin")
+    directory.add(username, "ldap-pw", mail=f"{username}@corp.test")
+
+    response = _login(off_client, username, "ldap-pw")
+    wrong_password = _login(off_client, username, "not-any-pw")
+
+    assert response.status_code == 401
+    assert _failure_body(response) == _failure_body(wrong_password)
+    assert _login(off_client, username, "local-pw-123").status_code == 200  # 本地登录不受影响
+
+
+@pytest.mark.parametrize(
+    ("seeds", "login_uid", "mail"),
+    [
+        # 多个 LDAP 用户同一 email
+        ([("u1", "shared@corp.test"), ("u2", "shared@corp.test")], "u3", "shared@corp.test"),
+        # 用户名命中一个、email 命中另一个
+        ([("u1", "u1@corp.test"), ("u2", "u2@corp.test")], "u1", "u2@corp.test"),
+        # 旧逻辑：空 email 命中多行 → scalar_one_or_none 抛 500
+        ([("u1", ""), ("u2", "")], "u3", None),
+    ],
+)
+async def test_ambiguous_or_empty_email_match_is_401_not_500(
+    off_client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    directory: FakeDirectory,
+    seeds: list[tuple[str, str]],
+    login_uid: str,
+    mail: str | None,
+) -> None:
+    for username, email in seeds:
+        await _seed_ldap(factory, username, email)
+    if mail is None:
+        directory.add(login_uid, "ldap-pw")
+    else:
+        directory.add(login_uid, "ldap-pw", mail=mail)
+
+    response = _login(off_client, login_uid, "ldap-pw")
+    wrong_password = _login(off_client, login_uid, "not-the-pw")
+
+    assert response.status_code == 401
+    assert _failure_body(response) == _failure_body(wrong_password)
+
+
+@pytest.mark.parametrize("auto_provision", [False, True])
+async def test_ldap_user_with_legacy_hash_cannot_login_with_local_password(
+    client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    directory: FakeDirectory,
+    monkeypatch: pytest.MonkeyPatch,
+    auto_provision: bool,
+) -> None:
+    monkeypatch.setattr(settings, "LDAP_AUTO_PROVISION", auto_provision)
+    await _seed(
+        factory,
+        username="dave",
+        email="dave@corp.test",
+        tenant_id=TENANT,
+        password_hash=hash_password("Legacy-Local-Pw-1"),
+        auth_type="ldap",
+    )
+    directory.add("dave", "ldap-pw", mail="dave@corp.test")
+
+    assert _login(client, "dave", "Legacy-Local-Pw-1").status_code == 401
+    via_ldap = _login(client, "dave", "ldap-pw")
+    assert via_ldap.status_code == 200
+    [user] = await _users(factory)
+    assert _sub(via_ldap) == str(user.id)
+
+
+async def test_ldap_user_binds_by_username_or_nonempty_email(
+    off_client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    directory: FakeDirectory,
+) -> None:
+    await _seed_ldap(factory, "erin", "erin@corp.test")
+    await _seed_ldap(factory, "frank.l", "frank@corp.test")
+    directory.add("erin", "ldap-pw")  # 用户名命中，无 mail
+    directory.add("frank", "ldap-pw", mail="frank@corp.test")  # email 命中
+
+    by_username = _login(off_client, "erin", "ldap-pw")
+    by_email = _login(off_client, "frank", "ldap-pw")
+
+    assert by_username.status_code == by_email.status_code == 200
+    ids = {u.username: str(u.id) for u in await _users(factory)}
+    assert _sub(by_username) == ids["erin"]
+    assert _sub(by_email) == ids["frank.l"]
+
+
+async def test_local_user_local_login_unchanged(
+    off_client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    audit: RecordingAudit,
+) -> None:
+    await _seed_local(factory, "grace", "grace@corp.test")
+
+    ok = _login(off_client, "grace", "local-pw-123")
+
+    assert ok.status_code == 200
+    [user] = await _users(factory)
+    assert _sub(ok) == str(user.id)
+    assert audit.events == []

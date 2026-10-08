@@ -118,6 +118,8 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
     - `_parse_error_token`（ERROR/INFO 令牌）边界检查差 2 字节：写的是 `idx + 4 > end`，应为 `idx + 6 > end`（number 4 + state 1 + class 1）；见 HEAD `eefe3fffb` 第 371 行（刀2 工作区为第 373 行）。规范合法的 ERROR/INFO 令牌体至少 14 字节，当前对结果无影响；仅畸形的 4–5 字节令牌体可能越过令牌边界读取。
 12. CAS（`backend/app/services/cas_auth.py`）解析应改为 defusedxml `fromstring(text, forbid_dtd=True)`：当前只禁实体/外部引用，不带实体的 DOCTYPE 仅靠解析前的字符串预检拦住。
 13. `docs/site/openapi.json`（`scripts/export-openapi-json.sh` 导出）已过期，缺约 9 个较新的端点；CI 不比对该文件，待专刀重新生成并加比对。
+14. LDAP 开户时本地用户名应取目录条目的 uid（或其它属性），而不是把用户输入做 NFKC 归一后写入。只有登录属性区分大小写、或过滤器写成 `(|(uid=)(mail=))` 这类 OR、目录返回的条目 uid 与输入不同时才会受影响；当前刀不做。
+15. `auth_type`（`local` / `ldap`）目前没有 API 或控制台管理入口，只能直接改数据库（SQL 示例见 `docs/site/admin.md` LDAP 升级说明）；等用户管理页一起定。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
