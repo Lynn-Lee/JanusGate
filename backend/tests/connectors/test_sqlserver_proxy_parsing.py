@@ -155,31 +155,84 @@ def test_error_token_parse_degrades_to_generic_message() -> None:
     assert _parse_error_token(body, 0) == ("boom", len(body))
 
 
+_COLLATION = b"\x09\x04\xd0\x00\x34"
+
+
 @pytest.mark.parametrize(
     ("type_info", "consumed"),
     [
-        (b"\x1f", 1),  # NULL 固定长
+        # FIXEDLENTYPE：只有类型字节。
+        (b"\x1f", 1),  # NULLTYPE
+        (b"\x30", 1),  # INT1
+        (b"\x32", 1),  # BIT
+        (b"\x34", 1),  # INT2
         (b"\x38", 1),  # INT4
+        (b"\x3a", 1),  # DATETIM4
+        (b"\x3b", 1),  # FLT4
+        (b"\x3c", 1),  # MONEY
+        (b"\x3d", 1),  # DATETIME
+        (b"\x3e", 1),  # FLT8
+        (b"\x7a", 1),  # MONEY4
+        (b"\x7f", 1),  # INT8
+        # BYTELEN_TYPE：类型 + 1 字节 max length。
+        (b"\x26\x04", 2),  # INTN（QA 复现：旧实现返回 1）
+        (b"\x24\x10", 2),  # GUID
         (b"\x68\x01", 2),  # BITN
-        (b"\x6c\x11\x12\x02", 4),  # NUMERIC(precision/scale)
-        (b"\x6d\x08", 2),  # FLOATN
-        (b"\xa7" + b"\x00" * 7, 8),  # BigVarChar + collation
-        (b"\xaf" + b"\x00" * 7, 8),  # BigChar
-        (b"\xef" + b"\x00" * 7, 8),  # NChar
-        (b"\xa5\x10\x00", 3),  # BigVarBinary
+        (b"\x6d\x08", 2),  # FLTN
+        (b"\x6e\x08", 2),  # MONEYN
+        (b"\x6f\x08", 2),  # DATETIMN
+        (b"\x25\x10", 2),  # VARBINARY（legacy）
+        (b"\x27\x10", 2),  # VARCHAR（legacy）
+        (b"\x2d\x10", 2),  # BINARY（legacy）
+        (b"\x2f\x10", 2),  # CHAR（legacy）
+        # BYTELEN + PRECISION + SCALE。
+        (b"\x6c\x11\x12\x02", 4),  # NUMERICN
+        (b"\x6a\x11\x12\x02", 4),  # DECIMALN
+        (b"\x37\x11\x12\x02", 4),  # DECIMAL（legacy）
+        (b"\x3f\x11\x12\x02", 4),  # NUMERIC（legacy）
+        # TDS 7.3：DATEN 无长度；TIMEN / DATETIME2N / DATETIMEOFFSETN 只有 SCALE。
+        (b"\x28", 1),
+        (b"\x29\x07", 2),
+        (b"\x2a\x07", 2),
+        (b"\x2b\x07", 2),
+        # USHORTLEN_TYPE：2 字节 max length；字符类再加 5 字节 COLLATION。
+        (b"\xe7\x00\x01" + _COLLATION, 8),  # NVARCHAR
+        (b"\xef\x20\x00" + _COLLATION, 8),  # NCHAR
+        (b"\xa7\x10\x00" + _COLLATION, 8),  # BigVarChar
+        (b"\xaf\x10\x00" + _COLLATION, 8),  # BigChar
+        (b"\xa5\x10\x00", 3),  # BigVarBinary（无 COLLATION）
         (b"\xad\x10\x00", 3),  # BigBinary
     ],
 )
-def test_skip_type_info_supported_types(type_info: bytes, consumed: int) -> None:
+def test_skip_type_info_applies_tds_length_classes(type_info: bytes, consumed: int) -> None:
     assert _skip_type_info(type_info, 0) == consumed
+    # 非零起点 + 尾随字节：只消费 TYPE_INFO 本身。
+    assert _skip_type_info(b"\xaa" + type_info + b"\xbb\xbb", 1) == consumed + 1
 
 
-def test_skip_type_info_rejects_xml_and_unknown_types() -> None:
+def test_skip_type_info_rejects_unsupported_unknown_and_truncated_types() -> None:
     assert _skip_type_info(b"", 0) == 0
-    for type_info in (b"\xf1", b"\x99"):
+    unsupported = (
+        b"\x22",  # IMAGE（LONGLEN）
+        b"\x23",  # TEXT（LONGLEN）
+        b"\x63",  # NTEXT（LONGLEN）
+        b"\x62",  # sql_variant
+        b"\xf0",  # UDT
+        b"\xf1",  # XML
+        b"\xf4",  # JSON
+        b"\xf5",  # VECTOR
+        b"\xe7\xff\xff" + _COLLATION,  # nvarchar(max)：PLP
+        b"\xa7\xff\xff" + _COLLATION,  # varchar(max)
+        b"\xa5\xff\xff",  # varbinary(max)
+    )
+    for type_info in unsupported:
         with pytest.raises(SqlServerChannelError) as exc:
             _skip_type_info(type_info, 0)
-        assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
+        assert _code(exc) == "SQLSERVER_TYPE_UNSUPPORTED", type_info
+    for type_info in (b"\x99", b"\x2c", b"\x26", b"\x6c\x11", b"\xe7\x00", b"\xe7\x10\x00\x09"):
+        with pytest.raises(SqlServerChannelError) as exc:
+            _skip_type_info(type_info, 0)
+        assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID", type_info
 
 
 def test_colmetadata_parse_handles_no_metadata_and_truncation() -> None:
@@ -190,29 +243,130 @@ def test_colmetadata_parse_handles_no_metadata_and_truncation() -> None:
         assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
 
 
-def test_row_values_decode_scalar_types_nulls_and_truncation() -> None:
+def _raises(code: str, payload: bytes, type_id: int) -> None:
+    with pytest.raises(SqlServerChannelError) as exc:
+        _read_row_value(payload, 0, _ColumnMeta(type_id=type_id))
+    assert _code(exc) == code, (payload, hex(type_id))
+
+
+def test_row_values_decode_scalar_types_and_nulls() -> None:
     nvarchar = _ColumnMeta(type_id=0xE7)
     varchar = _ColumnMeta(type_id=0xA7)
-    assert _read_row_value(b"\x01", 0, nvarchar) == ("", 0)
     assert _read_row_value(b"\xff\xff", 0, nvarchar) == ("NULL", 2)
-    assert _read_row_value(b"\x08\x00ab", 0, nvarchar) == ("", 4)
+    assert _read_row_value(b"\x04\x00" + _ucs2("ok"), 0, nvarchar) == ("ok", 6)
     assert _read_row_value(b"\x02\x00ok", 0, varchar) == ("ok", 4)
 
-    assert _read_row_value(b"\xfe", 0, _ColumnMeta(type_id=0x30)) == ("-2", 1)
+    # INT1 = tinyint，无符号。
+    assert _read_row_value(b"\xfe", 0, _ColumnMeta(type_id=0x30)) == ("254", 1)
+    assert _read_row_value(struct.pack("<h", -2), 0, _ColumnMeta(type_id=0x34)) == ("-2", 2)
+    assert _read_row_value(struct.pack("<i", 42), 0, _ColumnMeta(type_id=0x38)) == ("42", 4)
     assert _read_row_value(struct.pack("<q", 2**40), 0, _ColumnMeta(type_id=0x7F)) == (
         str(2**40),
         8,
     )
-    assert _read_row_value(b"\x01", 0, _ColumnMeta(type_id=0x38)) == ("", 0)
+    assert _read_row_value(b"\x01", 0, _ColumnMeta(type_id=0x32)) == ("1", 1)
+    assert _read_row_value(struct.pack("<f", 1.5), 0, _ColumnMeta(type_id=0x3B)) == ("1.5", 4)
+    assert _read_row_value(struct.pack("<d", 0.1), 0, _ColumnMeta(type_id=0x3E)) == ("0.1", 8)
+    assert _read_row_value(b"", 0, _ColumnMeta(type_id=0x1F)) == ("NULL", 0)
 
-    intn = _ColumnMeta(type_id=0x26)
-    assert _read_row_value(b"", 0, intn) == ("", 0)
-    assert _read_row_value(b"\x00", 0, intn) == ("NULL", 1)
-    assert _read_row_value(b"\x04\x01", 0, intn) == ("", 2)
-    assert _read_row_value(b"\x04" + struct.pack("<i", -7), 0, intn) == ("-7", 5)
 
-    with pytest.raises(SqlServerChannelError):
-        _read_row_value(b"\x00", 0, _ColumnMeta(type_id=0x6D))
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (b"\x00", ("NULL", 1)),
+        (b"\x01\xff", ("255", 2)),
+        (b"\x02" + struct.pack("<h", -300), ("-300", 3)),
+        (b"\x04" + struct.pack("<i", 42), ("42", 5)),
+        (b"\x04" + struct.pack("<i", -7), ("-7", 5)),
+        (b"\x08" + struct.pack("<q", -(2**40)), (str(-(2**40)), 9)),
+    ],
+)
+def test_row_value_decodes_nullable_intn(payload: bytes, expected: tuple[str, int]) -> None:
+    assert _read_row_value(payload, 0, _ColumnMeta(type_id=0x26)) == expected
+
+
+def test_row_value_decodes_nullable_bitn_and_fltn() -> None:
+    bitn = _ColumnMeta(type_id=0x68)
+    fltn = _ColumnMeta(type_id=0x6D)
+    assert _read_row_value(b"\x00", 0, bitn) == ("NULL", 1)
+    assert _read_row_value(b"\x01\x00", 0, bitn) == ("0", 2)
+    assert _read_row_value(b"\x01\x01", 0, bitn) == ("1", 2)
+    assert _read_row_value(b"\x00", 0, fltn) == ("NULL", 1)
+    assert _read_row_value(b"\x04" + struct.pack("<f", 3.25), 0, fltn) == ("3.25", 5)
+    assert _read_row_value(b"\x08" + struct.pack("<d", -2.5), 0, fltn) == ("-2.5", 9)
+
+
+def test_row_value_truncation_and_bad_lengths_fail_closed() -> None:
+    for payload, type_id in (
+        (b"\x01", 0xE7),  # 长度字段截断
+        (b"\x08\x00ab", 0xE7),  # 值截断
+        (b"\x01", 0x38),  # INT4 截断
+        (b"", 0x26),  # INTN 无长度字节
+        (b"\x04\x01", 0x26),  # INTN 值截断
+        (b"\x03\x00\x00\x00", 0x26),  # INTN 非法长度
+        (b"\x02\x00\x00", 0x68),  # BITN 非法长度
+        (b"\x02\x00\x00", 0x6D),  # FLTN 非法长度
+    ):
+        _raises("SQLSERVER_PROTOCOL_INVALID", payload, type_id)
+
+
+@pytest.mark.parametrize(
+    "type_id",
+    [
+        0x24,
+        0x6A,
+        0x6C,
+        0x37,
+        0x3F,
+        0x6E,
+        0x3C,
+        0x7A,
+        0x6F,
+        0x3D,
+        0x3A,
+        0x28,
+        0x29,
+        0x2A,
+        0x2B,
+        0xA5,
+        0xAD,
+        0x25,
+        0x27,
+        0x2D,
+        0x2F,
+    ],
+)
+def test_row_value_rejects_unsupported_types_explicitly(type_id: int) -> None:
+    # GUID / DECIMAL / MONEY / DATETIME / DATE / TIME / binary / legacy：显式报错，不静默为空。
+    _raises("SQLSERVER_TYPE_UNSUPPORTED", b"\x04\x00\x00\x00\x00", type_id)
+
+
+def test_tabular_response_decodes_nullable_int_column_end_to_end() -> None:
+    # QA 复现：单列 INTN 值 42 旧实现解析为 ('', '', 0)。
+    payload = (
+        _colmeta(b"\x26\x04", b"\xe7\x00\x01" + _COLLATION, b"\x26\x01")
+        + bytes([_TOKEN_ROW])
+        + b"\x04"
+        + struct.pack("<i", 42)
+        + struct.pack("<H", 4)
+        + _ucs2("ok")
+        + b"\x01\x07"
+        + bytes([_TOKEN_ROW])
+        + b"\x00"
+        + b"\xff\xff"
+        + b"\x00"
+        + _done()
+    )
+    assert _parse_query_response(payload) == ("42\tok\t7\nNULL\tNULL\tNULL", "", 0)
+
+
+def test_tabular_response_rejects_unsupported_column_types() -> None:
+    guid_row = _colmeta(b"\x24\x10") + bytes([_TOKEN_ROW]) + b"\x10" + b"\x00" * 16 + _done()
+    text_meta = _colmeta(b"\x23\x10\x00\x00\x00" + _COLLATION) + _done()
+    for payload in (guid_row, text_meta):
+        with pytest.raises(SqlServerChannelError) as exc:
+            _parse_query_response(payload)
+        assert _code(exc) == "SQLSERVER_TYPE_UNSUPPORTED"
 
 
 def test_tabular_response_maps_rows_info_envchange_and_errors() -> None:

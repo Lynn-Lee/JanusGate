@@ -20,8 +20,12 @@
 - **结果脱敏**：查询输出经 :meth:`CommandPolicyGuard.mask_text`（#t65）。
 - **Auth fail-closed**：非 Login7 SQL 认证路径或坏凭据稳定失败，无半开连接。
 
-已知边界：不实现 SSPI/NTLM、MARS、RPC、prepared、列级 AST；TLS 握手采用 Prelogin
-协商后的裸 ``start_tls``（与本仓库假 server 对齐；真 SQL Server TDS 包封装握手另记环境约束）。
+列类型子集（MS-TDS TYPE_INFO）：COLMETADATA 按 FIXEDLEN / BYTELEN / USHORTLEN 规则跳过；
+ROW 解码 tinyint/smallint/int/bigint、bit、real/float（含可空 N 形式与 NULL）与非 (max)
+的 char/varchar/nchar/nvarchar。其余类型显式抛 ``SQLSERVER_TYPE_UNSUPPORTED``，不静默为空。
+
+已知边界：不实现 SSPI/NTLM、MARS、RPC、prepared、列级 AST、NBCROW、PLP（(max) 类型）；
+TLS 握手采用 Prelogin 协商后的裸 ``start_tls``（与本仓库假 server 对齐；真 SQL Server TDS 包封装握手另记环境约束）。
 """
 
 from __future__ import annotations
@@ -377,47 +381,102 @@ def _parse_error_token(payload: bytes, idx: int) -> tuple[str, int]:
     return message or "query failed", max(idx, end)
 
 
+# MS-TDS 2.2.5.4.x / 2.2.5.5.1 TYPE_INFO 长度类（COLMETADATA 内）。
+# FIXEDLENTYPE：TYPE_INFO 只有类型字节；值为 ROW 内固定字节数。
+_FIXEDLEN_TYPES: dict[int, int] = {
+    0x1F: 0,  # NULLTYPE
+    0x30: 1,  # INT1 tinyint（无符号）
+    0x32: 1,  # BIT
+    0x34: 2,  # INT2 smallint
+    0x38: 4,  # INT4 int
+    0x3A: 4,  # DATETIM4 smalldatetime
+    0x3B: 4,  # FLT4 real
+    0x3C: 8,  # MONEY
+    0x3D: 8,  # DATETIME
+    0x3E: 8,  # FLT8 float
+    0x7A: 4,  # MONEY4 smallmoney
+    0x7F: 8,  # INT8 bigint
+}
+# BYTELEN_TYPE：TYPE_INFO 带 1 字节 max length；ROW 值前 1 字节长度（0 = NULL）。
+_BYTELEN_TYPES = frozenset(
+    {
+        0x24,  # GUID
+        0x25,  # VARBINARY（legacy）
+        0x26,  # INTN
+        0x27,  # VARCHAR（legacy）
+        0x2D,  # BINARY（legacy）
+        0x2F,  # CHAR（legacy）
+        0x37,  # DECIMAL（legacy）
+        0x3F,  # NUMERIC（legacy）
+        0x68,  # BITN
+        0x6A,  # DECIMALN
+        0x6C,  # NUMERICN
+        0x6D,  # FLTN
+        0x6E,  # MONEYN
+        0x6F,  # DATETIMN
+    }
+)
+# 以上 BYTELEN 中额外带 PRECISION + SCALE（各 1 字节）。
+_PRECISION_SCALE_TYPES = frozenset({0x37, 0x3F, 0x6A, 0x6C})
+# TDS 7.3：DATEN 无 TYPE_VARLEN；TIMEN / DATETIME2N / DATETIMEOFFSETN 只有 1 字节 SCALE。
+_TYPE_DATEN = 0x28
+_SCALE_ONLY_TYPES = frozenset({0x29, 0x2A, 0x2B})
+# USHORTLEN_TYPE：TYPE_INFO 带 2 字节 max length；字符类再带 5 字节 COLLATION。
+_USHORTLEN_TYPES = frozenset({0xA5, 0xA7, 0xAD, 0xAF, 0xE7, 0xEF})
+_COLLATION_TYPES = frozenset({0xA7, 0xAF, 0xE7, 0xEF})
+_USHORT_MAXLEN = 0xFFFF  # (max) 类型：值走 PLP 编码，本通道不支持
+# 已知但本通道不解析的类型：LONGLEN（TEXT/IMAGE/NTEXT/sql_variant，COLMETADATA 另带
+# TableName）、PARTLEN（XML/UDT/JSON）、VECTOR。显式拒绝，绝不静默跳过。
+_REJECTED_TYPES = frozenset({0x22, 0x23, 0x62, 0x63, 0xF0, 0xF1, 0xF4, 0xF5})
+
+# ROW 值已支持解码的 BYTELEN 可空类型 → 合法非 NULL 长度（MS-TDS 2.2.5.4.2）。
+# 其余已知类型在 ROW 处显式抛 SQLSERVER_TYPE_UNSUPPORTED。
+_NULLABLE_VALUE_LENGTHS: dict[int, frozenset[int]] = {
+    0x26: frozenset({1, 2, 4, 8}),  # INTN
+    0x68: frozenset({1}),  # BITN
+    0x6D: frozenset({4, 8}),  # FLTN
+}
+
+
+def _type_unsupported() -> SqlServerChannelError:
+    return SqlServerChannelError("SQLSERVER_TYPE_UNSUPPORTED", DB_CONNECT_DENIED_COPY)
+
+
+def _protocol_invalid() -> SqlServerChannelError:
+    return SqlServerChannelError("SQLSERVER_PROTOCOL_INVALID", DB_CONNECT_DENIED_COPY)
+
+
 def _skip_type_info(buf: bytes, idx: int) -> int:
-    """跳过 TYPE_INFO；仅覆盖本通道假 server / 常见标量类型。"""
+    """按 MS-TDS TYPE_INFO 规则跳过一列类型描述，返回其后的偏移。
+
+    已知但不支持的类型抛 ``SQLSERVER_TYPE_UNSUPPORTED``；未知类型字节或截断抛
+    ``SQLSERVER_PROTOCOL_INVALID``。
+    """
 
     if idx >= len(buf):
         return idx
     type_id = buf[idx]
     idx += 1
-    # Fixed-length types
-    if type_id in {0x1F, 0x22, 0x23, 0x24, 0x25, 0x26, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2F}:
-        return idx
-    if type_id in {0x30, 0x32, 0x34, 0x38, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x7A, 0x7F}:  # ints/floats
-        return idx
-    if type_id == 0x68:  # BITN
-        return idx + 1
-    if type_id in {0x26}:  # INTN already above
-        return idx
-    if type_id in {0x6C, 0x6A}:  # NUMERIC/DECIMAL
-        return idx + 3
-    if type_id in {0x6D, 0x6E, 0x6F}:  # FLOATN / MONEYN / DATETIMEN
-        return idx + 1
-    if type_id == 0xE7:  # NVARCHAR
-        return idx + 2 + 5  # maxlen + collation
-    if type_id == 0xA7:  # BigVarChar
-        return idx + 2 + 5
-    if type_id == 0xAF:  # BigChar
-        return idx + 2 + 5
-    if type_id == 0xEF:  # NChar
-        return idx + 2 + 5
-    if type_id == 0xA5:  # BigVarBinary
-        return idx + 2
-    if type_id == 0xAD:  # BigBinary
-        return idx + 2
-    if type_id == 0x24:  # GUID
-        return idx
-    if type_id == 0xF1:  # XML — skip unsupported
-        raise SqlServerChannelError("SQLSERVER_PROTOCOL_INVALID", DB_CONNECT_DENIED_COPY)
-    # INTN / DATETIMN etc with length byte
-    if type_id == 0x26:
-        return idx + 1
-    # Fallback: treat rest as opaque — fail closed rather than mis-parse
-    raise SqlServerChannelError("SQLSERVER_PROTOCOL_INVALID", DB_CONNECT_DENIED_COPY)
+    if type_id in _FIXEDLEN_TYPES or type_id == _TYPE_DATEN:
+        end = idx
+    elif type_id in _SCALE_ONLY_TYPES:
+        end = idx + 1
+    elif type_id in _BYTELEN_TYPES:
+        end = idx + 1 + (2 if type_id in _PRECISION_SCALE_TYPES else 0)
+    elif type_id in _USHORTLEN_TYPES:
+        if idx + 2 > len(buf):
+            raise _protocol_invalid()
+        (max_len,) = struct.unpack_from("<H", buf, idx)
+        if max_len == _USHORT_MAXLEN:
+            raise _type_unsupported()
+        end = idx + 2 + (5 if type_id in _COLLATION_TYPES else 0)
+    elif type_id in _REJECTED_TYPES:
+        raise _type_unsupported()
+    else:
+        raise _protocol_invalid()
+    if end > len(buf):
+        raise _protocol_invalid()
+    return end
 
 
 @dataclass
@@ -451,42 +510,55 @@ def _parse_colmetadata_us(payload: bytes, idx: int) -> tuple[list[_ColumnMeta], 
     return columns, idx
 
 
+def _take(payload: bytes, idx: int, size: int) -> bytes:
+    if idx + size > len(payload):
+        raise _protocol_invalid()
+    return payload[idx : idx + size]
+
+
+def _decode_fixed(type_id: int, raw: bytes) -> str:
+    """解码整数 / BIT / 浮点值（FIXEDLEN 与对应 N 类型共用）。"""
+
+    if type_id in {0x3B, 0x3E, 0x6D}:  # FLT4 / FLT8 / FLTN
+        if len(raw) == 4:
+            return format(struct.unpack("<f", raw)[0], ".7g")
+        return repr(struct.unpack("<d", raw)[0])
+    if type_id in {0x32, 0x68}:  # BIT / BITN
+        return "1" if raw[0] else "0"
+    # INT1（tinyint）无符号；INT2/4/8 有符号。
+    return str(int.from_bytes(raw, "little", signed=len(raw) != 1))
+
+
 def _read_row_value(payload: bytes, idx: int, col: _ColumnMeta) -> tuple[str, int]:
+    """解码 ROW 内一列值；截断抛 PROTOCOL_INVALID，不支持的类型抛 TYPE_UNSUPPORTED。"""
+
     type_id = col.type_id
     if type_id in {0xE7, 0xEF, 0xA7, 0xAF}:  # NVARCHAR / NCHAR / BigVarChar / BigChar
-        if idx + 2 > len(payload):
-            return "", idx
-        (length,) = struct.unpack_from("<H", payload, idx)
+        (length,) = struct.unpack("<H", _take(payload, idx, 2))
         idx += 2
         if length == 0xFFFF:
             return "NULL", idx
-        end = idx + length
-        if end > len(payload):
-            return "", len(payload)
-        raw = payload[idx:end]
-        idx = end
+        raw = _take(payload, idx, length)
+        idx += length
         if type_id in {0xE7, 0xEF}:
             return raw.decode("utf-16-le", errors="replace"), idx
         return raw.decode("utf-8", errors="replace"), idx
-    if type_id in {0x30, 0x34, 0x38, 0x7F}:  # TINYINT INT BIGINT
-        size = {0x30: 1, 0x34: 2, 0x38: 4, 0x7F: 8}[type_id]
-        if idx + size > len(payload):
-            return "", idx
-        val = int.from_bytes(payload[idx : idx + size], "little", signed=True)
-        return str(val), idx + size
-    if type_id == 0x26:  # INTN
-        if idx >= len(payload):
-            return "", idx
-        length = payload[idx]
+    if type_id == 0x1F:  # NULLTYPE：无数据字节
+        return "NULL", idx
+    if type_id in {0x30, 0x32, 0x34, 0x38, 0x3B, 0x3E, 0x7F}:
+        size = _FIXEDLEN_TYPES[type_id]
+        return _decode_fixed(type_id, _take(payload, idx, size)), idx + size
+    valid_lengths = _NULLABLE_VALUE_LENGTHS.get(type_id)
+    if valid_lengths is not None:  # INTN / BITN / FLTN：1 字节长度，0 = NULL
+        length = _take(payload, idx, 1)[0]
         idx += 1
         if length == 0:
             return "NULL", idx
-        if idx + length > len(payload):
-            return "", len(payload)
-        val = int.from_bytes(payload[idx : idx + length], "little", signed=True)
-        return str(val), idx + length
-    # Unsupported cell type: skip rest of row fail-soft as empty
-    raise SqlServerChannelError("SQLSERVER_PROTOCOL_INVALID", DB_CONNECT_DENIED_COPY)
+        if length not in valid_lengths:
+            raise _protocol_invalid()
+        return _decode_fixed(type_id, _take(payload, idx, length)), idx + length
+    # GUID / DECIMAL / MONEY / DATETIME / DATE / TIME / binary 等：显式拒绝，不静默为空。
+    raise _type_unsupported()
 
 
 def _parse_tabular_response(payload: bytes) -> tuple[str, str, int | None, bool]:
