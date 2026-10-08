@@ -136,7 +136,8 @@ class BreakGlassAccessService:
             raise ValueError("BREAK_GLASS_REASON_TOO_LONG")
         if not self.MIN_TTL_SECONDS <= ttl_seconds <= self.MAX_TTL_SECONDS:
             raise ValueError("BREAK_GLASS_TTL_INVALID")
-        assert approval is not None
+        if approval is None:  # pragma: no cover - 已由 _validate_approval 拒绝；显式收窄类型
+            raise ValueError("BREAK_GLASS_APPROVAL_REQUIRED")
         expires_at = min(
             now + timedelta(seconds=ttl_seconds),
             approval.expires_at if approval.expires_at is not None else now,
@@ -283,7 +284,7 @@ def build_break_glass_access_service(
 ) -> BreakGlassAccessService:
     """按配置装配 memory 或 Redis 原子单次消费 store。"""
 
-    if config.BREAK_GLASS_TOKEN_STORE == "redis":
+    if config.BREAK_GLASS_TOKEN_STORE == "redis":  # nosec B105 - 存储后端名，非口令
         from app.core.redis import create_redis_client
 
         store: BreakGlassTokenStore = RedisBreakGlassTokenStore(

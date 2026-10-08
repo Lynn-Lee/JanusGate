@@ -6,10 +6,11 @@ CAS 服务器必须是 HTTPS。校验响应里的票据和 XML 不进入异常�
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from urllib.parse import urlencode, urlparse
 
 import httpx
+from defusedxml import ElementTree as DefusedET
+from defusedxml.common import DefusedXmlException
 
 CAS_NS = {"cas": "http://www.yale.edu/tp/cas"}
 
@@ -39,8 +40,8 @@ def parse_cas_username(body: str) -> str:
     if "<!doctype" in lowered or "<!entity" in lowered:
         raise ValueError("CAS_RESPONSE_INVALID")
     try:
-        root = ET.fromstring(text)
-    except ET.ParseError as exc:
+        root = DefusedET.fromstring(text)
+    except (DefusedET.ParseError, DefusedXmlException) as exc:
         raise ValueError("CAS_RESPONSE_INVALID") from exc
     success = root.find("cas:authenticationSuccess", CAS_NS)
     if success is None:

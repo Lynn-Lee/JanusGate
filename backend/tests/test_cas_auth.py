@@ -42,6 +42,35 @@ def test_cas_server_must_be_https_and_username_comes_from_success_xml() -> None:
     assert "password" not in login_url
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "not xml",
+        "<cas:serviceResponse xmlns:cas='http://www.yale.edu/tp/cas'><cas:authenticationSuccess>",
+        "<?xml version='1.0'?><!DOCTYPE r [<!ENTITY a 'x'>]><r>&a;</r>",
+        # DOCTYPE / 外部 DTD 一律拒绝（字符串预检 + defusedxml 双层）。
+        "<?xml version='1.0'?><!DOCTYPE r SYSTEM 'http://evil.test/x.dtd'><r/>",
+    ],
+)
+def test_cas_username_rejects_malformed_or_dtd_xml(body: str) -> None:
+    with pytest.raises(ValueError, match="CAS_RESPONSE_INVALID"):
+        parse_cas_username(body)
+
+
+def test_cas_username_parses_success_with_xml_declaration_and_attributes() -> None:
+    body = (
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        '<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">'
+        "<cas:authenticationSuccess><cas:user> bob </cas:user>"
+        "<cas:attributes><cas:email>bob@example.test</cas:email></cas:attributes>"
+        "</cas:authenticationSuccess></cas:serviceResponse>"
+    )
+    assert parse_cas_username(body) == "bob"
+    with pytest.raises(ValueError, match="CAS_AUTH_FAILED"):
+        parse_cas_username(body.replace(" bob ", "bo b"))
+
+
 class MemoryRedis:
     def __init__(self) -> None:
         self.values: dict[str, str] = {}

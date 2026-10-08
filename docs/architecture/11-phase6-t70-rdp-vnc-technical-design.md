@@ -57,7 +57,7 @@ WebSocket 查询参数携带 ticket。服务端先 claim，再 `resolve_graphica
 
 ## 6. 录像
 
-`GRAPHICAL_RECORDING_STORE=local` 时写入 `GRAPHICAL_RECORDING_ROOT`（默认 `/tmp/janusgate-recordings`）。`s3` 时使用 `S3CompatibleGraphicalRecordingStore`。endpoint 必须是 HTTPS，并配置 region、bucket、access key 和 secret key。对象键前缀默认 `graphical`。
+`GRAPHICAL_RECORDING_STORE=local` 时写入 `GRAPHICAL_RECORDING_ROOT`（默认为系统临时目录下的 `janusgate-recordings`，遵循 `TMPDIR`，Linux 通常即 `/tmp/janusgate-recordings`；Helm / compose 显式配置）。`s3` 时使用 `S3CompatibleGraphicalRecordingStore`。endpoint 必须是 HTTPS，并配置 region、bucket、access key 和 secret key。对象键前缀默认 `graphical`。
 
 WebSocket 在 claim 成功后 `begin`，把 guacd 发来的字节 `write` 进录像。`ready` 且代理正常结束才 `finalize`。未 ready、断线或失败则 `abort`。`.part` 在 finalize 之前不可播放。
 

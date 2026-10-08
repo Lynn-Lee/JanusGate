@@ -288,12 +288,13 @@ def _scram_parse_server_first(state: _ScramClientState, server_first: bytes) -> 
 
 
 def _scram_client_final(state: _ScramClientState, password: str) -> bytes:
-    assert (
-        state.server_first is not None
-        and state.server_nonce is not None
-        and state.salt_b64 is not None
-        and state.iterations is not None
-    )
+    if (
+        state.server_first is None
+        or state.server_nonce is None
+        or state.salt_b64 is None
+        or state.iterations is None
+    ):
+        raise PostgresChannelError("PG_AUTH_FAILED", DB_CONNECT_DENIED_COPY)
     try:
         salt = base64.b64decode(state.salt_b64)
     except Exception as exc:

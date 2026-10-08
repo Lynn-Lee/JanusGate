@@ -1,6 +1,8 @@
 """
 JanusGate 应用配置 — pydantic-settings，类型安全，fail-closed 默认值。
 """
+import tempfile
+from pathlib import Path
 from typing import Literal
 
 from pydantic import model_validator
@@ -40,7 +42,8 @@ class Settings(BaseSettings):
     GRAPHICAL_GATEWAY_HOST: str = "localhost"
     GRAPHICAL_GATEWAY_PORT: int = 4822
     GRAPHICAL_GATEWAY_TIMEOUT_SECONDS: float = 10.0
-    GRAPHICAL_RECORDING_ROOT: str = "/tmp/janusgate-recordings"
+    # 默认落系统临时目录（遵循 TMPDIR）；生产经 Helm / compose 显式配置。
+    GRAPHICAL_RECORDING_ROOT: str = str(Path(tempfile.gettempdir()) / "janusgate-recordings")
     GRAPHICAL_RECORDING_STORE: Literal["local", "s3"] = "local"
     GRAPHICAL_RECORDING_S3_ENDPOINT: str = ""
     GRAPHICAL_RECORDING_S3_REGION: str = "us-east-1"

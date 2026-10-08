@@ -137,9 +137,8 @@ async def login_options(
     tenant_id: str = Query(default="default", max_length=64),
 ) -> OAuth2LoginOptionResponse:
     provider = await oauth2_provider_service.get_provider(db, tenant_id or "default")
-    if not oauth2_provider_service.is_fully_configured(provider):
+    if provider is None or not oauth2_provider_service.is_fully_configured(provider):
         return OAuth2LoginOptionResponse()
-    assert provider is not None
     return OAuth2LoginOptionResponse(enabled=True, display_name=provider.display_name)
 
 
@@ -152,9 +151,8 @@ async def start(
     redis: Redis = Depends(get_redis),
 ) -> RedirectResponse:
     provider = await oauth2_provider_service.get_provider(db, tenant_id or "default")
-    if not oauth2_provider_service.is_fully_configured(provider):
+    if provider is None or not oauth2_provider_service.is_fully_configured(provider):
         return _fail_redirect(request)
-    assert provider is not None
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(32)

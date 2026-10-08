@@ -111,6 +111,11 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 7. LDAP 自动开户、UKey、真实 IdP 联调。
 8. OpenTelemetry 与 Loki。
 9. 集成应用日志、自定义 SQL 报表、更多资源类型的标签。
+10. `backend/uv.lock` 自 9/2 起未同步（含 defusedxml、boto3、signxml、lxml 等未锁包；`uv lock --check` 不通过）。CI 以 `pip install -e ".[dev]"` 安装、不读该文件，待专刀刷新。
+11. SQL Server TDS 解析待办（`backend/app/connectors/sqlserver_proxy.py`）：
+    - 支持 ORDER 令牌（0xA9）：当前未处理，服务器返回 ORDER 令牌（含 `ORDER BY` 的查询）时显式报 `SQLSERVER_PROTOCOL_INVALID`。
+    - 令牌截断改为显式报错：`_parse_tabular_response` 中 LOGINACK / ENVCHANGE / DONE 令牌被截断时目前静默停止解析。
+    - `_parse_error_token`（ERROR/INFO 令牌）边界检查差 2 字节：写的是 `idx + 4 > end`，应为 `idx + 6 > end`（number 4 + state 1 + class 1）；见 HEAD `eefe3fffb` 第 371 行（刀2 工作区为第 373 行）。规范合法的 ERROR/INFO 令牌体至少 14 字节，当前对结果无影响；仅畸形的 4–5 字节令牌体可能越过令牌边界读取。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 

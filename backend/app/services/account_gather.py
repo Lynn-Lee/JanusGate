@@ -198,7 +198,7 @@ class AccountGatherWorkerHandler:
                         asset_id=target.asset_id,
                         username=username,
                         protocol="ssh",
-                        secret_id="",
+                        secret_id="",  # nosec B106 - 新发现账号尚无托管凭据
                         status=DISCOVERED_STATUS,
                         credential_type=None,
                     )

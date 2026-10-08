@@ -18,7 +18,7 @@ class AuditCategory(StrEnum):
     operate = "operate"
     activity = "activity"
     file_transfer = "file_transfer"
-    password_change = "password_change"
+    password_change = "password_change"  # nosec B105 - 审计类别枚举值，非口令
     job = "job"
 
 

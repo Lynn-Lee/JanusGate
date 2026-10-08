@@ -320,7 +320,8 @@ class GraphicalRecordingCoordinator:
                 recording.storage_uri = handle_storage_uri = self._store.storage_uri_for(
                     recording.id, tenant_id=tenant_id
                 )
-                assert handle_storage_uri == recording.storage_uri
+                if handle_storage_uri != recording.storage_uri:  # pragma: no cover - 防御性不变量
+                    raise RuntimeError("GRAPHICAL_RECORDING_STORAGE_URI_MISMATCH")
                 return recording.id, handle
         except Exception:
             if handle is not None:

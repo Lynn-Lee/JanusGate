@@ -141,9 +141,8 @@ async def login_options(
     tenant_id: str = Query(default="default", max_length=64),
 ) -> CasLoginOptionResponse:
     provider = await _get_provider(db, tenant_id or "default")
-    if not _ready(provider):
+    if provider is None or not _ready(provider):
         return CasLoginOptionResponse()
-    assert provider is not None
     return CasLoginOptionResponse(enabled=True, display_name=provider.display_name)
 
 
@@ -156,9 +155,8 @@ async def start(
     redis: Redis = Depends(get_redis),
 ) -> RedirectResponse:
     provider = await _get_provider(db, tenant_id or "default")
-    if not _ready(provider):
+    if provider is None or not _ready(provider):
         return _fail_redirect()
-    assert provider is not None
     request_id = f"_{secrets.token_hex(16)}"
     relay_state = secrets.token_urlsafe(32)
     acs_url = _acs_url(request)

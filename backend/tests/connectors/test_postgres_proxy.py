@@ -37,6 +37,8 @@ from app.connectors.postgres_proxy import (
     PostgresTarget,
     _pack_message,
     _read_message,
+    _scram_client_final,
+    _ScramClientState,
     _scram_h,
     _scram_hi,
     _scram_hmac,
@@ -657,3 +659,10 @@ async def test_postgres_policy_block_user_copy_before_connect(pg_server) -> None
     assert excinfo.value.user_facing_copy == DB_CONNECT_DENIED_COPY
     assert sink.events == []
     assert captured == []
+
+
+def test_scram_client_final_rejects_incomplete_server_first_state() -> None:
+    # SCRAM server-first 未解析完整时显式 fail-closed（替代 assert，-O 下仍生效）。
+    state = _ScramClientState(client_nonce=b"n", client_first_bare=b"n=,r=n", client_first=b"n,,n=,r=n")
+    with pytest.raises(PostgresChannelError, match="PG_AUTH_FAILED"):
+        _scram_client_final(state, "pw")

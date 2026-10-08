@@ -214,7 +214,8 @@ async def _read_tds_message(
         chunks.append(body)
         if status & _STATUS_EOM:
             break
-    assert msg_type is not None
+    if msg_type is None:  # pragma: no cover - 循环至少读一个包
+        raise SqlServerChannelError("SQLSERVER_PROTOCOL_INVALID", DB_CONNECT_DENIED_COPY)
     return msg_type, b"".join(chunks)
 
 
@@ -326,7 +327,8 @@ def _build_login7(
     # cbSSPILong
     out.extend(struct.pack("<I", 0))
 
-    assert len(out) == header_len
+    if len(out) != header_len:  # pragma: no cover - 固定布局不变量
+        raise RuntimeError("SQLSERVER_LOGIN7_HEADER_LENGTH_MISMATCH")
     out.extend(data)
     return bytes(out)
 
