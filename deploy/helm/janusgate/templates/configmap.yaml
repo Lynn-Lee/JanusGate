@@ -39,16 +39,18 @@ data:
   VAULT_KV_MOUNT: {{ .Values.config.vaultKvMount | quote }}
   VAULT_KV_PATH_PREFIX: {{ .Values.config.vaultKvPathPrefix | quote }}
   VAULT_HTTP_TIMEOUT_SECONDS: {{ .Values.config.vaultHttpTimeoutSeconds | quote }}
-  KMS_PROVIDER: {{ .Values.config.kmsProvider | quote }}
-  KMS_HTTP_ADDR: {{ .Values.config.kmsHttpAddr | quote }}
-  KMS_KEY_ID: {{ .Values.config.kmsKeyId | quote }}
-  KMS_HTTP_TIMEOUT_SECONDS: {{ .Values.config.kmsHttpTimeoutSeconds | quote }}
-  LDAP_ENABLED: {{ .Values.config.ldapEnabled | quote }}
-  LDAP_URL: {{ .Values.config.ldapUrl | quote }}
-  LDAP_BIND_DN: {{ .Values.config.ldapBindDn | quote }}
-  LDAP_BASE_DN: {{ .Values.config.ldapBaseDn | quote }}
-  LDAP_TENANT_ID: {{ .Values.config.ldapTenantId | quote }}
-  LDAP_USER_FILTER: {{ .Values.config.ldapUserFilter | quote }}
-  LDAP_TIMEOUT_SECONDS: {{ .Values.config.ldapTimeoutSeconds | quote }}
+  {{- /* config.* wins when non-empty; empty falls back to legacy secret.* then the chart default. */}}
+  KMS_PROVIDER: {{ .Values.config.kmsProvider | default .Values.secret.kmsProvider | default "local" | quote }}
+  KMS_HTTP_ADDR: {{ .Values.config.kmsHttpAddr | default .Values.secret.kmsHttpAddr | default "" | quote }}
+  KMS_KEY_ID: {{ .Values.config.kmsKeyId | default .Values.secret.kmsKeyId | default "" | quote }}
+  KMS_HTTP_TIMEOUT_SECONDS: {{ .Values.config.kmsHttpTimeoutSeconds | default .Values.secret.kmsHttpTimeoutSeconds | default "5" | quote }}
+  LDAP_ENABLED: {{ .Values.config.ldapEnabled | default .Values.secret.ldapEnabled | default false | quote }}
+  LDAP_URL: {{ .Values.config.ldapUrl | default .Values.secret.ldapUrl | default "" | quote }}
+  LDAP_BIND_DN: {{ .Values.config.ldapBindDn | default .Values.secret.ldapBindDn | default "" | quote }}
+  LDAP_BASE_DN: {{ .Values.config.ldapBaseDn | default .Values.secret.ldapBaseDn | default "" | quote }}
+  LDAP_TENANT_ID: {{ .Values.config.ldapTenantId | default .Values.secret.ldapTenantId | default "default" | quote }}
+  LDAP_USER_FILTER: {{ .Values.config.ldapUserFilter | default .Values.secret.ldapUserFilter | default "(uid={username})" | quote }}
+  LDAP_TIMEOUT_SECONDS: {{ .Values.config.ldapTimeoutSeconds | default .Values.secret.ldapTimeoutSeconds | default "5" | quote }}
+  LDAP_AUTO_PROVISION: {{ .Values.config.ldapAutoProvision | default .Values.secret.ldapAutoProvision | default false | quote }}
   BREAK_GLASS_TOKEN_STORE: {{ .Values.config.breakGlassTokenStore | quote }}
   BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX: {{ .Values.config.breakGlassTokenRedisKeyPrefix | quote }}

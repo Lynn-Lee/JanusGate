@@ -30,6 +30,7 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `docker compose config`：Compose 配置渲染 smoke，验证关键环境变量 fail-closed 约束可被 CI 测试值满足
 - `scripts/phase3-compose-health-smoke.sh`：启动 Compose backend 及依赖并请求 `/health`，退出时清理本轮容器和卷
 - `helm template janusgate deploy/helm/janusgate` + CI 一次性测试 `secret.secretKey` / `secret.databaseUrl`：Helm chart 渲染 smoke，防止只通过 lint 但模板输出损坏，同时保留默认缺失 secret 时 fail-closed
+- `scripts/helm-ldap-kms-values-smoke.sh`：校验 `config` 中的 LDAP/KMS 非敏感项进入 ConfigMap、密钥只进入 Secret，且旧的 `secret.*` 位置仍可渲染
 
 安全边界：工作流只使用 `GITHUB_TOKEN` 在 release tag 场景推送 GHCR，并通过 GitHub OIDC 给 Cosign keyless signing 换取短期签名身份；不会读取或打印业务密钥。CI 中的 `SECRET_KEY` 是一次性测试值，不用于部署。
 
@@ -90,6 +91,23 @@ helm upgrade --install janusgate deploy/helm/janusgate \
   --set secret.existingSecret=janusgate-backend-secret \
   --set config.redisUrl='redis://redis-master:6379/0'
 ```
+
+LDAP / KMS 的开关、URL、bind DN、base DN、用户过滤器、租户、超时、自动开通、provider、地址和 key id 写在 `config.*`，渲染进 ConfigMap。`secret.ldapBindPassword` 与 `secret.kmsToken` 只进入 Secret；设置了 `secret.existingSecret` 时由该 Secret 提供这两项。
+
+```bash
+--set config.ldapEnabled=true \
+--set config.ldapUrl='ldaps://ldap.example.test:636' \
+--set config.ldapBindDn='cn=svc,dc=example,dc=test' \
+--set config.ldapBaseDn='ou=people,dc=example,dc=test' \
+--set config.ldapAutoProvision=false \
+--set config.kmsProvider=external-http \
+--set config.kmsHttpAddr='https://kms.example.test' \
+--set config.kmsKeyId=key-sample \
+--set secret.ldapBindPassword="$LDAP_BIND_PASSWORD" \
+--set secret.kmsToken="$KMS_TOKEN"
+```
+
+`config.*` 已设值时优先。对应 `config` 为空时，旧的 `secret.ldap*` / `secret.kms*`（不含 `ldapBindPassword` 和 `kmsToken`）仍会渲染进 ConfigMap。Helm `default` 把布尔 `false` 视为空，因此只保留旧的 `secret.ldapEnabled=true` 或 `secret.ldapAutoProvision=true` 时仍会生效。`secret.secretKey` 与 `secret.databaseUrl` 在未设置 `secret.existingSecret` 时缺失即 fail-closed。
 
 验证：
 

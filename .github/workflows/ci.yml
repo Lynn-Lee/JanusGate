@@ -253,6 +253,9 @@ jobs:
             --set secret.secretKey=ci-secret-key-ci-secret-key-ci-secret-key-32 \
             --set secret.databaseUrl=postgresql+asyncpg://janusgate:janusgate@postgresql:5432/janusgate
 
+      - name: Helm LDAP/KMS values render smoke
+        run: scripts/helm-ldap-kms-values-smoke.sh
+
       - name: Phase 5 HA config smoke
         run: scripts/phase5-ha-config-smoke.sh
 

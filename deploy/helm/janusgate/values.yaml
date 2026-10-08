@@ -67,6 +67,20 @@ config:
   vaultKvMount: secret
   vaultKvPathPrefix: janusgate
   vaultHttpTimeoutSeconds: "5"
+  # Non-sensitive LDAP/KMS. Empty string falls back to legacy secret.<key>, then the chart default.
+  # Booleans stay false here so a legacy secret.ldapEnabled=true still renders (Helm default treats false as empty).
+  kmsProvider: "" # default: local
+  kmsHttpAddr: ""
+  kmsKeyId: ""
+  kmsHttpTimeoutSeconds: "" # default: "5"
+  ldapEnabled: false
+  ldapUrl: ""
+  ldapBindDn: ""
+  ldapBaseDn: ""
+  ldapTenantId: "" # chart default: "default"
+  ldapUserFilter: "" # default: (uid={username})
+  ldapTimeoutSeconds: "" # default: "5"
+  ldapAutoProvision: false
   breakGlassTokenStore: memory
   breakGlassTokenRedisKeyPrefix: "janusgate:break-glass:"
 
@@ -102,7 +116,11 @@ secret:
   # existingSecret must provide: SECRET_KEY, DATABASE_URL,
   # DATABASE_READ_REPLICA_URL, JWT_ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES,
   # REFRESH_TOKEN_EXPIRE_DAYS, COMMAND_SEARCH_BEARER_TOKEN when Elasticsearch search is enabled,
-  # VAULT_TOKEN when VAULT_PROVIDER=http.
+  # VAULT_TOKEN when VAULT_PROVIDER=http,
+  # KMS_TOKEN when KMS_PROVIDER=external-http,
+  # LDAP_BIND_PASSWORD when LDAP_ENABLED=true.
+  # Non-sensitive LDAP/KMS keys belong under config. Legacy secret.ldap*/secret.kms*
+  # (except kmsToken and ldapBindPassword) still render when the matching config value is empty.
   existingSecret: ""
   secretKey: ""
   databaseUrl: ""
@@ -115,18 +133,7 @@ secret:
   graphicalRecordingS3SessionToken: ""
   commandSearchBearerToken: ""
   vaultToken: ""
-  kmsProvider: local
-  kmsHttpAddr: ""
-  kmsKeyId: ""
-  kmsHttpTimeoutSeconds: "5"
   kmsToken: ""
-  ldapEnabled: false
-  ldapUrl: ""
-  ldapBindDn: ""
-  ldapBaseDn: ""
-  ldapTenantId: default
-  ldapUserFilter: "(uid={username})"
-  ldapTimeoutSeconds: "5"
   ldapBindPassword: ""
 
 container:
