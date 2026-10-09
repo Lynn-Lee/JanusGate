@@ -13,11 +13,15 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_read_db
 from app.core.redis import create_redis_client
 from app.core.security import decode_token
 from app.models.user import User
 from app.services.user_groups import resolve_enabled_group_ids
+
+# 登记安全密钥时保留当前登录会话的签发秒。值是「截止线秒:保留秒」，不是令牌。
+KEPT_LOGIN_IAT_PREFIX = "jwt:kept-iat:"
 
 security_scheme = HTTPBearer()
 
@@ -66,8 +70,12 @@ async def current_user(
         raise _UNAUTHORIZED
 
     issued_at = _coerce_timestamp(payload.get("iat"))
-    password_changed_at = _coerce_datetime(getattr(db_user, "password_changed_at", None))
-    if not issued_at or (password_changed_at and issued_at < password_changed_at):
+    if await password_change_rejects_issued_token(
+        redis,
+        user_id=db_user.id,
+        issued_at=issued_at,
+        password_changed_at=getattr(db_user, "password_changed_at", None),
+    ):
         raise _UNAUTHORIZED
 
     tenant_id = getattr(db_user, "tenant_id", None) or "default"
@@ -114,3 +122,73 @@ def _coerce_datetime(value: Any) -> datetime | None:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
+
+
+def _epoch_seconds(value: datetime) -> int:
+    coerced = _coerce_datetime(value)
+    if coerced is None:
+        return 0
+    return int(coerced.timestamp())
+
+
+async def password_change_rejects_issued_token(
+    redis: Redis,
+    *,
+    user_id: int | str,
+    issued_at: datetime | None,
+    password_changed_at: datetime | None,
+) -> bool:
+    """口令变更截止线是否作废这枚登录令牌。
+
+    早于 ``password_changed_at`` 的访问令牌和 refresh 不能再用。安全密钥登记会把
+    截止线拨到下一整秒，并把当前会话的签发秒记在 Redis；只有截止线就是那一整秒、
+    且令牌签发秒与保留秒相同，才继续有效。没有签发时间时返回 True。
+    Redis 里没有保留记录，或截止线已经被另一次口令变更替换时，早于截止线的令牌一律作废。
+    """
+
+    if issued_at is None:
+        return True
+    changed = _coerce_datetime(password_changed_at)
+    if changed is None or issued_at >= changed:
+        return False
+    raw = await redis.get(f"{KEPT_LOGIN_IAT_PREFIX}{user_id}")
+    if raw is None:
+        return True
+    text = raw.decode() if isinstance(raw, bytes) else str(raw)
+    cutoff_text, separator, kept_text = text.partition(":")
+    if not separator:
+        return True
+    try:
+        cutoff_epoch = int(cutoff_text)
+        kept_epoch = int(kept_text)
+    except ValueError:
+        return True
+    if changed.microsecond != 0 or _epoch_seconds(changed) != cutoff_epoch:
+        return True
+    return _epoch_seconds(issued_at) != kept_epoch
+
+
+async def remember_current_login_session(
+    redis: Redis,
+    *,
+    user_id: int,
+    issued_at: datetime,
+    cutoff: datetime,
+) -> None:
+    """记住当前登录会话的签发秒，供截止线校验放行这一秒的访问令牌和 refresh。
+
+    值只含两个 Unix 秒，不含令牌。保留时长与 refresh 相同，过期后那些令牌本身也已失效。
+    """
+
+    ttl = settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
+    await redis.set(
+        f"{KEPT_LOGIN_IAT_PREFIX}{user_id}",
+        f"{_epoch_seconds(cutoff)}:{_epoch_seconds(issued_at)}",
+        ex=ttl,
+    )
+
+
+async def forget_kept_login_session(redis: Redis, *, user_id: int) -> None:
+    """去掉登记时写下的保留秒。登记事务回滚时调用，避免留下无效豁免。"""
+
+    await redis.delete(f"{KEPT_LOGIN_IAT_PREFIX}{user_id}")
