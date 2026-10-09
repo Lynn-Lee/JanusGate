@@ -182,8 +182,9 @@ async def session_revocation_rejects_issued_token(
 
     早于 ``sessions_revoked_at`` 的访问令牌和 refresh 默认作废。只有 Redis 里的
     保留记录对上这次截止线，且令牌的会话 id 相同，才继续有效。Redis 不可用、
-    记录缺失或已过期时返回 True：当前会话也要重新登录，已作废的令牌不会恢复。
-    没有登记过截止线时返回 False。
+    记录缺失或已过期时返回 True。记录缺失只影响截止线之前签发的令牌：当前会话
+    也要重新登录，已作废的令牌不会恢复。没有登记过截止线，或令牌不早于截止线时
+    返回 False。
     """
 
     revoked_at = _coerce_datetime(sessions_revoked_at)
