@@ -71,7 +71,11 @@ async def create_asset(
         resource_type="asset",
         resource_id=str(asset.id),
         message=f"创建资产 {asset.name}",
-        metadata={"name": asset.name, "asset_type": asset.asset_type},
+        metadata={
+            "resource_name": asset.name,
+            "name": asset.name,
+            "asset_type": asset.asset_type,
+        },
     )
     return _asset_response(asset)
 
@@ -107,7 +111,10 @@ async def update_asset(
         resource_type="asset",
         resource_id=str(asset.id),
         message="更新资产",
-        metadata={"changed_fields": sorted(payload.keys())},
+        metadata={
+            "resource_name": asset.name,
+            "changed_fields": sorted(payload.keys()),
+        },
     )
     return _asset_response(asset)
 
@@ -117,6 +124,10 @@ async def delete_asset(
     db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(require_permission("assets:write")),
 ) -> dict[str, str]:
+    existing = await AssetService.get_asset(db, asset_id)
+    if existing is None:
+        raise HTTPException(404, "资产不存在")
+    resource_name = existing.name
     deleted = await AssetService.delete_asset(db, asset_id)
     if not deleted:
         raise HTTPException(404, "资产不存在")
@@ -125,8 +136,8 @@ async def delete_asset(
         action="asset.delete",
         resource_type="asset",
         resource_id=str(asset_id),
-        message=f"删除资产 {asset_id}",
-        metadata={},
+        message=f"删除资产 {resource_name}",
+        metadata={"resource_name": resource_name},
     )
     return {"status": "ok"}
 

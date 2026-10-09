@@ -392,6 +392,9 @@ async def test_due_rotation_success_and_failure_write_password_changes(
     assert [event.event_metadata["status"] for event in events] == ["completed", "failed"]
     assert events[0].event_metadata["protocol"] == "ssh"
     assert events[0].event_metadata["account_username"] == "deploy"
+    assert events[0].event_metadata["asset_name"] == "prod-linux"
+    assert events[1].event_metadata["asset_name"] == "prod-linux"
+    assert "CONNECTOR_ROTATION_FAILED" not in _blob(events)
     assert events[0].actor_id == "user-1"
     assert events[0].resource_type == "account"
     assert "secret_id" not in events[0].event_metadata
@@ -438,6 +441,9 @@ async def test_rotate_handler_success_and_failure_write_password_changes(
         ("failed", "user-2"),
     ]
     assert all(event.action == "credential.rotate" for event in events)
+    assert events[0].event_metadata["account_username"] == "deploy"
+    assert events[0].event_metadata["asset_name"] == "prod-linux"
+    assert "CONNECTOR_ROTATION_FAILED" not in _blob(events)
     _assert_no_secrets(events)
     assert await _events(audit_db, tenant_id="tenant-b", category="password_change") == []
 
@@ -535,9 +541,17 @@ async def test_asset_and_account_operations_write_tenant_scoped_operate_logs(
     assert events[0].actor_id == "user-1"
     assert events[0].actor_username == "alice"
     assert events[0].tenant_id == "tenant-a"
+    assert events[0].event_metadata["resource_name"] == "web-1"
+    assert events[2].event_metadata["resource_name"] == "web-1-renamed"
+    assert events[2].event_metadata["changed_fields"] == ["name"]
     assert events[3].message == "创建账号 deploy"
+    assert events[3].event_metadata["resource_name"] == "deploy"
+    assert events[4].event_metadata["resource_name"] == "deploy"
     assert events[4].event_metadata["changed_fields"] == ["secret_id", "status"]
+    assert events[5].event_metadata["resource_name"] == "deploy"
     assert events[5].event_metadata["protocol"] == "ssh"
+    assert events[6].action == "asset.delete"
+    assert events[6].event_metadata["resource_name"] == "spare"
     assert "secret_id" not in events[3].event_metadata
     _assert_no_secrets(events)
     _assert_chain(await _events(audit_db, tenant_id="tenant-a"))
