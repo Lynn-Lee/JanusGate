@@ -39,7 +39,22 @@
 
 - 资产页面用于查看平台、资产和 JIT 申请入口。
 - 账号托管页面只展示 Vault `secret_id` 引用，不展示凭据明文。
-- 凭据轮换失败时，`credential_rotations.error_code` 只保存异常类名，或在整段异常消息本身就是稳定错误码（仅大写字母、数字和下划线）时保存该错误码。同一次 `credential.rotate` / `account.change_secret` 作业写入 `automation_job_runs.error_code` 时使用同一个值。异常原文、口令和私钥片段不再写入这两列。本修复之前的历史行仍可能含有原始异常文本。可选清理示例见[操作 Runbook](runbooks.md) 的「凭据轮换错误码」；不随版本做数据库迁移。
+- 凭据轮换失败时，`credential_rotations.error_code` 只保存异常类名，或在整段异常消息本身就是稳定错误码（仅大写字母、数字和下划线）时保存该错误码。同一次 `credential.rotate` / `account.change_secret` 作业写入 `automation_job_runs.error_code` 时使用同一个值。异常原文、口令和私钥片段不再写入这两列。本修复之前的历史行仍可能含有原始异常文本。可选清理示例见[操作 Runbook](runbooks.md) 的「凭据轮换错误码」；不随版本做数据库迁移。下面的语句同样只改非稳定错误码，`CONNECTOR_ROTATION_FAILED` 这类已有稳定码会保留：
+
+  ```sql
+  UPDATE credential_rotations
+  SET error_code = 'LEGACY_ROTATION_ERROR'
+  WHERE error_code IS NOT NULL
+    AND created_at < TIMESTAMPTZ '2026-10-09 00:00:00+00'
+    AND error_code !~ '^[A-Z][A-Z0-9_]{0,119}$';
+
+  UPDATE automation_job_runs
+  SET error_code = 'LEGACY_ROTATION_ERROR'
+  WHERE job_type IN ('credential.rotate', 'account.change_secret')
+    AND error_code IS NOT NULL
+    AND created_at < TIMESTAMPTZ '2026-10-09 00:00:00+00'
+    AND error_code !~ '^[A-Z][A-Z0-9_]{0,119}$';
+  ```
 - 会话页面展示当前用户可见会话，并支持读取指定录制 ID 的命令时间线。
 - 会话录制命令摘要会脱敏 token、password、secret、credential 等赋值文本。
 
