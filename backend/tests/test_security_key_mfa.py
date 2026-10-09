@@ -996,6 +996,7 @@ async def test_registration_revokes_other_sessions_and_keeps_current(
     assert all("eyJ" not in value for value in redis.values.values())
     assert any(key.startswith("jwt:kept-session:") for key in redis.values)
     assert seen_ttl
+    assert seen_ttl[0] >= 7 * 24 * 60 * 60
     assert seen_ttl[0] >= settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
     assert seen_ttl[0] == keep_record_ttl_seconds()
 
@@ -1230,3 +1231,157 @@ async def test_keep_record_write_failure_revokes_current_session_too(
     revoked = [row for row in rows if row.event_type == "security_key.sessions_revoked"]
     assert len(revoked) == 1
     assert revoked[0].event_metadata == {"kept_sessions": 0}
+
+
+def _claim(token: str, name: str) -> Any:
+    payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    return payload[name]
+
+
+@pytest.mark.asyncio
+async def test_refresh_before_registration_keeps_the_current_refresh(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    user_id = await _add_user(factory)
+    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    _bind(actor, user_id)
+    issued_at = int(datetime.now(UTC).timestamp()) - 120
+    current_sid = uuid.uuid4().hex
+    other_sid = uuid.uuid4().hex
+    refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=current_sid)
+    other_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=other_sid)
+
+    first = api.post("/api/v1/auth/token/refresh", params={"refresh_token": refresh})
+    assert first.status_code == 200, first.text
+    current_access = first.json()["access_token"]
+    current_refresh = first.json()["refresh_token"]
+    assert _claim(current_access, "sid") == current_sid
+    assert _claim(current_refresh, "sid") == current_sid
+    assert _claim(current_access, "jti") != _claim(current_refresh, "jti")
+
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="先刷新再登记",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 201, created.text
+
+    second = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    assert second.status_code == 200, second.text
+    minted_access = second.json()["access_token"]
+    assert _claim(minted_access, "sid") == current_sid
+    assert _claim(second.json()["refresh_token"], "sid") == current_sid
+    assert (
+        api.post("/api/v1/auth/token/refresh", params={"refresh_token": other_refresh}).status_code
+        == 401
+    )
+
+    _use_real_current_user(None)
+    assert _me_status(api, current_access) == 200
+    assert _me_status(api, minted_access) == 200
+
+
+@pytest.mark.asyncio
+async def test_refresh_in_registration_second_opens_me(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frozen = datetime.now(UTC).replace(microsecond=0)
+
+    class _Clock:
+        @staticmethod
+        def now(tz: object = None) -> datetime:
+            del tz
+            return frozen
+
+        @staticmethod
+        def fromtimestamp(value: float, tz: object = None) -> datetime:
+            return datetime.fromtimestamp(value, tz)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(security_keys_api, "datetime", _Clock)
+    monkeypatch.setattr("app.core.security.datetime", _Clock)
+
+    user_id = await _add_user(factory)
+    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    _bind(actor, user_id)
+    current_sid = uuid.uuid4().hex
+    issued_at = int(frozen.timestamp()) - 30
+    current_access = _issued_token(user_id, kind="access", iat=issued_at, sid=current_sid)
+    current_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=current_sid)
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="同一秒刷新",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 201, created.text
+
+    refreshed = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    assert refreshed.status_code == 200, refreshed.text
+    minted_access = refreshed.json()["access_token"]
+    assert _claim(minted_access, "sid") == current_sid
+    assert int(_claim(minted_access, "iat")) < int(frozen.timestamp()) + 1
+
+    _use_real_current_user(None)
+    me = api.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {minted_access}"})
+    assert me.status_code == 200, me.text
+
+
+@pytest.mark.asyncio
+async def test_redis_connection_error_on_me_and_refresh_is_401(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    redis: MemoryRedis,
+) -> None:
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    user_id = await _add_user(factory)
+    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    _bind(actor, user_id)
+    issued_at = int(datetime.now(UTC).timestamp()) - 60
+    current_sid = uuid.uuid4().hex
+    current_access = _issued_token(user_id, kind="access", iat=issued_at, sid=current_sid)
+    current_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=current_sid)
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="连接失败",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 201, created.text
+    assert (
+        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
+        == 200
+    )
+
+    calls = {"count": 0}
+
+    async def unavailable(_key: str) -> str | None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise ConnectionError("redis down")
+        raise RedisConnectionError("redis down")
+
+    redis.get = unavailable  # type: ignore[method-assign]
+    _use_real_current_user(None)
+    me = api.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {current_access}"})
+    assert me.status_code == 401
+    assert me.json()["detail"] == "无法验证凭据"
+    refreshed = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    assert refreshed.status_code == 401
+    assert refreshed.json()["detail"] == "refresh_token 无效或已过期"

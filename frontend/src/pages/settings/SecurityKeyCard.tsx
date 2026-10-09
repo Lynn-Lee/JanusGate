@@ -1,8 +1,10 @@
 import { Alert, Button, Card, Form, Input, Modal, Space, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
+import type { ApiError } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import {
   WebAuthnCancelled,
+  WebAuthnFailed,
   createSecurityKey,
   requestSecurityKeyAssertion,
   type PublicKeyDescriptor
@@ -44,15 +46,22 @@ function formatRegisteredAt(value: string): string {
   return date.toLocaleString('zh-CN', { hour12: false });
 }
 
-function registerFailure(err: unknown): string {
-  const message = err instanceof Error ? err.message : '';
-  if (message.includes(ALREADY)) {
+function isHttpError(err: unknown): err is ApiError {
+  return err instanceof Error && err.name === 'ApiError' && typeof (err as ApiError).status === 'number';
+}
+
+function isBrowserCeremonyError(err: unknown): boolean {
+  return err instanceof DOMException || err instanceof WebAuthnFailed || err instanceof WebAuthnCancelled;
+}
+
+export function registerFailure(err: unknown): string {
+  if (isBrowserCeremonyError(err) || !isHttpError(err)) {
+    return '';
+  }
+  if (err.message.includes(ALREADY)) {
     return ALREADY;
   }
-  if (message === REGISTER_FAIL) {
-    return REGISTER_FAIL;
-  }
-  return '';
+  return REGISTER_FAIL;
 }
 
 export function SecurityKeyCard() {

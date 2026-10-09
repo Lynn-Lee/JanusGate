@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from redis.asyncio import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -450,7 +451,11 @@ async def refresh_token_endpoint(
     jti = cast(str | None, payload.get("jti"))
     if not jti:
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
-    if await redis.get(f"jwt:blacklist:{jti}"):
+    try:
+        blacklisted = await redis.get(f"jwt:blacklist:{jti}")
+    except (ConnectionError, RedisConnectionError):
+        raise HTTPException(status_code=401, detail="refresh_token 无效或已过期") from None
+    if blacklisted:
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
     user_id = cast(str, payload.get("sub"))
     result = await db.execute(select(User).where(cast(Any, User.id) == int(user_id)))

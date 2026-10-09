@@ -1,8 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApiError } from '../../api/client';
 import { AuthProvider } from '../../auth/AuthContext';
-import { SecurityKeyCard } from './SecurityKeyCard';
+import { WebAuthnFailed } from '../../auth/webauthn';
+import { SecurityKeyCard, registerFailure } from './SecurityKeyCard';
 
 function renderCard() {
   localStorage.setItem('janusgate-access-token', 'token-1');
@@ -221,7 +223,7 @@ describe('SecurityKeyCard', () => {
           });
         }
         if (url.endsWith('/api/v1/auth/security-keys/register')) {
-          return Response.json({ message: '登记失败', detail: '登记失败' }, { status: 400 });
+          return Response.json({ detail: '校验未通过' }, { status: 400 });
         }
         return Response.json({ detail: 'Unhandled' }, { status: 404 });
       })
@@ -290,7 +292,7 @@ describe('SecurityKeyCard', () => {
       configurable: true,
       value: {
         create: vi.fn(async () => {
-          throw new Error('authenticator unavailable');
+          throw new DOMException('登记失败', 'AbortError');
         })
       }
     });
@@ -303,5 +305,22 @@ describe('SecurityKeyCard', () => {
     expect(screen.queryByText('登记失败')).not.toBeInTheDocument();
     expect(screen.queryByText('这把安全密钥已登记')).not.toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('shows 登记失败 for a server response and stays quiet for a browser ceremony error', () => {
+    const rejected = new Error('校验未通过') as ApiError;
+    rejected.name = 'ApiError';
+    rejected.code = 'BAD_REQUEST';
+    rejected.status = 400;
+    const duplicate = new Error('这把安全密钥已登记') as ApiError;
+    duplicate.name = 'ApiError';
+    duplicate.code = 'HTTP_409';
+    duplicate.status = 409;
+
+    expect(registerFailure(rejected)).toBe('登记失败');
+    expect(registerFailure(duplicate)).toBe('这把安全密钥已登记');
+    expect(registerFailure(new DOMException('登记失败', 'AbortError'))).toBe('');
+    expect(registerFailure(new WebAuthnFailed())).toBe('');
+    expect(registerFailure(new Error('登记失败'))).toBe('');
   });
 });
