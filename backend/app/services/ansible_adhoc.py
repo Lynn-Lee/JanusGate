@@ -17,6 +17,7 @@ from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.audits.typed import record_job_terminal
 from app.core.config import Settings, settings
 from app.models.automation import AutomationJobRun
 from app.services.ansible_playbook import (
@@ -291,3 +292,17 @@ class AnsibleAdhocWorkerHandler:
             run.target_count = target_count
             run.error_code = error_code
             await session.commit()
+        # 终态审计只在业务提交成功后写一条。sync_job_execution 不写，避免双写。
+        await record_job_terminal(
+            tenant_id=tenant_id,
+            requested_by=requested_by,
+            message_id=message_id,
+            job_type="job.adhoc",
+            status=status,
+            metadata={
+                "playbook_name": playbook_name,
+                "check_mode": check_mode,
+                "target_count": target_count,
+                "error_code": error_code,
+            },
+        )

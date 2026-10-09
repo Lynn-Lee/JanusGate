@@ -11,6 +11,8 @@ JumpServer 的 OperateLog / ActivityLog / FTPLog / PasswordChangeLog / JobLog
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Awaitable
 from typing import Any
 
 from app.api.audits.schemas import (
@@ -21,7 +23,13 @@ from app.api.audits.schemas import (
     FileTransferIngest,
     TypedAuditLogCreate,
 )
-from app.api.audits.service import AuditService, audit_service
+from app.api.audits.service import AuditService, _is_sensitive_key, audit_service
+from app.observability.metrics import metrics_registry
+
+logger = logging.getLogger(__name__)
+
+_JOB_TERMINAL_STATUSES = frozenset({"completed", "failed"})
+_EXTRA_SECRET_METADATA_KEYS = frozenset({"server_ca", "private_key_pem", "id_rsa"})
 
 ACTIVITY_LIST_CATEGORIES = (
     AuditCategory.activity.value,
@@ -186,4 +194,101 @@ async def record_job_log(
         ),
         actor=actor,
         service=service,
+    )
+
+
+def worker_actor(*, requested_by: str | None, tenant_id: str) -> dict[str, Any]:
+    """worker 没有独立用户名时，用 requested_by 作为操作人；空白则记 system。"""
+
+    identity = (requested_by or "").strip() or "system"
+    return {
+        "id": identity,
+        "username": identity,
+        "tenant_id": tenant_id or "default",
+    }
+
+
+def _drop_secret_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """丢掉敏感键。列表值保留，账号更新只存改过的字段名。"""
+
+    safe: dict[str, Any] = {}
+    for key, value in (metadata or {}).items():
+        if _is_sensitive_key(key) or key.lower() in _EXTRA_SECRET_METADATA_KEYS:
+            continue
+        if isinstance(value, dict):
+            safe[key] = _drop_secret_metadata(value)
+        else:
+            safe[key] = value
+    return safe
+
+
+async def write_audit_after_commit(operation: Awaitable[AuditEvent]) -> None:
+    """在业务 commit 成功之后写入审计。
+
+    审计写入失败时记录错误日志并增加计数，不向调用方抛出，已成功的业务不会因此返回 500。
+    调用方必须在业务 commit 成功之后才调用；业务 commit 失败时不要调用。
+    """
+
+    try:
+        await operation
+    except Exception:
+        logger.exception("分类审计写入失败，业务结果保持成功")
+        metrics_registry.record_audit_write_failure()
+
+
+async def record_operate_after_commit(
+    *,
+    actor: dict[str, Any],
+    action: str,
+    resource_type: str,
+    resource_id: str,
+    message: str,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """业务 commit 成功后写一条 operate 审计。失败不抛出。
+
+    调用方只传入字段名和非秘密标识。口令、密钥、私钥等敏感键会被丢掉。
+    """
+
+    await write_audit_after_commit(
+        record_typed_event(
+            category=AuditCategory.operate,
+            payload=TypedAuditLogCreate(
+                event_type=action,
+                action=action,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                message=message,
+                metadata=_drop_secret_metadata(metadata),
+            ),
+            actor=actor,
+        )
+    )
+
+
+async def record_job_terminal(
+    *,
+    tenant_id: str,
+    requested_by: str | None,
+    message_id: str,
+    job_type: str,
+    status: str,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """业务作业状态已提交后，为 completed/failed 写一条 job 日志。
+
+    running 等非终态不写。一次终态只应调用一次；不要再在
+    ``sync_job_execution`` 写，否则会双写。写入失败不抛出。
+    """
+
+    if status not in _JOB_TERMINAL_STATUSES:
+        return
+    await write_audit_after_commit(
+        record_job_log(
+            actor=worker_actor(requested_by=requested_by, tenant_id=tenant_id),
+            message_id=message_id,
+            job_type=job_type,
+            status=status,
+            metadata=metadata,
+        )
     )

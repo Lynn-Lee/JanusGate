@@ -28,6 +28,12 @@ class PrometheusMetricsRegistry:
         self._samples: defaultdict[tuple[str, str, str], HttpMetricSample] = defaultdict(
             HttpMetricSample
         )
+        self._audit_write_failures = 0
+
+    def record_audit_write_failure(self) -> None:
+        """业务已经提交、审计写入失败时加一。指标不带租户或资源标签。"""
+
+        self._audit_write_failures += 1
 
     def record_http_request(
         self,
@@ -82,10 +88,18 @@ class PrometheusMetricsRegistry:
             lines.append(
                 f"janusgate_http_request_duration_seconds_count{{{base_labels}}} {sample.count}"
             )
+        lines.extend(
+            [
+                "# HELP janusgate_audit_write_failures_total Audit writes that failed after the business commit.",
+                "# TYPE janusgate_audit_write_failures_total counter",
+                f"janusgate_audit_write_failures_total {self._audit_write_failures}",
+            ]
+        )
         return "\n".join(lines) + "\n"
 
     def reset(self) -> None:
         self._samples.clear()
+        self._audit_write_failures = 0
 
 
 metrics_registry = PrometheusMetricsRegistry()

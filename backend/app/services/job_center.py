@@ -307,7 +307,11 @@ async def sync_job_execution(
     status: str,
     error_code: str | None,
 ) -> None:
-    """按 Redis message_id 回写 JobExecution；旧的 /playbooks 直入队路径无记录则忽略。"""
+    """按 Redis message_id 回写 JobExecution；旧的 /playbooks 直入队路径无记录则忽略。
+
+    作业审计不在这里写。playbook 与 adhoc 的终态日志由各自 handler 的
+    ``_record_run`` 在提交成功后各写一条，避免同一次终态双写。
+    """
 
     async with session_factory() as session:
         result = await session.execute(
