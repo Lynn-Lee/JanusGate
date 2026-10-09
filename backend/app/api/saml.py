@@ -20,7 +20,12 @@ from app.api.security_keys import security_key_login_response
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
-from app.core.security import create_access_token, create_mfa_token, create_refresh_token
+from app.core.security import (
+    bind_login_session,
+    create_access_token,
+    create_mfa_token,
+    create_refresh_token,
+)
 from app.models.saml import SamlProvider
 from app.models.user import User
 from app.schemas.auth import TokenResponse
@@ -245,7 +250,7 @@ async def acs(
                 "next": next_path,
             }
         else:
-            token_data = await _token_data_for_user(db, user)
+            token_data = bind_login_session(await _token_data_for_user(db, user))
             ticket_payload = {
                 "kind": "tokens",
                 "access_token": create_access_token(token_data),

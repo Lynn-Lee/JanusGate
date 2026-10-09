@@ -38,9 +38,15 @@ from app.core.deps import (
     current_user,
     forget_kept_login_session,
     get_redis,
+    login_session_id,
     remember_current_login_session,
 )
-from app.core.security import create_access_token, create_refresh_token, decode_token
+from app.core.security import (
+    bind_login_session,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+)
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
 from app.schemas.auth import TokenResponse
@@ -234,38 +240,37 @@ def _safe_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     return safe
 
 
-def _bearer_access_issued_at(request: Request) -> datetime | None:
+def _bearer_access_session(request: Request) -> tuple[datetime | None, str | None]:
     header = request.headers.get("authorization") or ""
     scheme, _, credentials = header.partition(" ")
     if scheme.lower() != "bearer" or not credentials.strip():
-        return None
+        return None, None
     try:
         payload = decode_token(credentials.strip())
     except Exception:
-        return None
+        return None, None
     if payload.get("type") != "access":
-        return None
-    return coerce_token_timestamp(payload.get("iat"))
+        return None, None
+    return coerce_token_timestamp(payload.get("iat")), login_session_id(payload)
 
 
 async def _revoke_other_login_sessions(redis: Redis, account: User, request: Request) -> bool:
-    """登记成功后作废其它登录会话和 refresh，保留当前这次会话。
+    """登记成功后作废其它登录会话和 refresh，只保留当前这次会话。
 
-    复用 ``password_changed_at`` 截止线，不另建令牌表或黑名单。截止线取下一整秒，
-    因此当前访问令牌以及同一秒签发的 refresh 仍可通过保留秒继续使用；更早和更晚的
-    登录令牌都会失效。读不到当前访问令牌时不改截止线，避免把正在登记的会话一起作废。
-    已经安排撤销时返回 True。
+    复用 ``password_changed_at`` 截止线。当前会话用访问令牌上的 ``sid``（没有则用
+    ``jti``）标识，同一秒签发的其它会话也会作废。读不到当前访问令牌或会话 id 时
+    不改截止线，避免把正在登记的会话一起作废。已经安排撤销时返回 True。
     """
 
-    issued_at = _bearer_access_issued_at(request)
-    if issued_at is None:
+    issued_at, session_id = _bearer_access_session(request)
+    if issued_at is None or not session_id:
         return False
     cutoff = datetime.fromtimestamp(int(datetime.now(UTC).timestamp()) + 1, UTC)
     account.password_changed_at = cutoff
     await remember_current_login_session(
         redis,
         user_id=account.id,
-        issued_at=issued_at,
+        session_id=session_id,
         cutoff=cutoff,
     )
     return True
@@ -799,7 +804,9 @@ async def login_security_key(
     review = await _enforce_login_acl(db, account, request)
     if review is not None:
         await _raise_or_bypass_login_review(db, account, review)
-    token_data = await _token_data_for_user(db, account, extra={"2fa_verified": True})
+    token_data = bind_login_session(
+        await _token_data_for_user(db, account, extra={"2fa_verified": True})
+    )
     await _audit(
         actor=_actor(account),
         event_type="security_key.mfa_succeeded",
