@@ -7,6 +7,7 @@ import { ErrorState, LoadingState } from '../components/StatusView';
 import { UserSelect, type DirectoryUser } from '../components/UserSelect';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
 import { OidcSettingsCard } from './settings/OidcSettingsCard';
+import { SecurityKeyCard } from './settings/SecurityKeyCard';
 import { OAuth2SettingsCard } from './settings/OAuth2SettingsCard';
 import { RadiusSettingsCard } from './settings/RadiusSettingsCard';
 import {
@@ -298,6 +299,7 @@ export function SettingsPage() {
             </Descriptions>
           ) : null}
         </Card>
+        <SecurityKeyCard />
         <Card title="安全配置摘要">
           <Space direction="vertical">
             <Tag color={user?.totp_enabled ? 'green' : 'gold'}>{user?.totp_enabled ? 'MFA 已启用' : 'MFA 未启用'}</Tag>

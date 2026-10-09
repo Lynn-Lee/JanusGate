@@ -1,0 +1,779 @@
+"""#t76-B 安全密钥：软件认证器覆盖登记、登录第二步、否定用例和回落。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pyotp
+import pytest
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.api import auth as auth_api
+from app.api import passkeys as passkeys_api
+from app.api import security_keys as security_keys_api
+from app.core.config import settings
+from app.core.database import Base, get_db, get_read_db
+from app.core.deps import current_user, get_redis
+from app.core.security import encrypt_field, hash_password
+from app.main import app
+from app.models.audit import AuditEventModel
+from app.models.user import User
+from app.services.auth import AuthService
+from app.services.passkey_auth import b64url_encode
+from tests.test_auth_api_and_service import FakeDB, async_value
+from tests.test_auth_api_and_service import user as fake_user
+
+PASSWORD = "Correct-1!"
+ORIGIN = "http://localhost:5173"
+RP_ID = "localhost"
+
+
+class MemoryRedis:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
+        del ex
+        if nx and key in self.values:
+            return False
+        self.values[key] = value
+        return True
+
+    async def get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+    async def delete(self, key: str) -> int:
+        return 1 if self.values.pop(key, None) is not None else 0
+
+
+class OkSender:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def send_code(self, **kwargs: object) -> None:
+        del kwargs
+        self.calls += 1
+
+
+def _auth_data(sign_count: int, *, up: bool = True, rp_id: str = RP_ID) -> bytes:
+    flags = 0x01 if up else 0x00
+    return hashlib.sha256(rp_id.encode()).digest() + bytes([flags]) + sign_count.to_bytes(4, "big")
+
+
+def _client_data(kind: str, challenge: str, origin: str = ORIGIN) -> bytes:
+    return json.dumps(
+        {"type": kind, "challenge": challenge, "origin": origin},
+        separators=(",", ":"),
+    ).encode()
+
+
+def _sign(private_key: ec.EllipticCurvePrivateKey, authenticator_data: bytes, client_data: bytes) -> bytes:
+    message = authenticator_data + hashlib.sha256(client_data).digest()
+    return private_key.sign(message, ec.ECDSA(hashes.SHA256()))
+
+
+def _key_material() -> tuple[ec.EllipticCurvePrivateKey, bytes, bytes]:
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.DER,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_key, public_key, hashlib.sha256(public_key).digest()
+
+
+@pytest.fixture
+async def factory() -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        yield session_factory
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def redis() -> MemoryRedis:
+    return MemoryRedis()
+
+
+@pytest.fixture
+def actor() -> dict[str, Any]:
+    return {"id": 1, "username": "alice", "tenant_id": "tenant-a", "permissions": ["assets:read"]}
+
+
+@pytest.fixture
+def api(factory: async_sessionmaker[AsyncSession], redis: MemoryRedis, actor: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    async def override_db() -> AsyncGenerator[AsyncSession, None]:
+        async with factory() as session:
+            yield session
+
+    async def allow(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    async def tokens(db: object, account: User, *, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        del db
+        payload: dict[str, Any] = {
+            "sub": str(account.id),
+            "username": account.username,
+            "tenant_id": account.tenant_id,
+            "permissions": ["assets:read"],
+        }
+        if extra:
+            payload.update(extra)
+        return payload
+
+    @asynccontextmanager
+    async def open_login_redis() -> AsyncIterator[MemoryRedis]:
+        yield redis
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_read_db] = override_db
+    app.dependency_overrides[get_redis] = lambda: redis
+    monkeypatch.setattr(auth_api, "_login_redis", open_login_redis)
+    app.dependency_overrides[current_user] = lambda: actor
+    monkeypatch.setattr(auth_api, "_enforce_login_acl", allow)
+    monkeypatch.setattr(security_keys_api, "_enforce_login_acl", allow)
+    monkeypatch.setattr(auth_api, "_token_data_for_user", tokens)
+    monkeypatch.setattr(security_keys_api, "_token_data_for_user", tokens)
+    monkeypatch.setattr(passkeys_api, "_token_data_for_user", tokens)
+    sms = OkSender()
+    email = OkSender()
+    monkeypatch.setattr(auth_api, "sms_mfa_sender", sms)
+    monkeypatch.setattr(auth_api, "email_mfa_sender", email)
+    with TestClient(app) as client:
+        client.sms = sms  # type: ignore[attr-defined]
+        client.email = email  # type: ignore[attr-defined]
+        yield client
+    app.dependency_overrides.clear()
+
+
+async def _add_user(factory: async_sessionmaker[AsyncSession], **overrides: Any) -> int:
+    async with factory() as session:
+        account = User(
+            username=overrides.get("username", "alice"),
+            display_name=overrides.get("display_name", "Alice"),
+            email=overrides.get("email", "alice@example.test"),
+            phone=overrides.get("phone", "13800000000"),
+            tenant_id=overrides.get("tenant_id", "tenant-a"),
+            password_hash=hash_password(PASSWORD),
+            is_active=True,
+            totp_enabled=bool(overrides.get("totp_enabled", False)),
+            totp_secret=overrides.get("totp_secret"),
+            sms_mfa_enabled=bool(overrides.get("sms_mfa_enabled", False)),
+            email_mfa_enabled=bool(overrides.get("email_mfa_enabled", False)),
+            security_key_mfa_enabled=bool(overrides.get("security_key_mfa_enabled", False)),
+        )
+        session.add(account)
+        await session.commit()
+        await session.refresh(account)
+        return int(account.id)
+
+
+async def _patch_user(factory: async_sessionmaker[AsyncSession], user_id: int, **fields: Any) -> None:
+    async with factory() as session:
+        account = await session.get(User, user_id)
+        assert account is not None
+        for key, value in fields.items():
+            setattr(account, key, value)
+        await session.commit()
+
+
+def _bind(actor: dict[str, Any], user_id: int, username: str = "alice", *, admin: bool = False) -> None:
+    actor["id"] = user_id
+    actor["username"] = username
+    actor["permissions"] = ["admin"] if admin else ["assets:read"]
+
+
+def _register(
+    client: TestClient,
+    *,
+    private_key: ec.EllipticCurvePrivateKey,
+    public_key: bytes,
+    credential_id: bytes,
+    name: str,
+    step_up_token: str | None = None,
+) -> Any:
+    if step_up_token is None:
+        options_step = client.post("/api/v1/auth/security-keys/step-up/options", json={"purpose": "register"})
+        assert options_step.status_code == 200, options_step.text
+        assert options_step.json()["method"] == "none"
+        issued = client.post("/api/v1/auth/security-keys/step-up", json={"purpose": "register"})
+        assert issued.status_code == 200, issued.text
+        step_up_token = issued.json()["step_up_token"]
+    options = client.post(
+        "/api/v1/auth/security-keys/register/options",
+        json={"step_up_token": step_up_token},
+    )
+    assert options.status_code == 200, options.text
+    body = options.json()
+    authenticator_data = _auth_data(0)
+    client_data = _client_data("webauthn.create", body["challenge"])
+    created = client.post(
+        "/api/v1/auth/security-keys/register",
+        json={
+            "step_up_token": step_up_token,
+            "name": name,
+            "challenge_id": body["challenge_id"],
+            "credential_id": b64url_encode(credential_id),
+            "client_data_json": b64url_encode(client_data),
+            "authenticator_data": b64url_encode(authenticator_data),
+            "public_key_spki": b64url_encode(public_key),
+        },
+    )
+    return created, body, step_up_token
+
+
+def _assert_login(
+    client: TestClient,
+    *,
+    private_key: ec.EllipticCurvePrivateKey,
+    credential_id: bytes,
+    two_fa_token: str,
+    sign_count: int = 1,
+    challenge: str | None = None,
+    origin: str = ORIGIN,
+    rp_id: str = RP_ID,
+    up: bool = True,
+    signature: bytes | None = None,
+    credential: bytes | None = None,
+    reuse_options: dict[str, Any] | None = None,
+) -> Any:
+    if reuse_options is None:
+        options = client.post("/api/v1/auth/security-keys/login/options", json={"two_fa_token": two_fa_token})
+        assert options.status_code == 200, options.text
+        body = options.json()
+    else:
+        body = reuse_options
+    authenticator_data = _auth_data(sign_count, up=up, rp_id=rp_id)
+    client_data = _client_data("webauthn.get", challenge or body["challenge"], origin)
+    signed = signature if signature is not None else _sign(private_key, authenticator_data, client_data)
+    return client.post(
+        "/api/v1/auth/security-keys/login",
+        json={
+            "two_fa_token": two_fa_token,
+            "challenge_id": body["challenge_id"],
+            "credential_id": b64url_encode(credential if credential is not None else credential_id),
+            "client_data_json": b64url_encode(client_data),
+            "authenticator_data": b64url_encode(authenticator_data),
+            "signature": b64url_encode(signed),
+        },
+    ), body
+
+
+@pytest.mark.asyncio
+async def test_register_and_login_issues_session_without_key_material(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    user_id = await _add_user(factory)
+    _bind(actor, user_id)
+    private_key, public_key, credential_id = _key_material()
+    created, options, _token = _register(
+        api, private_key=private_key, public_key=public_key, credential_id=credential_id, name="办公室"
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "办公室"
+    assert "public_key" not in created.json()
+    assert b64url_encode(public_key) not in created.text
+    assert options["authenticator_attachment"] == "cross-platform"
+    assert options["resident_key"] == "discouraged"
+    assert options["user_verification"] == "discouraged"
+    assert options["exclude_credentials"] == []
+
+    listed = api.get("/api/v1/auth/security-keys/")
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 1
+    assert b64url_encode(public_key) not in listed.text
+    assert b64url_encode(credential_id) not in listed.text
+
+    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert login.status_code == 200, login.text
+    assert login.json()["requires_2fa"] is True
+    assert login.json()["mfa_method"] == "security_key"
+    assert login.json()["access_token"] == ""
+    finished, _body = _assert_login(
+        api,
+        private_key=private_key,
+        credential_id=credential_id,
+        two_fa_token=login.json()["two_fa_token"],
+        sign_count=2,
+    )
+    assert finished.status_code == 200, finished.text
+    assert finished.json()["access_token"]
+    assert finished.json()["requires_2fa"] is False
+    assert b64url_encode(public_key) not in finished.text
+
+
+@pytest.mark.asyncio
+async def test_login_rejects_negative_assertions(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    user_id = await _add_user(factory)
+    _bind(actor, user_id)
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api, private_key=private_key, public_key=public_key, credential_id=credential_id, name="主键"
+    )
+    assert created.status_code == 201
+
+    other_private, _other_public, other_id = _key_material()
+    cases = [
+        {"challenge": "wrong-challenge-value"},
+        {"origin": "https://evil.example"},
+        {"rp_id": "evil.example"},
+        {"up": False},
+        {"signature": b"not-a-signature-not-a-signature-not-a-signature-1234"},
+        {"credential": other_id},
+    ]
+    for case in cases:
+        login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+        finished, _body = _assert_login(
+            api,
+            private_key=other_private if "credential" in case else private_key,
+            credential_id=credential_id,
+            two_fa_token=login.json()["two_fa_token"],
+            sign_count=3,
+            **case,
+        )
+        assert finished.status_code == 401, case
+        assert finished.json()["detail"] == "无法登录"
+        assert b64url_encode(public_key) not in finished.text
+
+    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    token = login.json()["two_fa_token"]
+    first, body = _assert_login(
+        api, private_key=private_key, credential_id=credential_id, two_fa_token=token, sign_count=4
+    )
+    assert first.status_code == 200, first.text
+    options = api.post("/api/v1/auth/security-keys/login/options", json={"two_fa_token": token})
+    assert options.status_code == 401
+    replay, _ignored = _assert_login(
+        api,
+        private_key=private_key,
+        credential_id=credential_id,
+        two_fa_token=token,
+        sign_count=4,
+        reuse_options=body,
+    )
+    assert replay.status_code == 401
+    assert replay.json()["detail"] == "无法登录"
+
+    again = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    regressed, _body = _assert_login(
+        api,
+        private_key=private_key,
+        credential_id=credential_id,
+        two_fa_token=again.json()["two_fa_token"],
+        sign_count=4,
+    )
+    assert regressed.status_code == 401
+    assert regressed.json()["detail"] == "无法登录"
+
+
+@pytest.mark.asyncio
+async def test_deleted_key_cannot_login_and_priority_falls_back(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    secret = pyotp.random_base32()
+    user_id = await _add_user(
+        factory,
+        totp_enabled=True,
+        totp_secret=encrypt_field(secret),
+        sms_mfa_enabled=True,
+        email_mfa_enabled=True,
+        email="alice@example.test",
+    )
+    _bind(actor, user_id)
+    code = pyotp.TOTP(secret).now()
+    failed = api.post("/api/v1/auth/security-keys/step-up", json={"purpose": "register", "code": "000000"})
+    assert failed.status_code == 400
+    assert failed.json()["detail"] == "验证失败"
+    issued = api.post("/api/v1/auth/security-keys/step-up", json={"purpose": "register", "code": code})
+    assert issued.status_code == 200, issued.text
+    private_key, public_key, credential_id = _key_material()
+    created, first_options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="主键",
+        step_up_token=issued.json()["step_up_token"],
+    )
+    assert created.status_code == 201, created.text
+
+    step_options = api.post("/api/v1/auth/security-keys/step-up/options", json={"purpose": "register"})
+    assert step_options.json()["method"] == "security_key"
+    assert credential_id and b64url_encode(credential_id) in {
+        item["id"] for item in step_options.json()["allow_credentials"]
+    }
+    assert "public_key" not in step_options.text
+    authenticator_data = _auth_data(5)
+    client_data = _client_data("webauthn.get", step_options.json()["challenge"])
+    signature = _sign(private_key, authenticator_data, client_data)
+    stepped = api.post(
+        "/api/v1/auth/security-keys/step-up",
+        json={
+            "purpose": "register",
+            "challenge_id": step_options.json()["challenge_id"],
+            "credential_id": b64url_encode(credential_id),
+            "client_data_json": b64url_encode(client_data),
+            "authenticator_data": b64url_encode(authenticator_data),
+            "signature": b64url_encode(signature),
+        },
+    )
+    assert stepped.status_code == 200, stepped.text
+    second_private, second_public, second_id = _key_material()
+    second, second_options, _second_token = _register(
+        api,
+        private_key=second_private,
+        public_key=second_public,
+        credential_id=second_id,
+        name="备用",
+        step_up_token=stepped.json()["step_up_token"],
+    )
+    assert second.status_code == 201, second.text
+    assert any(item["id"] == b64url_encode(credential_id) for item in second_options["exclude_credentials"])
+
+    fresh_step = api.post("/api/v1/auth/security-keys/step-up/options", json={"purpose": "register"})
+    fresh_data = _auth_data(6)
+    fresh_client = _client_data("webauthn.get", fresh_step.json()["challenge"])
+    fresh_sig = _sign(private_key, fresh_data, fresh_client)
+    fresh_token = api.post(
+        "/api/v1/auth/security-keys/step-up",
+        json={
+            "purpose": "register",
+            "challenge_id": fresh_step.json()["challenge_id"],
+            "credential_id": b64url_encode(credential_id),
+            "client_data_json": b64url_encode(fresh_client),
+            "authenticator_data": b64url_encode(fresh_data),
+            "signature": b64url_encode(fresh_sig),
+        },
+    )
+    assert fresh_token.status_code == 200, fresh_token.text
+    duplicated, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="重复",
+        step_up_token=fresh_token.json()["step_up_token"],
+    )
+    assert duplicated.status_code == 409
+    assert duplicated.json()["detail"] == "这把安全密钥已登记"
+
+    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert login.json()["mfa_method"] == "security_key"
+    assert api.sms.calls == 0  # type: ignore[attr-defined]
+    bypass = api.post(
+        "/api/v1/auth/login/2fa",
+        json={"two_fa_token": login.json()["two_fa_token"], "totp_code": pyotp.TOTP(secret).now()},
+    )
+    assert bypass.status_code == 401
+    assert bypass.json()["detail"] == "无法登录"
+
+    deleted_login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    removed = _assert_login(
+        api,
+        private_key=second_private,
+        credential_id=second_id,
+        two_fa_token=deleted_login.json()["two_fa_token"],
+        sign_count=1,
+    )[0]
+    assert removed.status_code == 200
+    delete_step = api.post("/api/v1/auth/security-keys/step-up/options", json={"purpose": "delete"})
+    delete_data = _auth_data(7)
+    delete_client = _client_data("webauthn.get", delete_step.json()["challenge"])
+    delete_sig = _sign(private_key, delete_data, delete_client)
+    delete_token = api.post(
+        "/api/v1/auth/security-keys/step-up",
+        json={
+            "purpose": "delete",
+            "challenge_id": delete_step.json()["challenge_id"],
+            "credential_id": b64url_encode(credential_id),
+            "client_data_json": b64url_encode(delete_client),
+            "authenticator_data": b64url_encode(delete_data),
+            "signature": b64url_encode(delete_sig),
+        },
+    )
+    assert delete_token.status_code == 200, delete_token.text
+    deleted = api.post(
+        f"/api/v1/auth/security-keys/{second.json()['id']}/delete",
+        json={"step_up_token": delete_token.json()["step_up_token"]},
+    )
+    assert deleted.status_code == 204, deleted.text
+    after_delete = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    stale, _body = _assert_login(
+        api,
+        private_key=second_private,
+        credential_id=second_id,
+        two_fa_token=after_delete.json()["two_fa_token"],
+        sign_count=2,
+    )
+    assert after_delete.json()["mfa_method"] == "security_key"
+    assert stale.status_code == 401
+    assert stale.json()["detail"] == "无法登录"
+
+    # 删掉最后一把后回落 TOTP，再回落短信、邮件，最后不再要求二次验证。
+    last_step = api.post("/api/v1/auth/security-keys/step-up/options", json={"purpose": "delete"})
+    last_data = _auth_data(8)
+    last_client = _client_data("webauthn.get", last_step.json()["challenge"])
+    last_sig = _sign(private_key, last_data, last_client)
+    last_token = api.post(
+        "/api/v1/auth/security-keys/step-up",
+        json={
+            "purpose": "delete",
+            "challenge_id": last_step.json()["challenge_id"],
+            "credential_id": b64url_encode(credential_id),
+            "client_data_json": b64url_encode(last_client),
+            "authenticator_data": b64url_encode(last_data),
+            "signature": b64url_encode(last_sig),
+        },
+    )
+    listed = api.get("/api/v1/auth/security-keys/")
+    remaining_id = next(item["id"] for item in listed.json()["items"] if item["name"] == "主键")
+    removed_last = api.post(
+        f"/api/v1/auth/security-keys/{remaining_id}/delete",
+        json={"step_up_token": last_token.json()["step_up_token"]},
+    )
+    assert removed_last.status_code == 204, removed_last.text
+    totp_login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert totp_login.json()["mfa_method"] == "totp"
+    assert api.sms.calls == 0  # type: ignore[attr-defined]
+
+    await _patch_user(factory, user_id, totp_enabled=False)
+    sms_login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert sms_login.status_code == 200, sms_login.text
+    assert sms_login.json()["mfa_method"] == "sms"
+    assert api.sms.calls == 1  # type: ignore[attr-defined]
+
+    await _patch_user(factory, user_id, sms_mfa_enabled=False)
+    email_login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert email_login.json()["mfa_method"] == "email"
+    assert api.email.calls == 1  # type: ignore[attr-defined]
+
+    await _patch_user(factory, user_id, email_mfa_enabled=False)
+    plain = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert plain.json()["requires_2fa"] is False
+    assert plain.json()["access_token"]
+
+
+@pytest.mark.asyncio
+async def test_cannot_register_for_someone_else_or_without_login(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    alice = await _add_user(factory, username="alice", email="alice@example.test")
+    bob = await _add_user(factory, username="bob", email="bob@example.test")
+    _bind(actor, alice)
+    issued = api.post("/api/v1/auth/security-keys/step-up", json={"purpose": "register"})
+    assert issued.status_code == 200
+    _bind(actor, bob, "bob")
+    rejected = api.post(
+        "/api/v1/auth/security-keys/register/options",
+        json={"step_up_token": issued.json()["step_up_token"]},
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == "登记失败"
+    app.dependency_overrides.pop(current_user)
+    anonymous = api.get("/api/v1/auth/security-keys/")
+    assert anonymous.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_admin_clear_rejects_self_and_restores_fallback(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    admin_id = await _add_user(factory, username="admin", email="admin@example.test")
+    target_id = await _add_user(
+        factory,
+        username="bob",
+        email="bob@example.test",
+        totp_enabled=False,
+    )
+    other_tenant = await _add_user(factory, username="cara", email="cara@example.test", tenant_id="tenant-b")
+    _bind(actor, target_id, "bob")
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api, private_key=private_key, public_key=public_key, credential_id=credential_id, name="Bob 的钥匙"
+    )
+    assert created.status_code == 201
+
+    _bind(actor, admin_id, "admin", admin=True)
+    unconfirmed = api.post(f"/api/v1/admin/users/{target_id}/security-keys/clear", json={"confirm": False})
+    assert unconfirmed.status_code == 400
+    self_clear = api.post(f"/api/v1/admin/users/{admin_id}/security-keys/clear", json={"confirm": True})
+    assert self_clear.status_code == 403
+    assert self_clear.json()["detail"] == "不能清除自己的安全密钥"
+    missing = api.post(f"/api/v1/admin/users/{other_tenant}/security-keys/clear", json={"confirm": True})
+    assert missing.status_code == 404
+    cleared = api.post(f"/api/v1/admin/users/{target_id}/security-keys/clear", json={"confirm": True})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json() == {"cleared": 1, "other_mfa_remaining": False}
+    assert b64url_encode(public_key) not in cleared.text
+    login = api.post("/api/v1/auth/login", json={"username": "bob", "password": PASSWORD})
+    assert login.json()["requires_2fa"] is False
+
+    actor["permissions"] = []
+    forbidden = api.post(f"/api/v1/admin/users/{target_id}/security-keys/clear", json={"confirm": True})
+    assert forbidden.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_audit_omits_credential_material(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    audit_db: async_sessionmaker[AsyncSession],
+) -> None:
+    user_id = await _add_user(factory)
+    _bind(actor, user_id)
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api, private_key=private_key, public_key=public_key, credential_id=credential_id, name="审计"
+    )
+    assert created.status_code == 201
+    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    failed, _body = _assert_login(
+        api,
+        private_key=private_key,
+        credential_id=credential_id,
+        two_fa_token=login.json()["two_fa_token"],
+        origin="https://evil.example",
+    )
+    assert failed.status_code == 401
+    async with audit_db() as session:
+        rows = (await session.execute(select(AuditEventModel))).scalars().all()
+    blob = json.dumps([row.event_metadata for row in rows], ensure_ascii=False)
+    assert b64url_encode(public_key) not in blob
+    assert "webauthn.get" not in blob
+    assert "attestation" not in blob
+    assert any(row.event_type == "security_key.registered" for row in rows)
+    assert any(row.event_type == "security_key.mfa_failed" for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_passkey_login_still_requires_security_key(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    user_id = await _add_user(factory)
+    _bind(actor, user_id)
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api, private_key=private_key, public_key=public_key, credential_id=credential_id, name="第二因子"
+    )
+    assert created.status_code == 201
+    passkey_private, passkey_public, passkey_id = _key_material()
+    options = api.post("/api/v1/auth/passkeys/register/options")
+    assert options.status_code == 200, options.text
+    authenticator_data = _auth_data(0)
+    client_data = _client_data("webauthn.create", options.json()["challenge"])
+    registered = api.post(
+        "/api/v1/auth/passkeys/register",
+        json={
+            "challenge_id": options.json()["challenge_id"],
+            "credential_id": b64url_encode(passkey_id),
+            "client_data_json": b64url_encode(client_data),
+            "authenticator_data": b64url_encode(authenticator_data),
+            "public_key_spki": b64url_encode(passkey_public),
+            "name": "通行密钥",
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    login_options = api.post("/api/v1/auth/passkeys/login/options", json={"username": "alice"})
+    login_data = _auth_data(1)
+    login_client = _client_data("webauthn.get", login_options.json()["challenge"])
+    login_sig = _sign(passkey_private, login_data, login_client)
+    passed = api.post(
+        "/api/v1/auth/passkeys/login",
+        json={
+            "challenge_id": login_options.json()["challenge_id"],
+            "credential_id": b64url_encode(passkey_id),
+            "client_data_json": b64url_encode(login_client),
+            "authenticator_data": b64url_encode(login_data),
+            "signature": b64url_encode(login_sig),
+        },
+    )
+    assert passed.status_code == 200, passed.text
+    assert passed.json()["requires_2fa"] is True
+    assert passed.json()["mfa_method"] == "security_key"
+    finished, _body = _assert_login(
+        api,
+        private_key=private_key,
+        credential_id=credential_id,
+        two_fa_token=passed.json()["two_fa_token"],
+        sign_count=3,
+    )
+    assert finished.status_code == 200, finished.text
+    assert finished.json()["access_token"]
+
+
+def test_ldap_login_prefers_security_key_over_totp(monkeypatch: pytest.MonkeyPatch) -> None:
+    app.dependency_overrides[get_db] = lambda: FakeDB()
+    app.dependency_overrides[get_read_db] = lambda: FakeDB()
+    monkeypatch.setattr(settings, "LDAP_ENABLED", True)
+    monkeypatch.setattr(AuthService, "authenticate", async_value(None))
+    account = fake_user(security_key_mfa_enabled=True, totp_enabled=True, sms_mfa_enabled=True)
+
+    async def _ldap(*_args: object, **_kwargs: object) -> User:
+        return account
+
+    async def _allow(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(auth_api, "_ldap_login_user", _ldap)
+    monkeypatch.setattr(auth_api, "_enforce_login_acl", _allow)
+    with TestClient(app) as client:
+        response = client.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    app.dependency_overrides.clear()
+    assert response.status_code == 200, response.text
+    assert response.json()["mfa_method"] == "security_key"
+    assert response.json()["requires_2fa"] is True
+    assert response.json()["access_token"] == ""
+
+
+def test_user_without_security_key_keeps_password_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    app.dependency_overrides[get_db] = lambda: FakeDB()
+    monkeypatch.setattr(AuthService, "authenticate", async_value(fake_user(totp_enabled=False)))
+
+    async def _allow(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    async def _tokens(db: object, account: User, *, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        del db, extra
+        return {"sub": str(account.id), "username": account.username, "permissions": ["assets:read"]}
+
+    monkeypatch.setattr(auth_api, "_enforce_login_acl", _allow)
+    monkeypatch.setattr(auth_api, "_token_data_for_user", _tokens)
+    monkeypatch.setattr(auth_api, "create_access_token", lambda payload: f"access:{payload['sub']}")
+    monkeypatch.setattr(auth_api, "create_refresh_token", lambda payload: f"refresh:{payload['sub']}")
+    with TestClient(app) as client:
+        response = client.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    app.dependency_overrides.clear()
+    assert response.status_code == 200
+    assert response.json()["requires_2fa"] is False
+    assert response.json()["access_token"] == "access:1"

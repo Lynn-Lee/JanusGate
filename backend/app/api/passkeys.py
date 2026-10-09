@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import _token_data_for_user
+from app.api.security_keys import security_key_login_response
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
@@ -199,6 +200,9 @@ async def login_passkey(
         raise HTTPException(status_code=401, detail=PASSKEY_FAIL) from None
     credential.sign_count = assertion.sign_count
     await db.commit()
+    security_key = security_key_login_response(account)
+    if security_key is not None:
+        return security_key
     if account.totp_enabled or account.sms_mfa_enabled or account.email_mfa_enabled:
         method = "totp" if account.totp_enabled else "sms" if account.sms_mfa_enabled else "email"
         return TokenResponse(

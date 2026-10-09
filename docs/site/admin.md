@@ -29,7 +29,11 @@
   3. **只有内置「普通用户」角色基线**：开户本身不绑定任何角色、用户组或资产授权；登录链对所有非超管用户照常补内置「普通用户」角色（`assets:read`、`sessions:connect`，不含 `admin`），这只是调用接口的能力，不包含任何资产授权。资产页显示「没有可连接的资产。请联系管理员授权」，由管理员按需授权。
   4. **MFA 按用户生效，没有租户级强制**：新用户默认未启用 MFA；该用户启用 TOTP/短信/邮件后，下次登录照常要求二次验证。LoginACL（reject / review）同样对新用户生效。
 - 审计写 `user.provisioned`（开户）和 `user.provision_denied`（冲突拒绝，`metadata.reason` 为 `username_conflict` / `user_disabled` / `email_conflict` / `username_invalid`）；审计不记录口令、DN、邮箱或目录原始属性。
-- OAuth2/OIDC 登录完成后复用现有 TOTP challenge；未完成配置或回调校验失败时 fail-closed 返回登录错误。
+- OAuth2/OIDC 登录完成后，已登记安全密钥则进入安全密钥二次验证，否则仍复用现有 TOTP challenge；未完成配置或回调校验失败时 fail-closed 返回登录错误。
+
+### 安全密钥（#t76-B）
+
+丢失 UKey 时，用户联系管理员。管理员在页面外核对身份后，调用 `POST /api/v1/admin/users/{user_id}/security-keys/clear`，请求体必须是 `{"confirm": true}`。确认文案（用户管理页落地前先记在这里）：「清除后，该用户登录将改用其他已配置的二次验证方式；没有其他方式时将不再要求二次验证。」清除后该用户用剩余的 TOTP、短信或邮件登录；都没有则只验证第一因子，然后在个人设置重新登记。全程写审计。管理员不能从该接口清除自己的密钥，只能在个人设置删除，删最后一把使用同样的警告。接口不返回、也不能导出公钥。本切片不校验 attestation，因此不能证明插入的是指定硬件。PKCS#11 / 证书型 UKey 不做。用户管理页上的清除按钮不在本切片。
 
 ## 资产、账号与会话
 

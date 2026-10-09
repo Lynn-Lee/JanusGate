@@ -277,6 +277,9 @@ function installFetch() {
       });
     }
     if (url.endsWith('/api/v1/zones/gateway-candidates/')) return Response.json([]);
+    if (url.endsWith('/api/v1/auth/security-keys/')) {
+      return Response.json({ items: [], total: 0 });
+    }
     if (url.endsWith('/api/v1/auth/radius/settings')) {
       return Response.json({
         enabled: false,

@@ -2042,6 +2042,12 @@ metadata，不记录 token 或 secret 明文。
 | GET, POST | `/api/v1/auth/saml/start`、`acs`、`exchange` | 拒绝未签名断言和 DOCTYPE |
 | POST | `/api/v1/auth/passkeys/register`、`register/options`、`login`、`login/options` | ES256。挑战码只用一次 |
 | GET | `/api/v1/auth/passkeys/` | 只列出当前用户的公钥记录 |
+| GET | `/api/v1/auth/security-keys/` | 只返回 id、名称、登记时间。不含 credential id 或公钥 |
+| POST | `/api/v1/auth/security-keys/step-up/options`、`step-up/send`、`step-up` | 登记或删除前再验证当前第二因子。未启用 MFA 时登记可直接拿到一次性 step-up |
+| POST | `/api/v1/auth/security-keys/register/options`、`register` | ES256、cross-platform、residentKey 与 userVerification 均为 discouraged。重复密钥返回「这把安全密钥已登记」 |
+| POST | `/api/v1/auth/security-keys/{key_id}/delete` | 删除自己的一把。删光后回落 TOTP、短信、邮件 |
+| POST | `/api/v1/auth/security-keys/login/options`、`login` | 只接受 `mfa_method=security_key` 的一次性 MFA 令牌。失败统一「无法登录」。不能用 `/auth/login/2fa` 代替 |
+| POST | `/api/v1/admin/users/{user_id}/security-keys/clear` | 管理员清除他人全部安全密钥。`confirm: true`。不能清除自己。响应只有清除数量和是否仍有其他 MFA |
 | POST | `/api/v1/auth/email-mfa/enable`、`disable`、`challenge` | 验证码只存 HMAC 摘要。响应不回显验证码 |
 | POST | `/api/v1/auth/sms-mfa/enable`、`disable`、`challenge` | 与邮件验证码隔离存储。优先级是 TOTP、短信、邮件 |
 | GET, POST | `/api/v1/user-groups/` | 当前租户的用户组目录；`?enabled=true` 只列启用组 |

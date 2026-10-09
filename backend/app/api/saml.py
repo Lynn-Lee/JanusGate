@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import _enforce_login_acl, _raise_or_bypass_login_review, _token_data_for_user
+from app.api.security_keys import security_key_login_response
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
@@ -224,14 +225,23 @@ async def acs(
         if review is not None:
             await _raise_or_bypass_login_review(db, user, review)
         next_path = safe_next_url(str(state_payload.get("next") or "/assets"))
-        if user.totp_enabled or user.sms_mfa_enabled or user.email_mfa_enabled:
+        security_key = security_key_login_response(user)
+        if security_key is not None:
+            method = security_key.mfa_method
+            issued_mfa = security_key.two_fa_token
+        elif user.totp_enabled or user.sms_mfa_enabled or user.email_mfa_enabled:
             method = "totp" if user.totp_enabled else "sms" if user.sms_mfa_enabled else "email"
+            issued_mfa = create_mfa_token(
+                {"sub": str(user.id), "username": user.username, "mfa_method": method}
+            )
+        else:
+            method = ""
+            issued_mfa = None
+        if method and issued_mfa:
             ticket_payload = {
                 "kind": "mfa",
                 "mfa_method": method,
-                "two_fa_token": create_mfa_token(
-                    {"sub": str(user.id), "username": user.username, "mfa_method": method}
-                ),
+                "two_fa_token": issued_mfa,
                 "next": next_path,
             }
         else:
