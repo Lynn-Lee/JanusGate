@@ -81,6 +81,9 @@ jobs:
       - name: pip-audit dependency scan
         run: pip-audit --skip-editable
 
+      - name: pip-audit worker image requirements
+        run: pip-audit -r requirements-worker.txt
+
   frontend-quality:
     name: Frontend quality gates
     runs-on: ubuntu-24.04
@@ -183,6 +186,7 @@ jobs:
         with:
           context: backend
           file: backend/Dockerfile
+          target: runtime
           build-args: BASE_REGISTRY=${{ steps.prepull.outputs.registry }}
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -209,10 +213,66 @@ jobs:
           COSIGN_EXPERIMENTAL: "true"
         run: cosign sign --yes ghcr.io/lynn-lee/janusgate-backend@${{ steps.build.outputs.digest }}
 
+      - name: Compute worker image metadata
+        id: meta-worker
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/lynn-lee/janusgate-worker
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+
+      - name: Build worker image
+        id: build-worker
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          target: worker
+          build-args: BASE_REGISTRY=${{ steps.prepull.outputs.registry }}
+          # Attestations keep the base image SBOM, and Trivy then reports pip's
+          # vendored copies after this stage has deleted them.
+          provenance: false
+          sbom: false
+          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          load: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          # Local tag only when the image is loaded for Trivy. A bare name would be pushed to Docker Hub on v* tags.
+          tags: ${{ startsWith(github.ref, 'refs/tags/v') && steps.meta-worker.outputs.tags || 'janusgate-worker:ci' }}
+          labels: ${{ steps.meta-worker.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy worker image high/critical gate
+        uses: aquasecurity/trivy-action@v0.24.0
+        with:
+          scan-type: image
+          image-ref: ${{ startsWith(github.ref, 'refs/tags/v') && format('ghcr.io/lynn-lee/janusgate-worker@{0}', steps.build-worker.outputs.digest) || 'janusgate-worker:ci' }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Generate release worker image SBOM
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: anchore/sbom-action@v0
+        with:
+          image: ghcr.io/lynn-lee/janusgate-worker@${{ steps.build-worker.outputs.digest }}
+          format: spdx-json
+          output-file: janusgate-worker.spdx.json
+          artifact-name: janusgate-worker-sbom
+
+      - name: Sign release worker image digest
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          COSIGN_EXPERIMENTAL: "true"
+        run: cosign sign --yes ghcr.io/lynn-lee/janusgate-worker@${{ steps.build-worker.outputs.digest }}
+
   deploy-smoke:
     name: Phase 3 deploy smoke
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     needs: [backend-quality, frontend-quality]
     env:
       POSTGRES_PASSWORD: janusgate-ci-postgres

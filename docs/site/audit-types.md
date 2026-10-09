@@ -57,14 +57,14 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 
 ## 生产 worker 装配
 
-对齐 `dev` `dc81f72ab` 的这一切片是部分实现。代码里有独立入口 `python -m app.worker`：创建 Redis 消费组、`XAUTOCLAIM` 取回、超过 5 次或轮换主键冲突时进死信、`SIGTERM` 后 45 秒内停止，并按 `(message_id, status)` 挡住重复的 job 审计。本地 Vault 拒绝轮换。
+对齐 `dev` `26cc7db9a`。代码里有独立入口 `python -m app.worker`：创建 Redis 消费组、`XAUTOCLAIM` 取回、超过 5 次或轮换主键冲突时进死信、`SIGTERM` 后 45 秒内停止，并按 `(message_id, status)` 挡住重复的 job 审计。本地 Vault 拒绝轮换。镜像 target `worker`、Compose profile `worker` 和 Helm `worker.enabled`（默认 false）已接上。宽限期是 60 秒。
 
 还没有做、也不要写成生产已落账的部分：
 
 - 周期 `tick_due_jobs` / `run_due_rotations` 和跨副本单例锁不在这个进程里
-- `devops/automation-worker` 上的 worker 镜像、Compose 和 Helm 没有合入本切片
+- **不要在生产把 `worker.enabled` 设为 true，直到 PR2 合入。** PR2 必须在租约续约失败时取消在途作业且不 ack，并强制作业总截止时间
 - `app.main` 的 lifespan 仍然只在退出时释放数据库引擎，不启动 `AutomationWorker`
-- API 镜像的 `CMD` 仍是 `uvicorn app.main:app`
+- API 镜像的 `CMD` 仍是 `uvicorn app.main:app`。`worker` 阶段才是 `python -m app.worker`，而且默认 Compose 和 Helm 都不启动它
 
 资产和账号的操作日志由 API 进程写入，部署 API 后就会落账。playbook、adhoc 的作业日志，以及轮换的改密日志，只在 worker 进程调用对应 handler 时落账。现场还没有验收这个进程。
 

@@ -82,6 +82,14 @@ config:
   ldapUserFilter: "" # default: (uid={username})
   ldapTimeoutSeconds: "" # default: "5"
   ldapAutoProvision: false
+  ansiblePlaybookRoot: deploy/ansible/playbooks
+  ansibleRuntimeRoot: /tmp/janusgate-ansible-runtime
+  ansiblePlaybookExecutable: ansible-playbook
+  ansiblePlaybookTimeoutSeconds: "300"
+  ansiblePlaybookMemoryLimitMb: "0"
+  ansiblePlaybookCpuLimitSeconds: "0"
+  workerHeartbeatFile: /tmp/janusgate-worker.heartbeat
+  workerReadyFile: /tmp/janusgate-worker.ready
   breakGlassTokenStore: memory
   breakGlassTokenRedisKeyPrefix: "janusgate:break-glass:"
 
@@ -188,3 +196,26 @@ readinessProbe:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# replicas is fixed at 1 in templates/worker-deployment.yaml.
+# Leave enabled false until PR2 cancels in-flight jobs when lease renewal
+# fails (without ack) and enforces an overall job deadline.
+# terminationGracePeriodSeconds matches Compose stop_grace_period.
+# The worker cancels in-flight work and waits at most SHUTDOWN_GRACE_SECONDS
+# (45). Ansible is SIGKILLed immediately on that cancel, with no extra
+# terminate timeout. 60s is 45s plus one 15s loop interval so the kubelet
+# does not SIGKILL at the same moment that wait expires.
+worker:
+  enabled: false
+  image:
+    repository: ghcr.io/lynn-lee/janusgate-worker
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  terminationGracePeriodSeconds: 60
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

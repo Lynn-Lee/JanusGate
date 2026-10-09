@@ -44,3 +44,32 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD curl -fsS http://localhost:8000/health || exit 1
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# Worker-only packages. This stage must not be the default build target.
+FROM runtime AS worker
+
+USER root
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-worker.txt /tmp/requirements-worker.txt
+
+# Drop pip after the install. Its vendored copies fail the image gate, and the worker does not call pip.
+RUN python -m pip install --no-cache-dir -r /tmp/requirements-worker.txt \
+    && rm -rf /root/.cache /tmp/requirements-worker.txt \
+        /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.* \
+        /usr/local/lib/python3.12/site-packages/pip \
+        /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
+        /usr/local/lib/python3.12/ensurepip
+
+USER appuser
+
+# The API healthcheck is inherited from runtime and would probe port 8000.
+HEALTHCHECK NONE
+
+CMD ["python", "-m", "app.worker"]
+
+# Plain `docker build` stays the API image. Do not append instructions here.
+FROM runtime

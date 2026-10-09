@@ -11,6 +11,7 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `pytest`：后端单元测试与 smoke 测试
 - `bandit -q -r app`：应用代码安全扫描
 - `pip-audit --skip-editable`：依赖漏洞扫描
+- `pip-audit -r backend/requirements-worker.txt`：worker 镜像的 `ansible-core` 钉版扫描
 - `npm ci`：前端依赖按 lockfile 可复现安装
 - `npm run lint`：前端 ESLint 检查
 - `npm run typecheck`：前端 TypeScript 类型检查
@@ -23,12 +24,14 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `deploy/monitoring/phase5-alertmanager.yaml`：Alertmanager 路由基线（phase5/janusgate-backend → `janusgate-incident`）
 - `deploy/helm/janusgate/values-ha.yaml`：Phase 5 #t53 HA overlay（`replicaCount: 2` + Redis token store；默认 `values.yaml` 仍为单副本）
 - Trivy high/critical vulnerability gate：对仓库文件系统执行高危/严重漏洞扫描
-- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR。用户部署默认仍从 Docker Hub 拉镜像。CI 把库镜像指到 `mirror.gcr.io/library`，把 `JANUSGATE_GUACD_REGISTRY` 设为 `mirror.gcr.io/guacamole`。`docker-compose.ci.yml` 覆盖 postgres、redis 和 `BASE_REGISTRY`，digest 不变。使用前按 mirror → ECR Public → Docker Hub 预拉取 postgres、redis、`python:3.12-slim-bookworm` 和 `python:3.12-alpine`，整批必须来自同一个仓库。每个仓库对一张镜像最多 3 次：失败后等 5 秒再试，再失败后等 10 秒；仍失败就换下一个仓库并重拉整批。预拉取步骤把选中的仓库写到 `registry` 输出，后续步骤用它设置 `JANUSGATE_POSTGRES_REGISTRY`、`JANUSGATE_REDIS_REGISTRY`、`JANUSGATE_BASE_REGISTRY` 和 `JANUSGATE_PYTHON_REGISTRY`。镜像构建作业用的是 Buildx 的 docker-container 驱动，预拉取只负责选出仓库，BuildKit 会再拉一次且没有重试；mirror.gcr.io 没有每秒 1 次的限制，所以这个窗口风险低。Phase 3 用本机 Docker 构建，会直接用已经拉好的镜像。Buildx 的 `moby/buildkit` 只在 CI 使用 `mirror.gcr.io`。更新 digest：`docker buildx imagetools inspect docker.io/library/<image>:<tag>`，把 index `Digest` 写回 tag 后面。
+- Docker Buildx：构建 backend 镜像，显式 target `runtime`；仅 `v*` tag 会推送到 GHCR。用户部署默认仍从 Docker Hub 拉镜像。CI 把 `JANUSGATE_GUACD_REGISTRY` 设为 `mirror.gcr.io/guacamole`。`docker-compose.ci.yml` 覆盖 postgres、redis、backend 和 worker 的 `BASE_REGISTRY`，digest 不变。使用前按 `CI_PREPULL_REGISTRIES`（默认 mirror → ECR Public → Docker Hub）预拉取，整批必须来自同一个仓库。每个仓库对一张镜像最多 3 次：失败后等 5 秒再试，再失败后等 10 秒；仍失败就换下一个仓库并重拉整批。预拉取步骤把选中的仓库写到 `registry` 输出。镜像构建的 `BASE_REGISTRY` 和 Phase 3 的 `JANUSGATE_BASE_REGISTRY` 都用这个输出，不写死镜像仓库。Buildx 的 `moby/buildkit` 只在 CI 使用 `mirror.gcr.io`。更新 digest：`docker buildx imagetools inspect docker.io/library/<image>:<tag>`，把 index `Digest` 写回 tag 后面。
+- Docker Buildx worker target：同一 job 里的同一次预拉取输出作为 `BASE_REGISTRY`，构建 `janusgate-worker`；仅 `v*` tag 推送 `ghcr.io/lynn-lee/janusgate-worker`，并同样生成 SBOM 和 Cosign 签名
+- Trivy high/critical image gate：扫描 worker 镜像，规则与文件系统扫描相同（HIGH/CRITICAL，`ignore-unfixed`）
 - release tag SBOM：对已推送的 backend 镜像 digest 生成 SPDX JSON SBOM artifact
 - release tag Cosign signing：通过 GitHub OIDC 对 backend 镜像 digest 执行 keyless signing
 - `helm lint deploy/helm/janusgate`：Helm chart 基础校验
 - `docker compose config`：Compose 配置渲染 smoke，验证关键环境变量 fail-closed 约束可被 CI 测试值满足
-- `scripts/phase3-compose-health-smoke.sh`：启动 Compose backend 及依赖并请求 `/health`，退出时清理本轮容器和卷
+- `scripts/phase3-compose-health-smoke.sh`：启动 Compose backend 及依赖并请求 `/health`，再构建 worker 镜像、跑迁移 `t20w1a2b3c4d5`、确认就绪文件和心跳，并对在途作业发 SIGTERM。退出时清理本轮容器和卷
 - `helm template janusgate deploy/helm/janusgate` + CI 一次性测试 `secret.secretKey` / `secret.databaseUrl`：Helm chart 渲染 smoke，防止只通过 lint 但模板输出损坏，同时保留默认缺失 secret 时 fail-closed
 - `scripts/helm-ldap-kms-values-smoke.sh`：校验 `config` 中的 LDAP/KMS 非敏感项进入 ConfigMap、密钥只进入 Secret，且旧的 `secret.*` 位置仍可渲染
 
@@ -148,6 +151,38 @@ LDAP / KMS 的开关、URL、bind DN、base DN、用户过滤器、租户、超�
 `config.*` 已设值时优先。对应 `config` 为空时，升级前就写在 `secret` 下的 LDAP/KMS 非敏感项（口令与 token 除外）仍会渲染进 ConfigMap。自动开通只读 `config.ldapAutoProvision`，默认 false。显式 `config.ldapEnabled=false` 会关掉 LDAP，即使旧的 `secret.ldapEnabled=true` 还在。`config.ldapEnabled` 写成 `~` 或 null（未设置）时会回退到旧的 `secret.ldapEnabled`，这和 `false` 不是一回事。`secret.secretKey` 与 `secret.databaseUrl` 在未设置 `secret.existingSecret` 时缺失即 fail-closed。
 
 升级后，原先留在 `secret.ldap*` / `secret.kms*` 里、之前被忽略的非敏感值会开始生效。Deployment 没有 ConfigMap checksum 注解，修改 ConfigMap 后需要手动重启 Pod，例如 `kubectl rollout restart deployment/janusgate -n janusgate`。
+
+### Automation worker
+
+**不要在生产把 `worker.enabled` 设为 true，直到 PR2 合入。** PR2 必须在租约续约失败时取消在途作业且不 ack，并加上作业总截止时间。当前续约失败只记日志，作业继续跑；除 playbook / adhoc 的 300 秒硬超时外，没有总截止时间。
+
+Worker 镜像是 Dockerfile target `worker`（`ghcr.io/lynn-lee/janusgate-worker`）。它从 runtime 阶段安装钉死的 `ansible-core==2.21.5`（`backend/requirements-worker.txt`）和 `openssh-client`。API 构建显式 target `runtime`，Dockerfile 最后一阶段也是 `FROM runtime`，所以默认镜像的 `CMD` 仍是 `uvicorn app.main:app`。构建参数 `BASE_REGISTRY` 默认 `docker.io/library`，与 API 相同。CI 的镜像构建和 Phase 3 都使用同一次预拉取步骤的 `registry` 输出，不写死镜像仓库。
+
+Helm `worker.enabled` 默认 `false`，不渲染 worker Deployment，也没有 Service 或 HPA。打开后副本数在模板里固定为 1，不要横向扩。
+
+启用顺序：
+
+1. `alembic upgrade t20w1a2b3c4d5`（`automation_job_audit_keys`，接在 `t76bs1a2b3c4d5` 之后）。
+2. 按 `docs/site/runbooks.md`「首次启用前的 queued 行」里的截止时间 SQL，先 SELECT 再 UPDATE，收口仍是 `queued` 的旧行。不要在进程启动时自动改这些行。
+3. 最后才把 `worker.enabled` 设为 true。生产环境在 PR2 合入前停在第 2 步。
+
+```bash
+helm upgrade --install janusgate deploy/helm/janusgate \
+  -n janusgate \
+  --set worker.enabled=true \
+  --set worker.image.repository=ghcr.io/lynn-lee/janusgate-worker \
+  --set worker.image.tag=0.1.0
+```
+
+`terminationGracePeriodSeconds` 与 Compose `stop_grace_period` 都是 **60 秒**。进程收到 SIGTERM 后不再拉新消息，取消在途作业，并最多等代码里的 `SHUTDOWN_GRACE_SECONDS`（45 秒）。ansible / adhoc 在取消时对子进程直接 `SIGKILL`，没有单独的 terminate 等待。60 秒是这 45 秒再加上一个 15 秒循环上限，避免容器在 45 秒等待刚结束时被 SIGKILL，来不及关掉 Redis。未 ack 的消息留在 PEL。不要把宽限期拉到 300 秒以上。
+
+存活探针读 `WORKER_HEARTBEAT_FILE`（默认 `/tmp/janusgate-worker.heartbeat`），文件缺失或 mtime 超过 60 秒则失败。就绪探针读 `WORKER_READY_FILE`（默认 `/tmp/janusgate-worker.ready`），文件存在且 mtime 小于 45 秒才通过。心跳在空闲、在途和退避时最多每 15 秒更新一次。就绪文件只在 Redis 已连接且消费组就绪时更新，进入退避时删除。
+
+计数指标：`janusgate_automation_dead_letters_total`、`janusgate_automation_audit_key_release_failures_total`。
+
+轮换必须使用 HTTP Vault。本地 Vault 是进程内内存，worker 会拒绝在其上轮换。
+
+Worker 与 API 共用 ConfigMap 和 Secret，并使用同一套 `securityContext`（只读根文件系统，`/tmp` 是 emptyDir）。非机密项：`ANSIBLE_PLAYBOOK_ROOT`、`ANSIBLE_RUNTIME_ROOT`（`/tmp/janusgate-ansible-runtime`）、`ANSIBLE_PLAYBOOK_EXECUTABLE`、`ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS`、`ANSIBLE_PLAYBOOK_MEMORY_LIMIT_MB`、`ANSIBLE_PLAYBOOK_CPU_LIMIT_SECONDS`、`WORKER_HEARTBEAT_FILE`、`WORKER_READY_FILE`。入口命令是 `python -m app.worker`。Compose 里该服务在 `worker` profile 下，`read_only: true`，`tmpfs: /tmp`，`depends_on` postgres 和 redis。默认 `docker compose up` 不启动它。Phase 3 smoke 会构建这个镜像并在 CI 里跑。
 
 验证：
 

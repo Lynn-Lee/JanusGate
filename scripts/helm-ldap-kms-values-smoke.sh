@@ -254,6 +254,14 @@ PY
 }
 
 assert_render "defaults" "$values_defaults" \
+  ANSIBLE_PLAYBOOK_ROOT '"deploy/ansible/playbooks"' \
+  ANSIBLE_RUNTIME_ROOT '"/tmp/janusgate-ansible-runtime"' \
+  ANSIBLE_PLAYBOOK_EXECUTABLE '"ansible-playbook"' \
+  ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS '"300"' \
+  ANSIBLE_PLAYBOOK_MEMORY_LIMIT_MB '"0"' \
+  ANSIBLE_PLAYBOOK_CPU_LIMIT_SECONDS '"0"' \
+  WORKER_HEARTBEAT_FILE '"/tmp/janusgate-worker.heartbeat"' \
+  WORKER_READY_FILE '"/tmp/janusgate-worker.ready"' \
   KMS_PROVIDER '"local"' \
   KMS_HTTP_ADDR '""' \
   KMS_KEY_ID '""' \
@@ -332,6 +340,112 @@ if helm template janusgate deploy/helm/janusgate \
 fi
 if ! grep -q 'secret.databaseUrl is required unless secret.existingSecret is set' "$failure_log"; then
   printf 'fail-closed render did not report missing secret.databaseUrl\n' >&2
+  exit 1
+fi
+
+python3 - "$values_defaults" "$secret_key" "$database_url" <<'PY'
+import subprocess
+import sys
+
+values_file, secret_key, database_url = sys.argv[1:]
+
+
+def render(enabled: bool) -> str:
+    command = [
+        "helm",
+        "template",
+        "janusgate",
+        "deploy/helm/janusgate",
+        "-f",
+        values_file,
+    ]
+    if enabled:
+        command.append("--set=worker.enabled=true")
+    return subprocess.check_output(command, text=True)
+
+
+def documents(text: str) -> list[str]:
+    return [doc for doc in text.split("\n---\n") if doc.strip()]
+
+
+def kind_of(doc: str) -> str:
+    for line in doc.splitlines():
+        if line.startswith("kind:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def is_worker_deployment(doc: str) -> bool:
+    if kind_of(doc) != "Deployment":
+        return False
+    metadata = doc.split("\nspec:", 1)[0]
+    return "\n  name: janusgate-worker\n" in metadata or metadata.rstrip().endswith(
+        "\n  name: janusgate-worker"
+    )
+
+
+def assert_worker(doc: str) -> None:
+    required = (
+        "\n  replicas: 1\n",
+        "runAsNonRoot: true",
+        "runAsUser: 1000",
+        "readOnlyRootFilesystem: true",
+        "allowPrivilegeEscalation: false",
+        "configMapRef:",
+        "name: janusgate-config",
+        "secretRef:",
+        "name: janusgate-secret",
+        "terminationGracePeriodSeconds: 60",
+        "preStop:",
+        "livenessProbe:",
+        "readinessProbe:",
+        'WORKER_HEARTBEAT_FILE',
+        "time.time()-os.stat(p).st_mtime<60",
+        'WORKER_READY_FILE',
+        "time.time()-os.stat(p).st_mtime<45",
+        "mountPath: /tmp",
+        "emptyDir: {}",
+        'command: ["python", "-m", "app.worker"]',
+    )
+    for needle in required:
+        if needle not in doc:
+            raise SystemExit("worker deployment missing %s" % needle)
+    if "containerPort:" in doc:
+        raise SystemExit("worker deployment must not publish a port")
+    for secret in (secret_key, database_url):
+        if secret in doc:
+            raise SystemExit("worker deployment rendered secret material")
+    if "app.kubernetes.io/name: janusgate\n" in doc:
+        raise SystemExit("worker pod labels must not match the API Service selector")
+
+
+disabled = render(False)
+disabled_workers = [doc for doc in documents(disabled) if is_worker_deployment(doc)]
+if disabled_workers:
+    raise SystemExit("default render included a worker Deployment")
+if "\nkind: HorizontalPodAutoscaler\n" in disabled and "janusgate-worker" in disabled:
+    raise SystemExit("default render scaled the worker")
+
+enabled = render(True)
+enabled_workers = [doc for doc in documents(enabled) if is_worker_deployment(doc)]
+if len(enabled_workers) != 1:
+    raise SystemExit("worker.enabled=true rendered %s worker Deployments" % len(enabled_workers))
+assert_worker(enabled_workers[0])
+hpa_targets = [
+    doc
+    for doc in documents(enabled)
+    if kind_of(doc) == "HorizontalPodAutoscaler" and "janusgate-worker" in doc
+]
+if hpa_targets:
+    raise SystemExit("worker.enabled=true rendered a worker HPA")
+PY
+
+if ! grep -q 'terminationGracePeriodSeconds: 60' deploy/helm/janusgate/values.yaml; then
+  printf 'worker terminationGracePeriodSeconds must be 60\n' >&2
+  exit 1
+fi
+if ! grep -q 'stop_grace_period: 60s' docker-compose.yml; then
+  printf 'compose worker stop_grace_period must be 60s\n' >&2
   exit 1
 fi
 

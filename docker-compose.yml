@@ -31,11 +31,13 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      # Explicit runtime target. The worker stage must not become the API image.
+      target: runtime
       args:
         BASE_REGISTRY: ${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}
     restart: unless-stopped
     env_file: .env
-    environment:
+    environment: &janusgate-backend-environment
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-janusgate}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-janusgate}
       DATABASE_READ_REPLICA_URL: ${DATABASE_READ_REPLICA_URL:-}
       REDIS_URL: redis://redis:6379/0
@@ -95,6 +97,51 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  worker:
+    profiles: ["worker"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: worker
+      args:
+        BASE_REGISTRY: ${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}
+    image: janusgate-worker:local
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    # Matches Helm terminationGracePeriodSeconds. The process waits at most
+    # SHUTDOWN_GRACE_SECONDS (45) for a cancelled job, then closes Redis.
+    # 60s is that budget plus one 15s loop interval so stop is not SIGKILL
+    # at the same moment the 45s wait expires.
+    stop_grace_period: 60s
+    env_file: .env
+    environment:
+      <<: *janusgate-backend-environment
+      ANSIBLE_RUNTIME_ROOT: /tmp/janusgate-ansible-runtime
+      WORKER_HEARTBEAT_FILE: /tmp/janusgate-worker.heartbeat
+      WORKER_READY_FILE: /tmp/janusgate-worker.ready
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os,sys,time; p=os.environ['WORKER_HEARTBEAT_FILE']; sys.exit(0 if os.path.isfile(p) and time.time()-os.stat(p).st_mtime<60 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     security_opt:
       - no-new-privileges:true
     read_only: true

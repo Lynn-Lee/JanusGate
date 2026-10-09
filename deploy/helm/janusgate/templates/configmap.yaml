@@ -54,5 +54,13 @@ data:
   LDAP_USER_FILTER: {{ .Values.config.ldapUserFilter | default .Values.secret.ldapUserFilter | default "(uid={username})" | quote }}
   LDAP_TIMEOUT_SECONDS: {{ .Values.config.ldapTimeoutSeconds | default .Values.secret.ldapTimeoutSeconds | default "5" | quote }}
   LDAP_AUTO_PROVISION: {{ .Values.config.ldapAutoProvision | default false | quote }}
+  ANSIBLE_PLAYBOOK_ROOT: {{ .Values.config.ansiblePlaybookRoot | quote }}
+  ANSIBLE_RUNTIME_ROOT: {{ .Values.config.ansibleRuntimeRoot | quote }}
+  ANSIBLE_PLAYBOOK_EXECUTABLE: {{ .Values.config.ansiblePlaybookExecutable | quote }}
+  ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS: {{ .Values.config.ansiblePlaybookTimeoutSeconds | quote }}
+  ANSIBLE_PLAYBOOK_MEMORY_LIMIT_MB: {{ .Values.config.ansiblePlaybookMemoryLimitMb | quote }}
+  ANSIBLE_PLAYBOOK_CPU_LIMIT_SECONDS: {{ .Values.config.ansiblePlaybookCpuLimitSeconds | quote }}
+  WORKER_HEARTBEAT_FILE: {{ .Values.config.workerHeartbeatFile | quote }}
+  WORKER_READY_FILE: {{ .Values.config.workerReadyFile | quote }}
   BREAK_GLASS_TOKEN_STORE: {{ .Values.config.breakGlassTokenStore | quote }}
   BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX: {{ .Values.config.breakGlassTokenRedisKeyPrefix | quote }}

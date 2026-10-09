@@ -152,13 +152,23 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 - 硬超时：playbook / adhoc 用 `asyncio.wait_for`，默认 300 秒（`ANSIBLE_PLAYBOOK_TIMED_OUT` / `ANSIBLE_ADHOC_TIMED_OUT`），没有应用层重试。轮换没有作业级超时；本地 Vault 立即拒绝（`LOCAL_VAULT_ROTATION_REFUSED`）；HTTP Vault 与 KMS 客户端超时默认 5 秒，没有重试循环。备份没有作业级超时，HTTP unwrap 默认 5 秒。SSH 账号作业的连接超时默认 10 秒（`SSH_CONNECT_TIMEOUT`），主机密钥采集超时默认 10 秒（`SSH_HOST_KEY_SCAN_TIMEOUT`），交互读取超时默认 30 秒（`SSH_INTERACTIVE_READ_TIMEOUT`），没有重试循环。
 - `XREADGROUP`、`XAUTOCLAIM` 和 `XCLAIM` 遇到 Redis 连接错误时进程不退出。退避从 **1 秒**起，每次翻倍，上限 **30 秒**。等待按最多 15 秒切分，可被 `SIGTERM` 打断，不忙等。退避期间继续 touch 存活心跳，并删除就绪文件。
 - 同一条消息投递超过 5 次，或 `credential.rotate` / `account.change_secret` 撞上 `automation_job_runs.message_id` 主键时：先把 run 写成 `failed` 并写入白名单错误码（`AUTOMATION_DELIVERY_EXHAUSTED` 或 `AUTOMATION_POISON_PRIMARY_KEY`），再 `XADD` 死信流 `janusgate:automation:jobs:dead`（近似 `MAXLEN` 10000），最后 ack。死信只存 `original_message_id`、`job_type`、`reason`（白名单码）、`times_delivered` 和 `run_id`（有 run 时，值是 `automation_job_runs.message_id`）。不存 `payload_json`。重放从库里的 run 取。计数指标是 `janusgate_automation_dead_letters_total`。
-- 收到 `SIGTERM` 后不再拉新消息，取消正在跑的作业，并在 45 秒内返回。取消后还没 ack 的消息留在 PEL。Helm `terminationGracePeriodSeconds` 默认 30 秒，Compose `stop_grace_period` 默认 10 秒，都短于这 45 秒；探针要读存活心跳文件。这两项归 DevOps，本切片不改部署文件。
+- 收到 `SIGTERM` 后不再拉新消息，取消正在跑的作业，并在 45 秒内返回（`SHUTDOWN_GRACE_SECONDS`）。取消后还没 ack 的消息留在 PEL。ansible 子进程在取消时直接 `SIGKILL`，没有额外的 terminate 超时。XCLAIM 续约在停止后不再做，进程也不等待 360 秒的取回空闲。Helm `terminationGracePeriodSeconds` 和 Compose `stop_grace_period` 都是 **60 秒**：45 秒取消预算再加一个 15 秒循环上限，避免容器在这 45 秒刚到时被 SIGKILL。存活探针看 `WORKER_HEARTBEAT_FILE` 的 mtime，超过 60 秒失败。就绪探针看 `WORKER_READY_FILE`，文件存在且 mtime 小于 45 秒才通过。
 
 首次启用：消费组用 `$` 创建，不会重放建组前已经在流里的消息。启用前库里仍是 `queued` 的作业运行和作业执行，按操作 Runbook 的 SQL 收口。先 SELECT 预览，再 UPDATE。截止时间用 worker 首次启用时刻，或 `now() - interval '1 hour'`。不要在启动时自动改这些行。`credential_rotations.status = scheduled` 不在这条 SQL 里。
 
 - playbook / adhoc 终态 job 审计按 `(message_id, status)` 去重，旁路表 `automation_job_audit_keys`（Alembic `t20w1a2b3c4d5`，接在 `t76bs1a2b3c4d5` 之后）。审计写入失败只记异常类名、`message_id` 和 `job_type`，不记异常文本，也不附 traceback。去重键删除失败计入 `janusgate_automation_audit_key_release_failures_total`。这张表还没有按时间清理的策略。
 - `VAULT_PROVIDER=local` 时拒绝执行轮换，错误码 `LOCAL_VAULT_ROTATION_REFUSED`。HTTP Vault 当前没有主机侧改密执行器，失败码是 `CONNECTOR_ROTATION_FAILED`。
-- 本进程不跑周期 `tick_due_jobs` / `run_due_rotations`，也不做跨副本单例锁，也不 `XGROUP DELCONSUMER`。镜像、Compose 和 Helm 的 worker 部署清单不在这一切片里。
+- 本进程不跑周期 `tick_due_jobs` / `run_due_rotations`，也不做跨副本单例锁，也不 `XGROUP DELCONSUMER`。
+
+### 部署
+
+镜像 target 是 `worker`，在 runtime 上安装 `ansible-core==2.21.5` 和 `openssh-client`。API 镜像仍是 target `runtime`，`CMD` 是 `uvicorn app.main:app`。`BASE_REGISTRY` 默认 `docker.io/library`。Helm `worker.enabled` 默认 **false**，不渲染 Deployment，也没有 Service。副本固定为 1。Compose 服务在 profile `worker` 下，默认 `docker compose up` 不启动。
+
+**不要在生产把 `worker.enabled` 设为 true，直到 PR2 合入。** PR2 必须在租约续约失败时取消在途作业且不 ack，并强制作业总截止时间。现在续约失败只记日志。
+
+启用顺序：先 `alembic upgrade t20w1a2b3c4d5`，再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在 PR2 之前不要做最后一步。
+
+宽限期是 60 秒，理由见上一节。只读根文件系统，`/tmp` 是 emptyDir（Compose 用 `tmpfs`）。环境变量是 `ANSIBLE_RUNTIME_ROOT`、`WORKER_HEARTBEAT_FILE`、`WORKER_READY_FILE`。死信计数是 `janusgate_automation_dead_letters_total`。去重键删除失败计数是 `janusgate_automation_audit_key_release_failures_total`。详见 `deploy/README.md`。
 
 ## 多副本前置条件
 

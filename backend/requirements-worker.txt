@@ -1,0 +1,4 @@
+# Worker image only. The API image does not install this file.
+# deploy/ansible/playbooks has no playbooks, so no Galaxy collections.
+# ansible-core ships ansible.builtin. openssh-client is installed with apt.
+ansible-core==2.21.5
