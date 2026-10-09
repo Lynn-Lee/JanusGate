@@ -23,6 +23,7 @@ from app.api.account_schemas import (
     CredentialRotationListResponse,
     CredentialRotationResponse,
 )
+from app.api.audits.typed import record_operate_after_commit
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.models.account import Account, AccountBackup, AccountTemplate, CredentialRotation
@@ -99,6 +100,14 @@ async def create_account(
     db.add(account)
     await db.commit()
     await db.refresh(account)
+    await record_operate_after_commit(
+        actor=user,
+        action="account.create",
+        resource_type="account",
+        resource_id=str(account.id),
+        message=f"创建账号 {account.username}",
+        metadata={"protocol": account.protocol, "asset_id": account.asset_id},
+    )
     return _account_response(account)
 
 
@@ -125,6 +134,7 @@ async def update_account(
         payload["template_id"] = await _validate_template_id(
             db=db, tenant_id=account.tenant_id, template_id=payload.get("template_id")
         )
+    changed_fields: list[str] = []
     for field in (
         "secret_id",
         "status",
@@ -139,8 +149,17 @@ async def update_account(
     ):
         if field in payload:
             setattr(account, field, payload[field])
+            changed_fields.append(field)
     await db.commit()
     await db.refresh(account)
+    await record_operate_after_commit(
+        actor=user,
+        action="account.update",
+        resource_type="account",
+        resource_id=str(account.id),
+        message="更新账号",
+        metadata={"changed_fields": changed_fields},
+    )
     return _account_response(account)
 
 
@@ -387,6 +406,14 @@ async def schedule_credential_rotation(
     db.add(rotation)
     await db.commit()
     await db.refresh(rotation)
+    await record_operate_after_commit(
+        actor=user,
+        action="account.rotation.schedule",
+        resource_type="account",
+        resource_id=str(account.id),
+        message="发起凭据轮换",
+        metadata={"rotation_id": rotation.id, "protocol": account.protocol},
+    )
     return _rotation_response(rotation)
 
 

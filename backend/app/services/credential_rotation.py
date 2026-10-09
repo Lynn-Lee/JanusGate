@@ -8,6 +8,7 @@ from typing import Protocol
 from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.audits.typed import record_password_change, worker_actor, write_audit_after_commit
 from app.models.account import Account, CredentialRotation
 from app.models.automation import AutomationJobRun
 from app.services.automation_worker import JsonValue
@@ -38,6 +39,7 @@ class CredentialRotationWorker:
         due_rotations = result.all()
 
         processed = 0
+        pending: list[tuple[Account, CredentialRotation]] = []
         for rotation, account in due_rotations:
             rotation.previous_secret_id = account.secret_id
             try:
@@ -50,10 +52,13 @@ class CredentialRotationWorker:
                 rotation.new_secret_id = rotated.secret_id
                 rotation.error_code = None
                 rotation.status = "completed"
+            pending.append((account, rotation))
             processed += 1
 
         if processed:
             await self._session.commit()
+            for account, rotation in pending:
+                await _audit_rotation(account, rotation)
         return processed
 
     async def rollback_completed_rotation(self, *, rotation_id: int) -> bool:
@@ -144,6 +149,35 @@ class CredentialRotateWorkerHandler:
                 run.status = "completed"
                 run.error_code = None
             await session.commit()
+            await _audit_rotation(account, rotation)
+
+
+async def _audit_rotation(account: Account, rotation: CredentialRotation) -> None:
+    """轮换业务已提交后写一条改密日志。成功和失败都记。
+
+    只记录轮换 id、协议、状态和账号名。不读取、不写入 secret 引用或口令。
+    审计写入失败时不抛出，已提交的轮换结果保持成功。
+    """
+
+    await write_audit_after_commit(
+        record_password_change(
+            actor=worker_actor(
+                requested_by=rotation.requested_by,
+                tenant_id=account.tenant_id,
+            ),
+            resource_type="account",
+            resource_id=str(account.id),
+            action="credential.rotate",
+            status=rotation.status,
+            message="凭据轮换成功" if rotation.status == "completed" else "凭据轮换失败",
+            metadata={
+                "rotation_id": rotation.id,
+                "protocol": account.protocol,
+                "status": rotation.status,
+                "account_username": account.username,
+            },
+        )
+    )
 
 
 def _due_rotation_query(
