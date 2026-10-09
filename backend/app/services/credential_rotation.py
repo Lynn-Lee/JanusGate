@@ -1,6 +1,7 @@
 """Credential rotation worker primitives."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -236,11 +237,23 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+# 整段消息必须已经是稳定错误码。不能用 str.isupper()：它会放过
+# 「PASSWORD=...」这类带符号的原文。
+_STABLE_ERROR_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,119}$")
+
+
 def _error_code(exc: Exception) -> str:
+    """把轮换失败收成可落库的错误码。
+
+    整段异常消息若已是稳定错误码（只含大写字母、数字和下划线）则保存该码。
+    其它情况只保存异常类名，并截断到列宽 120。口令、私钥和其它原文不会写入
+    ``credential_rotations.error_code``，也不会经同一返回值写入作业运行记录。
+    """
+
     message = str(exc).strip()
-    if message:
-        return message[:120]
-    return exc.__class__.__name__[:120]
+    if _STABLE_ERROR_CODE.fullmatch(message):
+        return message
+    return type(exc).__name__[:120]
 
 
 def _payload_int(payload: dict[str, JsonValue], key: str) -> int:

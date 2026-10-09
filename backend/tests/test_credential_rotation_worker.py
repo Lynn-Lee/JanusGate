@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.database import Base
 from app.models.account import Account, CredentialRotation
 from app.models.asset import Asset, Platform
+from app.models.automation import AutomationJobRun
 from app.services.credential_rotation import (
     CredentialRotateWorkerHandler,
     CredentialRotationResult,
@@ -208,6 +209,80 @@ async def test_credential_rotate_handler_rotates_current_tenant_account(
     ]
     assert rotations[1].previous_secret_id == "sec_tenant_a_deploy"
     assert rotations[1].new_secret_id == "sec_tenant_a_deploy:v2"
+
+
+_SECRET_MESSAGE = (
+    "password=Sup3rS3cret!\n"
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MIIEfakekeymaterial\n"
+    "-----END PRIVATE KEY-----"
+)
+
+
+class SecretBearingRotationError(RuntimeError):
+    """测试夹具：消息里故意带口令和私钥片段。"""
+
+
+class LeakingRotator:
+    async def rotate(
+        self, account: Account, rotation: CredentialRotation
+    ) -> CredentialRotationResult:
+        del account, rotation
+        raise SecretBearingRotationError(_SECRET_MESSAGE)
+
+
+def _assert_persisted_code_has_no_secret(error_code: str | None) -> None:
+    assert error_code == "SecretBearingRotationError"
+    assert "Sup3rS3cret" not in error_code
+    assert "password=" not in error_code
+    assert "PRIVATE KEY" not in error_code
+    assert "BEGIN" not in error_code
+
+
+@pytest.mark.asyncio
+async def test_rotation_failure_persists_class_name_not_secret_text(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    leaked = SecretBearingRotationError(_SECRET_MESSAGE)
+    assert "Sup3rS3cret" in str(leaked)
+    assert "PRIVATE KEY" in str(leaked)
+
+    await seed_account_with_rotation(
+        session_factory,
+        scheduled_at=datetime.now(UTC) - timedelta(minutes=1),
+    )
+
+    async with session_factory() as session:
+        worker = CredentialRotationWorker(session=session, rotator=LeakingRotator())
+        processed = await worker.run_due_rotations(now=datetime.now(UTC), limit=10)
+        rotation = await session.get(CredentialRotation, 1)
+
+    assert processed == 1
+    assert rotation is not None
+    assert rotation.status == "failed"
+    _assert_persisted_code_has_no_secret(rotation.error_code)
+
+    handler = CredentialRotateWorkerHandler(
+        session_factory=session_factory, rotator=LeakingRotator()
+    )
+    await handler(
+        tenant_id="tenant-a",
+        requested_by="user-2",
+        payload={"account_id": 1, "reason": "queued rotation"},
+        message_id="1700000000001-0",
+    )
+
+    async with session_factory() as session:
+        rotations = (
+            await session.execute(select(CredentialRotation).order_by(CredentialRotation.id))
+        ).scalars().all()
+        run = await session.get(AutomationJobRun, "1700000000001-0")
+
+    assert rotations[-1].status == "failed"
+    _assert_persisted_code_has_no_secret(rotations[-1].error_code)
+    assert run is not None
+    assert run.status == "failed"
+    _assert_persisted_code_has_no_secret(run.error_code)
 
 
 @pytest.mark.asyncio

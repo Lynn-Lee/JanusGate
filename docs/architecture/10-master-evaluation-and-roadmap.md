@@ -6,6 +6,7 @@
 >
 > 产品边界：JanusGate 覆盖 JumpServer 的核心 PAM 能力，不覆盖 Applet、RemoteApp、VirtualApp、xpack 和人脸核验。
 > #t78a 审计写入钩子对齐 `dev` `cd5039b6d`。
+> 凭据轮换 `error_code` 收口与 OpenAPI 重导出对齐 `dev` `3fc4abe56`。
 > 纳入目标的 19 个功能域都有可运行实现，没有一个达到等价。安全重构的 P0 是 19/20。
 
 ## 1. 代码规模
@@ -26,7 +27,7 @@
 | 阶段 | 状态 | 代码里已经有的 | 还没有的 |
 |------|------|----------------|----------|
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
-| Phase 4 | 代码已落地 | 多租户、账号轮换、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
+| Phase 4 | 代码已落地 | 多租户、账号轮换（失败 `error_code` 只记异常类名或稳定错误码）、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
 | Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA/`values-ha` 多副本路径、合规导出（含 AWS KMS MAC 签章路径）、压测脚本+证据 `field_acceptance`、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查+upgrade/rollback 演练脚本、License、文档站 | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、准生产发布/破坏性迁移演练；合规云签章现场 CMK |
 | Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入；#t78a 审计写入钩子代码已合入 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；生产 automation worker 未装配（非阻塞，见第 4 节）；以及第 4 节其余缺口 |
 
@@ -47,7 +48,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 任务 | 状态 | 代码 | 未做 |
 |------|------|------|------|
 | #t42 多租户 | 完成 | `Organization` / `Team` / `Project`，`scoped_select()`，`/tenancy` | 组织切换 |
-| #t43 账号与轮换 | 完成 | `Account`、`CredentialRotation`，`/accounts` 只显示 `secret_id` | — |
+| #t43 账号与轮换 | 完成 | 对齐 `dev` `3fc4abe56`。`Account`、`CredentialRotation`，`/accounts` 只显示 `secret_id`。失败时 `credential_rotations.error_code` 与同一次 `credential.rotate` / `account.change_secret` 的 `automation_job_runs.error_code` 只存异常类名，或整段消息已是 `^[A-Z][A-Z0-9_]{0,119}$` 的稳定错误码。不存异常原文。历史行可能仍有原文，清理示例在 `docs/site/admin.md` 与 `docs/site/runbooks.md`，无迁移 | — |
 | #t44 SSH CA | 完成 | CA、trust bundle、短期证书签发与撤销，`/ssh-ca` | — |
 | #t45 连接器 | 完成 | 心跳、mTLS 指纹、attestation、公钥轮换、SDK | — |
 | #t46 会话录制 | 完成 | 命令事件、时间线、检索；输出摘要脱敏 | 真实目标上的图形录像内容 |
@@ -118,7 +119,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
     - 令牌截断改为显式报错：`_parse_tabular_response` 中 LOGINACK / ENVCHANGE / DONE 令牌被截断时目前静默停止解析。
     - `_parse_error_token`（ERROR/INFO 令牌）边界检查差 2 字节：写的是 `idx + 4 > end`，应为 `idx + 6 > end`（number 4 + state 1 + class 1）；见 HEAD `eefe3fffb` 第 371 行（刀2 工作区为第 373 行）。规范合法的 ERROR/INFO 令牌体至少 14 字节，当前对结果无影响；仅畸形的 4–5 字节令牌体可能越过令牌边界读取。
 12. CAS（`backend/app/services/cas_auth.py`）解析应改为 defusedxml `fromstring(text, forbid_dtd=True)`：当前只禁实体/外部引用，不带实体的 DOCTYPE 仅靠解析前的字符串预检拦住。
-13. `docs/site/openapi.json`（`scripts/export-openapi-json.sh` 导出）已过期，缺约 9 个较新的端点；CI 不比对该文件，待专刀重新生成并加比对。
+13. `docs/site/openapi.json` 已按 `scripts/export-openapi-json.sh` 在本切片重导出（对齐 `dev` `3fc4abe56`），补上 `/api/v1/auth/security-keys/*` 以及用户组、登录申请、资产登录复核和图形回放等此前缺失的路径。CI 仍不比对该文件。
 14. LDAP 开户时本地用户名应取目录条目的 uid（或其它属性），而不是把用户输入做 NFKC 归一后写入。只有登录属性区分大小写、或过滤器写成 `(|(uid=)(mail=))` 这类 OR、目录返回的条目 uid 与输入不同时才会受影响；当前刀不做。
 15. `auth_type`（`local` / `ldap`）目前没有 API 或控制台管理入口，只能直接改数据库（SQL 示例见 `docs/site/admin.md` LDAP 升级说明）；等用户管理页一起定。
 16. `backend/app/services/passkey_auth.py` 约 128–129 行：`sign_count == 0` 无条件接受，并会把已保存的非 0 计数写回 0。这是既有行为。建议在已保存计数非 0 时拒绝 0。
@@ -142,7 +143,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 资产 | 八类资产、协议、网域、标签、资产树 | 收藏 |
 | 资产授权 | 节点继承和 AssetPermission；用户组主体；停用/移出立刻失效 | — |
 | ACL | 命令、脱敏、三类 overlay（含登录/资产登录 review）、命令复核 | 默认最小密码长度 8 |
-| 账号 | 八类作业、网关校验、备份和恢复；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
+| 账号 | 八类作业、网关校验、备份和恢复；轮换失败 `error_code` 不落异常原文；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
 | 会话 | SSH、K8s、数据库（PG SCRAM + MySQL caching_sha2 + SQL Server TDS + Oracle TNS 子集）、图形租约、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪）；真 SQL Server / 真 Oracle 现场证据另补 |
 | 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理（SCRAM + caching_sha2 + SQL Server + Oracle）、guacd | 真集群 PTY 现场证据；协议目录种子 ≠ 已接线通道（DB2/MongoDB 等未接线；UI 灰显「尚未支持」） |

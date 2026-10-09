@@ -179,6 +179,25 @@ curl -fsS http://localhost:8000/health
 3. 不把 `helm rollback` 误认为数据回滚。
 4. 回滚后重复 `/health`、登录、JIT grant、connection token 和审计写入 smoke。
 
+## 凭据轮换错误码
+
+`credential_rotations.error_code` 现在只保存异常类名，或整段消息已是稳定错误码（仅大写字母、数字和下划线）时的该错误码。同一次 `credential.rotate` / `account.change_secret` 写入的 `automation_job_runs.error_code` 使用同一个值。本修复之前的历史行可能仍保存着轮换器异常的原文，其中可能含有口令或私钥片段。
+
+下面的语句只是运维清理示例，不是迁移，仓库里没有对应的 Alembic revision。执行前把时间换成本次修复的实际上线时刻，并先备份。它会把该时刻之前、非空的错误码改成固定值，包括当时已经是稳定错误码的行。
+
+```sql
+UPDATE credential_rotations
+SET error_code = 'LEGACY_ROTATION_ERROR'
+WHERE error_code IS NOT NULL
+  AND created_at < TIMESTAMPTZ '2026-10-09 00:00:00+00';
+
+UPDATE automation_job_runs
+SET error_code = 'LEGACY_ROTATION_ERROR'
+WHERE job_type IN ('credential.rotate', 'account.change_secret')
+  AND error_code IS NOT NULL
+  AND created_at < TIMESTAMPTZ '2026-10-09 00:00:00+00';
+```
+
 ## Secret handling
 
 - Do not print `SECRET_KEY`、`DATABASE_URL`、`DATABASE_READ_REPLICA_URL`、Redis 密码、license key 或 signing secret。
