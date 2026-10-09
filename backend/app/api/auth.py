@@ -11,8 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user, get_redis, password_change_rejects_issued_token
+from app.core.deps import (
+    current_user,
+    get_redis,
+    login_session_id,
+    password_change_rejects_issued_token,
+)
 from app.core.security import (
+    bind_login_session,
     create_access_token,
     create_mfa_token,
     create_refresh_token,
@@ -132,7 +138,7 @@ async def login(
             mfa_method="email",
         )
 
-    token_data = await _token_data_for_user(db, user)
+    token_data = bind_login_session(await _token_data_for_user(db, user))
     return TokenResponse(
         access_token=create_access_token(token_data),
         refresh_token=create_refresh_token(token_data),
@@ -419,7 +425,9 @@ async def login_2fa(
     review = await _enforce_login_acl(db, user, request)
     if review is not None:
         await _raise_or_bypass_login_review(db, user, review)
-    token_data = await _token_data_for_user(db, user, extra={"2fa_verified": True})
+    token_data = bind_login_session(
+        await _token_data_for_user(db, user, extra={"2fa_verified": True})
+    )
     return TokenResponse(
         access_token=create_access_token(token_data),
         refresh_token=create_refresh_token(token_data),
@@ -454,9 +462,14 @@ async def refresh_token_endpoint(
         user_id=user.id,
         issued_at=issued_at,
         password_changed_at=user.password_changed_at,
+        session_id=login_session_id(payload),
     ):
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
     token_data = await _token_data_for_user(db, user)
+    current_session = login_session_id(payload)
+    if current_session:
+        token_data["sid"] = current_session
+    token_data = bind_login_session(token_data)
     return TokenResponse(
         access_token=create_access_token(token_data),
         refresh_token=create_refresh_token(token_data),

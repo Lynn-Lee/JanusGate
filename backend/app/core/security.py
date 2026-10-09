@@ -75,6 +75,22 @@ def create_refresh_token(data: dict[str, Any]) -> str:
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
+def bind_login_session(data: dict[str, Any]) -> dict[str, Any]:
+    """给同一次登录的访问令牌和 refresh 写上同一个会话 id。
+
+    ``jti`` 仍是每枚令牌自己的 id。``sid`` 才标识这一次登录会话。
+    已经带有非空 ``sid`` 时保持不变，刷新令牌可以沿用原会话。
+    """
+
+    payload = data.copy()
+    sid = payload.get("sid")
+    if not isinstance(sid, str) or not sid.strip():
+        payload["sid"] = uuid.uuid4().hex
+    else:
+        payload["sid"] = sid.strip()
+    return payload
+
+
 def create_mfa_token(data: dict[str, Any]) -> str:
     payload = data.copy()
     payload.update({

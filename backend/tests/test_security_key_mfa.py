@@ -227,7 +227,14 @@ def _bind(actor: dict[str, Any], user_id: int, username: str = "alice", *, admin
     actor["permissions"] = ["admin"] if admin else ["assets:read"]
 
 
-def _issued_token(user_id: int, *, kind: str, iat: int, username: str = "alice") -> str:
+def _issued_token(
+    user_id: int,
+    *,
+    kind: str,
+    iat: int,
+    username: str = "alice",
+    sid: str | None = None,
+) -> str:
     payload = {
         "sub": str(user_id),
         "username": username,
@@ -238,6 +245,8 @@ def _issued_token(user_id: int, *, kind: str, iat: int, username: str = "alice")
         "exp": iat + 3600,
         "jti": uuid.uuid4().hex,
     }
+    if sid is not None:
+        payload["sid"] = sid
     encoded = jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
     return encoded if isinstance(encoded, str) else encoded.decode()
 
@@ -920,11 +929,13 @@ async def test_registration_revokes_other_sessions_and_keeps_current(
     await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
     _bind(actor, user_id)
     issued_at = int(datetime.now(UTC).timestamp())
-    current_access = _issued_token(user_id, kind="access", iat=issued_at - 60)
-    current_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 60)
-    older_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 120)
-    other_access = _issued_token(user_id, kind="access", iat=issued_at - 30)
-    other_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 30)
+    current_sid = uuid.uuid4().hex
+    other_sid = uuid.uuid4().hex
+    current_access = _issued_token(user_id, kind="access", iat=issued_at - 60, sid=current_sid)
+    current_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 60, sid=current_sid)
+    older_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 120, sid=uuid.uuid4().hex)
+    other_access = _issued_token(user_id, kind="access", iat=issued_at - 30, sid=other_sid)
+    other_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 30, sid=other_sid)
 
     _use_real_current_user(None)
     assert _me_status(api, current_access) == 200
@@ -958,7 +969,9 @@ async def test_registration_revokes_other_sessions_and_keeps_current(
     _use_real_current_user(None)
     assert _me_status(api, current_access) == 200
     assert _me_status(api, other_access) == 401
-    assert all(not key.startswith("jwt:kept-iat:") or "eyJ" not in value for key, value in redis.values.items())
+    assert redis.values
+    assert all("eyJ" not in value for value in redis.values.values())
+    assert any(key.startswith("jwt:kept-session:") for key in redis.values)
 
     async with audit_db() as session:
         rows = (await session.execute(select(AuditEventModel))).scalars().all()
@@ -1014,7 +1027,7 @@ async def test_admin_clear_does_not_revoke_sessions(
         account = await session.get(User, user_id)
         assert account is not None
         assert account.password_changed_at == before_cutoff
-    assert not any(key.startswith("jwt:kept-iat:") for key in redis.values)
+    assert not any(key.startswith("jwt:kept-session:") for key in redis.values)
     kept = api.post("/api/v1/auth/token/refresh", params={"refresh_token": refresh})
     assert kept.status_code == 200, kept.text
     _use_real_current_user(None)
@@ -1024,3 +1037,48 @@ async def test_admin_clear_does_not_revoke_sessions(
         rows = (await session.execute(select(AuditEventModel))).scalars().all()
     assert any(row.event_type == "security_key.admin_cleared" for row in rows)
     assert not any(row.event_type == "security_key.sessions_revoked" for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_registration_revokes_same_second_other_session(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    user_id = await _add_user(factory)
+    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    _bind(actor, user_id)
+    issued_at = int(datetime.now(UTC).timestamp()) - 60
+    current_sid = uuid.uuid4().hex
+    other_sid = uuid.uuid4().hex
+    current_access = _issued_token(user_id, kind="access", iat=issued_at, sid=current_sid)
+    current_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=current_sid)
+    other_access = _issued_token(user_id, kind="access", iat=issued_at, sid=other_sid)
+    other_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=other_sid)
+
+    _use_real_current_user(None)
+    assert _me_status(api, current_access) == 200
+    assert _me_status(api, other_access) == 200
+    _use_real_current_user(actor)
+
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="同一秒其它会话",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 201, created.text
+
+    kept_refresh = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    assert kept_refresh.status_code == 200, kept_refresh.text
+    other_refresh_response = api.post(
+        "/api/v1/auth/token/refresh", params={"refresh_token": other_refresh}
+    )
+    assert other_refresh_response.status_code == 401
+
+    _use_real_current_user(None)
+    assert _me_status(api, current_access) == 200
+    assert _me_status(api, other_access) == 401
