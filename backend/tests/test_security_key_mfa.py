@@ -25,7 +25,7 @@ from app.api import passkeys as passkeys_api
 from app.api import security_keys as security_keys_api
 from app.core.config import settings
 from app.core.database import Base, get_db, get_read_db
-from app.core.deps import current_user, get_redis
+from app.core.deps import current_user, get_redis, keep_record_ttl_seconds
 from app.core.security import create_mfa_token, encrypt_field, hash_password
 from app.main import app
 from app.models.audit import AuditEventModel
@@ -926,8 +926,18 @@ async def test_registration_revokes_other_sessions_and_keeps_current(
     redis: MemoryRedis,
 ) -> None:
     user_id = await _add_user(factory)
-    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    password_changed_at = datetime.now(UTC) - timedelta(days=1)
+    await _patch_user(factory, user_id, password_changed_at=password_changed_at)
     _bind(actor, user_id)
+    seen_ttl: list[int] = []
+    original_set = redis.set
+
+    async def capturing_set(key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
+        if key.startswith("jwt:kept-session:") and ex is not None:
+            seen_ttl.append(ex)
+        return await original_set(key, value, ex=ex, nx=nx)
+
+    redis.set = capturing_set  # type: ignore[method-assign]
     issued_at = int(datetime.now(UTC).timestamp())
     current_sid = uuid.uuid4().hex
     other_sid = uuid.uuid4().hex
@@ -965,13 +975,29 @@ async def test_registration_revokes_other_sessions_and_keeps_current(
     assert other_refresh_response.status_code == 401
     kept = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
     assert kept.status_code == 200, kept.text
+    minted_access = kept.json()["access_token"]
+    assert minted_access
+
+    async with factory() as session:
+        account = await session.get(User, user_id)
+        assert account is not None
+        stored_changed = account.password_changed_at
+        assert stored_changed is not None
+        if stored_changed.tzinfo is None:
+            stored_changed = stored_changed.replace(tzinfo=UTC)
+        assert stored_changed == password_changed_at
+        assert account.sessions_revoked_at is not None
 
     _use_real_current_user(None)
     assert _me_status(api, current_access) == 200
+    assert _me_status(api, minted_access) == 200
     assert _me_status(api, other_access) == 401
     assert redis.values
     assert all("eyJ" not in value for value in redis.values.values())
     assert any(key.startswith("jwt:kept-session:") for key in redis.values)
+    assert seen_ttl
+    assert seen_ttl[0] >= settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
+    assert seen_ttl[0] == keep_record_ttl_seconds()
 
     async with audit_db() as session:
         rows = (await session.execute(select(AuditEventModel))).scalars().all()
@@ -1027,6 +1053,7 @@ async def test_admin_clear_does_not_revoke_sessions(
         account = await session.get(User, user_id)
         assert account is not None
         assert account.password_changed_at == before_cutoff
+        assert account.sessions_revoked_at is None
     assert not any(key.startswith("jwt:kept-session:") for key in redis.values)
     kept = api.post("/api/v1/auth/token/refresh", params={"refresh_token": refresh})
     assert kept.status_code == 200, kept.text
@@ -1081,4 +1108,125 @@ async def test_registration_revokes_same_second_other_session(
 
     _use_real_current_user(None)
     assert _me_status(api, current_access) == 200
+    assert _me_status(api, kept_refresh.json()["access_token"]) == 200
     assert _me_status(api, other_access) == 401
+
+
+@pytest.mark.asyncio
+async def test_missing_keep_record_rejects_current_session_too(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    redis: MemoryRedis,
+) -> None:
+    user_id = await _add_user(factory)
+    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    _bind(actor, user_id)
+    issued_at = int(datetime.now(UTC).timestamp()) - 60
+    current_sid = uuid.uuid4().hex
+    other_sid = uuid.uuid4().hex
+    current_access = _issued_token(user_id, kind="access", iat=issued_at, sid=current_sid)
+    current_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=current_sid)
+    other_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=other_sid)
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="记录缺失",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 201, created.text
+    assert (
+        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
+        == 200
+    )
+
+    for key in list(redis.values):
+        if key.startswith("jwt:kept-session:"):
+            del redis.values[key]
+
+    assert (
+        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
+        == 401
+    )
+    assert (
+        api.post("/api/v1/auth/token/refresh", params={"refresh_token": other_refresh}).status_code
+        == 401
+    )
+    _use_real_current_user(None)
+    assert _me_status(api, current_access) == 401
+
+    async def unavailable(key: str) -> str | None:
+        if key.startswith("jwt:kept-session:"):
+            raise ConnectionError("redis down")
+        return None
+
+    redis.get = unavailable  # type: ignore[method-assign]
+    redis.values[f"jwt:kept-session:{user_id}"] = f"1:{current_sid}"
+    assert (
+        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
+        == 401
+    )
+    assert _me_status(api, current_access) == 401
+
+
+@pytest.mark.asyncio
+async def test_keep_record_write_failure_revokes_current_session_too(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    audit_db: async_sessionmaker[AsyncSession],
+    redis: MemoryRedis,
+) -> None:
+    user_id = await _add_user(factory)
+    password_changed_at = datetime.now(UTC) - timedelta(days=1)
+    await _patch_user(factory, user_id, password_changed_at=password_changed_at)
+    _bind(actor, user_id)
+    issued_at = int(datetime.now(UTC).timestamp()) - 60
+    current_sid = uuid.uuid4().hex
+    current_access = _issued_token(user_id, kind="access", iat=issued_at, sid=current_sid)
+    current_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=current_sid)
+    original_set = redis.set
+
+    async def failing_set(key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
+        if key.startswith("jwt:kept-session:"):
+            raise ConnectionError("redis down")
+        return await original_set(key, value, ex=ex, nx=nx)
+
+    redis.set = failing_set  # type: ignore[method-assign]
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="写入失败",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 201, created.text
+    assert not any(key.startswith("jwt:kept-session:") for key in redis.values)
+
+    async with factory() as session:
+        account = await session.get(User, user_id)
+        assert account is not None
+        stored_changed = account.password_changed_at
+        assert stored_changed is not None
+        if stored_changed.tzinfo is None:
+            stored_changed = stored_changed.replace(tzinfo=UTC)
+        assert stored_changed == password_changed_at
+        assert account.sessions_revoked_at is not None
+
+    assert (
+        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
+        == 401
+    )
+    _use_real_current_user(None)
+    assert _me_status(api, current_access) == 401
+
+    async with audit_db() as session:
+        rows = (await session.execute(select(AuditEventModel))).scalars().all()
+    revoked = [row for row in rows if row.event_type == "security_key.sessions_revoked"]
+    assert len(revoked) == 1
+    assert revoked[0].event_metadata == {"kept_sessions": 0}

@@ -254,26 +254,41 @@ def _bearer_access_session(request: Request) -> tuple[datetime | None, str | Non
     return coerce_token_timestamp(payload.get("iat")), login_session_id(payload)
 
 
-async def _revoke_other_login_sessions(redis: Redis, account: User, request: Request) -> bool:
+async def _revoke_other_login_sessions(redis: Redis, account: User, request: Request) -> int | None:
     """登记成功后作废其它登录会话和 refresh，只保留当前这次会话。
 
-    复用 ``password_changed_at`` 截止线。当前会话用访问令牌上的 ``sid``（没有则用
-    ``jti``）标识，同一秒签发的其它会话也会作废。读不到当前访问令牌或会话 id 时
-    不改截止线，避免把正在登记的会话一起作废。已经安排撤销时返回 True。
+    截止线写在 ``sessions_revoked_at``，不改 ``password_changed_at``。当前会话用
+    访问令牌上的 ``sid``（没有则用 ``jti``）标识，同一秒的其它会话也会作废。
+    同一次登录的 refresh 带同一个 ``sid``，刷新后仍属于这次会话。
+    读不到当前访问令牌或会话 id 时不改截止线。Redis 写失败时仍然推进截止线，
+    当前会话也要重新登录。返回保留的会话数；未撤销时返回 None。
     """
 
     issued_at, session_id = _bearer_access_session(request)
     if issued_at is None or not session_id:
-        return False
+        return None
     cutoff = datetime.fromtimestamp(int(datetime.now(UTC).timestamp()) + 1, UTC)
-    account.password_changed_at = cutoff
-    await remember_current_login_session(
-        redis,
-        user_id=account.id,
-        session_id=session_id,
-        cutoff=cutoff,
-    )
-    return True
+    account.sessions_revoked_at = cutoff
+    try:
+        await remember_current_login_session(
+            redis,
+            user_id=account.id,
+            session_id=session_id,
+            cutoff=cutoff,
+        )
+    except Exception:
+        await _drop_keep_record(redis, account.id)
+        return 0
+    return 1
+
+
+async def _drop_keep_record(redis: Redis, user_id: int) -> None:
+    """保留记录写失败时尽力删掉旧记录。删不掉也继续推进截止线。"""
+
+    try:
+        await forget_kept_login_session(redis, user_id=user_id)
+    except Exception:
+        return
 
 
 async def _audit(
@@ -655,12 +670,12 @@ async def register_security_key(
     )
     db.add(row)
     account.security_key_mfa_enabled = True
-    revoked_other_sessions = await _revoke_other_login_sessions(redis, account, request)
+    kept_sessions = await _revoke_other_login_sessions(redis, account, request)
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        if revoked_other_sessions:
+        if kept_sessions is not None:
             await forget_kept_login_session(redis, user_id=account.id)
         raise HTTPException(status_code=409, detail=ALREADY_REGISTERED) from None
     await db.refresh(row)
@@ -673,14 +688,14 @@ async def register_security_key(
         message="已登记安全密钥",
         metadata={"name": row.name},
     )
-    if revoked_other_sessions:
+    if kept_sessions is not None:
         await _audit(
             actor=_actor(account),
             event_type="security_key.sessions_revoked",
             action="security_key.revoke_sessions",
             resource_id=str(account.id),
             message="登记安全密钥后已撤销其它登录会话",
-            metadata={"kept_sessions": 1},
+            metadata={"kept_sessions": kept_sessions},
             severity=AuditSeverity.medium,
         )
     return SecurityKeyItem(id=row.id, name=row.name, created_at=row.created_at)

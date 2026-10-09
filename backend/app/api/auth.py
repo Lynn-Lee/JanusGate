@@ -16,6 +16,7 @@ from app.core.deps import (
     get_redis,
     login_session_id,
     password_change_rejects_issued_token,
+    session_revocation_rejects_issued_token,
 )
 from app.core.security import (
     bind_login_session,
@@ -457,11 +458,16 @@ async def refresh_token_endpoint(
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="用户不存在或已被禁用")
     issued_at = _coerce_timestamp(payload.get("iat"))
-    if await password_change_rejects_issued_token(
+    if password_change_rejects_issued_token(
+        issued_at=issued_at,
+        password_changed_at=user.password_changed_at,
+    ):
+        raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
+    if await session_revocation_rejects_issued_token(
         redis,
         user_id=user.id,
         issued_at=issued_at,
-        password_changed_at=user.password_changed_at,
+        sessions_revoked_at=user.sessions_revoked_at,
         session_id=login_session_id(payload),
     ):
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
