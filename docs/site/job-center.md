@@ -29,3 +29,4 @@ Phase 6 #t77 作业中心在 #t52 JSON-only Automation Worker 之上提供 Playb
 - extra vars 与队列 payload 递归拒绝敏感键。
 - Playbook 执行可把目录 YAML 写到 runtime 临时目录（basename），不把内容以外的路径交给 `ansible-playbook`。
 - `AutomationJobRun` / `JobExecution` 只保存状态元数据，不保存 stdout、stderr、inventory 或凭据。
+- playbook 与 adhoc 进入 `completed` 或 `failed` 后各写一条 `job` 审计，不写 `running`，也不在 `sync_job_execution` 再写一遍。生产镜像目前只启动 API，不会自动跑这些 worker，见[审计类型](audit-types.md)。

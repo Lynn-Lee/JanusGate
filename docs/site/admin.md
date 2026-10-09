@@ -82,7 +82,8 @@ External license service evidence 固定在 `docs/site/fixtures/license-operatio
 
 ## 审计与报表
 
-- 审计日志页展示当前租户事件列表和报表摘要。
+- 审计日志页展示当前租户事件列表和报表摘要。操作日志、改密日志、作业日志仍是原来的三个标签：操作日志看时间、操作人、动作、资源和摘要；改密日志区分自助和自动轮换；作业日志看发起人、作业类型、目标数和结果。
+- 资产创建、更新、删除，账号创建、更新，以及发起凭据轮换，会在业务提交成功后写入操作日志。账号更新只记录改了哪些字段，不记录字段值。审计写失败不会让已经成功的操作返回 500。
 - 审计页「报表中心」可运行 `audit-summary` / `soc2-access` 模板，结果不含 metadata / message / resource_id / session_id。
 - SOC2 合规报表导出只返回事件 ID、hash chain 边界、签名和 WORM 归档元数据，不返回原始 metadata、message、resource_id 或 session_id 明细。
 - 正式 #t54 云签章配置 `COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms`（AWS KMS MAC）。`external-hmac` / `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` 仅开发边界，**不算**云 KMS 签章。篡改报表摘要后 `verify` 必须失败。

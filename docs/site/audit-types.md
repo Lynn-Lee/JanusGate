@@ -8,11 +8,11 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 
 | JumpServer | JanusGate category | 写入 | 列表 |
 | --- | --- | --- | --- |
-| OperateLog | `operate` | `POST /api/v1/audits/operate-logs` | `GET /api/v1/audits/operate-logs` |
-| ActivityLog | `activity`（列表同时包含 `auth` / `session`） | `POST /api/v1/audits/activity-logs` | `GET /api/v1/audits/activity-logs` |
+| OperateLog | `operate` | 见下方「已落账」。另保留 `POST /api/v1/audits/operate-logs` | `GET /api/v1/audits/operate-logs` |
+| ActivityLog | `activity`（列表同时包含 `auth` / `session`） | `POST /api/v1/audits/activity-logs`。登录活动自动写入未接 | `GET /api/v1/audits/activity-logs` |
 | FTPLog | `file_transfer` | 连接器 `POST /api/v1/connectors/{connector_id}/file-transfers` | `GET /api/v1/audits/file-transfers` |
-| PasswordChangeLog | `password_change` | 登录改密、账号凭据轮换成功/失败 | `GET /api/v1/audits/password-changes` |
-| JobLog | `job` | Ansible playbook 终态 `completed` / `failed` | `GET /api/v1/audits/job-logs` |
+| PasswordChangeLog | `password_change` | 登录自助改密；`credential.rotate` 成功和失败 | `GET /api/v1/audits/password-changes` |
+| JobLog | `job` | `ansible.playbook` 与 `job.adhoc` 的 `completed` / `failed` 各一条 | `GET /api/v1/audits/job-logs` |
 | UserSession | 在线 PAM 会话 | 读 `sessions` 未关闭状态 | `GET /api/v1/audits/online-sessions` |
 
 通用列表 `GET /api/v1/audits/events` 增加可选 `category` 过滤。所有分类写入仍走 `AuditService.create_event`：租户序号、`previous_event_hash`、SHA-256 `event_hash`、SIEM 与合规报表/WORM 不变。
@@ -25,6 +25,46 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 - 进程内生产调度器：`AuditServiceFileTransferSink`（按会话绑定身份，直接写账本）
 
 跨租户或非 active 连接器返回 `CONNECTOR_NOT_FOUND`（404，避免探测）。失败传输同样落账。响应不含文件正文、token、凭据。
+
+## 已落账的动作
+
+写入都走 `record_typed_event` / `record_password_change` / `record_job_log`，进入现有 hash chain。业务 `commit` 成功之后才写。审计写入失败只记错误日志，并把 `janusgate_audit_write_failures_total` 加一，不把已成功的业务变成 500。业务 `commit` 失败则不写审计。
+
+| 动作 | category | 挂点 | 摘要 / metadata |
+| --- | --- | --- | --- |
+| `asset.create` / `asset.update` / `asset.delete` | `operate` | `POST/PATCH/DELETE /api/v1/assets/` | 操作人 id 和用户名、资源、动作、时间、租户。更新只记 `changed_fields` 字段名 |
+| `account.create` / `account.update` | `operate` | `POST/PATCH /api/v1/accounts/` | 创建记用户名、协议、资产 id。更新只记改过的字段名，不记值 |
+| `account.rotation.schedule` | `operate` | `POST /api/v1/accounts/{id}/rotations` | 轮换 id、协议。这是发起轮换，不是轮换结果 |
+| `password.change` | `password_change` | `POST /api/v1/auth/password/change` | 自助改密。不记旧密码或新密码 |
+| `credential.rotate` | `password_change` | `CredentialRotationWorker.run_due_rotations` 与 `CredentialRotateWorkerHandler.__call__` | 成功和失败都记。metadata 为 `rotation_id`、`protocol`、`status`、`account_username`。操作人用 `requested_by`，空白则记 `system` |
+| `job.completed` / `job.failed` | `job` | `AnsiblePlaybookWorkerHandler._record_run`、`AnsibleAdhocWorkerHandler._record_run` | `job_type` 为 `ansible.playbook` 或 `job.adhoc`。metadata 含 playbook 名、check mode、目标数、错误码。`running` 不写。`sync_job_execution` 不写，避免一次终态双写 |
+
+控制台仍是 `/audits` 里的「操作日志 / 改密日志 / 作业日志」三个已有标签。操作日志列为时间、操作人、动作、资源、摘要。改密日志列为时间、操作人或系统、账号、方式（自助或自动轮换）、结果。作业日志列为时间、发起人、作业类型、目标数、结果。没有新页面，也没有新导航。
+
+## 未接的动作
+
+这些不在本切片里，文档不把它们写成待办：
+
+- 登录活动、在线会话和踢下线
+- 管理员重置密码
+- RBAC、ACL、用户组以及其它资源的操作日志
+- 过滤、导出、保留期
+- `account.check`、`account.verify` 以及其它作业的 job 日志
+
+## 生产 worker 装配
+
+**非阻塞 blocker：当前生产进程不会调用 playbook、adhoc 和轮换 worker。**
+
+已核对的装配位置：
+
+- `docker-compose.yml` 的 `backend` 没有单独的 command，使用镜像 `CMD`
+- `backend/Dockerfile` 的 `CMD` 是 `uvicorn app.main:app`
+- `deploy/helm/janusgate/templates/deployment.yaml` 只有名为 `backend` 的容器，没有 worker 容器，也没有覆盖 command
+- `app.main` 的 lifespan 只在退出时释放数据库引擎，不启动 `AutomationWorker`
+- `AutomationWorker(` 只出现在 `backend/tests/test_automation_worker_queue.py`
+- `CredentialRotationWorker.run_due_rotations` 只在服务定义和测试里出现
+
+因此：资产和账号的操作日志由 API 进程写入，部署 API 后就会落账。playbook、adhoc 的作业日志，以及自动轮换的改密日志，只在对应 handler 被调用时落账。本文不声称这些 worker 日志已经在生产环境记录。
 
 ## 安全边界
 
