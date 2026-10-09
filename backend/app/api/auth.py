@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user, get_redis
+from app.core.deps import current_user, get_redis, password_change_rejects_issued_token
 from app.core.security import (
     create_access_token,
     create_mfa_token,
@@ -401,6 +401,10 @@ async def login_2fa(
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="用户不存在或已被禁用")
+    # 以库里的安全密钥状态为准，不信票据里的 mfa_method。登记前签发的
+    # TOTP/短信/邮件票据，以及用 SECRET_KEY 伪造的票据，都不能绕过安全密钥。
+    if security_key_required(user):
+        raise HTTPException(status_code=401, detail="无法登录")
     method = str(payload.get("mfa_method") or "totp")
     if method == SECURITY_KEY:
         raise HTTPException(status_code=401, detail="无法登录")
@@ -445,8 +449,12 @@ async def refresh_token_endpoint(
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="用户不存在或已被禁用")
     issued_at = _coerce_timestamp(payload.get("iat"))
-    password_changed_at = _coerce_datetime(user.password_changed_at)
-    if not issued_at or (password_changed_at and issued_at < password_changed_at):
+    if await password_change_rejects_issued_token(
+        redis,
+        user_id=user.id,
+        issued_at=issued_at,
+        password_changed_at=user.password_changed_at,
+    ):
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
     token_data = await _token_data_for_user(db, user)
     return TokenResponse(

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import jwt
 import pyotp
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
@@ -23,9 +26,10 @@ from app.api import security_keys as security_keys_api
 from app.core.config import settings
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user, get_redis
-from app.core.security import encrypt_field, hash_password
+from app.core.security import create_mfa_token, encrypt_field, hash_password
 from app.main import app
 from app.models.audit import AuditEventModel
+from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
 from app.services.auth import AuthService
 from app.services.passkey_auth import b64url_encode
@@ -58,10 +62,13 @@ class MemoryRedis:
 class OkSender:
     def __init__(self) -> None:
         self.calls = 0
+        self.codes: list[str] = []
 
     async def send_code(self, **kwargs: object) -> None:
-        del kwargs
         self.calls += 1
+        code = kwargs.get("code")
+        if isinstance(code, str):
+            self.codes.append(code)
 
 
 def _auth_data(sign_count: int, *, up: bool = True, rp_id: str = RP_ID) -> bytes:
@@ -184,6 +191,27 @@ async def _add_user(factory: async_sessionmaker[AsyncSession], **overrides: Any)
         return int(account.id)
 
 
+async def _store_security_key(factory: async_sessionmaker[AsyncSession], user_id: int) -> None:
+    """直接写入一把密钥并打开标志，不消耗登录时已经发出的短信或邮件验证码。"""
+
+    async with factory() as session:
+        account = await session.get(User, user_id)
+        assert account is not None
+        session.add(
+            SecurityKeyCredential(
+                user_id=user_id,
+                tenant_id=str(account.tenant_id or "default"),
+                credential_id=hashlib.sha256(f"key-{user_id}".encode()).digest(),
+                public_key_spki=b"spki",
+                sign_count=0,
+                name="已登记",
+                created_at=datetime.now(UTC),
+            )
+        )
+        account.security_key_mfa_enabled = True
+        await session.commit()
+
+
 async def _patch_user(factory: async_sessionmaker[AsyncSession], user_id: int, **fields: Any) -> None:
     async with factory() as session:
         account = await session.get(User, user_id)
@@ -199,6 +227,21 @@ def _bind(actor: dict[str, Any], user_id: int, username: str = "alice", *, admin
     actor["permissions"] = ["admin"] if admin else ["assets:read"]
 
 
+def _issued_token(user_id: int, *, kind: str, iat: int, username: str = "alice") -> str:
+    payload = {
+        "sub": str(user_id),
+        "username": username,
+        "tenant_id": "tenant-a",
+        "permissions": ["assets:read"],
+        "type": kind,
+        "iat": iat,
+        "exp": iat + 3600,
+        "jti": uuid.uuid4().hex,
+    }
+    encoded = jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return encoded if isinstance(encoded, str) else encoded.decode()
+
+
 def _register(
     client: TestClient,
     *,
@@ -207,6 +250,7 @@ def _register(
     credential_id: bytes,
     name: str,
     step_up_token: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> Any:
     if step_up_token is None:
         options_step = client.post("/api/v1/auth/security-keys/step-up/options", json={"purpose": "register"})
@@ -234,6 +278,7 @@ def _register(
             "authenticator_data": b64url_encode(authenticator_data),
             "public_key_spki": b64url_encode(public_key),
         },
+        headers=headers,
     )
     return created, body, step_up_token
 
@@ -578,6 +623,78 @@ async def test_deleted_key_cannot_login_and_priority_falls_back(
 
 
 @pytest.mark.asyncio
+def _assert_stale_ticket_rejected(api: TestClient, ticket: str, code: str) -> None:
+    rejected = api.post(
+        "/api/v1/auth/login/2fa",
+        json={"two_fa_token": ticket, "totp_code": code},
+    )
+    assert rejected.status_code == 401
+    assert rejected.json()["detail"] == "无法登录"
+    assert rejected.json().get("access_token") in {None, ""}
+
+
+@pytest.mark.asyncio
+async def test_login_2fa_rejects_totp_ticket_issued_before_security_key_registration(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    secret = pyotp.random_base32()
+    user_id = await _add_user(factory, totp_enabled=True, totp_secret=encrypt_field(secret))
+    _bind(actor, user_id)
+    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert login.status_code == 200, login.text
+    assert login.json()["mfa_method"] == "totp"
+    ticket = login.json()["two_fa_token"]
+    code = pyotp.TOTP(secret).now()
+    issued = api.post("/api/v1/auth/security-keys/step-up", json={"purpose": "register", "code": code})
+    assert issued.status_code == 200, issued.text
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="后登记",
+        step_up_token=issued.json()["step_up_token"],
+    )
+    assert created.status_code == 201, created.text
+    _assert_stale_ticket_rejected(api, ticket, code)
+    forged = create_mfa_token({"sub": str(user_id), "username": "alice", "mfa_method": "totp"})
+    _assert_stale_ticket_rejected(api, forged, code)
+
+
+@pytest.mark.asyncio
+async def test_login_2fa_rejects_sms_ticket_issued_before_security_key_registration(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    user_id = await _add_user(factory, sms_mfa_enabled=True, phone="13800000000")
+    _bind(actor, user_id)
+    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert login.status_code == 200, login.text
+    assert login.json()["mfa_method"] == "sms"
+    await _store_security_key(factory, user_id)
+    _assert_stale_ticket_rejected(api, login.json()["two_fa_token"], api.sms.codes[-1])  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_login_2fa_rejects_email_ticket_issued_before_security_key_registration(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+) -> None:
+    user_id = await _add_user(factory, email_mfa_enabled=True, email="alice@example.test")
+    _bind(actor, user_id)
+    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    assert login.status_code == 200, login.text
+    assert login.json()["mfa_method"] == "email"
+    await _store_security_key(factory, user_id)
+    _assert_stale_ticket_rejected(api, login.json()["two_fa_token"], api.email.codes[-1])  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
 async def test_cannot_register_for_someone_else_or_without_login(
     factory: async_sessionmaker[AsyncSession],
     api: TestClient,
@@ -777,3 +894,133 @@ def test_user_without_security_key_keeps_password_session(monkeypatch: pytest.Mo
     assert response.status_code == 200
     assert response.json()["requires_2fa"] is False
     assert response.json()["access_token"] == "access:1"
+
+
+def _use_real_current_user(actor: dict[str, Any] | None) -> None:
+    if actor is None:
+        app.dependency_overrides.pop(current_user, None)
+        return
+    app.dependency_overrides[current_user] = lambda: actor
+
+
+def _me_status(client: TestClient, token: str) -> int:
+    response = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    return response.status_code
+
+
+@pytest.mark.asyncio
+async def test_registration_revokes_other_sessions_and_keeps_current(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    audit_db: async_sessionmaker[AsyncSession],
+    redis: MemoryRedis,
+) -> None:
+    user_id = await _add_user(factory)
+    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    _bind(actor, user_id)
+    issued_at = int(datetime.now(UTC).timestamp())
+    current_access = _issued_token(user_id, kind="access", iat=issued_at - 60)
+    current_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 60)
+    older_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 120)
+    other_access = _issued_token(user_id, kind="access", iat=issued_at - 30)
+    other_refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 30)
+
+    _use_real_current_user(None)
+    assert _me_status(api, current_access) == 200
+    assert _me_status(api, other_access) == 200
+    before = api.post("/api/v1/auth/token/refresh", params={"refresh_token": older_refresh})
+    assert before.status_code == 200, before.text
+    _use_real_current_user(actor)
+
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="登记后撤销",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 201, created.text
+    assert current_access not in created.text
+    assert current_refresh not in created.text
+
+    stale = api.post("/api/v1/auth/token/refresh", params={"refresh_token": older_refresh})
+    assert stale.status_code == 401
+    other_refresh_response = api.post(
+        "/api/v1/auth/token/refresh", params={"refresh_token": other_refresh}
+    )
+    assert other_refresh_response.status_code == 401
+    kept = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    assert kept.status_code == 200, kept.text
+
+    _use_real_current_user(None)
+    assert _me_status(api, current_access) == 200
+    assert _me_status(api, other_access) == 401
+    assert all(not key.startswith("jwt:kept-iat:") or "eyJ" not in value for key, value in redis.values.items())
+
+    async with audit_db() as session:
+        rows = (await session.execute(select(AuditEventModel))).scalars().all()
+    revoked = [row for row in rows if row.event_type == "security_key.sessions_revoked"]
+    assert len(revoked) == 1
+    assert revoked[0].event_metadata == {"kept_sessions": 1}
+    blob = json.dumps(
+        {"message": revoked[0].message, "metadata": revoked[0].event_metadata},
+        ensure_ascii=False,
+    )
+    assert current_access not in blob
+    assert current_refresh not in blob
+    assert older_refresh not in blob
+    assert "eyJ" not in blob
+
+
+@pytest.mark.asyncio
+async def test_admin_clear_does_not_revoke_sessions(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    audit_db: async_sessionmaker[AsyncSession],
+    redis: MemoryRedis,
+) -> None:
+    admin_id = await _add_user(factory, username="admin", email="admin@example.test")
+    user_id = await _add_user(factory, username="bob", email="bob@example.test")
+    issued_cutoff = datetime.now(UTC) - timedelta(days=1)
+    await _patch_user(factory, user_id, password_changed_at=issued_cutoff)
+    _bind(actor, user_id, "bob")
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="清除不撤会话",
+    )
+    assert created.status_code == 201, created.text
+    issued_at = int(datetime.now(UTC).timestamp())
+    access = _issued_token(user_id, kind="access", iat=issued_at - 30, username="bob")
+    refresh = _issued_token(user_id, kind="refresh", iat=issued_at - 30, username="bob")
+
+    async with factory() as session:
+        account = await session.get(User, user_id)
+        assert account is not None
+        before_cutoff = account.password_changed_at
+
+    _bind(actor, admin_id, "admin", admin=True)
+    cleared = api.post(f"/api/v1/admin/users/{user_id}/security-keys/clear", json={"confirm": True})
+    assert cleared.status_code == 200, cleared.text
+
+    async with factory() as session:
+        account = await session.get(User, user_id)
+        assert account is not None
+        assert account.password_changed_at == before_cutoff
+    assert not any(key.startswith("jwt:kept-iat:") for key in redis.values)
+    kept = api.post("/api/v1/auth/token/refresh", params={"refresh_token": refresh})
+    assert kept.status_code == 200, kept.text
+    _use_real_current_user(None)
+    assert _me_status(api, access) == 200
+
+    async with audit_db() as session:
+        rows = (await session.execute(select(AuditEventModel))).scalars().all()
+    assert any(row.event_type == "security_key.admin_cleared" for row in rows)
+    assert not any(row.event_type == "security_key.sessions_revoked" for row in rows)

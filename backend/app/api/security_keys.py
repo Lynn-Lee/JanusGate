@@ -31,7 +31,15 @@ from app.api.auth import (
 )
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user, get_redis
+from app.core.deps import (
+    _coerce_timestamp as coerce_token_timestamp,
+)
+from app.core.deps import (
+    current_user,
+    forget_kept_login_session,
+    get_redis,
+    remember_current_login_session,
+)
 from app.core.security import create_access_token, create_refresh_token, decode_token
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
@@ -224,6 +232,43 @@ def _safe_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
             continue
         safe[key] = value
     return safe
+
+
+def _bearer_access_issued_at(request: Request) -> datetime | None:
+    header = request.headers.get("authorization") or ""
+    scheme, _, credentials = header.partition(" ")
+    if scheme.lower() != "bearer" or not credentials.strip():
+        return None
+    try:
+        payload = decode_token(credentials.strip())
+    except Exception:
+        return None
+    if payload.get("type") != "access":
+        return None
+    return coerce_token_timestamp(payload.get("iat"))
+
+
+async def _revoke_other_login_sessions(redis: Redis, account: User, request: Request) -> bool:
+    """登记成功后作废其它登录会话和 refresh，保留当前这次会话。
+
+    复用 ``password_changed_at`` 截止线，不另建令牌表或黑名单。截止线取下一整秒，
+    因此当前访问令牌以及同一秒签发的 refresh 仍可通过保留秒继续使用；更早和更晚的
+    登录令牌都会失效。读不到当前访问令牌时不改截止线，避免把正在登记的会话一起作废。
+    已经安排撤销时返回 True。
+    """
+
+    issued_at = _bearer_access_issued_at(request)
+    if issued_at is None:
+        return False
+    cutoff = datetime.fromtimestamp(int(datetime.now(UTC).timestamp()) + 1, UTC)
+    account.password_changed_at = cutoff
+    await remember_current_login_session(
+        redis,
+        user_id=account.id,
+        issued_at=issued_at,
+        cutoff=cutoff,
+    )
+    return True
 
 
 async def _audit(
@@ -551,6 +596,7 @@ async def register_options(
 @router.post("/register", response_model=SecurityKeyItem, status_code=status.HTTP_201_CREATED)
 async def register_security_key(
     data: RegisterRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
     user: dict[str, Any] = Depends(current_user),
@@ -604,10 +650,13 @@ async def register_security_key(
     )
     db.add(row)
     account.security_key_mfa_enabled = True
+    revoked_other_sessions = await _revoke_other_login_sessions(redis, account, request)
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
+        if revoked_other_sessions:
+            await forget_kept_login_session(redis, user_id=account.id)
         raise HTTPException(status_code=409, detail=ALREADY_REGISTERED) from None
     await db.refresh(row)
     await _consume(redis, f"security-key:step-up:{data.step_up_token}")
@@ -619,6 +668,16 @@ async def register_security_key(
         message="已登记安全密钥",
         metadata={"name": row.name},
     )
+    if revoked_other_sessions:
+        await _audit(
+            actor=_actor(account),
+            event_type="security_key.sessions_revoked",
+            action="security_key.revoke_sessions",
+            resource_id=str(account.id),
+            message="登记安全密钥后已撤销其它登录会话",
+            metadata={"kept_sessions": 1},
+            severity=AuditSeverity.medium,
+        )
     return SecurityKeyItem(id=row.id, name=row.name, created_at=row.created_at)
 
 
