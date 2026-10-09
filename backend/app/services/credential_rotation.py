@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.audits.typed import record_password_change, worker_actor, write_audit_after_commit
 from app.models.account import Account, CredentialRotation
+from app.models.asset import Asset
 from app.models.automation import AutomationJobRun
 from app.services.automation_worker import JsonValue
 
@@ -58,7 +59,7 @@ class CredentialRotationWorker:
         if processed:
             await self._session.commit()
             for account, rotation in pending:
-                await _audit_rotation(account, rotation)
+                await _audit_rotation(self._session, account, rotation)
         return processed
 
     async def rollback_completed_rotation(self, *, rotation_id: int) -> bool:
@@ -149,13 +150,16 @@ class CredentialRotateWorkerHandler:
                 run.status = "completed"
                 run.error_code = None
             await session.commit()
-            await _audit_rotation(account, rotation)
+            await _audit_rotation(session, account, rotation)
 
 
-async def _audit_rotation(account: Account, rotation: CredentialRotation) -> None:
+async def _audit_rotation(
+    session: AsyncSession, account: Account, rotation: CredentialRotation
+) -> None:
     """轮换业务已提交后写一条改密日志。成功和失败都记。
 
-    只记录轮换 id、协议、状态和账号名。不读取、不写入 secret 引用或口令。
+    写入账号名和资产名，供删除后仍能显示「账号名 @ 资产名」。
+    不读取、不写入 secret 引用、口令或失败原因原文。
     审计写入失败时不抛出，已提交的轮换结果保持成功。
     """
 
@@ -175,9 +179,22 @@ async def _audit_rotation(account: Account, rotation: CredentialRotation) -> Non
                 "protocol": account.protocol,
                 "status": rotation.status,
                 "account_username": account.username,
+                "asset_name": await _asset_display_name(session, account.asset_id),
             },
         )
     )
+
+
+async def _asset_display_name(session: AsyncSession, asset_id: int) -> str:
+    """取资产名。查不到或查询失败时返回空字符串，不把已提交的轮换变成失败。"""
+
+    try:
+        asset = await session.get(Asset, asset_id)
+    except Exception:
+        return ""
+    if asset is None:
+        return ""
+    return asset.name
 
 
 def _due_rotation_query(

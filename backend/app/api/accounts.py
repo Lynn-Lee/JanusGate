@@ -106,7 +106,11 @@ async def create_account(
         resource_type="account",
         resource_id=str(account.id),
         message=f"创建账号 {account.username}",
-        metadata={"protocol": account.protocol, "asset_id": account.asset_id},
+        metadata={
+            "resource_name": account.username,
+            "protocol": account.protocol,
+            "asset_id": account.asset_id,
+        },
     )
     return _account_response(account)
 
@@ -158,7 +162,7 @@ async def update_account(
         resource_type="account",
         resource_id=str(account.id),
         message="更新账号",
-        metadata={"changed_fields": changed_fields},
+        metadata={"resource_name": account.username, "changed_fields": changed_fields},
     )
     return _account_response(account)
 
@@ -412,7 +416,11 @@ async def schedule_credential_rotation(
         resource_type="account",
         resource_id=str(account.id),
         message="发起凭据轮换",
-        metadata={"rotation_id": rotation.id, "protocol": account.protocol},
+        metadata={
+            "resource_name": account.username,
+            "rotation_id": rotation.id,
+            "protocol": account.protocol,
+        },
     )
     return _rotation_response(rotation)
 
