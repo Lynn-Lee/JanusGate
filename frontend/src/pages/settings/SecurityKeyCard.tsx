@@ -49,7 +49,10 @@ function registerFailure(err: unknown): string {
   if (message.includes(ALREADY)) {
     return ALREADY;
   }
-  return REGISTER_FAIL;
+  if (message === REGISTER_FAIL) {
+    return REGISTER_FAIL;
+  }
+  return '';
 }
 
 export function SecurityKeyCard() {
@@ -205,7 +208,6 @@ export function SecurityKeyCard() {
   const registerKey = async () => {
     const trimmed = name.trim();
     if (!trimmed || !stepUpToken) {
-      setRegisterError(REGISTER_FAIL);
       return;
     }
     setBusy(true);
@@ -241,7 +243,10 @@ export function SecurityKeyCard() {
         closeModal();
         return;
       }
-      setRegisterError(registerFailure(err));
+      const failure = registerFailure(err);
+      if (failure) {
+        setRegisterError(failure);
+      }
       setPrompt('请插入 UKey 并按提示操作');
     } finally {
       setBusy(false);

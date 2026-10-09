@@ -188,6 +188,120 @@ describe('SecurityKeyCard', () => {
     await userEvent.type(await screen.findByLabelText('名称'), '重复');
     await userEvent.click(screen.getByRole('button', { name: '登记' }));
     expect(await screen.findByText('这把安全密钥已登记')).toBeInTheDocument();
+    expect(screen.queryByText('登记失败')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('shows 登记失败 only when the server rejects verification', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('/api/v1/auth/security-keys/') && method === 'GET') {
+          return Response.json({ items: [], total: 0 });
+        }
+        if (url.endsWith('/api/v1/auth/security-keys/step-up/options')) {
+          return Response.json({ method: 'none' });
+        }
+        if (url.endsWith('/api/v1/auth/security-keys/step-up')) {
+          return Response.json({ step_up_token: 'step-up-1' });
+        }
+        if (url.endsWith('/api/v1/auth/security-keys/register/options')) {
+          return Response.json({
+            challenge_id: 'reg-1',
+            challenge: 'Y2hhbGxlbmdl',
+            rp_id: 'localhost',
+            rp_name: 'JanusGate',
+            user_id: 'MQ',
+            user_name: 'alice',
+            user_display_name: 'Alice',
+            exclude_credentials: [],
+            timeout_ms: 60000
+          });
+        }
+        if (url.endsWith('/api/v1/auth/security-keys/register')) {
+          return Response.json({ message: '登记失败', detail: '登记失败' }, { status: 400 });
+        }
+        return Response.json({ detail: 'Unhandled' }, { status: 404 });
+      })
+    );
+    vi.stubGlobal('PublicKeyCredential', function PublicKeyCredential() {
+      return undefined;
+    });
+    Object.defineProperty(window.navigator, 'credentials', {
+      configurable: true,
+      value: {
+        create: vi.fn(async () => ({
+          type: 'public-key',
+          rawId: new Uint8Array([1]).buffer,
+          response: {
+            clientDataJSON: new Uint8Array([2]).buffer,
+            getAuthenticatorData: () => new Uint8Array([3]).buffer,
+            getPublicKey: () => new Uint8Array([4]).buffer
+          }
+        }))
+      }
+    });
+    renderCard();
+    await userEvent.click(await screen.findByRole('button', { name: '登记安全密钥' }));
+    await userEvent.type(await screen.findByLabelText('名称'), '失败');
+    await userEvent.click(screen.getByRole('button', { name: '登记' }));
+    expect(await screen.findByText('登记失败')).toBeInTheDocument();
+    expect(screen.queryByText('这把安全密钥已登记')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('does not show 登记失败 when the browser ceremony fails before the server', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('/api/v1/auth/security-keys/') && method === 'GET') {
+          return Response.json({ items: [], total: 0 });
+        }
+        if (url.endsWith('/api/v1/auth/security-keys/step-up/options')) {
+          return Response.json({ method: 'none' });
+        }
+        if (url.endsWith('/api/v1/auth/security-keys/step-up')) {
+          return Response.json({ step_up_token: 'step-up-1' });
+        }
+        if (url.endsWith('/api/v1/auth/security-keys/register/options')) {
+          return Response.json({
+            challenge_id: 'reg-1',
+            challenge: 'Y2hhbGxlbmdl',
+            rp_id: 'localhost',
+            rp_name: 'JanusGate',
+            user_id: 'MQ',
+            user_name: 'alice',
+            user_display_name: 'Alice',
+            exclude_credentials: [],
+            timeout_ms: 60000
+          });
+        }
+        return Response.json({ detail: 'Unhandled' }, { status: 404 });
+      })
+    );
+    vi.stubGlobal('PublicKeyCredential', function PublicKeyCredential() {
+      return undefined;
+    });
+    Object.defineProperty(window.navigator, 'credentials', {
+      configurable: true,
+      value: {
+        create: vi.fn(async () => {
+          throw new Error('authenticator unavailable');
+        })
+      }
+    });
+    renderCard();
+    await userEvent.click(await screen.findByRole('button', { name: '登记安全密钥' }));
+    await userEvent.type(await screen.findByLabelText('名称'), '本地失败');
+    await userEvent.click(screen.getByRole('button', { name: '登记' }));
+    await waitFor(() => expect(navigator.credentials.create).toHaveBeenCalled());
+    expect(await screen.findByText('请插入 UKey 并按提示操作')).toBeInTheDocument();
+    expect(screen.queryByText('登记失败')).not.toBeInTheDocument();
+    expect(screen.queryByText('这把安全密钥已登记')).not.toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });
