@@ -46,6 +46,7 @@ from app.services.email_mfa import (
 )
 from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
 from app.services.ldap_provisioning import LDAP_AUTH_TYPE, resolve_or_provision_ldap_user
+from app.services.mfa_method import SECURITY_KEY, mfa_token_for, security_key_required
 from app.services.radius_auth import RadiusAuthenticator
 from app.services.sms_mfa import (
     HttpsSmsGatewaySender,
@@ -96,6 +97,12 @@ async def login(
     review = await _enforce_login_acl(db, user, request)
     if review is not None:
         await _raise_or_bypass_login_review(db, user, review)
+    if security_key_required(user):
+        return TokenResponse(
+            requires_2fa=True,
+            two_fa_token=mfa_token_for(user, SECURITY_KEY),
+            mfa_method=SECURITY_KEY,
+        )
     if user.totp_enabled:
         return TokenResponse(
             requires_2fa=True,
@@ -395,6 +402,8 @@ async def login_2fa(
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="用户不存在或已被禁用")
     method = str(payload.get("mfa_method") or "totp")
+    if method == SECURITY_KEY:
+        raise HTTPException(status_code=401, detail="无法登录")
     if method == "email":
         if not await consume_email_code(redis, user_id=user.id, code=data.totp_code):
             raise HTTPException(status_code=400, detail="验证码错误")

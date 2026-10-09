@@ -47,6 +47,7 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "sms-mfa.md" in docs_index
     assert "cas-auth.md" in docs_index
     assert "passkey-auth.md" in docs_index
+    assert "security-key.md" in docs_index
     assert "saml-auth.md" in docs_index
     assert "SECRET_KEY" in install_guide
     assert "docker compose up --build -d" in install_guide
@@ -124,6 +125,7 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "sms-mfa.md" in build_script
     assert "cas-auth.md" in build_script
     assert "passkey-auth.md" in build_script
+    assert "security-key.md" in build_script
     assert "saml-auth.md" in build_script
     assert "assets/screenshots/live-screenshots/admin-settings-license-summary.png" in build_script
     assert "connectors-db.md" in build_script

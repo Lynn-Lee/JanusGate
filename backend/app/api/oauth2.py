@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import _enforce_login_acl, _raise_or_bypass_login_review, _token_data_for_user
+from app.api.security_keys import security_key_login_response
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.core.security import create_access_token, create_mfa_token, create_refresh_token
@@ -217,7 +218,15 @@ async def callback(
         review = await _enforce_login_acl(db, user, request)
         if review is not None:
             await _raise_or_bypass_login_review(db, user, review)
-        if user.totp_enabled:
+        security_key = security_key_login_response(user)
+        if security_key is not None:
+            ticket_payload = {
+                "kind": "mfa",
+                "mfa_method": security_key.mfa_method,
+                "two_fa_token": security_key.two_fa_token,
+                "next": safe_oauth2_next_url(state_payload.get("next")),
+            }
+        elif user.totp_enabled:
             ticket_payload = {
                 "kind": "mfa",
                 "two_fa_token": create_mfa_token({"sub": str(user.id), "username": user.username}),
@@ -253,7 +262,11 @@ async def exchange(data: OAuth2ExchangeRequest, redis: Redis = Depends(get_redis
     except json.JSONDecodeError:
         raise HTTPException(status_code=401, detail=OAUTH2_LOGIN_FAIL) from None
     if payload.get("kind") == "mfa":
-        return TokenResponse(requires_2fa=True, two_fa_token=str(payload.get("two_fa_token") or ""))
+        return TokenResponse(
+            requires_2fa=True,
+            two_fa_token=str(payload.get("two_fa_token") or ""),
+            mfa_method=str(payload.get("mfa_method") or ""),
+        )
     if payload.get("kind") == "tokens":
         return TokenResponse(
             access_token=str(payload.get("access_token") or ""),

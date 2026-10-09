@@ -3,7 +3,8 @@ import { Alert, Button, Card, Form, Input, Space, Typography } from 'antd';
 import type { ApiError } from '../api/client';
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { useAuth } from '../auth/AuthContext';
+import { useAuth, type SecurityKeyAssertion, type SecurityKeyLoginOptions } from '../auth/AuthContext';
+import { requestSecurityKeyAssertion } from '../auth/webauthn';
 
 type OidcLoginOption = {
   enabled: boolean;
@@ -16,6 +17,8 @@ export function LoginPage() {
   const {
     login,
     verifyTwoFa,
+    prepareSecurityKeyLogin,
+    completeSecurityKeyLogin,
     cancelTwoFa,
     completeOidcTicket,
     completeOAuth2Ticket,
@@ -126,15 +129,17 @@ export function LoginPage() {
     <main className="jg-login-page">
       <Card className="jg-login-card">
         <Typography.Title level={2}>登录 JanusGate</Typography.Title>
-        <Typography.Paragraph type="secondary">
-          {pendingTwoFa
-            ? mfaMethod === 'email'
-              ? '账号已完成密码校验，请输入刚刚发到邮箱的 6 位验证码。'
-              : mfaMethod === 'sms'
-                ? '账号已完成密码校验，请输入刚刚发到手机的 6 位验证码。'
-                : '账号已完成密码校验，请输入认证器中的 6 位动态验证码。'
-            : '进入 Phase 3 MVP 控制台，完成 JIT 申请、审批、会话和审计闭环。'}
-        </Typography.Paragraph>
+        {pendingTwoFa && mfaMethod === 'security_key' ? null : (
+          <Typography.Paragraph type="secondary">
+            {pendingTwoFa
+              ? mfaMethod === 'email'
+                ? '账号已完成密码校验，请输入刚刚发到邮箱的 6 位验证码。'
+                : mfaMethod === 'sms'
+                  ? '账号已完成密码校验，请输入刚刚发到手机的 6 位验证码。'
+                  : '账号已完成密码校验，请输入认证器中的 6 位动态验证码。'
+              : '进入 Phase 3 MVP 控制台，完成 JIT 申请、审批、会话和审计闭环。'}
+          </Typography.Paragraph>
+        )}
         {error ? <Alert showIcon type="error" message={error} className="jg-block" /> : null}
         {loginReview ? (
           <Alert
@@ -179,7 +184,17 @@ export function LoginPage() {
             }
           />
         ) : null}
-        {pendingTwoFa ? (
+        {pendingTwoFa && mfaMethod === 'security_key' ? (
+          <SecurityKeyLoginStep
+            prepare={prepareSecurityKeyLogin}
+            complete={completeSecurityKeyLogin}
+            onBack={() => {
+              cancelTwoFa();
+              setError('');
+            }}
+            onSuccess={() => navigate('/assets')}
+          />
+        ) : pendingTwoFa ? (
           <Form
             layout="vertical"
             onFinish={async (values: { totpCode: string }) => {
@@ -369,5 +384,67 @@ export function LoginPage() {
         )}
       </Card>
     </main>
+  );
+}
+
+function SecurityKeyLoginStep({
+  prepare,
+  complete,
+  onBack,
+  onSuccess
+}: {
+  prepare: () => Promise<SecurityKeyLoginOptions>;
+  complete: (assertion: SecurityKeyAssertion) => Promise<void>;
+  onBack: () => void;
+  onSuccess: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const start = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const options = await prepare();
+      const assertion = await requestSecurityKeyAssertion({
+        challenge: options.challenge,
+        rpId: options.rp_id,
+        allowCredentials: options.allow_credentials,
+        timeoutMs: options.timeout_ms
+      });
+      await complete({
+        challenge_id: options.challenge_id,
+        credential_id: assertion.credential_id,
+        client_data_json: assertion.client_data_json,
+        authenticator_data: assertion.authenticator_data,
+        signature: assertion.signature
+      });
+      onSuccess();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      {failed ? (
+        <>
+          <Alert showIcon type="error" message="无法登录" />
+          <Button autoInsertSpace={false} block onClick={onBack}>
+            返回登录
+          </Button>
+        </>
+      ) : (
+        <>
+          <Typography.Paragraph style={{ marginBottom: 0 }}>请插入 UKey 并按提示操作</Typography.Paragraph>
+          <Button autoInsertSpace={false} block type="primary" size="large" loading={busy} onClick={() => void start()}>
+            验证
+          </Button>
+        </>
+      )}
+      <Typography.Text type="secondary">UKey 丢失？请联系管理员清除后再登录。</Typography.Text>
+    </Space>
   );
 }

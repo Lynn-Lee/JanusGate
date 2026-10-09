@@ -27,7 +27,7 @@
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
 | Phase 4 | 代码已落地 | 多租户、账号轮换、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
 | Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA/`values-ha` 多副本路径、合规导出（含 AWS KMS MAC 签章路径）、压测脚本+证据 `field_acceptance`、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查+upgrade/rollback 演练脚本、License、文档站 | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、准生产发布/破坏性迁移演练；合规云签章现场 CMK |
-| Phase 6 | 基础切片已合入；#t70 本刀代码就绪 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`），以及第 4 节其余缺口 |
+| Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；以及第 4 节其余缺口 |
 
 ## 3. 任务状态
 
@@ -89,7 +89,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore | 更广风险类型。恢复失败已记 `restore_failed` |
 | #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
-| #t76 认证 | 代码已合入，现场未验收 | OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、UKey、真实 IdP 联调。人脸不做 |
+| #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `b7c5ee248`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做 |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据 | 真实目标机批量执行验收 |
 | #t78 审计与会话 | 代码已合入，现场未验收 | 操作、活动、文件传输、改密、作业、在线会话。会话共享和观察 WebSocket。端点路由。数据库或 Elasticsearch/OpenSearch 检索 | 集成应用日志。真实环境录像验收 |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
@@ -108,7 +108,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 4. ~~登录申请和资产登录复核工单~~（已完成：`login_request` / `asset_login_review` TicketFlow；LoginAcl/LoginAssetAcl `review`；8h allow；登录页申请与资产连接拦截申请。嵌套/LDAP/审批绑组/LoginACL 绑组/人脸/ITSM 不做）
 5. ~~K8s 交互式 PTY 与 attach~~（代码已合入：`k8s_interactive` PTY/attach + 弹层「方式」；真集群现场证据不足时保持未验收）。
 6. ~~数据库 SCRAM、`caching_sha2_password`、SQL Server、Oracle~~（代码已合入：PG SCRAM-SHA-256 + MySQL `caching_sha2_password` + SQL Server TDS SQL Batch + Oracle TNS/Net 查询子集；假 server 证据）。§4 第 6 项 DB 深化代码侧收口。
-7. ~~LDAP 自动开户~~（代码已合入，现场未验收：`LDAP_AUTO_PROVISION` 默认关，假 LDAP 测试；blocker 为真实 LDAPS 目录）；UKey、真实 IdP 联调仍缺。#t76 待办：来源标签与隐藏重置密码随用户管理页一起做（API 已在 `/auth/me`、`/users/` 返回 `auth_type`）。
+7. ~~LDAP 自动开户~~（代码已合入，现场未验收：`LDAP_AUTO_PROVISION` 默认关，假 LDAP 测试；blocker 为真实 LDAPS 目录）。FIDO2 安全密钥第二因子代码已合入，真实硬件未验收；PKCS#11 / 证书型 UKey 不做。真实 IdP 联调仍缺。#t76 待办：来源标签与隐藏重置密码随用户管理页一起做（API 已在 `/auth/me`、`/users/` 返回 `auth_type`）。管理员清除安全密钥的确认页也随用户管理页一起做，本切片只有清除 API。
 8. OpenTelemetry 与 Loki。
 9. 集成应用日志、自定义 SQL 报表、更多资源类型的标签。
 10. `backend/uv.lock` 自 9/2 起未同步（含 defusedxml、boto3、signxml、lxml 等未锁包；`uv lock --check` 不通过）。CI 以 `pip install -e ".[dev]"` 安装、不读该文件，待专刀刷新。细化：defusedxml 在 lock 里只作为 `py-serializable` 的传递依赖出现，不是直接依赖；`Dockerfile` 用 `pip install .`，同样不读 lock。
@@ -129,7 +129,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 | 域 | 已有 | 缺口 |
 |----|------|------|
-| 身份认证 | 口令、TOTP、邮件/短信验证码、通行密钥、OIDC、LDAP（含首登自动开户，默认关）、OAuth2、RADIUS、CAS、SAML2 | UKey、真实 IdP；LDAP 自动开户真实目录现场验收 |
+| 身份认证 | 口令、TOTP、邮件/短信验证码、通行密钥、FIDO2 安全密钥第二因子、OIDC、LDAP（含首登自动开户，默认关）、OAuth2、RADIUS、CAS、SAML2 | 真实 FIDO2 硬件验收、真实 IdP；LDAP 自动开户真实目录现场验收 |
 | 用户与用户组 | 用户和偏好；用户组目录 CRUD/成员；鉴权边界从成员表解析 `group_ids`（忽略 JWT 伪造）；本地密码历史近 5 条 | 嵌套/LDAP 同步 |
 | RBAC | 角色、绑定、对象权限、菜单 | `admin` 通配符仍在 |
 | 组织 | 组织/团队/项目和租户过滤 | 组织切换 |

@@ -15,6 +15,7 @@ from app.api.auth import (  # noqa: E402
     _raise_or_bypass_login_review,
     _token_data_for_user,
 )
+from app.api.security_keys import security_key_login_response
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.core.security import create_access_token, create_mfa_token, create_refresh_token
@@ -186,7 +187,15 @@ async def oidc_callback(
         return _fail_redirect()
 
     next_path = safe_next_url(str(state_payload.get("next") or "/assets"))
-    if user.totp_enabled:
+    security_key = security_key_login_response(user)
+    if security_key is not None:
+        ticket_payload = {
+            "kind": "mfa",
+            "mfa_method": security_key.mfa_method,
+            "two_fa_token": security_key.two_fa_token,
+            "next": next_path,
+        }
+    elif user.totp_enabled:
         ticket_payload = {
             "kind": "mfa",
             "two_fa_token": create_mfa_token({"sub": str(user.id), "username": user.username}),
@@ -221,6 +230,7 @@ async def oidc_exchange(
         return TokenResponse(
             requires_2fa=True,
             two_fa_token=str(payload.get("two_fa_token") or ""),
+            mfa_method=str(payload.get("mfa_method") or ""),
         )
     if kind == "tokens":
         return TokenResponse(

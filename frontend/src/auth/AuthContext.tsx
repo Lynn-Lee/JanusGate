@@ -25,6 +25,22 @@ type LoginResult = {
 
 export type LoginOutcome = { status: 'authenticated' } | { status: 'requires_2fa' };
 
+export type SecurityKeyLoginOptions = {
+  challenge_id: string;
+  challenge: string;
+  rp_id: string;
+  allow_credentials: { id: string; type: string }[];
+  timeout_ms: number;
+};
+
+export type SecurityKeyAssertion = {
+  challenge_id: string;
+  credential_id: string;
+  client_data_json: string;
+  authenticator_data: string;
+  signature: string;
+};
+
 type AuthContextValue = {
   token: string | null;
   user: UserMe | null;
@@ -38,6 +54,8 @@ type AuthContextValue = {
   completeCasTicket: (ticket: string) => Promise<LoginOutcome>;
   completeSamlTicket: (ticket: string) => Promise<LoginOutcome>;
   verifyTwoFa: (totpCode: string) => Promise<void>;
+  prepareSecurityKeyLogin: () => Promise<SecurityKeyLoginOptions>;
+  completeSecurityKeyLogin: (assertion: SecurityKeyAssertion) => Promise<void>;
   cancelTwoFa: () => void;
   logout: () => void;
   setUser: (user: UserMe | null) => void;
@@ -176,6 +194,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [api, twoFaToken]
   );
 
+  const prepareSecurityKeyLogin = useCallback(async () => {
+    if (!twoFaToken) {
+      throw new Error('无法登录');
+    }
+    return api.post<SecurityKeyLoginOptions>('/api/v1/auth/security-keys/login/options', {
+      two_fa_token: twoFaToken
+    });
+  }, [api, twoFaToken]);
+
+  const completeSecurityKeyLogin = useCallback(
+    async (assertion: SecurityKeyAssertion) => {
+      if (!twoFaToken) {
+        throw new Error('无法登录');
+      }
+      const result = await api.post<LoginResult>('/api/v1/auth/security-keys/login', {
+        two_fa_token: twoFaToken,
+        ...assertion
+      });
+      if (!result.access_token || !result.refresh_token) {
+        throw new Error('无法登录');
+      }
+      localStorage.setItem(ACCESS_TOKEN_KEY, result.access_token);
+      localStorage.setItem(REFRESH_TOKEN_KEY, result.refresh_token);
+      setTwoFaToken('');
+      setToken(result.access_token);
+      const currentUser = await api.get<UserMe>('/api/v1/auth/me');
+      setUser(currentUser);
+    },
+    [api, twoFaToken]
+  );
+
   const cancelTwoFa = useCallback(() => {
     setTwoFaToken('');
     setMfaMethod('totp');
@@ -195,11 +244,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeCasTicket,
       completeSamlTicket,
       verifyTwoFa,
+      prepareSecurityKeyLogin,
+      completeSecurityKeyLogin,
       cancelTwoFa,
       logout,
       setUser
     }),
-    [token, user, api, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, completeSamlTicket, verifyTwoFa, cancelTwoFa, logout]
+    [token, user, api, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, completeSamlTicket, verifyTwoFa, prepareSecurityKeyLogin, completeSecurityKeyLogin, cancelTwoFa, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

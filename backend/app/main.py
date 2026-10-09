@@ -35,6 +35,7 @@ from app.api import (
     radius,
     rbac,
     saml,
+    security_keys,
     session_recordings,
     session_sharing,
     sessions,
@@ -86,6 +87,8 @@ app.include_router(auth.users_router, prefix="/api/v1")
 app.include_router(oidc.router, prefix="/api/v1")
 app.include_router(oauth2.router, prefix="/api/v1")
 app.include_router(passkeys.router, prefix="/api/v1")
+app.include_router(security_keys.router, prefix="/api/v1")
+app.include_router(security_keys.admin_router, prefix="/api/v1")
 app.include_router(cas.router, prefix="/api/v1")
 app.include_router(saml.router, prefix="/api/v1")
 app.include_router(radius.router, prefix="/api/v1")

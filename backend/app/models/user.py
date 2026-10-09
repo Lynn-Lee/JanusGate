@@ -29,6 +29,8 @@ class User(Base):
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     email_mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sms_mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # 至少一把安全密钥时为真。与凭据行在同一事务里更新，登录优先级只读这个标志。
+    security_key_mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     password_changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

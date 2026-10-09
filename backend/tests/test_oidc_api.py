@@ -435,6 +435,41 @@ def test_callback_success_exchange_ticket(monkeypatch: pytest.MonkeyPatch) -> No
     assert body["requires_2fa"] is False
 
 
+def test_callback_prefers_security_key_over_totp(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_db(
+        FakeDB(
+            ScalarResult(provider()),
+            ScalarResult(user(security_key_mfa_enabled=True, totp_enabled=True)),
+        )
+    )
+    redis = install_redis()
+    monkeypatch.setattr(oidc_api, "oidc_service", OidcService(transport=mock_idp_transport()))
+    redis.store["oidc:state:st-key"] = json.dumps(
+        {
+            "tenant_id": "default",
+            "provider_id": "oidc-1",
+            "code_verifier": "verifier",
+            "nonce": "n",
+            "next": "/assets",
+            "callback_url": "http://testserver/api/v1/auth/oidc/callback",
+        }
+    )
+    with TestClient(app) as client:
+        resp = client.get(
+            "/api/v1/auth/oidc/callback",
+            params={"code": "c1", "state": "st-key"},
+            follow_redirects=False,
+        )
+        ticket = parse_qs(urlparse(resp.headers["location"]).query)["ticket"][0]
+        exchanged = client.post("/api/v1/auth/oidc/exchange", json={"ticket": ticket})
+    assert resp.status_code == 302
+    assert exchanged.status_code == 200
+    body = exchanged.json()
+    assert body["requires_2fa"] is True
+    assert body["mfa_method"] == "security_key"
+    assert body["access_token"] == ""
+
+
 def test_pkce_challenge_is_s256() -> None:
     from app.services import oidc as oidc_svc
 
