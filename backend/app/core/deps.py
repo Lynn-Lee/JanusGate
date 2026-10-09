@@ -70,11 +70,16 @@ async def current_user(
         raise _UNAUTHORIZED
 
     issued_at = _coerce_timestamp(payload.get("iat"))
-    if await password_change_rejects_issued_token(
+    if password_change_rejects_issued_token(
+        issued_at=issued_at,
+        password_changed_at=getattr(db_user, "password_changed_at", None),
+    ):
+        raise _UNAUTHORIZED
+    if await session_revocation_rejects_issued_token(
         redis,
         user_id=db_user.id,
         issued_at=issued_at,
-        password_changed_at=getattr(db_user, "password_changed_at", None),
+        sessions_revoked_at=getattr(db_user, "sessions_revoked_at", None),
         session_id=login_session_id(payload),
     ):
         raise _UNAUTHORIZED
@@ -144,29 +149,46 @@ def login_session_id(payload: dict[str, Any]) -> str | None:
     return None
 
 
-async def password_change_rejects_issued_token(
-    redis: Redis,
+def password_change_rejects_issued_token(
     *,
-    user_id: int | str,
     issued_at: datetime | None,
     password_changed_at: datetime | None,
-    session_id: str | None = None,
 ) -> bool:
     """口令变更截止线是否作废这枚登录令牌。
 
-    早于 ``password_changed_at`` 的访问令牌和 refresh 不能再用。安全密钥登记会把
-    截止线拨到下一整秒，并在 Redis 记下当前会话 id；只有截止线就是那一整秒、
-    且令牌的会话 id 与保留 id 相同，才继续有效。同一秒签发的其它会话也会作废。
-    没有签发时间时返回 True。Redis 没有保留记录，或截止线已被另一次口令变更替换时，
-    早于截止线的令牌一律作废。
+    早于 ``password_changed_at`` 的访问令牌和 refresh 不能再用。
+    没有签发时间时返回 True。登记安全密钥不改这个字段。
     """
 
     if issued_at is None:
         return True
     changed = _coerce_datetime(password_changed_at)
-    if changed is None or issued_at >= changed:
+    return bool(changed and issued_at < changed)
+
+
+async def session_revocation_rejects_issued_token(
+    redis: Redis,
+    *,
+    user_id: int | str,
+    issued_at: datetime | None,
+    sessions_revoked_at: datetime | None,
+    session_id: str | None,
+) -> bool:
+    """安全密钥登记的会话截止线是否作废这枚登录令牌。
+
+    早于 ``sessions_revoked_at`` 的访问令牌和 refresh 默认作废。只有 Redis 里的
+    保留记录对上这次截止线，且令牌的会话 id 相同，才继续有效。Redis 不可用、
+    记录缺失或已过期时返回 True：当前会话也要重新登录，已作废的令牌不会恢复。
+    没有登记过截止线时返回 False。
+    """
+
+    revoked_at = _coerce_datetime(sessions_revoked_at)
+    if issued_at is None or revoked_at is None or issued_at >= revoked_at:
         return False
-    raw = await redis.get(f"{KEPT_LOGIN_SESSION_PREFIX}{user_id}")
+    try:
+        raw = await redis.get(f"{KEPT_LOGIN_SESSION_PREFIX}{user_id}")
+    except Exception:
+        return True
     if raw is None or not session_id:
         return True
     text = raw.decode() if isinstance(raw, bytes) else str(raw)
@@ -177,9 +199,15 @@ async def password_change_rejects_issued_token(
         cutoff_epoch = int(cutoff_text)
     except ValueError:
         return True
-    if changed.microsecond != 0 or _epoch_seconds(changed) != cutoff_epoch:
+    if revoked_at.microsecond != 0 or _epoch_seconds(revoked_at) != cutoff_epoch:
         return True
     return kept_id != session_id
+
+
+def keep_record_ttl_seconds() -> int:
+    """保留记录至少覆盖一枚 refresh 的完整寿命。"""
+
+    return settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
 
 
 async def remember_current_login_session(
@@ -191,14 +219,14 @@ async def remember_current_login_session(
 ) -> None:
     """记住当前登录会话 id，供截止线校验放行这一次会话的访问令牌和 refresh。
 
-    值是截止线的 Unix 秒和会话 id，不含令牌。保留时长与 refresh 相同。
+    值是截止线的 Unix 秒和会话 id，不含令牌。写入失败时抛出异常，调用方仍应
+    推进截止线，让当前会话也重新登录。
     """
 
-    ttl = settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
     await redis.set(
         f"{KEPT_LOGIN_SESSION_PREFIX}{user_id}",
         f"{_epoch_seconds(cutoff)}:{session_id}",
-        ex=ttl,
+        ex=keep_record_ttl_seconds(),
     )
 
 
