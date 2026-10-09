@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.asyncio import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,7 +57,10 @@ async def current_user(
     jti = payload.get("jti")
     if not jti:
         raise _UNAUTHORIZED
-    blacklisted = await redis.get(f"jwt:blacklist:{jti}")
+    try:
+        blacklisted = await redis.get(f"jwt:blacklist:{jti}")
+    except (ConnectionError, RedisConnectionError):
+        raise _UNAUTHORIZED from None
     if blacklisted:
         raise _UNAUTHORIZED
 
