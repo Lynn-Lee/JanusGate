@@ -1,4 +1,5 @@
 import { Button, Card, Descriptions, Drawer, Input, Modal, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { GraphicalReplayView } from '../components/GraphicalReplayView';
@@ -46,6 +47,64 @@ export function safeMetadata(metadata: Record<string, unknown>) {
     2
   );
 }
+
+function displayActor(record: AuditEvent): string {
+  if (record.actor_id === 'system' || record.actor_username === 'system') {
+    return '系统';
+  }
+  return record.actor_username || record.actor_id;
+}
+
+function passwordChangeMode(record: AuditEvent): string {
+  if (record.action === 'credential.rotate') return '自动轮换';
+  if (record.action === 'password.change') return '自助';
+  return record.action;
+}
+
+function statusLabel(record: AuditEvent): string {
+  if (record.metadata.status === 'completed') return '成功';
+  if (record.metadata.status === 'failed') return '失败';
+  return record.message || '-';
+}
+
+function accountLabel(record: AuditEvent): string {
+  const username = record.metadata.account_username;
+  if (typeof username === 'string' && username) return username;
+  return `${record.resource_type}:${record.resource_id}`;
+}
+
+const operateColumns: ColumnsType<AuditEvent> = [
+  { title: '时间', dataIndex: 'created_at' },
+  { title: '操作人', render: (_value, record) => displayActor(record) },
+  { title: '动作', dataIndex: 'action' },
+  { title: '资源', render: (_value, record) => `${record.resource_type}:${record.resource_id}` },
+  { title: '摘要', dataIndex: 'message', render: (value: string | null) => value || '-' }
+];
+
+const passwordColumns: ColumnsType<AuditEvent> = [
+  { title: '时间', dataIndex: 'created_at' },
+  { title: '操作人或系统', render: (_value, record) => displayActor(record) },
+  { title: '账号', render: (_value, record) => accountLabel(record) },
+  { title: '方式', render: (_value, record) => passwordChangeMode(record) },
+  { title: '结果', render: (_value, record) => statusLabel(record) }
+];
+
+const jobColumns: ColumnsType<AuditEvent> = [
+  { title: '时间', dataIndex: 'created_at' },
+  { title: '发起人', render: (_value, record) => displayActor(record) },
+  { title: '作业类型', render: (_value, record) => String(record.metadata.job_type || '-') },
+  {
+    title: '目标数',
+    render: (_value, record) => (typeof record.metadata.target_count === 'number' ? String(record.metadata.target_count) : '-')
+  },
+  { title: '结果', render: (_value, record) => statusLabel(record) }
+];
+
+const typedColumns: Record<string, ColumnsType<AuditEvent> | undefined> = {
+  operate: operateColumns,
+  password: passwordColumns,
+  job: jobColumns
+};
 
 export function AuditsPage() {
   const { api } = useAuth();
@@ -125,7 +184,11 @@ export function AuditsPage() {
     }
   };
 
-  const renderEventTable = (source: ReturnType<typeof useApiData<AuditListResponse>>, emptyText: string) => (
+  const renderEventTable = (
+    source: ReturnType<typeof useApiData<AuditListResponse>>,
+    emptyText: string,
+    columns?: ColumnsType<AuditEvent>
+  ) => (
     <>
       {source.loading ? <LoadingState /> : null}
       {source.error ? <ErrorState message={source.error} onRetry={source.reload} /> : null}
@@ -138,7 +201,7 @@ export function AuditsPage() {
           }))}
           pagination={{ pageSize: 10 }}
           locale={{ emptyText }}
-          columns={[
+          columns={columns ?? [
             { title: '时间', dataIndex: 'created_at' },
             { title: 'Actor', dataIndex: 'actor_username' },
             { title: '事件类型', dataIndex: 'event_type' },
@@ -228,7 +291,7 @@ export function AuditsPage() {
             ...typedLogTabs.map((tab) => ({
               key: tab.key,
               label: tab.label,
-              children: renderEventTable(typedSources[tab.key], `暂无${tab.label}。`)
+              children: renderEventTable(typedSources[tab.key], `暂无${tab.label}。`, typedColumns[tab.key])
             })),
             {
               key: 'online',
