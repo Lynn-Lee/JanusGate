@@ -89,7 +89,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore | 更广风险类型。恢复失败已记 `restore_failed` |
 | #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
-| #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `b7c5ee248`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节） |
+| #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `cc10d9535`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节） |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据 | 真实目标机批量执行验收 |
 | #t78 审计与会话 | 代码已合入，现场未验收 | 操作、活动、文件传输、改密、作业、在线会话。会话共享和观察 WebSocket。端点路由。数据库或 Elasticsearch/OpenSearch 检索 | 集成应用日志。真实环境录像验收 |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
@@ -123,7 +123,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 16. `backend/app/services/passkey_auth.py` 约 128–129 行：`sign_count == 0` 无条件接受，并会把已保存的非 0 计数写回 0。这是既有行为。建议在已保存计数非 0 时拒绝 0。
 17. 并发删除最后一把安全密钥时，审计序号可能冲突并返回 500。在 PostgreSQL 上可能留下「标志为 true、密钥为 0」的状态，用户会被锁在登录外，直到管理员清除。建议对用户行 `SELECT ... FOR UPDATE`。下一小步处理。
 18. `sign_count` 列是 INTEGER，存不下大于 2^31-1 的 uint32。真实硬件几乎不会碰到。
-19. 资产网关会话没有按用户撤销的入口。登记安全密钥只作废该用户的登录会话和 refresh，不会关闭 `sessions` 表里的资产网关会话。
+19. 资产网关会话没有按用户撤销的入口。登记安全密钥只作废该用户的登录会话和 refresh，不会关闭 `sessions` 表里的资产网关会话。会话共享 WebSocket（`session_sharing.py` 的 `/joins/{join_id}/ws`）凭分享 token 接入，图形会话 WebSocket（`sessions/routes.py` 的 `/graphical/{lease_id}/ws`）凭租约 ticket 接入，两者都不检查登录截止线 `sessions_revoked_at`。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
