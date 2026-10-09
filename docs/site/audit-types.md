@@ -32,14 +32,18 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 
 | 动作 | category | 挂点 | 摘要 / metadata |
 | --- | --- | --- | --- |
-| `asset.create` / `asset.update` / `asset.delete` | `operate` | `POST/PATCH/DELETE /api/v1/assets/` | 操作人 id 和用户名、资源、动作、时间、租户。更新只记 `changed_fields` 字段名 |
-| `account.create` / `account.update` | `operate` | `POST/PATCH /api/v1/accounts/` | 创建记用户名、协议、资产 id。更新只记改过的字段名，不记值 |
-| `account.rotation.schedule` | `operate` | `POST /api/v1/accounts/{id}/rotations` | 轮换 id、协议。这是发起轮换，不是轮换结果 |
+| `asset.create` / `asset.update` / `asset.delete` | `operate` | `POST/PATCH/DELETE /api/v1/assets/` | 写入时保存 `resource_name`（资产名），删除后仍可显示。更新只记 `changed_fields` 字段名 |
+| `account.create` / `account.update` | `operate` | `POST/PATCH /api/v1/accounts/` | `resource_name` 是账号名。创建另记协议、资产 id。更新只记改过的字段名，不记值 |
+| `account.rotation.schedule` | `operate` | `POST /api/v1/accounts/{id}/rotations` | `resource_name`、轮换 id、协议。这是发起轮换，不是轮换结果 |
 | `password.change` | `password_change` | `POST /api/v1/auth/password/change` | 自助改密。不记旧密码或新密码 |
-| `credential.rotate` | `password_change` | `CredentialRotationWorker.run_due_rotations` 与 `CredentialRotateWorkerHandler.__call__` | 成功和失败都记。metadata 为 `rotation_id`、`protocol`、`status`、`account_username`。操作人用 `requested_by`，空白则记 `system` |
+| `credential.rotate` | `password_change` | `CredentialRotationWorker.run_due_rotations` 与 `CredentialRotateWorkerHandler.__call__` | 成功和失败都记。metadata 为 `rotation_id`、`protocol`、`status`、`account_username`、`asset_name`。不记失败原因原文。操作人用 `requested_by`，空白则记 `system` |
 | `job.completed` / `job.failed` | `job` | `AnsiblePlaybookWorkerHandler._record_run`、`AnsibleAdhocWorkerHandler._record_run` | `job_type` 为 `ansible.playbook` 或 `job.adhoc`。metadata 含 playbook 名、check mode、目标数、错误码。`running` 不写。`sync_job_execution` 不写，避免一次终态双写 |
 
-控制台仍是 `/audits` 里的「操作日志 / 改密日志 / 作业日志」三个已有标签。操作日志列为时间、操作人、动作、资源、摘要。改密日志列为时间、操作人或系统、账号、方式（自助或自动轮换）、结果。作业日志列为时间、发起人、作业类型、目标数、结果。没有新页面，也没有新导航。
+控制台仍是 `/audits` 里的「操作日志 / 改密日志 / 作业日志」三个已有标签，按时间新到旧排列，空态都是「还没有记录」。三个标签只在页内做小映射，对不上的值回退显示原始 `event_type`。没有过滤、导出或详情抽屉，也没有新页面或新导航。
+
+- 操作日志：时间、操作人、动作（创建 / 更新 / 删除 / 发起轮换）、资源（`资产 · 名称` 或 `账号 · 名称`）、摘要（更新为「修改了：字段名」，其它为「—」）。
+- 改密日志：时间、操作人（无发起人时显示「系统」）、账号（`账号名 @ 资产名`）、方式（自助改密 / 轮换）、结果（成功 / 失败，不显示错误原文）。
+- 作业日志：时间、发起人、作业类型（`Playbook：名称`，检查模式追加「（检查模式）」；临时命令显示「临时命令」）、目标数、结果。
 
 ## 未接的动作
 
