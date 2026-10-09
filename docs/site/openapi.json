@@ -1276,6 +1276,90 @@
         ]
       }
     },
+    "/api/v1/auth/login-requests": {
+      "post": {
+        "tags": [
+          "认证"
+        ],
+        "summary": "Create Login Request",
+        "description": "登录页主动申请：凭账号密码开/复用 login_request 工单，不签发会话。",
+        "operationId": "create_login_request_api_v1_auth_login_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Login Request Api V1 Auth Login Requests Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/": {
       "get": {
         "tags": [
@@ -2771,6 +2855,856 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/security-keys/": {
+      "get": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "List Security Keys",
+        "operationId": "list_security_keys_api_v1_auth_security_keys__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityKeyListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/security-keys/step-up/options": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Step Up Options",
+        "operationId": "step_up_options_api_v1_auth_security_keys_step_up_options_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpOptionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpOptionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/security-keys/step-up/send": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Step Up Send",
+        "operationId": "step_up_send_api_v1_auth_security_keys_step_up_send_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Step Up Send Api V1 Auth Security Keys Step Up Send Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/security-keys/step-up": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Step Up",
+        "operationId": "step_up_api_v1_auth_security_keys_step_up_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/security-keys/register/options": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Register Options",
+        "operationId": "register_options_api_v1_auth_security_keys_register_options_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterOptionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterOptionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/security-keys/register": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Register Security Key",
+        "operationId": "register_security_key_api_v1_auth_security_keys_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityKeyItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/security-keys/{key_id}/delete": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Delete Security Key",
+        "operationId": "delete_security_key_api_v1_auth_security_keys__key_id__delete_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Key Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/security-keys/login/options": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Login Options",
+        "operationId": "login_options_api_v1_auth_security_keys_login_options_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginOptionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginOptionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/security-keys/login": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Login Security Key",
+        "operationId": "login_security_key_api_v1_auth_security_keys_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginAssertionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{user_id}/security-keys/clear": {
+      "post": {
+        "tags": [
+          "安全密钥"
+        ],
+        "summary": "Admin Clear Security Keys",
+        "description": "管理员清除他人的全部安全密钥。不能清除自己的。不返回公钥。",
+        "operationId": "admin_clear_security_keys_api_v1_admin_users__user_id__security_keys_clear_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminClearRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminClearResponse"
                 }
               }
             }
@@ -12626,6 +13560,638 @@
         }
       }
     },
+    "/api/v1/user-groups/": {
+      "get": {
+        "tags": [
+          "用户组"
+        ],
+        "summary": "List User Groups",
+        "operationId": "list_user_groups_api_v1_user_groups__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enabled"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserGroupListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "用户组"
+        ],
+        "summary": "Create User Group",
+        "operationId": "create_user_group_api_v1_user_groups__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserGroupCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user-groups/{group_id}": {
+      "get": {
+        "tags": [
+          "用户组"
+        ],
+        "summary": "Get User Group",
+        "operationId": "get_user_group_api_v1_user_groups__group_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "用户组"
+        ],
+        "summary": "Update User Group",
+        "operationId": "update_user_group_api_v1_user_groups__group_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserGroupUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "用户组"
+        ],
+        "summary": "Delete User Group",
+        "description": "删除用户组：移除资产授权与角色绑定；成员账号保留。",
+        "operationId": "delete_user_group_api_v1_user_groups__group_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user-groups/{group_id}/members": {
+      "post": {
+        "tags": [
+          "用户组"
+        ],
+        "summary": "Add Members",
+        "operationId": "add_members_api_v1_user_groups__group_id__members_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserGroupMemberAdd"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user-groups/{group_id}/members/{user_id}": {
+      "delete": {
+        "tags": [
+          "用户组"
+        ],
+        "summary": "Remove Member",
+        "operationId": "remove_member_api_v1_user_groups__group_id__members__user_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/connectors/": {
       "get": {
         "tags": [
@@ -16560,6 +18126,96 @@
         }
       }
     },
+    "/api/v1/session-recordings/graphical-replayable": {
+      "get": {
+        "tags": [
+          "会话录制"
+        ],
+        "summary": "List Graphical Replayable",
+        "description": "批量查询哪些会话有可重放图形录像；用于列表行显示「重放」。",
+        "operationId": "list_graphical_replayable_api_v1_session_recordings_graphical_replayable_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 8000,
+              "default": "",
+              "title": "Session Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphicalReplayableMapResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/session-recordings/commands": {
       "get": {
         "tags": [
@@ -16767,6 +18423,182 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session-recordings/{recording_id}/graphical-playback": {
+      "get": {
+        "tags": [
+          "会话录制"
+        ],
+        "summary": "Get Graphical Playback Session",
+        "description": "控制台内重放：同租户 + completed + hash 一致才返回；跨租户 404。",
+        "operationId": "get_graphical_playback_session_api_v1_session_recordings__recording_id__graphical_playback_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "recording_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Recording Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphicalPlaybackSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}/graphical-recording": {
+      "get": {
+        "tags": [
+          "会话录制"
+        ],
+        "summary": "Get Session Graphical Recording",
+        "description": "会话/审计行「重放」入口：无可重放录像时 404（不存在）。",
+        "operationId": "get_session_graphical_recording_api_v1_sessions__session_id__graphical_recording_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphicalPlaybackSessionResponse"
+                }
               }
             }
           },
@@ -20005,6 +21837,93 @@
         ]
       }
     },
+    "/api/v1/workflows/asset-login-reviews": {
+      "post": {
+        "tags": [
+          "Workflow/JIT"
+        ],
+        "summary": "Create Asset Login Review",
+        "description": "资产连接拦截后的主动申请：开/复用 asset_login_review 工单。",
+        "operationId": "create_asset_login_review_api_v1_workflows_asset_login_reviews_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRequestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/tenancy/organizations": {
       "get": {
         "tags": [
@@ -22534,6 +24453,37 @@
         ],
         "title": "AccountVerifyJobResponse"
       },
+      "AdminClearRequest": {
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirm"
+        ],
+        "title": "AdminClearRequest"
+      },
+      "AdminClearResponse": {
+        "properties": {
+          "cleared": {
+            "type": "integer",
+            "title": "Cleared"
+          },
+          "other_mfa_remaining": {
+            "type": "boolean",
+            "title": "Other Mfa Remaining"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cleared",
+          "other_mfa_remaining"
+        ],
+        "title": "AdminClearResponse"
+      },
       "ApprovalPolicyCreate": {
         "properties": {
           "resource_selector": {
@@ -24760,6 +26710,24 @@
         ],
         "title": "CreateApiKeyRequest"
       },
+      "CredentialDescriptor": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "public-key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "CredentialDescriptor"
+      },
       "CredentialRotationCreate": {
         "properties": {
           "reason": {
@@ -25289,6 +27257,21 @@
         "type": "object",
         "title": "DataMaskingRuleUpdate"
       },
+      "DeleteRequest": {
+        "properties": {
+          "step_up_token": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 8,
+            "title": "Step Up Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step_up_token"
+        ],
+        "title": "DeleteRequest"
+      },
       "EffectiveRbacResponse": {
         "properties": {
           "permissions": {
@@ -25703,6 +27686,103 @@
         ],
         "title": "FileTransferStatus"
       },
+      "GraphicalAuditMark": {
+        "properties": {
+          "offset_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "offset_ms"
+        ],
+        "title": "GraphicalAuditMark"
+      },
+      "GraphicalPlaybackSessionResponse": {
+        "properties": {
+          "recording_id": {
+            "type": "integer",
+            "title": "Recording Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "storage_uri": {
+            "type": "string",
+            "title": "Storage Uri"
+          },
+          "byte_count": {
+            "type": "integer",
+            "title": "Byte Count"
+          },
+          "content_sha256": {
+            "type": "string",
+            "title": "Content Sha256"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ended At"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "subject_id": {
+            "type": "string",
+            "title": "Subject Id"
+          },
+          "asset_id": {
+            "type": "string",
+            "title": "Asset Id"
+          },
+          "account_id": {
+            "type": "string",
+            "title": "Account Id"
+          },
+          "protocol": {
+            "type": "string",
+            "title": "Protocol"
+          },
+          "audit_marks": {
+            "items": {
+              "$ref": "#/components/schemas/GraphicalAuditMark"
+            },
+            "type": "array",
+            "title": "Audit Marks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recording_id",
+          "tenant_id",
+          "status",
+          "storage_uri",
+          "byte_count",
+          "content_sha256",
+          "started_at",
+          "ended_at",
+          "session_id",
+          "subject_id",
+          "asset_id",
+          "account_id",
+          "protocol"
+        ],
+        "title": "GraphicalPlaybackSessionResponse",
+        "description": "控制台内重放页顶栏 + 播放契约；跨租户调用方应收到 404。"
+      },
       "GraphicalRecordingManifestResponse": {
         "properties": {
           "recording_id": {
@@ -25752,6 +27832,23 @@
           "ended_at"
         ],
         "title": "GraphicalRecordingManifestResponse"
+      },
+      "GraphicalReplayableMapResponse": {
+        "properties": {
+          "items": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "GraphicalReplayableMapResponse",
+        "description": "session_id → recording_id，仅含同租户可重放录像。"
       },
       "GraphicalSessionTokenRequest": {
         "properties": {
@@ -26943,6 +29040,13 @@
             "maxLength": 64,
             "minLength": 1,
             "title": "Subject Id"
+          },
+          "reviewer_subject_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reviewer Subject Ids"
           }
         },
         "type": "object",
@@ -27001,6 +29105,13 @@
             "type": "string",
             "title": "Subject Username",
             "default": ""
+          },
+          "reviewer_subject_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reviewer Subject Ids"
           },
           "created_at": {
             "anyOf": [
@@ -27090,10 +29201,74 @@
               }
             ],
             "title": "Subject Id"
+          },
+          "reviewer_subject_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Subject Ids"
           }
         },
         "type": "object",
         "title": "LoginAclUpdate"
+      },
+      "LoginAssertionRequest": {
+        "properties": {
+          "two_fa_token": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 8,
+            "title": "Two Fa Token"
+          },
+          "challenge_id": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 8,
+            "title": "Challenge Id"
+          },
+          "credential_id": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 8,
+            "title": "Credential Id"
+          },
+          "client_data_json": {
+            "type": "string",
+            "maxLength": 8192,
+            "minLength": 8,
+            "title": "Client Data Json"
+          },
+          "authenticator_data": {
+            "type": "string",
+            "maxLength": 8192,
+            "minLength": 8,
+            "title": "Authenticator Data"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 8,
+            "title": "Signature"
+          }
+        },
+        "type": "object",
+        "required": [
+          "two_fa_token",
+          "challenge_id",
+          "credential_id",
+          "client_data_json",
+          "authenticator_data",
+          "signature"
+        ],
+        "title": "LoginAssertionRequest"
       },
       "LoginAssetAclCreate": {
         "properties": {
@@ -27161,6 +29336,13 @@
               }
             ],
             "title": "Time End"
+          },
+          "reviewer_subject_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reviewer Subject Ids"
           }
         },
         "type": "object",
@@ -27252,6 +29434,13 @@
               }
             ],
             "title": "Time End"
+          },
+          "reviewer_subject_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reviewer Subject Ids"
           },
           "created_at": {
             "anyOf": [
@@ -27394,10 +29583,80 @@
               }
             ],
             "title": "Time End"
+          },
+          "reviewer_subject_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Subject Ids"
           }
         },
         "type": "object",
         "title": "LoginAssetAclUpdate"
+      },
+      "LoginOptionsRequest": {
+        "properties": {
+          "two_fa_token": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 8,
+            "title": "Two Fa Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "two_fa_token"
+        ],
+        "title": "LoginOptionsRequest"
+      },
+      "LoginOptionsResponse": {
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "title": "Challenge Id"
+          },
+          "challenge": {
+            "type": "string",
+            "title": "Challenge"
+          },
+          "rp_id": {
+            "type": "string",
+            "title": "Rp Id"
+          },
+          "allow_credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialDescriptor"
+            },
+            "type": "array",
+            "title": "Allow Credentials"
+          },
+          "user_verification": {
+            "type": "string",
+            "title": "User Verification",
+            "default": "discouraged"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "title": "Timeout Ms",
+            "default": 60000
+          }
+        },
+        "type": "object",
+        "required": [
+          "challenge_id",
+          "challenge",
+          "rp_id",
+          "allow_credentials"
+        ],
+        "title": "LoginOptionsResponse"
       },
       "LoginRequest": {
         "properties": {
@@ -28360,10 +30619,11 @@
         "type": "string",
         "enum": [
           "reject",
-          "accept"
+          "accept",
+          "review"
         ],
         "title": "OverlayAclAction",
-        "description": "登录 / 资产登录 / 连接方式 overlay ACL 的动作：仅拒绝或放行。"
+        "description": "登录 / 资产登录 / 连接方式 overlay ACL 的动作。\n\n``review`` 仅用于登录 ACL 与资产登录 ACL；连接方式 ACL 仍只有 accept/reject。"
       },
       "PasskeyItem": {
         "properties": {
@@ -28822,6 +31082,11 @@
             ],
             "title": "Driver Module"
           },
+          "channel_wired": {
+            "type": "boolean",
+            "title": "Channel Wired",
+            "default": false
+          },
           "is_primary": {
             "type": "boolean",
             "title": "Is Primary"
@@ -29226,6 +31491,11 @@
           "is_builtin": {
             "type": "boolean",
             "title": "Is Builtin"
+          },
+          "channel_wired": {
+            "type": "boolean",
+            "title": "Channel Wired",
+            "default": false
           }
         },
         "type": "object",
@@ -29240,6 +31510,22 @@
           "is_builtin"
         ],
         "title": "ProtocolResponse"
+      },
+      "PubKeyCredParam": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "public-key"
+          },
+          "alg": {
+            "type": "integer",
+            "title": "Alg",
+            "default": -7
+          }
+        },
+        "type": "object",
+        "title": "PubKeyCredParam"
       },
       "RadiusSettingsResponse": {
         "properties": {
@@ -29325,6 +31611,161 @@
         },
         "type": "object",
         "title": "RadiusSettingsUpdate"
+      },
+      "RegisterOptionsRequest": {
+        "properties": {
+          "step_up_token": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 8,
+            "title": "Step Up Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step_up_token"
+        ],
+        "title": "RegisterOptionsRequest"
+      },
+      "RegisterOptionsResponse": {
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "title": "Challenge Id"
+          },
+          "challenge": {
+            "type": "string",
+            "title": "Challenge"
+          },
+          "rp_id": {
+            "type": "string",
+            "title": "Rp Id"
+          },
+          "rp_name": {
+            "type": "string",
+            "title": "Rp Name"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user_name": {
+            "type": "string",
+            "title": "User Name"
+          },
+          "user_display_name": {
+            "type": "string",
+            "title": "User Display Name"
+          },
+          "exclude_credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialDescriptor"
+            },
+            "type": "array",
+            "title": "Exclude Credentials"
+          },
+          "authenticator_attachment": {
+            "type": "string",
+            "title": "Authenticator Attachment",
+            "default": "cross-platform"
+          },
+          "resident_key": {
+            "type": "string",
+            "title": "Resident Key",
+            "default": "discouraged"
+          },
+          "user_verification": {
+            "type": "string",
+            "title": "User Verification",
+            "default": "discouraged"
+          },
+          "attestation": {
+            "type": "string",
+            "title": "Attestation",
+            "default": "none"
+          },
+          "pub_key_cred_params": {
+            "items": {
+              "$ref": "#/components/schemas/PubKeyCredParam"
+            },
+            "type": "array",
+            "title": "Pub Key Cred Params"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "title": "Timeout Ms",
+            "default": 60000
+          }
+        },
+        "type": "object",
+        "required": [
+          "challenge_id",
+          "challenge",
+          "rp_id",
+          "rp_name",
+          "user_id",
+          "user_name",
+          "user_display_name",
+          "exclude_credentials"
+        ],
+        "title": "RegisterOptionsResponse"
+      },
+      "RegisterRequest": {
+        "properties": {
+          "step_up_token": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 8,
+            "title": "Step Up Token"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "challenge_id": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 8,
+            "title": "Challenge Id"
+          },
+          "credential_id": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 8,
+            "title": "Credential Id"
+          },
+          "client_data_json": {
+            "type": "string",
+            "maxLength": 8192,
+            "minLength": 8,
+            "title": "Client Data Json"
+          },
+          "authenticator_data": {
+            "type": "string",
+            "maxLength": 8192,
+            "minLength": 8,
+            "title": "Authenticator Data"
+          },
+          "public_key_spki": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 8,
+            "title": "Public Key Spki"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step_up_token",
+          "name",
+          "challenge_id",
+          "credential_id",
+          "client_data_json",
+          "authenticator_data",
+          "public_key_spki"
+        ],
+        "title": "RegisterRequest"
       },
       "ReportCreate": {
         "properties": {
@@ -29950,6 +32391,51 @@
         ],
         "title": "SchedulerTickResponse"
       },
+      "SecurityKeyItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "title": "SecurityKeyItem"
+      },
+      "SecurityKeyListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityKeyItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "SecurityKeyListResponse"
+      },
       "SessionCloseRequest": {
         "properties": {
           "reason": {
@@ -30219,6 +32705,12 @@
             "maxLength": 253,
             "title": "Container",
             "default": ""
+          },
+          "k8s_stream_mode": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "K8S Stream Mode",
+            "default": "pty"
           }
         },
         "type": "object",
@@ -31124,6 +33616,128 @@
         ],
         "title": "SshCertificateRevokeRequest"
       },
+      "StepUpOptionsRequest": {
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "register",
+              "delete"
+            ],
+            "title": "Purpose"
+          }
+        },
+        "type": "object",
+        "required": [
+          "purpose"
+        ],
+        "title": "StepUpOptionsRequest"
+      },
+      "StepUpOptionsResponse": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "challenge_id": {
+            "type": "string",
+            "title": "Challenge Id",
+            "default": ""
+          },
+          "challenge": {
+            "type": "string",
+            "title": "Challenge",
+            "default": ""
+          },
+          "rp_id": {
+            "type": "string",
+            "title": "Rp Id",
+            "default": ""
+          },
+          "allow_credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialDescriptor"
+            },
+            "type": "array",
+            "title": "Allow Credentials"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "title": "Timeout Ms",
+            "default": 60000
+          },
+          "user_verification": {
+            "type": "string",
+            "title": "User Verification",
+            "default": "discouraged"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method"
+        ],
+        "title": "StepUpOptionsResponse"
+      },
+      "StepUpRequest": {
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "register",
+              "delete"
+            ],
+            "title": "Purpose"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "default": ""
+          },
+          "challenge_id": {
+            "type": "string",
+            "title": "Challenge Id",
+            "default": ""
+          },
+          "credential_id": {
+            "type": "string",
+            "title": "Credential Id",
+            "default": ""
+          },
+          "client_data_json": {
+            "type": "string",
+            "title": "Client Data Json",
+            "default": ""
+          },
+          "authenticator_data": {
+            "type": "string",
+            "title": "Authenticator Data",
+            "default": ""
+          },
+          "signature": {
+            "type": "string",
+            "title": "Signature",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "purpose"
+        ],
+        "title": "StepUpRequest"
+      },
+      "StepUpResponse": {
+        "properties": {
+          "step_up_token": {
+            "type": "string",
+            "title": "Step Up Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step_up_token"
+        ],
+        "title": "StepUpResponse"
+      },
       "SubjectRef": {
         "properties": {
           "id": {
@@ -31845,6 +34459,11 @@
             "type": "string",
             "title": "Display Name",
             "default": ""
+          },
+          "auth_type": {
+            "type": "string",
+            "title": "Auth Type",
+            "default": "local"
           }
         },
         "type": "object",
@@ -31874,6 +34493,213 @@
           "total"
         ],
         "title": "UserDirectoryListResponse"
+      },
+      "UserGroupCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "member_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Member Ids"
+          },
+          "role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Role Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "UserGroupCreate"
+      },
+      "UserGroupListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UserGroupResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "UserGroupListResponse"
+      },
+      "UserGroupMemberAdd": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "User Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_ids"
+        ],
+        "title": "UserGroupMemberAdd"
+      },
+      "UserGroupResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "member_count": {
+            "type": "integer",
+            "title": "Member Count"
+          },
+          "member_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Member Ids"
+          },
+          "role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Role Ids"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/UserGroupRoleSummary"
+            },
+            "type": "array",
+            "title": "Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "name",
+          "enabled",
+          "member_count"
+        ],
+        "title": "UserGroupResponse"
+      },
+      "UserGroupRoleSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "display_name"
+        ],
+        "title": "UserGroupRoleSummary"
+      },
+      "UserGroupUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "member_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Ids"
+          },
+          "role_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Ids"
+          }
+        },
+        "type": "object",
+        "title": "UserGroupUpdate"
       },
       "UserMeResponse": {
         "properties": {
@@ -31922,6 +34748,11 @@
             "type": "string",
             "title": "Timezone",
             "default": "Asia/Singapore"
+          },
+          "auth_type": {
+            "type": "string",
+            "title": "Auth Type",
+            "default": "local"
           }
         },
         "type": "object",

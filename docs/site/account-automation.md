@@ -9,7 +9,7 @@ Phase 6 #t73 在 JSON-only 自动化队列上补齐 JumpServer 八类账号作�
 | `account.verify` | Vault 解开后做 SSH 连通性探测 |
 | `account.push` | 仅私钥账号，经已批准主机密钥写入 `authorized_keys` |
 | `account.check` | 只检查配置引用，不读 Vault，不建连 |
-| `account.change_secret` | 复用凭据轮换执行器 |
+| `account.change_secret` | 复用凭据轮换执行器。失败时 `error_code` 只存异常类名或稳定错误码，不存异常原文 |
 | `account.remove` | 已批准主机密钥上的显式远端移除，成功后才标记本地 `removed` |
 | `account.gather` | 用已批准 bootstrap 账号发现用户名，写入无凭据 `discovered` 记录 |
 | `account.verify_gateway` | 账号资产必须是同租户网域网关；主机密钥未批准则不探测、不信任首次见到的密钥 |
