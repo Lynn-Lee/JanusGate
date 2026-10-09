@@ -23,6 +23,7 @@ from app.models.automation import AutomationJobRun
 from app.models.job_center import JobPlaybook
 from app.services.automation_worker import JsonValue, _assert_no_sensitive_payload_keys
 from app.services.job_center import sync_job_execution
+from app.services.persisted_error_code import persisted_error_code
 
 
 @dataclass(frozen=True)
@@ -424,9 +425,7 @@ def _payload_object(payload: dict[str, JsonValue], key: str) -> dict[str, JsonVa
 
 
 def _safe_error_code(exc: Exception) -> str:
-    if exc.args and isinstance(exc.args[0], str) and exc.args[0].isupper():
-        return exc.args[0][:120]
-    return exc.__class__.__name__[:120]
+    return persisted_error_code(exc)
 
 
 def _build_inventory(

@@ -39,22 +39,148 @@
 
 - 资产页面用于查看平台、资产和 JIT 申请入口。
 - 账号托管页面只展示 Vault `secret_id` 引用，不展示凭据明文。
-- 凭据轮换失败时，`credential_rotations.error_code` 只保存异常类名，或在整段异常消息本身就是稳定错误码（仅大写字母、数字和下划线）时保存该错误码。同一次 `credential.rotate` / `account.change_secret` 作业写入 `automation_job_runs.error_code` 时使用同一个值。异常原文、口令和私钥片段不再写入这两列。本修复之前的历史行仍可能含有原始异常文本。可选清理示例见[操作 Runbook](runbooks.md) 的「凭据轮换错误码」；不随版本做数据库迁移。下面的语句同样只改非稳定错误码，`CONNECTOR_ROTATION_FAILED` 这类已有稳定码会保留：
+- 凭据轮换、账号作业（push / verify / backup / gather / remove / gateway verify）以及 playbook、adhoc 失败时，`credential_rotations.error_code` 和 `automation_job_runs.error_code` 只保存白名单中的精确错误码；不在白名单里的异常只保存异常类名，并截断到 120，与 `varchar(120)` 一致。不用正则，也不用 `isupper()`。全大写口令、带前缀的伪造码（例如 `ACCOUNT_SUP3RS3CRET`）、私钥片段和自定义 `__str__` 都不会原样落库。同一次 `credential.rotate` / `account.change_secret` 写入两列时使用同一个值。`GET /api/v1/automation/jobs/runs` 返回作业运行上的这个字段。本修复之前的历史行仍可能含有原始异常文本。可选清理示例见[操作 Runbook](runbooks.md) 的「错误码历史值」；不随版本做数据库迁移。下面的语句只改不在白名单里的值，`CONNECTOR_ROTATION_FAILED` 这类枚举会保留。语句幂等：白名单值不会被改写；已经写成 `LEGACY_ROTATION_ERROR` 的行再次执行仍是同一个值。
 
   ```sql
   UPDATE credential_rotations
   SET error_code = 'LEGACY_ROTATION_ERROR'
   WHERE error_code IS NOT NULL
     AND created_at < TIMESTAMPTZ '2026-10-09 00:00:00+00'
-    AND error_code !~ '^[A-Z][A-Z0-9_]{0,119}$';
+    AND error_code NOT IN (
+      'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
+      'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
+      'ACCOUNT_INACTIVE',
+      'ACCOUNT_NOT_FOUND',
+      'ACCOUNT_NOT_ZONE_GATEWAY',
+      'ACCOUNT_PROTOCOL_MISSING',
+      'ACCOUNT_PUSH_KEY_ONLY',
+      'ACCOUNT_PUSH_SSH_ONLY',
+      'ACCOUNT_REMOVE_SSH_ONLY',
+      'ACCOUNT_SECRET_REFERENCE_MISSING',
+      'ACCOUNT_USERNAME_MISSING',
+      'ACCOUNT_VERIFY_SSH_ONLY',
+      'ADHOC_ARGS_NOT_ALLOWED',
+      'ADHOC_ARGS_REQUIRED',
+      'ADHOC_ARGS_TOO_LONG',
+      'ADHOC_MODULE_NOT_ALLOWED',
+      'ANSIBLE_ADHOC_FAILED',
+      'ANSIBLE_ADHOC_TIMED_OUT',
+      'ANSIBLE_PLAYBOOK_FAILED',
+      'ANSIBLE_PLAYBOOK_NOT_ALLOWED',
+      'ANSIBLE_PLAYBOOK_TIMED_OUT',
+      'ASSET_INACTIVE',
+      'BACKUP_KEY_UNAVAILABLE',
+      'CONNECTOR_ROTATION_FAILED',
+      'GATEWAY_VERIFY_PROBE_FAILED',
+      'HOST_KEY_UNAPPROVED',
+      'KMS_AWS_SDK_UNAVAILABLE',
+      'KMS_UNWRAP_DENIED',
+      'KMS_UNWRAP_RESPONSE_INVALID',
+      'SECRET_DATA_KEY_INVALID',
+      'SECRET_DATA_KEY_MISSING',
+      'SECRET_DECRYPT_FAILED',
+      'SECRET_NOT_FOUND',
+      'SECRET_REVOKED',
+      'SECRET_UNWRAP_APPROVAL_IDENTITY_REQUIRED',
+      'SECRET_UNWRAP_APPROVAL_REQUIRED',
+      'SECRET_UNWRAP_APPROVAL_SCOPE_MISMATCH',
+      'SSH_ACCOUNT_GATHER_EXECUTOR_NOT_CONFIGURED',
+      'SSH_ACCOUNT_REMOVE_EXECUTOR_NOT_CONFIGURED',
+      'SSH_ALGORITHM_NEGOTIATION_FAILED',
+      'SSH_AUTH_FAILED',
+      'SSH_CONNECT_FAILED',
+      'SSH_CONNECT_TIMEOUT',
+      'SSH_CREDENTIAL_MISSING',
+      'SSH_HOST_KEY_REJECTED',
+      'SSH_PRIVATE_KEY_INVALID',
+      'SSH_PUBLIC_KEY_DERIVE_FAILED',
+      'SSH_PUBLIC_KEY_INVALID',
+      'SSH_PUSH_FAILED',
+      'SSH_SFTP_OPEN_FAILED',
+      'SSH_TRUSTED_HOST_KEY_MISSING',
+      'SSH_VERIFY_PROBE_FAILED',
+      'UNSUPPORTED_KMS_WRAPPED_KEY',
+      'VAULT_SECRET_ID_INVALID',
+      'VAULT_SECRET_RESPONSE_INVALID',
+      'VAULT_SECRET_UNAVAILABLE'
+    );
 
   UPDATE automation_job_runs
   SET error_code = 'LEGACY_ROTATION_ERROR'
-  WHERE job_type IN ('credential.rotate', 'account.change_secret')
+  WHERE job_type IN (
+      'credential.rotate',
+      'account.change_secret',
+      'account.verify',
+      'account.push',
+      'account.remove',
+      'account.gather',
+      'account.verify_gateway',
+      'account.backup',
+      'ansible.playbook',
+      'job.adhoc'
+    )
     AND error_code IS NOT NULL
     AND created_at < TIMESTAMPTZ '2026-10-09 00:00:00+00'
-    AND error_code !~ '^[A-Z][A-Z0-9_]{0,119}$';
+    AND error_code NOT IN (
+      'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
+      'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
+      'ACCOUNT_INACTIVE',
+      'ACCOUNT_NOT_FOUND',
+      'ACCOUNT_NOT_ZONE_GATEWAY',
+      'ACCOUNT_PROTOCOL_MISSING',
+      'ACCOUNT_PUSH_KEY_ONLY',
+      'ACCOUNT_PUSH_SSH_ONLY',
+      'ACCOUNT_REMOVE_SSH_ONLY',
+      'ACCOUNT_SECRET_REFERENCE_MISSING',
+      'ACCOUNT_USERNAME_MISSING',
+      'ACCOUNT_VERIFY_SSH_ONLY',
+      'ADHOC_ARGS_NOT_ALLOWED',
+      'ADHOC_ARGS_REQUIRED',
+      'ADHOC_ARGS_TOO_LONG',
+      'ADHOC_MODULE_NOT_ALLOWED',
+      'ANSIBLE_ADHOC_FAILED',
+      'ANSIBLE_ADHOC_TIMED_OUT',
+      'ANSIBLE_PLAYBOOK_FAILED',
+      'ANSIBLE_PLAYBOOK_NOT_ALLOWED',
+      'ANSIBLE_PLAYBOOK_TIMED_OUT',
+      'ASSET_INACTIVE',
+      'BACKUP_KEY_UNAVAILABLE',
+      'CONNECTOR_ROTATION_FAILED',
+      'GATEWAY_VERIFY_PROBE_FAILED',
+      'HOST_KEY_UNAPPROVED',
+      'KMS_AWS_SDK_UNAVAILABLE',
+      'KMS_UNWRAP_DENIED',
+      'KMS_UNWRAP_RESPONSE_INVALID',
+      'SECRET_DATA_KEY_INVALID',
+      'SECRET_DATA_KEY_MISSING',
+      'SECRET_DECRYPT_FAILED',
+      'SECRET_NOT_FOUND',
+      'SECRET_REVOKED',
+      'SECRET_UNWRAP_APPROVAL_IDENTITY_REQUIRED',
+      'SECRET_UNWRAP_APPROVAL_REQUIRED',
+      'SECRET_UNWRAP_APPROVAL_SCOPE_MISMATCH',
+      'SSH_ACCOUNT_GATHER_EXECUTOR_NOT_CONFIGURED',
+      'SSH_ACCOUNT_REMOVE_EXECUTOR_NOT_CONFIGURED',
+      'SSH_ALGORITHM_NEGOTIATION_FAILED',
+      'SSH_AUTH_FAILED',
+      'SSH_CONNECT_FAILED',
+      'SSH_CONNECT_TIMEOUT',
+      'SSH_CREDENTIAL_MISSING',
+      'SSH_HOST_KEY_REJECTED',
+      'SSH_PRIVATE_KEY_INVALID',
+      'SSH_PUBLIC_KEY_DERIVE_FAILED',
+      'SSH_PUBLIC_KEY_INVALID',
+      'SSH_PUSH_FAILED',
+      'SSH_SFTP_OPEN_FAILED',
+      'SSH_TRUSTED_HOST_KEY_MISSING',
+      'SSH_VERIFY_PROBE_FAILED',
+      'UNSUPPORTED_KMS_WRAPPED_KEY',
+      'VAULT_SECRET_ID_INVALID',
+      'VAULT_SECRET_RESPONSE_INVALID',
+      'VAULT_SECRET_UNAVAILABLE'
+    );
   ```
+
 - 会话页面展示当前用户可见会话，并支持读取指定录制 ID 的命令时间线。
 - 会话录制命令摘要会脱敏 token、password、secret、credential 等赋值文本。
 

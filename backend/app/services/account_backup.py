@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.models.account import Account, AccountBackup, AccountRisk
 from app.models.automation import AutomationJobRun
 from app.services.automation_worker import JsonValue
+from app.services.persisted_error_code import persisted_error_code
 
 JOB_TYPE = "account.backup"
 BACKUP_FAILED_COPY = "账号备份失败"
@@ -418,9 +419,4 @@ def _payload_int(payload: dict[str, JsonValue], key: str) -> int:
 
 
 def _safe_error_code(exc: Exception) -> str:
-    if exc.args and isinstance(exc.args[0], str) and exc.args[0]:
-        return str(exc.args[0])[:120]
-    message = str(exc).strip()
-    if message:
-        return message[:120]
-    return exc.__class__.__name__[:120]
+    return persisted_error_code(exc)

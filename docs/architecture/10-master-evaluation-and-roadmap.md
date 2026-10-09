@@ -6,7 +6,7 @@
 >
 > 产品边界：JanusGate 覆盖 JumpServer 的核心 PAM 能力，不覆盖 Applet、RemoteApp、VirtualApp、xpack 和人脸核验。
 > #t78a 审计写入钩子对齐 `dev` `cd5039b6d`。
-> 凭据轮换 `error_code` 收口与 OpenAPI 重导出对齐 `dev` `3fc4abe56`。
+> 作业与轮换 `error_code` 改为精确白名单，基线 `dev` `9f8689bd7`。不再用 `^[A-Z][A-Z0-9_]{0,119}$` 或 `isupper()`。
 > 纳入目标的 19 个功能域都有可运行实现，没有一个达到等价。安全重构的 P0 是 19/20。
 
 ## 1. 代码规模
@@ -27,7 +27,7 @@
 | 阶段 | 状态 | 代码里已经有的 | 还没有的 |
 |------|------|----------------|----------|
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
-| Phase 4 | 代码已落地 | 多租户、账号轮换（失败 `error_code` 只记异常类名或稳定错误码）、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
+| Phase 4 | 代码已落地 | 多租户、账号轮换（失败 `error_code` 只记白名单枚举或异常类名）、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
 | Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA/`values-ha` 多副本路径、合规导出（含 AWS KMS MAC 签章路径）、压测脚本+证据 `field_acceptance`、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查+upgrade/rollback 演练脚本、License、文档站 | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、准生产发布/破坏性迁移演练；合规云签章现场 CMK |
 | Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入；#t78a 审计写入钩子代码已合入 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；生产 automation worker 未装配（非阻塞，见第 4 节）；以及第 4 节其余缺口 |
 
@@ -48,7 +48,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 任务 | 状态 | 代码 | 未做 |
 |------|------|------|------|
 | #t42 多租户 | 完成 | `Organization` / `Team` / `Project`，`scoped_select()`，`/tenancy` | 组织切换 |
-| #t43 账号与轮换 | 完成 | 对齐 `dev` `3fc4abe56`。`Account`、`CredentialRotation`，`/accounts` 只显示 `secret_id`。失败时 `credential_rotations.error_code` 与同一次 `credential.rotate` / `account.change_secret` 的 `automation_job_runs.error_code` 只存异常类名，或整段消息已是 `^[A-Z][A-Z0-9_]{0,119}$` 的稳定错误码。不存异常原文。历史行可能仍有原文，清理示例在 `docs/site/admin.md` 与 `docs/site/runbooks.md`，无迁移 | — |
+| #t43 账号与轮换 | 完成 | 基线 `dev` `9f8689bd7`。`Account`、`CredentialRotation`，`/accounts` 只显示 `secret_id`。失败时 `credential_rotations.error_code` 与同一次 `credential.rotate` / `account.change_secret` 的 `automation_job_runs.error_code` 只存白名单中的精确错误码，否则只存异常类名（截断到 120）。不用正则，也不用 `isupper()`。全大写口令和带前缀的伪造码不落库。历史行清理示例在 `docs/site/admin.md` 与 `docs/site/runbooks.md`，无迁移 | — |
 | #t44 SSH CA | 完成 | CA、trust bundle、短期证书签发与撤销，`/ssh-ca` | — |
 | #t45 连接器 | 完成 | 心跳、mTLS 指纹、attestation、公钥轮换、SDK | — |
 | #t46 会话录制 | 完成 | 命令事件、时间线、检索；输出摘要脱敏 | 真实目标上的图形录像内容 |
@@ -88,11 +88,11 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t70 图形 | 本刀代码已就绪；现场 Windows/MinIO 为 blocker | 一次性 ticket、guacd 代理、RDP NLA/TLS 强制、断线 finalize/abort、控制台内 Guacamole 重放、本地/S3 录像、MinIO smoke（含认证失败 fail-closed）。详见 `11`、`12`、`13` | **现场 blocker（环境约束）**：真/云 Windows（**禁 Win Docker**；Mac/Cursor 云端机无法起 Windows 容器）；可写 OSS 或自有 Compose/K8s 跑 MinIO smoke（**云端机无 Docker/root，不可在云端内起 MinIO 当正式证据**）。代码门可合入；现场证据挂起 |
 | #t71 数据库 | 完成（含 Oracle 瘦刀） | PostgreSQL Simple Query + SCRAM-SHA-256；MySQL/MariaDB `COM_QUERY` + `caching_sha2_password`（及 native）；**SQL Server TDS SQL Batch**（Login7）；**Oracle TNS/Net 查询子集**。有 CA 则强制 TLS | 列级 AST 脱敏、MD5/GSSAPI/SSPI/其它 Auth 插件；真 Oracle TTC 现场证据 |
 | #t72 K8s exec | 代码已合入，现场未验收 | WebSocket exec + 交互 PTY（默认）+ attach；namespace/TLS/容器建连前强制；弹层「方式」 | 真集群现场交互证据；浏览器完整 xterm 桥接若需另刀 |
-| #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore | 更广风险类型。恢复失败已记 `restore_failed` |
+| #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore。失败 `error_code` 走同一精确白名单：枚举或异常类名 | 更广风险类型。恢复失败已记 `restore_failed` |
 | #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
 | #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `cc10d9535`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节） |
-| #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据 | 真实目标机批量执行验收 |
+| #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据。playbook / adhoc 的 `error_code` 走同一精确白名单 | 真实目标机批量执行验收 |
 | #t78 审计与会话 | 代码已合入，现场未验收 | 对齐 `dev` `cd5039b6d` 的 #t78a：资产增删改、账号增改、发起轮换写入 `operate`（写入时保存 `resource_name`）；自助改密与 `credential.rotate` 成功/失败（`run_due_rotations` 和 `CredentialRotateWorkerHandler`）写入 `password_change`（保存账号名和资产名）；`ansible.playbook` / `job.adhoc` 终态各一条 `job`。三个标签按设计列展示，新到旧。审计失败不回滚业务。分类视图、会话共享、观察 WebSocket、端点路由、命令检索仍在 | 集成应用日志。真实环境录像验收。**非阻塞 blocker**：compose、Helm 和 `uvicorn app.main:app` 没有装配 `AutomationWorker`，生产进程不会跑 playbook、adhoc 和轮换 worker，这两类日志只在 handler 被调用时落账 |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
 
@@ -143,14 +143,14 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 资产 | 八类资产、协议、网域、标签、资产树 | 收藏 |
 | 资产授权 | 节点继承和 AssetPermission；用户组主体；停用/移出立刻失效 | — |
 | ACL | 命令、脱敏、三类 overlay（含登录/资产登录 review）、命令复核 | 默认最小密码长度 8 |
-| 账号 | 八类作业、网关校验、备份和恢复；轮换失败 `error_code` 不落异常原文；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
+| 账号 | 八类作业、网关校验、备份和恢复；轮换与账号作业失败 `error_code` 只落白名单枚举或异常类名；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |
 | 会话 | SSH、K8s、数据库（PG SCRAM + MySQL caching_sha2 + SQL Server TDS + Oracle TNS 子集）、图形租约、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪）；真 SQL Server / 真 Oracle 现场证据另补 |
 | 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理（SCRAM + caching_sha2 + SQL Server + Oracle）、guacd | 真集群 PTY 现场证据；协议目录种子 ≠ 已接线通道（DB2/MongoDB 等未接线；UI 灰显「尚未支持」） |
 | 工单 | JIT、资产授权多级、命令复核、登录申请、资产登录复核 | 人脸、ITSM |
 | 审计 | hash chain、分类日志、资产/账号操作写入、自助改密与自动轮换、playbook/adhoc 作业终态、文件传输、在线会话 | 集成应用日志；生产 automation worker 未装配（非阻塞） |
 | 通知 | WebHook、IM、短信、邮件、站内信 | 模板和投递报表 |
-| 作业中心 | Playbook、临时命令、周期、runas | 真实目标机验收 |
+| 作业中心 | Playbook、临时命令、周期、runas；失败 `error_code` 走白名单 | 真实目标机验收 |
 | 标签 | 资产标签 | 其他资源类型 |
 | 报表 | 汇总、SOC2（AWS KMS MAC 签章路径）、报表目录 | 自定义 SQL；真实 HMAC CMK 现场签章证据 |
 | 系统配置 | 环境变量、License、四项租户设置 | 更广配置项 |

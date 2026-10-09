@@ -179,25 +179,156 @@ curl -fsS http://localhost:8000/health
 3. 不把 `helm rollback` 误认为数据回滚。
 4. 回滚后重复 `/health`、登录、JIT grant、connection token 和审计写入 smoke。
 
-## 凭据轮换错误码
+## 错误码历史值
 
-`credential_rotations.error_code` 现在只保存异常类名，或整段消息已是稳定错误码（仅大写字母、数字和下划线）时的该错误码。同一次 `credential.rotate` / `account.change_secret` 写入的 `automation_job_runs.error_code` 使用同一个值。本修复之前的历史行可能仍保存着轮换器异常的原文，其中可能含有口令或私钥片段。
+`credential_rotations.error_code` 和 `automation_job_runs.error_code` 现在只保存白名单中的精确错误码。不在白名单里的异常只保存异常类名，并截断到 120，与 `varchar(120)` 一致。覆盖凭据轮换、`account.push` / `account.verify` / `account.backup` / `account.gather` / `account.remove` / `account.verify_gateway`，以及 `ansible.playbook` 和 `job.adhoc`。同一次 `credential.rotate` / `account.change_secret` 写入两列时使用同一个值。
 
-下面的语句只是运维清理示例，不是迁移，仓库里没有对应的 Alembic revision。执行前把时间换成本次修复的实际上线时刻，并先备份。它会把该时刻之前、非空且不是稳定错误码的值改成固定值。已经匹配稳定错误码的行会保留。
+不用前缀。`ACCOUNT_SUP3RS3CRET` 这种带前缀的伪造串不在白名单里，不会落库。全大写口令、`PASSWORD=SECRET`、私钥片段、超长文本和自定义 `__str__` 同样只留下异常类名。
+
+下面的语句只是运维清理示例，不是迁移，仓库里没有对应的 Alembic revision。执行前把时间换成本次修复的实际上线时刻，并先备份。它会把该时刻之前、非空且不在白名单枚举里的值改成 `LEGACY_ROTATION_ERROR`。白名单中的值（例如 `CONNECTOR_ROTATION_FAILED`、`VAULT_SECRET_UNAVAILABLE`、`ANSIBLE_PLAYBOOK_FAILED`、`HOST_KEY_UNAPPROVED`）会保留。异常类名不在白名单里，截止时间之前的历史类名也会被改成这个固定值；截止时间之后新写入的类名不会被这条语句碰到。
+
+幂等：白名单中的值不满足 `NOT IN`，重复执行不会改它们。已经被写成 `LEGACY_ROTATION_ERROR` 的行不在白名单里，再次执行仍写成同一个值，结果不变。可以重复执行。
+
+`account.check` 只写入配置枚举，不写异常原文，所以不在 `automation_job_runs` 的 `job_type` 条件里。那些配置枚举已经在同一白名单中；如果去掉 `job_type` 条件，它们仍会保留。
 
 ```sql
 UPDATE credential_rotations
 SET error_code = 'LEGACY_ROTATION_ERROR'
 WHERE error_code IS NOT NULL
   AND created_at < TIMESTAMPTZ '2026-10-09 00:00:00+00'
-  AND error_code !~ '^[A-Z][A-Z0-9_]{0,119}$';
+  AND error_code NOT IN (
+    'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
+    'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
+    'ACCOUNT_INACTIVE',
+    'ACCOUNT_NOT_FOUND',
+    'ACCOUNT_NOT_ZONE_GATEWAY',
+    'ACCOUNT_PROTOCOL_MISSING',
+    'ACCOUNT_PUSH_KEY_ONLY',
+    'ACCOUNT_PUSH_SSH_ONLY',
+    'ACCOUNT_REMOVE_SSH_ONLY',
+    'ACCOUNT_SECRET_REFERENCE_MISSING',
+    'ACCOUNT_USERNAME_MISSING',
+    'ACCOUNT_VERIFY_SSH_ONLY',
+    'ADHOC_ARGS_NOT_ALLOWED',
+    'ADHOC_ARGS_REQUIRED',
+    'ADHOC_ARGS_TOO_LONG',
+    'ADHOC_MODULE_NOT_ALLOWED',
+    'ANSIBLE_ADHOC_FAILED',
+    'ANSIBLE_ADHOC_TIMED_OUT',
+    'ANSIBLE_PLAYBOOK_FAILED',
+    'ANSIBLE_PLAYBOOK_NOT_ALLOWED',
+    'ANSIBLE_PLAYBOOK_TIMED_OUT',
+    'ASSET_INACTIVE',
+    'BACKUP_KEY_UNAVAILABLE',
+    'CONNECTOR_ROTATION_FAILED',
+    'GATEWAY_VERIFY_PROBE_FAILED',
+    'HOST_KEY_UNAPPROVED',
+    'KMS_AWS_SDK_UNAVAILABLE',
+    'KMS_UNWRAP_DENIED',
+    'KMS_UNWRAP_RESPONSE_INVALID',
+    'SECRET_DATA_KEY_INVALID',
+    'SECRET_DATA_KEY_MISSING',
+    'SECRET_DECRYPT_FAILED',
+    'SECRET_NOT_FOUND',
+    'SECRET_REVOKED',
+    'SECRET_UNWRAP_APPROVAL_IDENTITY_REQUIRED',
+    'SECRET_UNWRAP_APPROVAL_REQUIRED',
+    'SECRET_UNWRAP_APPROVAL_SCOPE_MISMATCH',
+    'SSH_ACCOUNT_GATHER_EXECUTOR_NOT_CONFIGURED',
+    'SSH_ACCOUNT_REMOVE_EXECUTOR_NOT_CONFIGURED',
+    'SSH_ALGORITHM_NEGOTIATION_FAILED',
+    'SSH_AUTH_FAILED',
+    'SSH_CONNECT_FAILED',
+    'SSH_CONNECT_TIMEOUT',
+    'SSH_CREDENTIAL_MISSING',
+    'SSH_HOST_KEY_REJECTED',
+    'SSH_PRIVATE_KEY_INVALID',
+    'SSH_PUBLIC_KEY_DERIVE_FAILED',
+    'SSH_PUBLIC_KEY_INVALID',
+    'SSH_PUSH_FAILED',
+    'SSH_SFTP_OPEN_FAILED',
+    'SSH_TRUSTED_HOST_KEY_MISSING',
+    'SSH_VERIFY_PROBE_FAILED',
+    'UNSUPPORTED_KMS_WRAPPED_KEY',
+    'VAULT_SECRET_ID_INVALID',
+    'VAULT_SECRET_RESPONSE_INVALID',
+    'VAULT_SECRET_UNAVAILABLE'
+  );
 
 UPDATE automation_job_runs
 SET error_code = 'LEGACY_ROTATION_ERROR'
-WHERE job_type IN ('credential.rotate', 'account.change_secret')
+WHERE job_type IN (
+    'credential.rotate',
+    'account.change_secret',
+    'account.verify',
+    'account.push',
+    'account.remove',
+    'account.gather',
+    'account.verify_gateway',
+    'account.backup',
+    'ansible.playbook',
+    'job.adhoc'
+  )
   AND error_code IS NOT NULL
   AND created_at < TIMESTAMPTZ '2026-10-09 00:00:00+00'
-  AND error_code !~ '^[A-Z][A-Z0-9_]{0,119}$';
+  AND error_code NOT IN (
+    'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
+    'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
+    'ACCOUNT_INACTIVE',
+    'ACCOUNT_NOT_FOUND',
+    'ACCOUNT_NOT_ZONE_GATEWAY',
+    'ACCOUNT_PROTOCOL_MISSING',
+    'ACCOUNT_PUSH_KEY_ONLY',
+    'ACCOUNT_PUSH_SSH_ONLY',
+    'ACCOUNT_REMOVE_SSH_ONLY',
+    'ACCOUNT_SECRET_REFERENCE_MISSING',
+    'ACCOUNT_USERNAME_MISSING',
+    'ACCOUNT_VERIFY_SSH_ONLY',
+    'ADHOC_ARGS_NOT_ALLOWED',
+    'ADHOC_ARGS_REQUIRED',
+    'ADHOC_ARGS_TOO_LONG',
+    'ADHOC_MODULE_NOT_ALLOWED',
+    'ANSIBLE_ADHOC_FAILED',
+    'ANSIBLE_ADHOC_TIMED_OUT',
+    'ANSIBLE_PLAYBOOK_FAILED',
+    'ANSIBLE_PLAYBOOK_NOT_ALLOWED',
+    'ANSIBLE_PLAYBOOK_TIMED_OUT',
+    'ASSET_INACTIVE',
+    'BACKUP_KEY_UNAVAILABLE',
+    'CONNECTOR_ROTATION_FAILED',
+    'GATEWAY_VERIFY_PROBE_FAILED',
+    'HOST_KEY_UNAPPROVED',
+    'KMS_AWS_SDK_UNAVAILABLE',
+    'KMS_UNWRAP_DENIED',
+    'KMS_UNWRAP_RESPONSE_INVALID',
+    'SECRET_DATA_KEY_INVALID',
+    'SECRET_DATA_KEY_MISSING',
+    'SECRET_DECRYPT_FAILED',
+    'SECRET_NOT_FOUND',
+    'SECRET_REVOKED',
+    'SECRET_UNWRAP_APPROVAL_IDENTITY_REQUIRED',
+    'SECRET_UNWRAP_APPROVAL_REQUIRED',
+    'SECRET_UNWRAP_APPROVAL_SCOPE_MISMATCH',
+    'SSH_ACCOUNT_GATHER_EXECUTOR_NOT_CONFIGURED',
+    'SSH_ACCOUNT_REMOVE_EXECUTOR_NOT_CONFIGURED',
+    'SSH_ALGORITHM_NEGOTIATION_FAILED',
+    'SSH_AUTH_FAILED',
+    'SSH_CONNECT_FAILED',
+    'SSH_CONNECT_TIMEOUT',
+    'SSH_CREDENTIAL_MISSING',
+    'SSH_HOST_KEY_REJECTED',
+    'SSH_PRIVATE_KEY_INVALID',
+    'SSH_PUBLIC_KEY_DERIVE_FAILED',
+    'SSH_PUBLIC_KEY_INVALID',
+    'SSH_PUSH_FAILED',
+    'SSH_SFTP_OPEN_FAILED',
+    'SSH_TRUSTED_HOST_KEY_MISSING',
+    'SSH_VERIFY_PROBE_FAILED',
+    'UNSUPPORTED_KMS_WRAPPED_KEY',
+    'VAULT_SECRET_ID_INVALID',
+    'VAULT_SECRET_RESPONSE_INVALID',
+    'VAULT_SECRET_UNAVAILABLE'
+  );
 ```
 
 ## Secret handling

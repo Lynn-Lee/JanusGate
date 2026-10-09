@@ -9,13 +9,15 @@ Phase 6 #t73 在 JSON-only 自动化队列上补齐 JumpServer 八类账号作�
 | `account.verify` | Vault 解开后做 SSH 连通性探测 |
 | `account.push` | 仅私钥账号，经已批准主机密钥写入 `authorized_keys` |
 | `account.check` | 只检查配置引用，不读 Vault，不建连 |
-| `account.change_secret` | 复用凭据轮换执行器。失败时 `error_code` 只存异常类名或稳定错误码，不存异常原文 |
+| `account.change_secret` | 复用凭据轮换执行器。失败时 `error_code` 只存白名单中的精确错误码或异常类名，不存口令、私钥或伪造码 |
 | `account.remove` | 已批准主机密钥上的显式远端移除，成功后才标记本地 `removed` |
 | `account.gather` | 用已批准 bootstrap 账号发现用户名，写入无凭据 `discovered` 记录 |
 | `account.verify_gateway` | 账号资产必须是同租户网域网关；主机密钥未批准则不探测、不信任首次见到的密钥 |
 | `account.backup` | 内存中解开 Vault 后立刻用 AES-256-GCM 封存；API 只返回 `secret_id` 引用 |
 
 失败写入 `AccountRisk`：`verify_failed`、`push_failed`、`check_failed`、`remove_failed`、`gather_failed`、`gateway_verify_failed`、`backup_failed`、`restore_failed`。用户可见原因是固定中文文案，不包含堆栈或凭据。
+
+账号作业、凭据轮换、playbook 和 adhoc 写入 `automation_job_runs.error_code`（轮换同时写入 `credential_rotations.error_code`）时使用同一精确白名单（`backend/app/services/persisted_error_code.py`）。不在白名单里的异常只记类名，截断到 120。`GET /api/v1/automation/jobs/runs` 返回这个字段。历史值清洗见[管理员手册](admin.md)和[操作 Runbook](runbooks.md)，不加迁移。
 
 ## API
 

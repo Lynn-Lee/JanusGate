@@ -17,6 +17,7 @@ from app.models.account import Account, AccountRisk
 from app.models.asset import Asset
 from app.models.automation import AutomationJobRun
 from app.services.automation_worker import JsonValue
+from app.services.persisted_error_code import persisted_error_code
 
 PUSH_FAILED_COPY = "推送失败"
 PUSH_DENIED_COPY = "无法推送"
@@ -466,9 +467,4 @@ def _payload_int(payload: dict[str, JsonValue], key: str) -> int:
 
 
 def _safe_error_code(exc: Exception) -> str:
-    if exc.args and isinstance(exc.args[0], str) and exc.args[0]:
-        return str(exc.args[0])[:120]
-    message = str(exc).strip()
-    if message:
-        return message[:120]
-    return exc.__class__.__name__[:120]
+    return persisted_error_code(exc)
