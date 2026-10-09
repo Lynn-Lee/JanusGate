@@ -34,7 +34,7 @@ scripts/build-docs-site.sh dist/docs-site
 - Accounts：`/api/v1/accounts/`、账号轮换、网关账号校验、封存备份与 `POST /api/v1/accounts/{account_id}/backups/{backup_id}/restore`。恢复只返回新的 `secret_id`。详见[账号自动化](account-automation.md)。
 - Tenancy：`/api/v1/tenancy/organizations`、teams、projects。
 - SSH CA：`/api/v1/ssh-certificate-authorities/`、trust bundle 和 `/api/v1/ssh-certificates/`。
-- Audit：`/api/v1/audits/events`、`/api/v1/audits/reports/summary`、`/api/v1/audits/reports/compliance`。
+- Audit：`/api/v1/audits/events`、`/operate-logs`、`/password-changes`、`/job-logs`、`/reports/summary`、`/reports/compliance`。资产增删改、账号增改和发起轮换写 `operate`；自助改密与 `credential.rotate` 写 `password_change`；playbook / adhoc 终态写 `job`。摘要和 metadata 不含口令或密钥。详见[审计类型](audit-types.md)。
 - Automation：`/api/v1/automation/jobs/asset-scans`、credential rotations、playbooks 和 job runs。
 - Account automation：`/api/v1/automation/jobs/account-verifies`、`account-pushes`、`account-checks`、`account-change-secrets`、`account-removes`、`account-gathers`；队列只携带账号/资产 ID，远端失败 fail-closed。
 - Admin：`/api/v1/admin/license-summary` 与 admin-only `POST /api/v1/admin/license-config`。

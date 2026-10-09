@@ -5,6 +5,7 @@
 > 每完成一个功能切片，同一变更里要更新 `docs/site/` 和本文。规则见 `AGENTS.md`。
 >
 > 产品边界：JanusGate 覆盖 JumpServer 的核心 PAM 能力，不覆盖 Applet、RemoteApp、VirtualApp、xpack 和人脸核验。
+> #t78a 审计写入钩子对齐 `dev` `cd5039b6d`。
 > 纳入目标的 19 个功能域都有可运行实现，没有一个达到等价。安全重构的 P0 是 19/20。
 
 ## 1. 代码规模
@@ -27,7 +28,7 @@
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
 | Phase 4 | 代码已落地 | 多租户、账号轮换、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
 | Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA/`values-ha` 多副本路径、合规导出（含 AWS KMS MAC 签章路径）、压测脚本+证据 `field_acceptance`、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查+upgrade/rollback 演练脚本、License、文档站 | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、准生产发布/破坏性迁移演练；合规云签章现场 CMK |
-| Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；以及第 4 节其余缺口 |
+| Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入；#t78a 审计写入钩子代码已合入 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；生产 automation worker 未装配（非阻塞，见第 4 节）；以及第 4 节其余缺口 |
 
 ## 3. 任务状态
 
@@ -91,7 +92,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
 | #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `cc10d9535`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节） |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据 | 真实目标机批量执行验收 |
-| #t78 审计与会话 | 代码已合入，现场未验收 | 操作、活动、文件传输、改密、作业、在线会话。会话共享和观察 WebSocket。端点路由。数据库或 Elasticsearch/OpenSearch 检索 | 集成应用日志。真实环境录像验收 |
+| #t78 审计与会话 | 代码已合入，现场未验收 | 对齐 `dev` `cd5039b6d` 的 #t78a：资产增删改、账号增改、发起轮换写入 `operate`；自助改密与 `credential.rotate` 成功/失败（`run_due_rotations` 和 `CredentialRotateWorkerHandler`）写入 `password_change`；`ansible.playbook` / `job.adhoc` 终态各一条 `job`。审计失败不回滚业务。分类视图、会话共享、观察 WebSocket、端点路由、命令检索仍在 | 集成应用日志。真实环境录像验收。**非阻塞 blocker**：compose、Helm 和 `uvicorn app.main:app` 没有装配 `AutomationWorker`，生产进程不会跑 playbook、adhoc 和轮换 worker，这两类日志只在 handler 被调用时落账 |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
 
 审批 DSL 的条件是：`context_equals`、`context_in`、`context_number_gt`、`context_number_gte`、`context_number_lt`、`context_number_lte`、`context_number_between`、`context_number_not_between`、`context_not_equals`、`context_not_in`、`context_exists`、`context_contains`、`context_not_contains`、`context_starts_with`、`context_ends_with`、`context_matches_regex`、`context_ip_in_cidr`、`context_time_between`、`context_time_not_between`，以及 `all` / `any`。
@@ -124,6 +125,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 17. 并发删除最后一把安全密钥时，审计序号可能冲突并返回 500。在 PostgreSQL 上可能留下「标志为 true、密钥为 0」的状态，用户会被锁在登录外，直到管理员清除。建议对用户行 `SELECT ... FOR UPDATE`。下一小步处理。
 18. `sign_count` 列是 INTEGER，存不下大于 2^31-1 的 uint32。真实硬件几乎不会碰到。
 19. 资产网关会话没有按用户撤销的入口。登记安全密钥只作废该用户的登录会话和 refresh，不会关闭 `sessions` 表里的资产网关会话。会话共享 WebSocket（`session_sharing.py` 的 `/joins/{join_id}/ws`）凭分享 token 接入，图形会话 WebSocket（`sessions/routes.py` 的 `/graphical/{lease_id}/ws`）凭租约 ticket 接入，两者都不检查登录截止线 `sessions_revoked_at`。
+20. **非阻塞 blocker**：生产没有装配 automation worker。`docker-compose.yml` 的 backend、`deploy/helm/janusgate/templates/deployment.yaml` 和 `backend/Dockerfile` 都只启动 `uvicorn app.main:app`。`app.main` 的 lifespan 不启动 `AutomationWorker`。`AutomationWorker` 只在 `backend/tests/test_automation_worker_queue.py` 里构造。playbook、adhoc 作业日志和自动轮换改密日志的钩子已经在 handler 里，但当前生产进程不会调用它们。API 进程里的资产和账号操作日志会写。不要把 worker 日志写成生产已落账。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
@@ -145,7 +147,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理（SCRAM + caching_sha2 + SQL Server + Oracle）、guacd | 真集群 PTY 现场证据；协议目录种子 ≠ 已接线通道（DB2/MongoDB 等未接线；UI 灰显「尚未支持」） |
 | 工单 | JIT、资产授权多级、命令复核、登录申请、资产登录复核 | 人脸、ITSM |
-| 审计 | hash chain、分类日志、文件传输、在线会话 | 集成应用日志 |
+| 审计 | hash chain、分类日志、资产/账号操作写入、自助改密与自动轮换、playbook/adhoc 作业终态、文件传输、在线会话 | 集成应用日志；生产 automation worker 未装配（非阻塞） |
 | 通知 | WebHook、IM、短信、邮件、站内信 | 模板和投递报表 |
 | 作业中心 | Playbook、临时命令、周期、runas | 真实目标机验收 |
 | 标签 | 资产标签 | 其他资源类型 |
