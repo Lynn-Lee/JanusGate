@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -45,12 +45,39 @@ function event(overrides: Partial<AuditEvent>): AuditEvent {
   };
 }
 
-const operateLog = event({
-  id: 'op-1',
-  metadata: { name: 'web-1', password: secret }
+const olderAsset = event({
+  id: 'op-old',
+  sequence_number: 1,
+  action: 'asset.create',
+  event_type: 'asset.create',
+  metadata: { resource_name: 'older-host', password: secret }
+});
+const newerAsset = event({
+  id: 'op-new',
+  sequence_number: 4,
+  action: 'asset.update',
+  event_type: 'asset.update',
+  message: '不要把字段值显示出来',
+  metadata: { resource_name: 'web-1', changed_fields: ['name', 'address'], password: secret }
+});
+const deletedAsset = event({
+  id: 'op-deleted',
+  sequence_number: 3,
+  action: 'asset.delete',
+  event_type: 'asset.delete',
+  resource_id: '8',
+  metadata: { resource_name: 'retired-web' }
+});
+const unmappedOperate = event({
+  id: 'op-raw',
+  sequence_number: 2,
+  action: 'mystery.action',
+  event_type: 'mystery.event',
+  metadata: {}
 });
 const passwordLog = event({
   id: 'pw-1',
+  sequence_number: 1,
   category: 'password_change',
   event_type: 'auth.password_change',
   action: 'credential.rotate',
@@ -58,19 +85,23 @@ const passwordLog = event({
   resource_id: '3',
   actor_id: 'system',
   actor_username: 'system',
-  message: '凭据轮换失败',
+  message: 'ROTATION_ERROR_DO_NOT_SHOW raw failure text',
   metadata: {
     status: 'failed',
     protocol: 'ssh',
     account_username: 'deploy',
+    asset_name: 'prod-linux',
     rotation_id: 9,
+    error: 'ROTATION_ERROR_DO_NOT_SHOW',
     secret_id: secret
   }
 });
 const selfServiceLog = event({
   id: 'pw-2',
+  sequence_number: 2,
   category: 'password_change',
   action: 'password.change',
+  event_type: 'auth.password_change',
   resource_type: 'user',
   resource_id: '1',
   actor_id: 'user-1',
@@ -78,20 +109,68 @@ const selfServiceLog = event({
   message: '登录密码已修改',
   metadata: { status: 'completed', password: secret }
 });
+const unmappedPassword = event({
+  id: 'pw-raw',
+  sequence_number: 3,
+  category: 'password_change',
+  action: 'password.reset',
+  event_type: 'auth.password_reset',
+  metadata: { status: 'queued' }
+});
 const jobLog = event({
   id: 'job-1',
+  sequence_number: 1,
   category: 'job',
   event_type: 'job.run.completed',
   action: 'job.completed',
   resource_type: 'automation_job',
   resource_id: 'msg-1',
+  actor_id: 'system',
+  actor_username: 'system',
   message: 'ansible.playbook completed',
   metadata: {
     job_type: 'ansible.playbook',
+    playbook_name: 'linux-baseline.yml',
+    check_mode: true,
     status: 'completed',
     target_count: 2,
     password: secret
   }
+});
+const plainPlaybook = event({
+  id: 'job-plain',
+  sequence_number: 4,
+  category: 'job',
+  event_type: 'job.run.completed',
+  action: 'job.completed',
+  metadata: {
+    job_type: 'ansible.playbook',
+    playbook_name: 'site.yml',
+    check_mode: false,
+    status: 'completed',
+    target_count: 1
+  }
+});
+const adhocLog = event({
+  id: 'job-2',
+  sequence_number: 2,
+  category: 'job',
+  event_type: 'job.run.failed',
+  action: 'job.failed',
+  metadata: {
+    job_type: 'job.adhoc',
+    status: 'failed',
+    target_count: 1,
+    error_code: 'ADHOC_ERROR_DO_NOT_SHOW'
+  }
+});
+const unmappedJob = event({
+  id: 'job-raw',
+  sequence_number: 3,
+  category: 'job',
+  event_type: 'job.run.custom',
+  action: 'job.custom',
+  metadata: { job_type: 'account.verify', status: 'completed' }
 });
 
 function list(items: AuditEvent[]) {
@@ -99,7 +178,11 @@ function list(items: AuditEvent[]) {
 }
 
 function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; job: AuditEvent[] }) {
-  const typed = logs ?? { operate: [operateLog], password: [passwordLog, selfServiceLog], job: [jobLog] };
+  const typed = logs ?? {
+    operate: [olderAsset, unmappedOperate, deletedAsset, newerAsset],
+    password: [passwordLog, selfServiceLog, unmappedPassword],
+    job: [jobLog, adhocLog, unmappedJob, plainPlaybook]
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -126,8 +209,17 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
+function rowsInTable(header: string): string[] {
+  const column = screen.getByRole('columnheader', { name: header });
+  const table = column.closest('table');
+  if (!table) throw new Error(`missing table for ${header}`);
+  return within(table)
+    .getAllByRole('row')
+    .map((row) => row.textContent ?? '');
+}
+
 describe('AuditsPage typed logs', () => {
-  it('shows operate, password and job fields on the existing tabs', async () => {
+  it('maps the three tabs and falls back to the raw event type', async () => {
     installFetch();
     history.pushState(null, '', '/audits');
     render(<App />);
@@ -137,42 +229,64 @@ describe('AuditsPage typed logs', () => {
     expect(await screen.findByRole('columnheader', { name: '操作人' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '动作' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '摘要' })).toBeInTheDocument();
-    expect(screen.getByText('alice')).toBeInTheDocument();
-    expect(screen.getByText('asset.create')).toBeInTheDocument();
-    expect(screen.getByText('asset:7')).toBeInTheDocument();
-    expect(screen.getByText('创建资产 web-1')).toBeInTheDocument();
+    expect(screen.getByText('更新')).toBeInTheDocument();
+    expect(screen.getByText('资产 · web-1')).toBeInTheDocument();
+    expect(screen.getByText('修改了：name、address')).toBeInTheDocument();
+    expect(screen.getByText('删除')).toBeInTheDocument();
+    expect(screen.getByText('资产 · retired-web')).toBeInTheDocument();
+    expect(screen.getByText('创建')).toBeInTheDocument();
+    expect(screen.getByText('资产 · older-host')).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('mystery.event').length).toBeGreaterThan(0);
+    expect(screen.queryByText('mystery.action')).not.toBeInTheDocument();
+    expect(screen.queryByText('查看脱敏 metadata')).not.toBeInTheDocument();
+    const operateRows = rowsInTable('摘要');
+    const newer = operateRows.findIndex((row) => row.includes('资产 · web-1'));
+    const older = operateRows.findIndex((row) => row.includes('资产 · older-host'));
+    expect(newer).toBeGreaterThan(-1);
+    expect(older).toBeGreaterThan(newer);
 
     await userEvent.click(screen.getByRole('tab', { name: '改密日志' }));
-    expect(await screen.findByRole('columnheader', { name: '操作人或系统' })).toBeInTheDocument();
+    expect(await screen.findByRole('columnheader', { name: '操作人' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '方式' })).toBeInTheDocument();
     expect(screen.getByText('系统')).toBeInTheDocument();
-    expect(screen.getByText('deploy')).toBeInTheDocument();
-    expect(screen.getByText('自动轮换')).toBeInTheDocument();
+    expect(screen.getByText('deploy @ prod-linux')).toBeInTheDocument();
+    expect(screen.getByText('轮换')).toBeInTheDocument();
     expect(screen.getByText('失败')).toBeInTheDocument();
-    expect(screen.getByText('自助')).toBeInTheDocument();
+    expect(screen.getByText('自助改密')).toBeInTheDocument();
     expect(screen.getByText('成功')).toBeInTheDocument();
+    expect(screen.getAllByText('auth.password_reset').length).toBeGreaterThan(0);
+    expect(screen.queryByText('ROTATION_ERROR_DO_NOT_SHOW')).not.toBeInTheDocument();
+    expect(screen.queryByText('ROTATION_ERROR_DO_NOT_SHOW raw failure text')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('tab', { name: '作业日志' }));
     expect(await screen.findByRole('columnheader', { name: '发起人' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '作业类型' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '目标数' })).toBeInTheDocument();
-    expect(screen.getByText('ansible.playbook')).toBeInTheDocument();
+    expect(screen.getByText('系统')).toBeInTheDocument();
+    expect(screen.getByText('Playbook：linux-baseline.yml（检查模式）')).toBeInTheDocument();
+    expect(screen.getByText('Playbook：site.yml')).toBeInTheDocument();
+    expect(screen.getByText('临时命令')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
-    expect(screen.getByText('成功')).toBeInTheDocument();
+    expect(screen.getAllByText('成功').length).toBeGreaterThan(0);
+    expect(screen.getByText('失败')).toBeInTheDocument();
+    expect(screen.getAllByText('job.run.custom').length).toBeGreaterThan(0);
+    expect(screen.queryByText('account.verify')).not.toBeInTheDocument();
+    expect(screen.queryByText('ADHOC_ERROR_DO_NOT_SHOW')).not.toBeInTheDocument();
     expect(screen.queryByText(secret)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '审计日志' })).toBeInTheDocument();
   });
 
-  it('keeps the existing empty state on the three tabs', async () => {
+  it('uses the same empty state on the three tabs', async () => {
     installFetch({ operate: [], password: [], job: [] });
     history.pushState(null, '', '/audits');
     render(<App />);
 
     await userEvent.click(await screen.findByRole('tab', { name: '操作日志' }));
-    expect(await screen.findByText('暂无操作日志。')).toBeInTheDocument();
+    expect(await screen.findByText('还没有记录')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: '改密日志' }));
-    expect(await screen.findByText('暂无改密日志。')).toBeInTheDocument();
+    expect(await screen.findByText('还没有记录')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: '作业日志' }));
-    expect(await screen.findByText('暂无作业日志。')).toBeInTheDocument();
+    expect(await screen.findByText('还没有记录')).toBeInTheDocument();
   });
 });

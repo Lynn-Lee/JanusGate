@@ -48,6 +48,34 @@ export function safeMetadata(metadata: Record<string, unknown>) {
   );
 }
 
+const operateActionLabels: Record<string, string> = {
+  'asset.create': '创建',
+  'account.create': '创建',
+  'asset.update': '更新',
+  'account.update': '更新',
+  'asset.delete': '删除',
+  'account.rotation.schedule': '发起轮换'
+};
+
+const resourceKindLabels: Record<string, string> = {
+  asset: '资产',
+  account: '账号'
+};
+
+const passwordModeLabels: Record<string, string> = {
+  'password.change': '自助改密',
+  'credential.rotate': '轮换'
+};
+
+const resultLabels: Record<string, string> = {
+  completed: '成功',
+  failed: '失败'
+};
+
+function unmapped(record: AuditEvent): string {
+  return record.event_type;
+}
+
 function displayActor(record: AuditEvent): string {
   if (record.actor_id === 'system' || record.actor_username === 'system') {
     return '系统';
@@ -55,49 +83,88 @@ function displayActor(record: AuditEvent): string {
   return record.actor_username || record.actor_id;
 }
 
-function passwordChangeMode(record: AuditEvent): string {
-  if (record.action === 'credential.rotate') return '自动轮换';
-  if (record.action === 'password.change') return '自助';
-  return record.action;
+function operateAction(record: AuditEvent): string {
+  return operateActionLabels[record.action] ?? unmapped(record);
 }
 
-function statusLabel(record: AuditEvent): string {
-  if (record.metadata.status === 'completed') return '成功';
-  if (record.metadata.status === 'failed') return '失败';
-  return record.message || '-';
+function operateResource(record: AuditEvent): string {
+  const kind = resourceKindLabels[record.resource_type];
+  const name = record.metadata.resource_name;
+  if (kind && typeof name === 'string' && name) return `${kind} · ${name}`;
+  return unmapped(record);
 }
 
-function accountLabel(record: AuditEvent): string {
+function operateSummary(record: AuditEvent): string {
+  if (operateActionLabels[record.action] !== '更新') return '—';
+  const fields = record.metadata.changed_fields;
+  if (!Array.isArray(fields)) return '—';
+  const names = fields.filter((item): item is string => typeof item === 'string' && item.length > 0);
+  if (!names.length) return '—';
+  return `修改了：${names.join('、')}`;
+}
+
+function passwordAccount(record: AuditEvent): string {
   const username = record.metadata.account_username;
-  if (typeof username === 'string' && username) return username;
-  return `${record.resource_type}:${record.resource_id}`;
+  const assetName = record.metadata.asset_name;
+  if (typeof username === 'string' && username && typeof assetName === 'string' && assetName) {
+    return `${username} @ ${assetName}`;
+  }
+  return unmapped(record);
+}
+
+function passwordMode(record: AuditEvent): string {
+  return passwordModeLabels[record.action] ?? unmapped(record);
+}
+
+function resultLabel(record: AuditEvent): string {
+  const status = record.metadata.status;
+  if (typeof status === 'string' && resultLabels[status]) return resultLabels[status];
+  return unmapped(record);
+}
+
+function jobTypeLabel(record: AuditEvent): string {
+  const jobType = record.metadata.job_type;
+  if (jobType === 'ansible.playbook') {
+    const name = typeof record.metadata.playbook_name === 'string' ? record.metadata.playbook_name : '';
+    const label = `Playbook：${name}`;
+    return record.metadata.check_mode === true ? `${label}（检查模式）` : label;
+  }
+  if (jobType === 'job.adhoc') return '临时命令';
+  return unmapped(record);
+}
+
+function newestFirst(items: AuditEvent[]): AuditEvent[] {
+  return [...items].sort((left, right) => {
+    if (left.sequence_number !== right.sequence_number) return right.sequence_number - left.sequence_number;
+    return right.created_at.localeCompare(left.created_at);
+  });
 }
 
 const operateColumns: ColumnsType<AuditEvent> = [
   { title: '时间', dataIndex: 'created_at' },
   { title: '操作人', render: (_value, record) => displayActor(record) },
-  { title: '动作', dataIndex: 'action' },
-  { title: '资源', render: (_value, record) => `${record.resource_type}:${record.resource_id}` },
-  { title: '摘要', dataIndex: 'message', render: (value: string | null) => value || '-' }
+  { title: '动作', render: (_value, record) => operateAction(record) },
+  { title: '资源', render: (_value, record) => operateResource(record) },
+  { title: '摘要', render: (_value, record) => operateSummary(record) }
 ];
 
 const passwordColumns: ColumnsType<AuditEvent> = [
   { title: '时间', dataIndex: 'created_at' },
-  { title: '操作人或系统', render: (_value, record) => displayActor(record) },
-  { title: '账号', render: (_value, record) => accountLabel(record) },
-  { title: '方式', render: (_value, record) => passwordChangeMode(record) },
-  { title: '结果', render: (_value, record) => statusLabel(record) }
+  { title: '操作人', render: (_value, record) => displayActor(record) },
+  { title: '账号', render: (_value, record) => passwordAccount(record) },
+  { title: '方式', render: (_value, record) => passwordMode(record) },
+  { title: '结果', render: (_value, record) => resultLabel(record) }
 ];
 
 const jobColumns: ColumnsType<AuditEvent> = [
   { title: '时间', dataIndex: 'created_at' },
   { title: '发起人', render: (_value, record) => displayActor(record) },
-  { title: '作业类型', render: (_value, record) => String(record.metadata.job_type || '-') },
+  { title: '作业类型', render: (_value, record) => jobTypeLabel(record) },
   {
     title: '目标数',
     render: (_value, record) => (typeof record.metadata.target_count === 'number' ? String(record.metadata.target_count) : '-')
   },
-  { title: '结果', render: (_value, record) => statusLabel(record) }
+  { title: '结果', render: (_value, record) => resultLabel(record) }
 ];
 
 const typedColumns: Record<string, ColumnsType<AuditEvent> | undefined> = {
@@ -187,7 +254,8 @@ export function AuditsPage() {
   const renderEventTable = (
     source: ReturnType<typeof useApiData<AuditListResponse>>,
     emptyText: string,
-    columns?: ColumnsType<AuditEvent>
+    columns?: ColumnsType<AuditEvent>,
+    sortNewest = false
   ) => (
     <>
       {source.loading ? <LoadingState /> : null}
@@ -195,7 +263,7 @@ export function AuditsPage() {
       {!source.loading && !source.error ? (
         <Table
           rowKey="id"
-          dataSource={(source.data?.items ?? []).map((item) => ({
+          dataSource={(sortNewest ? newestFirst(source.data?.items ?? []) : (source.data?.items ?? [])).map((item) => ({
             ...item,
             graphical_recording_id: item.session_id ? replayableBySession[item.session_id] : undefined
           }))}
@@ -288,11 +356,19 @@ export function AuditsPage() {
                 </>
               )
             },
-            ...typedLogTabs.map((tab) => ({
-              key: tab.key,
-              label: tab.label,
-              children: renderEventTable(typedSources[tab.key], `暂无${tab.label}。`, typedColumns[tab.key])
-            })),
+            ...typedLogTabs.map((tab) => {
+              const columns = typedColumns[tab.key];
+              return {
+                key: tab.key,
+                label: tab.label,
+                children: renderEventTable(
+                  typedSources[tab.key],
+                  columns ? '还没有记录' : `暂无${tab.label}。`,
+                  columns,
+                  Boolean(columns)
+                )
+              };
+            }),
             {
               key: 'online',
               label: '在线会话',
