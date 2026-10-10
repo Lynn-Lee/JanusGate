@@ -27,7 +27,7 @@ scripts/build-docs-site.sh dist/docs-site
 
 - Auth：`/api/v1/auth/login`、refresh、MFA、当前用户和 API key。
 - Auth sources：`/api/v1/auth/oidc/*`、`/api/v1/auth/oauth2/*`、`/api/v1/auth/radius/*`、`/api/v1/auth/cas/*`、`/api/v1/auth/saml/*` 与 `/api/v1/auth/passkeys/*`。OIDC 与 OAuth2 使用 PKCE/state 和一次性登录 ticket，只绑定已有用户。RADIUS、CAS、SAML2 与通行密钥同样不自动开户。Client Secret、RADIUS 共享密钥和断言原文不在响应中返回。设置接口校验失败只返回白名单错误文本或异常类名；start 和回调失败仍是「无法登录」。邮件与短信验证码只存 HMAC 摘要。
-- Assets：`/api/v1/assets/`、平台列表和受控连接测试。
+- Assets：`/api/v1/assets/`、平台列表和受控连接测试。`PUT /api/v1/assets/{asset_id}/favorite` 与 `DELETE /api/v1/assets/{asset_id}/favorite` 幂等收藏或取消；`GET /api/v1/assets/?favorite=true` 只返回当前用户仍有 connect 授权的收藏，每一项带 `is_favorite`。无授权和跨租户返回 404「资产不存在」。收藏不创建 AssetPermission。
 - Zones：`/api/v1/zones/` 与 `gateway-candidates`。详见[网域与网关](zones.md)。
 - Sessions：`/api/v1/sessions/`、connection token、`POST /api/v1/sessions/graphical-token`、图形 WebSocket、会话创建与关闭。详见[图形通道](connectors-graphical.md)。
 - Workflow/JIT：`/api/v1/workflows/requests`、审批、拒绝、撤销和 active grants。

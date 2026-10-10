@@ -16,7 +16,7 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 - [网域与网关](zones.md)：#t67 的网域、主机类网关和 ProxyJump。
 - [命令过滤 ACL](acl-command-filter.md)：#t65 ACL 体系首个派生类型——命令过滤 ACL + 命令组的数据模型、优先级/动作/复核人语义，以及统一进 `PolicyDecisionService.evaluate_command` 的 deny-overlay 判定。
 - [数据脱敏规则](acl-data-masking.md)：#t65 数据脱敏规则的数据模型、full/partial 打码方式，以及统一进 `PolicyDecisionService.mask` 的累计应用语义（#t71 DB 代理联动的前置）。
-- [资产树与 AssetPermission](asset-tree-authorization.md)：#t64 的节点树、资产挂载、用户/用户组授权、账号/协议/动作/有效期/来源工单选择器，以及会话授权 explain 链路。
+- [资产树与 AssetPermission](asset-tree-authorization.md)：#t64 的节点树、资产挂载、用户/用户组授权、账号/协议/动作/有效期/来源工单选择器，以及会话授权 explain 链路。连接视图可收藏已授权资产；收藏不授予访问权。
 - [RBAC 角色与权限](rbac.md)：#t63 的 Role / RoleBinding / 对象级 Permission、system+org 双 scope、内置角色、菜单权限与登录 token 签发接入。
 - [资产类型与协议](asset-types-protocols.md)：#t66 的声明式协议目录、Platform 协议约束、8 种资产类型与 19+1 协议种子。
 - [审计类型](audit-types.md)：#t78 的操作/活动/文件传输/改密/作业/登录会话/在线 PAM 会话。资产与账号操作、自助改密和自动轮换、playbook/adhoc 终态已落账。登录成功/失败、登出和强制下线写入活动日志，活动日志和登录会话都按时间倒序分页，登录会话可按 `sid` 吊销。`python -m app.worker` 能消费这些作业；部署清单默认关闭。不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。handler 在 45 秒宽限后仍 pending 时 `os._exit(1)`，由 Compose `unless-stopped` 或 Kubernetes `restartPolicy: Always` 重启。worker 进程没有 `/metrics`。现场未验收。

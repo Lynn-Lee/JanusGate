@@ -12,6 +12,7 @@ export type Asset = {
   has_server_ca?: boolean;
   connect_protocols?: string[];
   zone_id?: number | null;
+  is_favorite?: boolean;
 };
 
 export type Zone = {
