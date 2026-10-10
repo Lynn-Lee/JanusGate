@@ -27,6 +27,26 @@ class CredentialRotator(Protocol):
     ) -> CredentialRotationResult: ...
 
 
+class VaultBoundCredentialRotator:
+    """按 Vault 提供者决定这次轮换能不能做。
+
+    ``VAULT_PROVIDER=local`` 是进程内内存，立刻拒绝，错误码
+    ``LOCAL_VAULT_ROTATION_REFUSED``。HTTP Vault 当前没有主机侧改密执行器，
+    抛出已有约定码 ``CONNECTOR_ROTATION_FAILED``。两种失败都不读取明文，也不改账号。
+    """
+
+    def __init__(self, *, provider: str) -> None:
+        self.provider = provider
+
+    async def rotate(
+        self, account: Account, rotation: CredentialRotation
+    ) -> CredentialRotationResult:
+        del account, rotation
+        if self.provider != "http":
+            raise ValueError("LOCAL_VAULT_ROTATION_REFUSED")
+        raise ValueError("CONNECTOR_ROTATION_FAILED")
+
+
 class CredentialRotationWorker:
     def __init__(self, *, session: AsyncSession, rotator: CredentialRotator) -> None:
         self._session = session

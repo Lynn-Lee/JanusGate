@@ -96,6 +96,18 @@ COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN=...   # 仅 Secret 注入
 
 现场 blocker：无 AWS CMK 权限时无法出具真实 wrap/unwrap 与云签章证据；非 dev Vault HTTPS 仍需目标集群。可用 `scripts/phase4-aws-kms-field-smoke.py` 探测环境并打印 redact 后的配置摘要。
 
+## 自动化 worker
+
+API 进程不拉起自动化作业。单独的进程入口是 `python -m app.worker`（`backend/app/worker/__main__.py`）。
+
+- 心跳文件读环境变量 `WORKER_HEARTBEAT_FILE`，默认 `/tmp/janusgate-worker.heartbeat`。每一轮循环 touch 一次。循环最大间隔是 **15 秒**（空闲时的 `XREADGROUP` 阻塞，以及在途作业期间回到循环的等待，都用这个上限）。存活探针的阈值要大于 15 秒。
+- 收到 `SIGTERM` 后不再拉取新消息，取消正在跑的作业，并在 45 秒内返回。取消后还没 ack 的消息留在 PEL，交给下一次 `XAUTOCLAIM`。
+- 根文件系统只读、只有 `/tmp` 可写。心跳路径和 `ANSIBLE_RUNTIME_ROOT` 解析后必须在 `/tmp` 下，否则进程以退出码 1 结束，不往别处建目录。部署约定是 `ANSIBLE_RUNTIME_ROOT=/tmp/janusgate-ansible-runtime`，以 uid 1000 运行。应用配置里的默认 runtime 目录保持不变；这两个路径没指到 `/tmp` 时 worker 拒绝启动。
+- 消费组使用 `XGROUP CREATE ... MKSTREAM`。组已存在（`BUSYGROUP`）时忽略。起始 id 是 `$`，只消费组创建之后写入的新消息。consumer 名是主机名或 Pod 名（`HOSTNAME`）加上 pid。卡住超过 60 秒的消息用 `XAUTOCLAIM` 取回。同一条消息投递超过 5 次时写入死信流 `janusgate:automation:jobs:dead`，并 ack 原消息。`credential.rotate` 与 `account.change_secret` 重试撞上 `automation_job_runs.message_id` 主键时直接进死信，不再重试。
+- playbook / adhoc 终态 job 审计按 `(message_id, status)` 去重，旁路表 `automation_job_audit_keys`（Alembic `t20w1a2b3c4d5`，接在 `t76bs1a2b3c4d5` 之后）。
+- `VAULT_PROVIDER=local` 时拒绝执行轮换，错误码 `LOCAL_VAULT_ROTATION_REFUSED`。HTTP Vault 当前没有主机侧改密执行器，失败码是 `CONNECTOR_ROTATION_FAILED`。
+- 本进程不跑周期 `tick_due_jobs` / `run_due_rotations`，也不做跨副本单例锁。镜像、Compose 和 Helm 的 worker 部署清单不在这一切片里。
+
 ## 多副本前置条件
 
 - `SESSION_CONNECTION_TOKEN_STORE=redis`。
