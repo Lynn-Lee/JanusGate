@@ -82,9 +82,9 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 - 登录会话列表不含令牌。IP 是 `request.client.host`；经反向代理时这是代理地址，不读 `X-Forwarded-For`
 - 读接口要 `audit:read`（或 `admin`）；强制下线只要 `admin`，`audit:write` 不够。跨租户或不存在返回 404。连接器入库要 `connectors:write`（或 `admin`）
 - Redis 不可用时，登录返回 503「暂时无法登录」，列表和强制下线返回 503「暂时无法访问登录会话」，访问校验和 refresh 返回 401。登出时若吊销写入失败返回 503「暂时无法登出」；若访问校验已经因 Redis 不可用拒绝，则先返回 401
-- 会话记录和 `jwt:revoked-sid` 的 TTL 等于签发当时的 refresh 寿命（默认 7 天）。刷新令牌沿用原 `sid`，不延长这条 TTL，也不在列表里再记一行。Redis 重启或 TTL 到期后列表清空，已踢下线的标记也一并丢失，历史只留在活动日志
+- 会话记录和 `jwt:revoked-sid` 的 TTL 等于 refresh 寿命（默认 7 天）。刷新沿用原 `sid`，并把会话键和租户索引的 TTL 顺延到新 refresh 的寿命，不另记一行。会话键已经不在时按用户和租户补登记；没有 `sid` 的旧 refresh 第一次刷新也补登记。Redis 写失败时这次刷新不签发。Redis 重启后列表清空，已踢下线的标记也一并丢失，历史只留在活动日志；对方再次刷新后会重新出现在列表里，可以再踢一次
 - OIDC、OAuth2、CAS、SAML 在回调时就签发会话。用户不来换票时，这条会话仍占着列表，直到 TTL 到期
-- 本切片上线前签发、令牌里没有 `sid` 的会话不会出现在列表里，强制下线也踢不掉，最长随 refresh 过期
+- 没有 `sid` 的访问令牌在第一次刷新之前不会出现在列表里，`POST /auth/logout` 也不能按会话吊销
 - 查询强制当前用户 `tenant_id`，不接受前端传入 tenant
 
 ## 控制台
