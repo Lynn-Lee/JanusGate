@@ -194,15 +194,14 @@ class OidcService:
             data = response.json()
         if not isinstance(data, dict):
             raise ValueError("OIDC discovery 响应无效")
-        missing = {
-            "authorization_endpoint": "OIDC discovery 缺少 authorization_endpoint",
-            "token_endpoint": "OIDC discovery 缺少 token_endpoint",
-        }
-        for key, message in missing.items():
-            if not data.get(key):
-                raise ValueError(message)
-            endpoint = str(data[key])
-            if not endpoint.startswith("https://"):
+        authorization_endpoint = data.get("authorization_endpoint")
+        token_endpoint = data.get("token_endpoint")
+        if not authorization_endpoint:
+            raise ValueError("OIDC discovery 缺少 authorization_endpoint")
+        if not token_endpoint:
+            raise ValueError("OIDC discovery 缺少 token_endpoint")
+        for endpoint in (authorization_endpoint, token_endpoint):
+            if not str(endpoint).startswith("https://"):
                 raise ValueError("OIDC 端点必须是 HTTPS")
         return data
 
