@@ -6,3 +6,8 @@ services:
     image: ${JANUSGATE_POSTGRES_REGISTRY:-mirror.gcr.io/library}/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
   redis:
     image: ${JANUSGATE_REDIS_REGISTRY:-mirror.gcr.io/library}/redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+  backend:
+    build:
+      args:
+        # Pre-pull writes JANUSGATE_BASE_REGISTRY to the registry that succeeded.
+        BASE_REGISTRY: ${JANUSGATE_BASE_REGISTRY:-mirror.gcr.io/library}
