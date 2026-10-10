@@ -9,5 +9,5 @@ services:
   backend:
     build:
       args:
-        # Pre-pull writes JANUSGATE_BASE_REGISTRY to the registry that succeeded.
+        # The workflow sets JANUSGATE_BASE_REGISTRY from the pre-pull step output.
         BASE_REGISTRY: ${JANUSGATE_BASE_REGISTRY:-mirror.gcr.io/library}

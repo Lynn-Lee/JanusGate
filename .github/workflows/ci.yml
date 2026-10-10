@@ -143,8 +143,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: [backend-quality, frontend-quality, supply-chain-security]
-    env:
-      JANUSGATE_BASE_REGISTRY: mirror.gcr.io/library
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -176,6 +174,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pre-pull Python build base
+        id: prepull
         run: scripts/ci-prepull-images.sh python-slim
 
       - name: Build backend image
@@ -184,7 +183,7 @@ jobs:
         with:
           context: backend
           file: backend/Dockerfile
-          build-args: BASE_REGISTRY=${{ env.JANUSGATE_BASE_REGISTRY }}
+          build-args: BASE_REGISTRY=${{ steps.prepull.outputs.registry }}
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -218,16 +217,14 @@ jobs:
     env:
       POSTGRES_PASSWORD: janusgate-ci-postgres
       SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key-32
-      JANUSGATE_IMAGE_REGISTRY: mirror.gcr.io/library
       JANUSGATE_GUACD_REGISTRY: mirror.gcr.io/guacamole
-      JANUSGATE_BASE_REGISTRY: mirror.gcr.io/library
-      JANUSGATE_PYTHON_REGISTRY: mirror.gcr.io/library
       COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Pre-pull CI base images
+        id: prepull
         run: scripts/ci-prepull-images.sh postgres redis python-slim python-alpine
 
       - name: Write CI Compose env file
@@ -238,15 +235,29 @@ jobs:
           } > .env
 
       - name: Validate Docker Compose config
+        env:
+          JANUSGATE_POSTGRES_REGISTRY: ${{ steps.prepull.outputs.registry }}
+          JANUSGATE_REDIS_REGISTRY: ${{ steps.prepull.outputs.registry }}
+          JANUSGATE_BASE_REGISTRY: ${{ steps.prepull.outputs.registry }}
         run: docker compose config
 
       - name: Run Phase 3 Compose health smoke
+        env:
+          JANUSGATE_POSTGRES_REGISTRY: ${{ steps.prepull.outputs.registry }}
+          JANUSGATE_REDIS_REGISTRY: ${{ steps.prepull.outputs.registry }}
+          JANUSGATE_BASE_REGISTRY: ${{ steps.prepull.outputs.registry }}
         run: scripts/phase3-compose-health-smoke.sh
 
       - name: Phase 6 guacd protocol handshake smoke
+        env:
+          JANUSGATE_PYTHON_REGISTRY: ${{ steps.prepull.outputs.registry }}
+          JANUSGATE_IMAGE_REGISTRY: ${{ steps.prepull.outputs.registry }}
         run: scripts/phase6-guacd-handshake-smoke.sh
 
       - name: Phase 6 guacd VNC target smoke
+        env:
+          JANUSGATE_PYTHON_REGISTRY: ${{ steps.prepull.outputs.registry }}
+          JANUSGATE_IMAGE_REGISTRY: ${{ steps.prepull.outputs.registry }}
         run: scripts/phase6-guacd-vnc-target-smoke.sh
 
   helm-lint:
@@ -254,9 +265,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      JANUSGATE_IMAGE_REGISTRY: mirror.gcr.io/library
       JANUSGATE_GUACD_REGISTRY: mirror.gcr.io/guacamole
-      JANUSGATE_BASE_REGISTRY: mirror.gcr.io/library
       COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
     steps:
       - name: Checkout
