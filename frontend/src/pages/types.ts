@@ -267,6 +267,23 @@ export type OnlineSession = {
 
 export type OnlineSessionListResponse = { items: OnlineSession[]; total: number };
 
+export type LoginSession = {
+  sid: string;
+  user_id: number;
+  username: string;
+  method: string;
+  ip: string;
+  issued_at: string;
+  current: boolean;
+};
+
+export type LoginSessionListResponse = {
+  items: LoginSession[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 export type AuditReportSummary = {
   tenant_id: string;
   total: number;

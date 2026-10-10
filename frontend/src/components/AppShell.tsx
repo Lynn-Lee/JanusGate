@@ -51,8 +51,7 @@ export function AppShell() {
             <Typography.Text>{user?.display_name || user?.username || '已登录用户'}</Typography.Text>
             <Button
               onClick={() => {
-                logout();
-                navigate('/login');
+                void logout().finally(() => navigate('/login'));
               }}
             >
               退出

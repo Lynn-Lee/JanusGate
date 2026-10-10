@@ -1,6 +1,8 @@
 import { Button, Card, Descriptions, Drawer, Input, Modal, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import type { ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { GraphicalReplayView } from '../components/GraphicalReplayView';
 import { ErrorState, LoadingState } from '../components/StatusView';
@@ -11,6 +13,8 @@ import type {
   AuditEvent,
   AuditListResponse,
   AuditReportSummary,
+  LoginSession,
+  LoginSessionListResponse,
   OnlineSessionListResponse
 } from './types';
 
@@ -104,6 +108,7 @@ function operateSummary(record: AuditEvent): string {
 }
 
 function passwordAccount(record: AuditEvent): string {
+  if (record.action === 'password.change') return '登录密码';
   const username = record.metadata.account_username;
   const assetName = record.metadata.asset_name;
   if (typeof username === 'string' && username && typeof assetName === 'string' && assetName) {
@@ -167,15 +172,97 @@ const jobColumns: ColumnsType<AuditEvent> = [
   { title: '结果', render: (_value, record) => resultLabel(record) }
 ];
 
+const activityMethodLabels: Record<string, string> = {
+  password: '密码',
+  totp: 'TOTP',
+  sms: '短信',
+  email: '邮件',
+  security_key: '安全密钥',
+  passkey: '通行密钥',
+  oidc: 'OIDC',
+  oauth2: 'OAuth2',
+  cas: 'CAS',
+  saml: 'SAML'
+};
+
+const loginSessionMethodLabels = activityMethodLabels;
+
+function activityEvent(record: AuditEvent): string {
+  if (record.event_type === 'auth.login.succeeded' || record.event_type === 'auth.login.failed') return '登录';
+  if (record.event_type === 'auth.logout') return '登出';
+  if (record.event_type === 'auth.session.revoked') {
+    const operator = record.metadata.operator_username;
+    const name = typeof operator === 'string' && operator ? operator : displayActor(record);
+    return `被强制下线（操作人：${name}）`;
+  }
+  return unmapped(record);
+}
+
+function activityMethod(record: AuditEvent): string {
+  const method = record.metadata.method;
+  if (typeof method !== 'string' || !method) return '—';
+  return activityMethodLabels[method] ?? method;
+}
+
+function activityIp(record: AuditEvent): string {
+  const ip = record.metadata.ip;
+  return typeof ip === 'string' && ip ? ip : '—';
+}
+
+function activityResult(record: AuditEvent): string {
+  if (record.event_type === 'auth.login.failed' || record.metadata.status === 'failed') return '失败';
+  if (
+    record.event_type === 'auth.login.succeeded'
+    || record.event_type === 'auth.logout'
+    || record.event_type === 'auth.session.revoked'
+    || record.metadata.status === 'completed'
+  ) {
+    return '成功';
+  }
+  return unmapped(record);
+}
+
+function activityUser(record: AuditEvent) {
+  if (record.event_type !== 'auth.login.failed') return displayActor(record);
+  const attempted = record.metadata.attempted_username;
+  const name = typeof attempted === 'string' && attempted ? attempted : displayActor(record);
+  return (
+    <span>
+      {name}
+      <Typography.Text type="secondary">（尝试）</Typography.Text>
+    </span>
+  );
+}
+
+const activityColumns: ColumnsType<AuditEvent> = [
+  { title: '时间', dataIndex: 'created_at' },
+  { title: '用户', render: (_value, record) => activityUser(record) },
+  { title: '事件', render: (_value, record) => activityEvent(record) },
+  { title: '方式', render: (_value, record) => activityMethod(record) },
+  { title: 'IP', render: (_value, record) => activityIp(record) },
+  { title: '结果', render: (_value, record) => activityResult(record) }
+];
+
 const typedColumns: Record<string, ColumnsType<AuditEvent> | undefined> = {
   operate: operateColumns,
+  activity: activityColumns,
   password: passwordColumns,
   job: jobColumns
 };
 
+function isAuditAdmin(user: { is_superuser?: boolean; permissions?: string[] } | null): boolean {
+  return Boolean(user?.is_superuser || user?.permissions?.includes('admin'));
+}
+
+function loginSessionMethod(method: string): string {
+  return loginSessionMethodLabels[method] ?? (method || '—');
+}
+
 export function AuditsPage() {
-  const { api } = useAuth();
+  const { api, user, logout } = useAuth();
+  const navigate = useNavigate();
   const apiMessage = useApiMessage();
+  const canRevokeLoginSession = isAuditAdmin(user);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
   const [activeTab, setActiveTab] = useState('all');
   const [downloadingCompliance, setDownloadingCompliance] = useState(false);
@@ -188,6 +275,7 @@ export function AuditsPage() {
   const passwordChanges = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/password-changes'), []);
   const jobLogs = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/job-logs'), []);
   const onlineSessions = useApiData(() => api.get<OnlineSessionListResponse>('/api/v1/audits/online-sessions'), []);
+  const loginSessions = useApiData(() => api.get<LoginSessionListResponse>('/api/v1/audits/login-sessions'), []);
   const [replayRecordingId, setReplayRecordingId] = useState<number | null>(null);
   const [replayableBySession, setReplayableBySession] = useState<Record<string, number>>({});
 
@@ -227,6 +315,39 @@ export function AuditsPage() {
     file: fileTransfers,
     password: passwordChanges,
     job: jobLogs
+  };
+
+  const confirmRevokeLoginSession = (record: LoginSession) => {
+    const kickingSelf = record.current;
+    Modal.confirm({
+      title: '强制下线',
+      content: kickingSelf
+        ? '这是你当前的会话，下线后你将被登出。'
+        : '下线后该会话立即失效，对方需要重新登录。',
+      okText: '强制下线',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await api.post(`/api/v1/audits/login-sessions/${encodeURIComponent(record.sid)}/revoke`);
+          apiMessage.success('已下线');
+          if (kickingSelf) {
+            await logout();
+            navigate('/login');
+            return;
+          }
+          loginSessions.reload();
+        } catch (error) {
+          const status = (error as ApiError).status;
+          if (status === 404) {
+            apiMessage.error('该会话已不在线');
+            loginSessions.reload();
+            return;
+          }
+          apiMessage.error('下线失败');
+        }
+      }
+    });
   };
 
   const downloadComplianceReport = async () => {
@@ -370,8 +491,53 @@ export function AuditsPage() {
               };
             }),
             {
+              key: 'login-sessions',
+              label: '登录会话',
+              children: (
+                <>
+                  <Typography.Paragraph type="secondary">
+                    仅列出本次上线后签发的登录会话；会话缓存重启后列表会清空，历史登录记录请看活动日志。
+                  </Typography.Paragraph>
+                  {loginSessions.loading ? <LoadingState /> : null}
+                  {loginSessions.error ? <ErrorState message={loginSessions.error} onRetry={loginSessions.reload} /> : null}
+                  {!loginSessions.loading && !loginSessions.error ? (
+                    <Table
+                      rowKey="sid"
+                      dataSource={[...(loginSessions.data?.items ?? [])].sort((left, right) => right.issued_at.localeCompare(left.issued_at))}
+                      pagination={{ pageSize: 10 }}
+                      locale={{ emptyText: '没有在线的登录会话' }}
+                      columns={[
+                        {
+                          title: '用户',
+                          render: (_value: unknown, record: LoginSession) => (
+                            <Space>
+                              <span>{record.username}</span>
+                              {record.current ? <Tag>当前会话</Tag> : null}
+                            </Space>
+                          )
+                        },
+                        { title: '登录方式', dataIndex: 'method', render: (value: string) => loginSessionMethod(value) },
+                        { title: 'IP', dataIndex: 'ip', render: (value: string) => value || '—' },
+                        { title: '登录时间', dataIndex: 'issued_at' },
+                        ...(canRevokeLoginSession
+                          ? [{
+                              title: '操作',
+                              render: (_value: unknown, record: LoginSession) => (
+                                <Button danger size="small" onClick={() => confirmRevokeLoginSession(record)}>
+                                  强制下线
+                                </Button>
+                              )
+                            }]
+                          : [])
+                      ]}
+                    />
+                  ) : null}
+                </>
+              )
+            },
+            {
               key: 'online',
-              label: '在线会话',
+              label: '在线 PAM 会话',
               children: (
                 <>
                   {onlineSessions.loading ? <LoadingState /> : null}

@@ -57,7 +57,7 @@ type AuthContextValue = {
   prepareSecurityKeyLogin: () => Promise<SecurityKeyLoginOptions>;
   completeSecurityKeyLogin: (assertion: SecurityKeyAssertion) => Promise<void>;
   cancelTwoFa: () => void;
-  logout: () => void;
+  logout: () => Promise<void>;
   setUser: (user: UserMe | null) => void;
 };
 
@@ -70,11 +70,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserMe | null>(null);
 
   const logout = useCallback(() => {
-    localStorage.removeItem(ACCESS_TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
-    setToken(null);
-    setTwoFaToken('');
-    setUser(null);
+    const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
+    const finish = () => {
+      localStorage.removeItem(ACCESS_TOKEN_KEY);
+      localStorage.removeItem(REFRESH_TOKEN_KEY);
+      setToken(null);
+      setTwoFaToken('');
+      setUser(null);
+    };
+    if (!accessToken) {
+      finish();
+      return Promise.resolve();
+    }
+    const baseUrl = import.meta.env.VITE_API_BASE_URL ?? '';
+    return fetch(`${baseUrl}/api/v1/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` }
+    })
+      .catch(() => undefined)
+      .finally(finish)
+      .then(() => undefined);
   }, []);
 
   const api = useMemo(

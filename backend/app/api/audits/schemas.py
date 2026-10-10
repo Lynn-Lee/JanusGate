@@ -180,6 +180,25 @@ class OnlineSessionList(BaseModel):
     total: int
 
 
+class LoginSession(BaseModel):
+    """本租户一条在线登录会话。不含令牌。``current`` 表示这是调用者自己的 sid。"""
+
+    sid: str
+    user_id: int
+    username: str
+    method: str
+    ip: str
+    issued_at: datetime
+    current: bool = False
+
+
+class LoginSessionList(BaseModel):
+    items: list[LoginSession]
+    total: int
+    limit: int
+    offset: int
+
+
 class AuditComplianceReport(BaseModel):
     schema_version: str = "janusgate.audit-compliance.v1"
     export_format: str = "json"

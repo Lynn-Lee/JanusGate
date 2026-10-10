@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,16 +15,25 @@ from app.api.audits.schemas import (
     AuditEventList,
     AuditReportSummary,
     AuditSeverity,
+    LoginSession,
+    LoginSessionList,
     OnlineSession,
     OnlineSessionList,
     TypedAuditLogCreate,
 )
 from app.api.audits.service import audit_service
-from app.api.audits.typed import TYPED_LIST_CATEGORIES, record_typed_event
+from app.api.audits.typed import TYPED_LIST_CATEGORIES, actor_for_audit, record_typed_event
 from app.api.sessions.service import SessionStatus
 from app.core.database import get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_user, get_redis
 from app.models.session import SessionModel
+from app.services.login_sessions import (
+    LoginSessionUnavailableError,
+    list_login_sessions,
+    load_login_session,
+    record_session_revoked,
+    revoke_login_sid,
+)
 
 router = APIRouter(prefix="/api/v1/audits", tags=["audits"])
 
@@ -34,6 +44,15 @@ _ONLINE_SESSION_STATUSES = (
     SessionStatus.ACTIVE.value,
     SessionStatus.CLOSING.value,
 )
+
+
+def _require_admin(user: dict[str, Any]) -> None:
+    if "admin" not in user.get("permissions", []):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+
+
+def _session_store_unavailable() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="暂时无法访问登录会话")
 
 
 def require_audit_permission(permission: str, user: dict[str, Any]) -> None:
@@ -170,6 +189,66 @@ async def list_online_sessions(
     return OnlineSessionList(items=items, total=len(items))
 
 
+@router.get("/login-sessions", response_model=LoginSessionList)
+async def list_tenant_login_sessions(
+    user: Annotated[dict[str, Any], Depends(current_user)],
+    redis: Redis = Depends(get_redis),
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> LoginSessionList:
+    """当前租户在线登录会话。只含本次进程在 Redis 里登记过的 sid。"""
+
+    require_audit_permission("audit:read", user)
+    tenant_id = str(user["tenant_id"])
+    caller_sid = user.get("sid") if isinstance(user.get("sid"), str) else None
+    try:
+        sessions = await list_login_sessions(redis, tenant_id=tenant_id)
+    except LoginSessionUnavailableError:
+        raise _session_store_unavailable() from None
+    page = sessions[offset : offset + limit]
+    items = [
+        LoginSession(
+            sid=str(item.get("sid") or ""),
+            user_id=int(item.get("user_id") or 0),
+            username=str(item.get("username") or ""),
+            method=str(item.get("method") or ""),
+            ip=str(item.get("ip") or ""),
+            issued_at=_parse_issued_at(item.get("issued_at")),
+            current=bool(caller_sid and item.get("sid") == caller_sid),
+        )
+        for item in page
+    ]
+    return LoginSessionList(items=items, total=len(sessions), limit=limit, offset=offset)
+
+
+@router.post("/login-sessions/{sid}/revoke", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_tenant_login_session(
+    sid: str,
+    user: Annotated[dict[str, Any], Depends(current_user)],
+    redis: Redis = Depends(get_redis),
+) -> None:
+    """管理员强制下线。其它租户或不存在都是 404。可以踢自己的当前会话。"""
+
+    _require_admin(user)
+    tenant_id = str(user["tenant_id"])
+    try:
+        session = await load_login_session(redis, sid)
+    except LoginSessionUnavailableError:
+        raise _session_store_unavailable() from None
+    if session is None or str(session.get("tenant_id") or "") != tenant_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="会话不存在")
+    try:
+        await revoke_login_sid(redis, sid)
+    except LoginSessionUnavailableError:
+        raise _session_store_unavailable() from None
+    await record_session_revoked(
+        actor=actor_for_audit(user),
+        sid=sid,
+        target_user_id=str(session.get("user_id") or ""),
+        target_username=str(session.get("username") or ""),
+    )
+
+
 @router.get("/reports/summary", response_model=AuditReportSummary)
 async def get_audit_report_summary(
     user: Annotated[dict[str, Any], Depends(current_user)],
@@ -206,3 +285,12 @@ async def _list_typed_logs(
 
 def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _parse_issued_at(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return _as_utc(value)
+    if isinstance(value, str) and value:
+        parsed = datetime.fromisoformat(value)
+        return _as_utc(parsed)
+    return datetime.now(UTC)
