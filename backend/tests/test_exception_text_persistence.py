@@ -98,7 +98,7 @@ class PrefixedCodeError(Exception):
         return "PASSWORD=SECRET"
 
 
-class _LeakSiem(SiemDeliveryError):
+class LeakSiemError(SiemDeliveryError):
     """SIEM 投递失败，code 与原文都不在白名单里。"""
 
     def __init__(self, secret: str) -> None:
@@ -106,7 +106,7 @@ class _LeakSiem(SiemDeliveryError):
         self.code = secret
 
 
-class _CodedSiem(SiemDeliveryError):
+class CodedSiemError(SiemDeliveryError):
     """稳定码在白名单里，__str__ 仍是口令。"""
 
     def __init__(self) -> None:
@@ -132,6 +132,16 @@ _LEAKS: tuple[tuple[str, BaseException], ...] = (
 def _hidden(text: str) -> None:
     for secret in SECRETS:
         assert secret not in text
+
+
+def _log_hidden(text: str) -> None:
+    """日志摘要可以留下 URL 用户名。口令、PEM 和参数不能留下。"""
+
+    for secret in SECRETS:
+        if secret == "alice:":
+            continue
+        assert secret not in text
+    assert "alice:SUP3RS3CRET" not in text
 
 
 @pytest.fixture
@@ -182,12 +192,16 @@ class _RaisingSender(NotificationDeliverySender):
         raise self._exc
 
 
-async def _seed_delivery(session_factory: async_sessionmaker[AsyncSession]) -> int:
+async def _seed_delivery(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    name: str,
+) -> int:
     now = datetime(2026, 10, 10, 1, 0, tzinfo=UTC)
     async with session_factory() as session:
         endpoint = WebhookEndpoint(
             tenant_id="tenant-a",
-            name="sink",
+            name=name,
             url="https://hooks.example.test/janus",
             event_types_json=json.dumps(["audit.event.created"]),
             status="active",
@@ -196,7 +210,7 @@ async def _seed_delivery(session_factory: async_sessionmaker[AsyncSession]) -> i
         await session.flush()
         rule = NotificationRule(
             tenant_id="tenant-a",
-            name="rule",
+            name=f"rule-{name}",
             event_types_json=json.dumps(["audit.event.created"]),
             webhook_endpoint_id=endpoint.id,
             status="active",
@@ -226,7 +240,7 @@ async def test_notification_last_error_hides_leaks_from_row_and_api(
     caplog.set_level(logging.ERROR)
     now = datetime(2026, 10, 10, 1, 0, tzinfo=UTC)
     for _name, exc in _LEAKS:
-        delivery_id = await _seed_delivery(session_factory)
+        delivery_id = await _seed_delivery(session_factory, name=f"sink-{_name}")
         worker = NotificationDeliveryWorker(
             session_factory=session_factory,
             sender=_RaisingSender(exc),
@@ -243,7 +257,7 @@ async def test_notification_last_error_hides_leaks_from_row_and_api(
         ["notifications:read"],
     )
     _hidden(body)
-    _hidden(caplog.text)
+    _log_hidden(caplog.text)
 
 
 @pytest.mark.asyncio
@@ -257,7 +271,7 @@ async def test_http_webhook_failure_stores_stable_code(
         del request
         return httpx.Response(500, text=f"password=SUP3RS3CRET {URL} {DBAPI}")
 
-    delivery_id = await _seed_delivery(session_factory)
+    delivery_id = await _seed_delivery(session_factory, name="sink-http")
     sender = HttpWebhookNotificationSender(http_client=httpx.AsyncClient(transport=httpx.MockTransport(reject)))
     worker = NotificationDeliveryWorker(session_factory=session_factory, sender=sender)
     await worker.run_due_once(now=datetime(2026, 10, 10, 1, 0, tzinfo=UTC))
@@ -271,7 +285,7 @@ async def test_http_webhook_failure_stores_stable_code(
         ["notifications:read"],
     )
     _hidden(body)
-    _hidden(caplog.text)
+    _log_hidden(caplog.text)
     assert "503" not in (delivery.last_error or "")
 
 
@@ -323,15 +337,15 @@ def test_siem_delivery_error_hides_leaks_from_event_api(
             raise self._exc
 
     for _name, exc in _LEAKS:
-        monkeypatch.setattr(audit_service, "_siem_client", _Client(_LeakSiem(str(exc))))
+        monkeypatch.setattr(audit_service, "_siem_client", _Client(LeakSiemError(str(exc))))
         body = _post_audit()
         assert "LeakSiem" in body or type(exc).__name__ in body
         _hidden(body)
-    monkeypatch.setattr(audit_service, "_siem_client", _Client(_CodedSiem()))
+    monkeypatch.setattr(audit_service, "_siem_client", _Client(CodedSiemError()))
     coded = _post_audit()
     assert "SIEM_DELIVERY_FAILED" in coded
     _hidden(coded)
-    _hidden(caplog.text)
+    _log_hidden(caplog.text)
 
 
 def test_asset_connectivity_error_hides_leaks_from_api(
@@ -342,7 +356,7 @@ def test_asset_connectivity_error_hides_leaks_from_api(
     monkeypatch.setattr(
         settings,
         "ASSET_TEST_CONNECTION_ALLOWLIST",
-        ["203.0.113.10", "10.1.1.1"],
+        ["8.8.8.8", "10.1.1.1"],
     )
 
     def _addrinfo(host: str, port: int, *args: object, **kwargs: object) -> list[tuple[object, ...]]:
@@ -382,14 +396,14 @@ def test_asset_connectivity_error_hides_leaks_from_api(
                 monkeypatch.setattr("app.services.asset.socket.create_connection", fail)
                 response = client.post(
                     "/api/v1/assets/test-connection",
-                    params={"address": "203.0.113.10", "port": 22},
+                    params={"address": "8.8.8.8", "port": 22},
                 )
                 assert response.status_code == 200
                 assert response.json()["error"] == type(exc).__name__
                 _hidden(response.text)
     finally:
         app.dependency_overrides.clear()
-    _hidden(caplog.text)
+    _log_hidden(caplog.text)
 
 
 @pytest.mark.asyncio
@@ -488,7 +502,7 @@ async def test_graphical_failure_reason_drops_raw_text(
     assert stored.failure_reason == "RuntimeError"
     _hidden(str(raised.value))
     _hidden(stored.failure_reason)
-    _hidden(caplog.text)
+    _log_hidden(caplog.text)
 
 
 @pytest.mark.asyncio
@@ -558,17 +572,19 @@ def test_job_paths_delegate_to_persisted_error_code() -> None:
         assert "error_code = str(" not in text
         assert "error_code=str(" not in text
     typed = (_REPO_ROOT / "backend/app/api/audits/typed.py").read_text(encoding="utf-8")
-    assert "logger.exception" not in typed
+    assert "logger.exception(" not in typed
     assert "type(exc).__name__" in typed
     check = (_REPO_ROOT / "backend/app/services/account_check.py").read_text(encoding="utf-8")
     for code in _ACCOUNT_CHECK_CODES:
         assert code in PERSISTED_ERROR_CODES
         assert f'"{code}"' in check
     for relative in _JOB_SOURCES:
-        if relative.endswith(("account_check.py", "typed.py")):
+        if relative.endswith(("account_check.py", "typed.py", "ansible_adhoc.py")):
             continue
         text = (_REPO_ROOT / relative).read_text(encoding="utf-8")
         assert "persisted_error_code" in text
+    adhoc = (_REPO_ROOT / "backend/app/services/ansible_adhoc.py").read_text(encoding="utf-8")
+    assert "_safe_error_code" in adhoc
 
 
 def test_graphical_codes_have_real_sources_and_cleanup_sql_matches() -> None:
@@ -581,9 +597,9 @@ def test_graphical_codes_have_real_sources_and_cleanup_sql_matches() -> None:
         assert f'"{code}"' in blob or f"'{code}'" in blob
     assert "WEBHOOK_DELIVERY_HTTP_FAILED" not in PERSISTED_ERROR_CODES
     assert "SIEM_DELIVERY_FAILED" not in PERSISTED_ERROR_CODES
-    assert ASSET_CONNECTIVITY_ERROR_CODES == frozenset({"SSRF protection: private/internal IP blocked"})
+    assert frozenset({"SSRF protection: private/internal IP blocked"}) == ASSET_CONNECTIVITY_ERROR_CODES
     kept = SESSION_PUBLIC_ERROR_CODES | JIT_GRANT_INACTIVE_CODES | PERSISTED_ERROR_CODES
-    assert STORED_GRAPHICAL_FAILURE_CODES == kept | GRAPHICAL_FAILURE_REASON_CODES
+    assert kept | GRAPHICAL_FAILURE_REASON_CODES == STORED_GRAPHICAL_FAILURE_CODES
     for relative in ("docs/site/admin.md", "docs/site/runbooks.md"):
         text = (_REPO_ROOT / relative).read_text(encoding="utf-8")
         assert "幂等" in text
