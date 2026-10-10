@@ -1,7 +1,9 @@
 """#t70 graphical WebSocket route：ticket claim、resolver、proxy 生命周期联调。"""
 
+import logging
 from dataclasses import dataclass
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api.sessions.routes import (
@@ -67,6 +69,7 @@ class FakeLeaseService:
 
     async def fail(self, lease_id: str, *, tenant_id: str, reason_code: str) -> FakeLease:
         self.lease.status = "failed"
+        self.reason_code = reason_code
         return self.lease
 
 
@@ -102,6 +105,7 @@ class FakeRecordingCoordinator:
         self, recording_id: int, *, tenant_id: str, handle: object, reason: str
     ) -> None:
         self.calls.append("abort")
+        self.reason = reason
 
 
 def test_graphical_websocket_route_claims_resolves_activates_and_closes() -> None:
@@ -133,3 +137,52 @@ def test_graphical_websocket_route_claims_resolves_activates_and_closes() -> Non
             },
         }
     ]
+
+
+def test_graphical_websocket_failure_stores_class_name_not_exception_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class LeakError(Exception):
+        code = "https://alice:SUP3RS3CRET@gw.example/rdp"
+
+        def __str__(self) -> str:
+            return "-----BEGIN PRIVATE KEY-----\nMIIEFAKEKEY\n-----END PRIVATE KEY----- [parameters: ('SUP3RS3CRET',)]"
+
+    class LeakingProxy(FakeGraphicalProxy):
+        async def run(self, websocket, *, protocol, parameters, on_ready, on_server_data=None):  # noqa: ANN001
+            del websocket, protocol, parameters, on_ready, on_server_data
+            raise LeakError()
+
+    class Handle:
+        finalized = False
+
+    class Recording(FakeRecordingCoordinator):
+        async def begin(self, **kwargs: object) -> tuple[int, Handle]:
+            self.calls.append("begin")
+            return 7, Handle()
+
+    lease_service = FakeLeaseService()
+    recording = Recording()
+    app.dependency_overrides[get_graphical_lease_service] = lambda: lease_service
+    app.dependency_overrides[get_graphical_resolver] = lambda: FakeGraphicalResolver()
+    app.dependency_overrides[get_graphical_websocket_proxy] = lambda: LeakingProxy()
+    app.dependency_overrides[get_graphical_recording_coordinator] = lambda: recording
+    caplog.set_level(logging.ERROR)
+    seen = ""
+    try:
+        with TestClient(app) as client, client.websocket_connect(
+            "/api/v1/sessions/graphical/glease-test/ws?ticket=ticket-test"
+        ) as socket:
+            seen = socket.receive_text()
+    except Exception as exc:
+        seen = f"{seen}{exc}"
+    finally:
+        app.dependency_overrides.clear()
+
+    assert lease_service.reason_code == "LeakError"
+    assert recording.reason == "LeakError"
+    for secret in ("SUP3RS3CRET", "PRIVATE KEY", "MIIEFAKEKEY", "[parameters:", "alice:"):
+        assert secret not in lease_service.reason_code
+        assert secret not in recording.reason
+        assert secret not in seen
+        assert secret not in caplog.text

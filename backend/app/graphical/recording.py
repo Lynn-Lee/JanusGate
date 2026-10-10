@@ -15,6 +15,7 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.graphical.failure_reason import coerce_graphical_failure_reason
 from app.models.session_recording import SessionCommandEvent, SessionRecording
 
 _SAFE_TENANT = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -363,15 +364,20 @@ class GraphicalRecordingCoordinator:
         handle: GraphicalRecordingHandle,
         reason: str,
     ) -> None:
-        """删除临时文件并把同租户 recording 置为 failed。"""
+        """删除临时文件并把同租户 recording 置为 failed。
 
-        await self._store.abort(handle, reason=reason)
+        ``failure_reason`` 只保留白名单码或异常类名。其它文本改成
+        ``GRAPHICAL_GATEWAY_FAILED``，临时文件删除使用同一个收口后的值。
+        """
+
+        stored = coerce_graphical_failure_reason(reason)
+        await self._store.abort(handle, reason=stored)
         async with self._session_factory.begin() as session:
             recording = await self._load(session, recording_id, tenant_id)
             if recording.status != "recording":
                 raise GraphicalRecordingError("GRAPHICAL_RECORDING_STATE_INVALID")
             recording.status = "failed"
-            recording.failure_reason = reason
+            recording.failure_reason = stored
             recording.ended_at = datetime.now(UTC)
 
     async def get_playback_manifest(

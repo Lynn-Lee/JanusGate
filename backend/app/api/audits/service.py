@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import re
 import ssl
 from collections import Counter
@@ -26,6 +27,12 @@ from app.api.audits.schemas import (
 from app.core.config import Settings, settings
 from app.core.database import AsyncSessionLocal, ReadAsyncSessionLocal
 from app.models.audit import AuditEventModel
+from app.services.stored_public_error import stored_public_error
+
+logger = logging.getLogger(__name__)
+
+# 来源：本文件测试 sink 实际抛出的稳定码。
+SIEM_DELIVERY_ERROR_CODES: frozenset[str] = frozenset({"SIEM_DELIVERY_FAILED"})
 
 SENSITIVE_KEYS = {
     "password",
@@ -472,7 +479,11 @@ class AuditEventRepository:
 
 
 class SiemDeliveryError(RuntimeError):
-    """SIEM 投递失败。"""
+    """SIEM 投递失败。``code`` 只保留稳定错误码，不携带下游正文。"""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
 
 
 class SiemDeliveryClient:
@@ -483,7 +494,7 @@ class SiemDeliveryClient:
 
     async def deliver(self, event: AuditEvent) -> None:
         if event.metadata.get("force_siem_failure") is True:
-            raise SiemDeliveryError("SIEM delivery rejected by test sink")
+            raise SiemDeliveryError("SIEM_DELIVERY_FAILED")
 
 
 class AuditService:
@@ -533,7 +544,12 @@ class AuditService:
                 event.siem_delivery_status = SiemDeliveryStatus.delivered
             except SiemDeliveryError as exc:
                 event.siem_delivery_status = SiemDeliveryStatus.failed
-                event.siem_delivery_error = str(exc)
+                event.siem_delivery_error = stored_public_error(
+                    exc,
+                    allowlist=SIEM_DELIVERY_ERROR_CODES,
+                    logger=logger,
+                    message="siem delivery failed",
+                )
                 event.siem_next_retry_at = datetime.now(UTC) + timedelta(minutes=5)
             model.siem_delivery_status = event.siem_delivery_status.value
             model.siem_delivery_error = event.siem_delivery_error

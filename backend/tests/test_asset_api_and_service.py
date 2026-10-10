@@ -275,4 +275,5 @@ async def test_asset_service_test_connection_blocks_internal_ips_and_handles_soc
     monkeypatch.setattr(asset_service_module.socket, "create_connection", raise_timeout)
     failure = await AssetService.test_connection("8.8.8.8", 443, timeout=0.1)
     assert failure["reachable"] is False
-    assert "timed out" in failure["error"]
+    assert failure["error"] == "TimeoutError"
+    assert "timed out" not in failure["error"]
