@@ -1,12 +1,15 @@
+from datetime import UTC, datetime
+
 from fastapi.testclient import TestClient
 
-from app.api.audits.schemas import AuditEvent
+from app.api.audits.schemas import AuditComplianceReport, AuditEvent
 from app.api.audits.service import (
     AuditEventRepository,
     ComplianceReportArchiveRecord,
     audit_service,
     build_compliance_report_archive_store,
     build_compliance_report_signer,
+    calculate_compliance_report_content_hash,
 )
 from app.core.config import Settings
 from app.core.deps import current_user
@@ -379,6 +382,46 @@ async def test_compliance_report_export_returns_signed_tenant_scoped_event_hashe
     serialized = str(body)
     assert "raw-session-token" not in serialized
     assert "raw-password" not in serialized
+
+
+def test_compliance_report_content_hash_ignores_filename_second() -> None:
+    first = _compliance_report(filename="janusgate-soc2-access-tenant-a-20261010T110000Z.json")
+    second = _compliance_report(filename="janusgate-soc2-access-tenant-a-20261010T110001Z.json")
+    changed = _compliance_report(
+        filename="janusgate-soc2-access-tenant-a-20261010T110000Z.json",
+        event_ids=["event-2"],
+    )
+
+    assert calculate_compliance_report_content_hash(first) == calculate_compliance_report_content_hash(
+        second
+    )
+    assert calculate_compliance_report_content_hash(first) != calculate_compliance_report_content_hash(
+        changed
+    )
+
+
+def _compliance_report(
+    *, filename: str, event_ids: list[str] | None = None
+) -> AuditComplianceReport:
+    return AuditComplianceReport(
+        download_filename=filename,
+        tenant_id="tenant-a",
+        template="soc2-access",
+        total=1,
+        event_ids=event_ids or ["event-1"],
+        hash_chain_start="hash-1",
+        hash_chain_end="hash-1",
+        period_start=datetime(2026, 10, 10, 11, 0, tzinfo=UTC),
+        period_end=datetime(2026, 10, 10, 11, 0, tzinfo=UTC),
+        generated_at=datetime(2026, 10, 10, 11, 0, 1, tzinfo=UTC),
+        report_signature="sig",
+        report_signature_algorithm="hmac-sha256",
+        report_signature_key_id="local-secret-key",
+        worm_storage_status="pending",
+        worm_record_id="",
+        worm_sequence_number=0,
+        worm_content_hash="",
+    )
 
 
 async def test_compliance_report_export_records_append_only_worm_archive_metadata(audit_db):
