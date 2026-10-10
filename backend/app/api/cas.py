@@ -32,6 +32,7 @@ from app.schemas.cas import (
     CasSettingsUpdate,
 )
 from app.services.cas_auth import CasServiceValidator, build_login_url, validate_cas_server_url
+from app.services.login_rate_limit import login_attempt_blocked
 from app.services.oidc import frontend_base_url, safe_next_url
 from app.tenancy.scope import actor_scope_from_user
 
@@ -167,6 +168,8 @@ async def callback(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> RedirectResponse:
+    if await login_attempt_blocked(redis, request, method="cas"):
+        return _fail_redirect(request)
     if not ticket or not state:
         return _fail_redirect(request)
     raw_state = await _consume(redis, f"{STATE_PREFIX}{state}")

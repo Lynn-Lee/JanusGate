@@ -10,9 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.workflows.routes import get_workflow_service
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_user, get_redis
 from app.main import app
 from app.services.auth import AuthService
+from tests.memory_redis import MemoryRedis
 from tests.workflows.test_workflow_service_and_api import build_workflow_service
 
 
@@ -61,6 +62,7 @@ def test_http_exception_uses_unified_shape_and_preserves_legacy_detail(
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_read_db] = override_db
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
 
     with TestClient(app) as client:
         response = client.post(

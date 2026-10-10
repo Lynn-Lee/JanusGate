@@ -38,7 +38,8 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 | `account.rotation.schedule` | `operate` | `POST /api/v1/accounts/{id}/rotations` | `resource_name`、轮换 id、协议。这是发起轮换，不是轮换结果 |
 | `password.change` | `password_change` | `POST /api/v1/auth/password/change` | 自助改密。不记旧密码或新密码。控制台账号列显示「登录密码」 |
 | `auth.login.succeeded` | `activity` | `issue_login_tokens`（口令、TOTP、短信、邮件、安全密钥、通行密钥、OIDC、OAuth2、CAS、SAML） | `method`、`sid`、`ip`、`user_agent`。审计失败不影响登录 |
-| `auth.login.failed` | `activity` | `POST /api/v1/auth/login` 返回 401；`/login/2fa` 的 TOTP、短信、邮件验证码错误 | 尝试的用户名截断 120 字。不记密码或验证码，也不写能区分「用户不存在」和「密码错误」的原因。无效 2FA 票据和安全密钥要求不记这条 |
+| `auth.login.failed` | `activity` | `POST /api/v1/auth/login` 返回 401；`/login/2fa` 的 TOTP、短信、邮件验证码错误 | 尝试的用户名截断 120 字。不记密码或验证码，也不写能区分「用户不存在」和「密码错误」的原因。无效 2FA 票据和安全密钥要求不记这条。同一用户名在一个窗口内达到失败限额后，后续请求不再写这条 |
+| `auth.login.rate_limited` | `activity` | 登录限流拒绝 | 每个限流键每个 60 秒窗口只写一条。`dimension` 为 `username` 或 `ip`，另有 `method`、截断后的 `attempted_username`、`ip`、`rejected_count`、`status=rate_limited`。不查用户，操作人匿名，租户为 `default`。同一窗口里其余被拒请求只计 `janusgate_login_rate_limited_total` |
 | `auth.logout` | `activity` | `POST /api/v1/auth/logout` | 当前 `sid`。没有 `sid` 的旧令牌返回 204，不写吊销键 |
 | `auth.session.revoked` | `activity` | `POST /api/v1/audits/login-sessions/{sid}/revoke` | 操作人和被踢的 `sid`、用户名。仅 admin |
 | `credential.rotate` | `password_change` | `CredentialRotationWorker.run_due_rotations` 与 `CredentialRotateWorkerHandler.__call__` | 成功和失败都记。metadata 为 `rotation_id`、`protocol`、`status`、`account_username`、`asset_name`。不记失败原因原文。操作人用 `requested_by`，空白则记 `system` |
@@ -48,7 +49,7 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 
 - 操作日志：时间、操作人、动作（创建 / 更新 / 删除 / 发起轮换）、资源（`资产 · 名称` 或 `账号 · 名称`）、摘要（更新为「修改了：字段名」，其它为「—」）。
 - 改密日志：时间、操作人（无发起人时显示「系统」）、账号（轮换为 `账号名 @ 资产名`；自助改密为「登录密码」）、方式（自助改密 / 轮换）、结果（成功 / 失败，不显示错误原文）。
-- 活动日志：时间、用户、事件、方式、IP、结果。`GET /api/v1/audits/activity-logs` 按 `sequence_number` 降序、`limit`/`offset` 分页（默认 50，最大 200），第一页是最新记录，控制台不再把这一页倒过来。操作日志、改密日志和作业日志仍由接口按升序返回，控制台只倒序当前页。登录成功和失败的事件都显示「登录」，结果列区分成功/失败。失败用户名后加灰字「（尝试）」，不做链接。登出显示「登出」。强制下线显示「被强制下线（操作人：用户名）」。不显示失败原因，也不显示 UA。没有方式时显示「—」。
+- 活动日志：时间、用户、事件、方式、IP、结果。`GET /api/v1/audits/activity-logs` 按 `sequence_number` 降序、`limit`/`offset` 分页（默认 50，最大 200），第一页是最新记录，控制台不再把这一页倒过来。操作日志、改密日志和作业日志仍由接口按升序返回，控制台只倒序当前页。登录成功、失败和被限流的事件都显示「登录」。结果列区分成功、失败和「被限流」。失败和被限流的用户名后加灰字「（尝试）」，不做链接；SSO 被限流没有用户名时用户列是「—」。登出显示「登出」。强制下线显示「被强制下线（操作人：用户名）」。不显示失败原因，也不显示 UA。没有方式时显示「—」。
 - 作业日志：时间、发起人、作业类型（`Playbook：名称`，检查模式追加「（检查模式）」；临时命令显示「临时命令」）、目标数、结果。
 
 ## 未接的动作
@@ -79,7 +80,7 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 - 改密日志不记录旧/新密码或 Vault `secret_id`
 - 作业日志丢弃 `stdout` / `stderr` / `inventory` / `output`
 - 在线 PAM 会话不返回 `connection_url`、`connection_token_id`
-- 登录会话列表不含令牌。IP 是 `request.client.host`；经反向代理时这是代理地址，不读 `X-Forwarded-For`
+- 登录会话列表不含令牌。登录限流、活动日志和登录会话共用同一个取 IP 函数。`TRUSTED_PROXY_CIDRS` 为空时是连接对端地址，不读 `X-Forwarded-For`；经反向代理且名单为空时，这是代理地址，IP 限额会误伤，生产必须配置。名单非空且对端落在受信网段内时，从 `X-Forwarded-For` 自右向左取第一个非受信地址。会话连接和会话共享仍只用连接对端
 - 读接口要 `audit:read`（或 `admin`）；强制下线只要 `admin`，`audit:write` 不够。跨租户或不存在返回 404。连接器入库要 `connectors:write`（或 `admin`）
 - Redis 不可用时，登录返回 503「暂时无法登录」，列表和强制下线返回 503「暂时无法访问登录会话」，访问校验和 refresh 返回 401。登出时若吊销写入失败返回 503「暂时无法登出」；若访问校验已经因 Redis 不可用拒绝，则先返回 401
 - 会话记录和 `jwt:revoked-sid` 的 TTL 等于 refresh 寿命（默认 7 天）。刷新沿用原 `sid`，并把会话键和租户索引的 TTL 顺延到新 refresh 的寿命，不另记一行。会话键已经不在时按用户和租户补登记；没有 `sid` 的旧 refresh 第一次刷新也补登记。Redis 写失败时这次刷新不签发。Redis 重启后列表清空，已踢下线的标记也一并丢失，历史只留在活动日志；对方再次刷新后会重新出现在列表里，可以再踢一次

@@ -193,6 +193,7 @@ def test_login_returns_access_and_refresh_tokens(monkeypatch: pytest.MonkeyPatch
 
 def test_login_requires_2fa_when_totp_is_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     install_db(FakeDB())
+    install_redis()
     monkeypatch.setattr(AuthService, "authenticate", async_value(user(totp_enabled=True)))
     monkeypatch.setattr(auth_api, "create_mfa_token", lambda payload: f"mfa:{payload['sub']}")
 
@@ -211,6 +212,7 @@ def test_login_requires_2fa_when_totp_is_enabled(monkeypatch: pytest.MonkeyPatch
 def test_login_rejects_bad_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     # Local auth miss falls through to RADIUS user lookup; stub empty user row.
     install_db(FakeDB(ScalarResult(None)))
+    install_redis()
     monkeypatch.setattr(AuthService, "authenticate", async_value(None))
 
     with TestClient(app) as client:

@@ -43,12 +43,15 @@ def session_ttl_seconds() -> int:
 
 
 def client_ip(request: Request) -> str:
-    """沿用 ``request.client.host``。经反向代理时这里是代理地址，不读 X-Forwarded-For。"""
+    """登录限流、活动日志和登录会话共用。
 
-    client = request.client
-    if client is None or not client.host:
-        return ""
-    return client.host[:120]
+    ``TRUSTED_PROXY_CIDRS`` 为空时仍是 ``request.client.host``，不读 ``X-Forwarded-For``。
+    配置后只从受信代理取转发头最右侧的非受信地址。
+    """
+
+    from app.services.client_address import resolve_client_ip
+
+    return resolve_client_ip(request, settings.TRUSTED_PROXY_CIDRS)
 
 
 def client_user_agent(request: Request) -> str:
