@@ -15,6 +15,9 @@ import logging
 from collections.abc import Awaitable
 from typing import Any
 
+from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
+
 from app.api.audits.schemas import (
     AuditCategory,
     AuditEvent,
@@ -24,6 +27,7 @@ from app.api.audits.schemas import (
     TypedAuditLogCreate,
 )
 from app.api.audits.service import AuditService, _is_sensitive_key, audit_service
+from app.models.automation import AutomationJobAuditKey
 from app.observability.metrics import metrics_registry
 
 logger = logging.getLogger(__name__)
@@ -266,6 +270,42 @@ async def record_operate_after_commit(
     )
 
 
+async def _claim_job_audit_key(*, message_id: str, job_type: str, status: str) -> bool:
+    """占住 ``(message_id, status)``。已存在返回 False，调用方不得再写 job 日志。
+
+    唯一约束冲突时回滚这一次插入并返回 False。其它数据库错误继续抛出，
+    由 ``record_job_terminal`` 决定是否仍尝试写审计。
+    """
+
+    async with audit_service._session_factory() as session:
+        session.add(
+            AutomationJobAuditKey(
+                message_id=message_id,
+                job_type=job_type,
+                status=status,
+            )
+        )
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return False
+    return True
+
+
+async def _release_job_audit_key(*, message_id: str, status: str) -> None:
+    """审计没写成功时放开去重键，下一次取回还可以再试。"""
+
+    async with audit_service._session_factory() as session:
+        await session.execute(
+            delete(AutomationJobAuditKey).where(
+                AutomationJobAuditKey.message_id == message_id,
+                AutomationJobAuditKey.status == status,
+            )
+        )
+        await session.commit()
+
+
 async def record_job_terminal(
     *,
     tenant_id: str,
@@ -277,18 +317,37 @@ async def record_job_terminal(
 ) -> None:
     """业务作业状态已提交后，为 completed/failed 写一条 job 日志。
 
-    running 等非终态不写。一次终态只应调用一次；不要再在
-    ``sync_job_execution`` 写，否则会双写。写入失败不抛出。
+    running 等非终态不写。同一 ``message_id`` 的同一 status 只写一次：
+    playbook / adhoc 失败后重抛，消息被取回重跑时不再追加第二条。
+    不同 status（failed 之后又 completed）各写一条。
+    去重键占住但审计写入失败时释放该键，已提交的业务结果不变，不向调用方抛出。
     """
 
     if status not in _JOB_TERMINAL_STATUSES:
         return
-    await write_audit_after_commit(
-        record_job_log(
+    try:
+        claimed = await _claim_job_audit_key(
+            message_id=message_id,
+            job_type=job_type,
+            status=status,
+        )
+    except Exception as exc:
+        logger.error("作业审计去重键占用失败 (%s)，仍尝试写日志", type(exc).__name__)
+        claimed = True
+    if not claimed:
+        return
+    try:
+        await record_job_log(
             actor=worker_actor(requested_by=requested_by, tenant_id=tenant_id),
             message_id=message_id,
             job_type=job_type,
             status=status,
             metadata=metadata,
         )
-    )
+    except Exception:
+        try:
+            await _release_job_audit_key(message_id=message_id, status=status)
+        except Exception as release_exc:
+            logger.error("作业审计去重键释放失败 (%s)", type(release_exc).__name__)
+        logger.exception("分类审计写入失败，业务结果保持成功")
+        metrics_registry.record_audit_write_failure()

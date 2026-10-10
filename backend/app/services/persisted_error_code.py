@@ -28,6 +28,7 @@ ERROR_CODE_MAX_LENGTH = 120
 #   ACCOUNT_REMOVE_FAILED、ACCOUNT_VERIFY_FAILED
 # - playbook 与 adhoc 执行器抛出的码
 # - CONNECTOR_ROTATION_FAILED：注入的轮换执行器约定码（测试与管理员文档）
+# - LOCAL_VAULT_ROTATION_REFUSED：worker 在本地 Vault 上拒绝轮换
 PERSISTED_ERROR_CODES: frozenset[str] = frozenset(
     {
         "ACCOUNT_BACKUP_FAILED",
@@ -70,6 +71,7 @@ PERSISTED_ERROR_CODES: frozenset[str] = frozenset(
         "KMS_UNWRAP_RESPONSE_INVALID",
         "KMS_WRAP_FAILED",
         "KMS_WRAP_RESPONSE_INVALID",
+        "LOCAL_VAULT_ROTATION_REFUSED",
         "SECRET_DATA_KEY_INVALID",
         "SECRET_DATA_KEY_MISSING",
         "SECRET_DECRYPT_FAILED",

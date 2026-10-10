@@ -17,7 +17,7 @@ from app.models.admin import LicenseConfigurationModel
 from app.models.asset import Asset, Platform
 from app.models.asset_tree import AssetPermissionModel, NodeModel
 from app.models.audit import AuditEventModel
-from app.models.automation import AutomationJobRun
+from app.models.automation import AutomationJobAuditKey, AutomationJobRun
 from app.models.cas import CasProvider
 from app.models.connector import Connector
 from app.models.endpoint import EndpointModel, EndpointRuleModel
@@ -81,6 +81,7 @@ __all__ = [
     "AccountRisk",
     "AuditEventModel",
     "CasProvider",
+    "AutomationJobAuditKey",
     "AutomationJobRun",
     "CommandFilterAclModel",
     "CommandGroupModel",

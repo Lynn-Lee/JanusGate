@@ -29,7 +29,7 @@
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
 | Phase 4 | 代码已落地 | 多租户、账号轮换（失败 `error_code` 只记白名单枚举或异常类名）、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
 | Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA/`values-ha` 多副本路径、合规导出（含 AWS KMS MAC 签章路径）、压测脚本+证据 `field_acceptance`、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查+upgrade/rollback 演练脚本、License、文档站 | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、准生产发布/破坏性迁移演练；合规云签章现场 CMK |
-| Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入；#t78a 审计写入钩子代码已合入 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；生产 automation worker 未装配（非阻塞，见第 4 节）；以及第 4 节其余缺口 |
+| Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入；#t78a 审计写入钩子代码已合入；automation worker 消费循环部分实现 | #t60–#t79 见第 3 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；生产 automation worker 部分实现（入口与 Redis 消费已在代码中，定时 tick、单例锁和部署清单未做，现场未验收，见第 4 节）；以及第 4 节其余缺口 |
 
 ## 3. 任务状态
 
@@ -93,7 +93,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
 | #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `cc10d9535`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节） |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据。playbook / adhoc 的 `error_code` 走同一精确白名单 | 真实目标机批量执行验收 |
-| #t78 审计与会话 | 代码已合入，现场未验收 | 对齐 `dev` `cd5039b6d` 的 #t78a：资产增删改、账号增改、发起轮换写入 `operate`（写入时保存 `resource_name`）；自助改密与 `credential.rotate` 成功/失败（`run_due_rotations` 和 `CredentialRotateWorkerHandler`）写入 `password_change`（保存账号名和资产名）；`ansible.playbook` / `job.adhoc` 终态各一条 `job`。三个标签按设计列展示，新到旧。审计失败不回滚业务。分类视图、会话共享、观察 WebSocket、端点路由、命令检索仍在 | 集成应用日志。真实环境录像验收。**非阻塞 blocker**：compose、Helm 和 `uvicorn app.main:app` 没有装配 `AutomationWorker`，生产进程不会跑 playbook、adhoc 和轮换 worker，这两类日志只在 handler 被调用时落账 |
+| #t78 审计与会话 | 代码已合入，现场未验收；worker 消费为部分实现 | 对齐 `dev` `cd5039b6d` 的 #t78a：资产增删改、账号增改、发起轮换写入 `operate`（写入时保存 `resource_name`）；自助改密与 `credential.rotate` 成功/失败（`run_due_rotations` 和 `CredentialRotateWorkerHandler`）写入 `password_change`（保存账号名和资产名）；`ansible.playbook` / `job.adhoc` 终态各一条 `job`。三个标签按设计列展示，新到旧。审计失败不回滚业务。分类视图、会话共享、观察 WebSocket、端点路由、命令检索仍在。对齐 `dev` `dc81f72ab` 的 worker PR1：`python -m app.worker` 消费 Redis Streams，终态 job 审计按 `automation_job_audit_keys` 的 `(message_id, status)` 去重 | 集成应用日志。真实环境录像验收。**非阻塞、部分实现**：定时 `tick_due_jobs` / `run_due_rotations` 与单例锁未做；`devops/automation-worker` 的镜像、compose、Helm 未合入；现场未验收。API 进程不启动 worker |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
 
 审批 DSL 的条件是：`context_equals`、`context_in`、`context_number_gt`、`context_number_gte`、`context_number_lt`、`context_number_lte`、`context_number_between`、`context_number_not_between`、`context_not_equals`、`context_not_in`、`context_exists`、`context_contains`、`context_not_contains`、`context_starts_with`、`context_ends_with`、`context_matches_regex`、`context_ip_in_cidr`、`context_time_between`、`context_time_not_between`，以及 `all` / `any`。
@@ -126,7 +126,39 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 17. 并发删除最后一把安全密钥时，审计序号可能冲突并返回 500。在 PostgreSQL 上可能留下「标志为 true、密钥为 0」的状态，用户会被锁在登录外，直到管理员清除。建议对用户行 `SELECT ... FOR UPDATE`。下一小步处理。
 18. `sign_count` 列是 INTEGER，存不下大于 2^31-1 的 uint32。真实硬件几乎不会碰到。
 19. 资产网关会话没有按用户撤销的入口。登记安全密钥只作废该用户的登录会话和 refresh，不会关闭 `sessions` 表里的资产网关会话。会话共享 WebSocket（`session_sharing.py` 的 `/joins/{join_id}/ws`）凭分享 token 接入，图形会话 WebSocket（`sessions/routes.py` 的 `/graphical/{lease_id}/ws`）凭租约 ticket 接入，两者都不检查登录截止线 `sessions_revoked_at`。
-20. **非阻塞 blocker**：生产没有装配 automation worker。`docker-compose.yml` 的 backend、`deploy/helm/janusgate/templates/deployment.yaml` 和 `backend/Dockerfile` 都只启动 `uvicorn app.main:app`。`app.main` 的 lifespan 不启动 `AutomationWorker`。`AutomationWorker` 只在 `backend/tests/test_automation_worker_queue.py` 里构造。playbook、adhoc 作业日志和自动轮换改密日志的钩子已经在 handler 里，但当前生产进程不会调用它们。API 进程里的资产和账号操作日志会写。不要把 worker 日志写成生产已落账。
+20. **非阻塞、部分实现**（对齐 `dev` `dc81f72ab`）：生产 AutomationWorker 的消费循环已在代码和测试中落地，不能标成完成或等价。已有 `python -m app.worker`：`XGROUP CREATE ... MKSTREAM`（`BUSYGROUP` 忽略，起始 id `$`）、按主机名加 pid 的 consumer、`XAUTOCLAIM`、超过 5 次进死信、轮换主键冲突直接进死信、`SIGTERM` 后不再拉新消息并在 45 秒内取消在途作业、循环最大间隔 15 秒、写路径限制在 `/tmp`、本地 Vault 拒绝轮换（`LOCAL_VAULT_ROTATION_REFUSED`）、`automation_job_audit_keys`（迁移 `t20w1a2b3c4d5`，接在 `t76bs1a2b3c4d5` 之后）按 message_id 与 status 去重终态 job 审计。未做：周期 `tick_due_jobs` / `run_due_rotations` 与单例锁（下一 PR）；`devops/automation-worker` 的镜像、Compose、Helm 未合入本切片；现场未验收。`app.main` 的 lifespan 和 API 镜像 `CMD` 仍然只跑 `uvicorn app.main:app`。API 进程里的资产和账号操作日志会写。不要把 worker 日志写成生产已落账。
+
+21. **安全 backlog**（worker 两个 PR 合入后的下一把安全小刀；本切片不改这些代码，尤其不改 `backend/app/api/auth.py`）：仍有地方把异常原文写进数据库或 API 响应。下面是仓库里 `str(exc)` / `str(e)` / `detail=str` / `failure_reason` 的落点。登录回调本身多用稳定码（`OIDC_LOGIN_FAIL`、`SAML_LOGIN_FAIL`、`CAS_LOGIN_FAIL`、`OAUTH2_LOGIN_FAIL`）；对外鉴权的设置接口才把 `str(exc)` 放进 HTTP `detail`。
+
+    对外鉴权设置接口（优先）：
+
+    - `backend/app/api/oidc.py` `update` 设置，约 114 行：`HTTPException(..., detail=str(exc))`
+    - `backend/app/api/oauth2.py` `update_settings`，约 136 行：同上
+    - `backend/app/api/saml.py` `update_saml_settings`，约 124 行（SSO URL）和 133 行（IdP 证书）：同上
+    - `backend/app/api/cas.py` `update_cas_settings`，约 105 行：同上
+
+    会话 `failure_reason`（优先）：
+
+    - `backend/app/api/sessions/service.py` 约 774–776 行：JIT 授权失败时 `reason_code = str(exc)`，写入 `session.failure_reason` 并随 `session.failed` 发布
+    - 同文件约 871–873 行：建连失败时同样把 `str(exc)` 写入 `session.failure_reason` 并发布
+    - 同文件约 938 行：`_release_connector` 的 `reason_code=str(exc)`
+    - `backend/app/graphical/lease.py` `fail()` 约 230 行：把调用方传入的 `reason_code` 写入 `lease.failure_reason`（长度须 ≤120，函数自己不调用 `str(exc)`）
+    - `backend/app/graphical/recording.py` `abort` 约 374 行：`recording.failure_reason = reason`，不截断、不走错误码白名单
+
+    其它会把原文送进响应或库的位置：
+
+    - `backend/app/api/auth.py` 约 530、543、556、569 行：`HTTPException(400, str(e))`（2FA / 改密）。本切片不改这个文件
+    - `backend/app/core/exceptions.py` 约 110–111 行：未捕获的 `ValueError` 以 `message=str(exc)`、`detail=str(exc)` 返回 400
+    - `backend/app/api/sessions/routes.py` 约 143 行：`getattr(exc, "code", None) or str(exc)`；约 340、396、627、646、648 行：`detail=str(exc)`
+    - `backend/app/api/workflows/routes.py` 约 155、355、386、415、431、448 行
+    - `backend/app/api/ssh_certificates.py` 约 99 行；`passkeys.py` 约 131 行；`radius.py` 约 70 行；`rbac.py` 约 134、265 行；`governance.py` 约 282、339、531、540 行；`assets.py` 约 66 行；`session_recordings.py` 约 240 行
+    - `backend/app/api/security_keys.py` 约 585、646、804 行：`ValueError` 时把 `str(exc)` 放进审计 reason
+    - `backend/app/services/notification_delivery_worker.py` 约 109 行：`delivery.last_error = str(exc)`
+    - `backend/app/api/audits/service.py` 约 534 行：`event.siem_delivery_error = str(exc)`
+    - `backend/app/services/asset.py` 约 115、117 行：连通性探测返回 `error=str(e)`
+    - SSH / K8s 连接器把 `str(exc)` 放进 `SshChannelError` / `SshSessionError` / `K8sChannelError` 的 detail（`ssh_channel.py`、`ssh_session.py`、`ssh_sftp.py`、`ssh_hostkey.py`、`ssh_interactive.py`、`k8s_exec.py`、`k8s_interactive.py`）。白名单路径落库时用 `.code`，detail 本身不进 `error_code` 列
+
+    `account.check` 的历史 `error_code` 不在错误码清洗 SQL 的 `job_type` 条件里（见 `docs/site/runbooks.md`「错误码历史值」）。那些行即使含有清洗范围外的旧值，现有 `NOT IN` 语句也不会改到它们。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
@@ -148,7 +180,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 录制 | 命令时间线、本地图形录像、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 真目标录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理（SCRAM + caching_sha2 + SQL Server + Oracle）、guacd | 真集群 PTY 现场证据；协议目录种子 ≠ 已接线通道（DB2/MongoDB 等未接线；UI 灰显「尚未支持」） |
 | 工单 | JIT、资产授权多级、命令复核、登录申请、资产登录复核 | 人脸、ITSM |
-| 审计 | hash chain、分类日志、资产/账号操作写入、自助改密与自动轮换、playbook/adhoc 作业终态、文件传输、在线会话 | 集成应用日志；生产 automation worker 未装配（非阻塞） |
+| 审计 | hash chain、分类日志、资产/账号操作写入、自助改密与自动轮换、playbook/adhoc 作业终态、文件传输、在线会话；worker 消费循环与 job 审计去重（部分实现，对齐 `dev` `dc81f72ab`） | 集成应用日志；定时 tick 与单例锁未做；worker 部署清单未合入；现场未验收（非阻塞，见第 4 节第 20 条） |
 | 通知 | WebHook、IM、短信、邮件、站内信 | 模板和投递报表 |
 | 作业中心 | Playbook、临时命令、周期、runas；失败 `error_code` 走白名单 | 真实目标机验收 |
 | 标签 | 资产标签 | 其他资源类型 |
