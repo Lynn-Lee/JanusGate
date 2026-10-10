@@ -21,7 +21,18 @@ from app.models.job_center import Job
 class RecordingRedisStream:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, str], int | None]] = []
+        self.groups: list[tuple[str, str, str, bool]] = []
         self._counter = 0
+
+    async def xgroup_create(
+        self,
+        name: str,
+        groupname: str,
+        *,
+        id: str = "$",
+        mkstream: bool = False,
+    ) -> None:
+        self.groups.append((name, groupname, id, mkstream))
 
     async def xadd(
         self,

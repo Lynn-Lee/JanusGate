@@ -32,6 +32,21 @@ from app.observability.metrics import metrics_registry
 
 logger = logging.getLogger(__name__)
 
+
+def _log_audit_write_failure(exc: BaseException, *, message_id: str, job_type: str) -> None:
+    """审计写失败只记类名、message_id 和 job_type。
+
+    不用 ``logger.exception``。DBAPIError 的文本带 ``[parameters: ...]``，
+    里面是审计内容，不能进日志，也不附 traceback。
+    """
+
+    logger.error(
+        "分类审计写入失败，业务结果保持成功 (%s) message_id=%s job_type=%s",
+        type(exc).__name__,
+        message_id,
+        job_type,
+    )
+
 _JOB_TERMINAL_STATUSES = frozenset({"completed", "failed"})
 _EXTRA_SECRET_METADATA_KEYS = frozenset({"server_ca", "private_key_pem", "id_rsa"})
 
@@ -226,7 +241,12 @@ def _drop_secret_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
     return safe
 
 
-async def write_audit_after_commit(operation: Awaitable[AuditEvent]) -> None:
+async def write_audit_after_commit(
+    operation: Awaitable[AuditEvent],
+    *,
+    message_id: str = "",
+    job_type: str = "",
+) -> None:
     """在业务 commit 成功之后写入审计。
 
     审计写入失败时记录错误日志并增加计数，不向调用方抛出，已成功的业务不会因此返回 500。
@@ -235,8 +255,8 @@ async def write_audit_after_commit(operation: Awaitable[AuditEvent]) -> None:
 
     try:
         await operation
-    except Exception:
-        logger.exception("分类审计写入失败，业务结果保持成功")
+    except Exception as exc:
+        _log_audit_write_failure(exc, message_id=message_id, job_type=job_type)
         metrics_registry.record_audit_write_failure()
 
 
@@ -332,7 +352,12 @@ async def record_job_terminal(
             status=status,
         )
     except Exception as exc:
-        logger.error("作业审计去重键占用失败 (%s)，仍尝试写日志", type(exc).__name__)
+        logger.error(
+            "作业审计去重键占用失败 (%s) message_id=%s job_type=%s",
+            type(exc).__name__,
+            message_id,
+            job_type,
+        )
         claimed = True
     if not claimed:
         return
@@ -344,10 +369,16 @@ async def record_job_terminal(
             status=status,
             metadata=metadata,
         )
-    except Exception:
+    except Exception as exc:
         try:
             await _release_job_audit_key(message_id=message_id, status=status)
         except Exception as release_exc:
-            logger.error("作业审计去重键释放失败 (%s)", type(release_exc).__name__)
-        logger.exception("分类审计写入失败，业务结果保持成功")
+            logger.error(
+                "作业审计去重键释放失败 (%s) message_id=%s job_type=%s",
+                type(release_exc).__name__,
+                message_id,
+                job_type,
+            )
+            metrics_registry.record_automation_audit_key_release_failure()
+        _log_audit_write_failure(exc, message_id=message_id, job_type=job_type)
         metrics_registry.record_audit_write_failure()

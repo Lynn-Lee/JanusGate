@@ -101,6 +101,31 @@ class RedisStreamAdapter:
         acked = await self._redis.xack(name, groupname, message_id)
         return int(acked)
 
+    async def xclaim(
+        self,
+        name: str,
+        groupname: str,
+        consumername: str,
+        min_idle_time: int,
+        message_ids: list[str],
+        *,
+        justid: bool = False,
+    ) -> list[str]:
+        """续约。不传 IDLE，让这次投递把空闲时间拨回 0。"""
+
+        ids: list[StreamIdT] = []
+        for message_id in message_ids:
+            ids.append(message_id)
+        raw = await self._redis.xclaim(
+            name,
+            groupname,
+            consumername,
+            min_idle_time,
+            ids,
+            justid=justid,
+        )
+        return _claim_ids(raw)
+
 
 def _string_map(fields: Mapping[str, str]) -> dict[FieldT, EncodableT]:
     """复制成 redis 存根接受的字段映射。``dict`` 的值类型不变，不能直接传窄类型。"""
@@ -131,6 +156,18 @@ def _normalize_read(raw: Any) -> list[tuple[str, list[tuple[str, dict[str, str]]
         messages = _message_pairs(item[1])
         batches.append((stream_name, messages))
     return batches
+
+
+def _claim_ids(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    ids: list[str] = []
+    for item in raw:
+        if isinstance(item, (list, tuple)) and item:
+            ids.append(str(item[0]))
+        elif item is not None and not isinstance(item, (list, tuple, dict)):
+            ids.append(str(item))
+    return ids
 
 
 def _normalize_claim(raw: Any) -> list[tuple[str, dict[str, str]]]:

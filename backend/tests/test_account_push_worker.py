@@ -294,6 +294,9 @@ async def test_account_push_enqueue_allows_account_id_only() -> None:
         def __init__(self) -> None:
             self.calls: list[tuple[str, dict[str, str]]] = []
 
+        async def xgroup_create(self, *args: object, **kwargs: object) -> None:
+            del args, kwargs
+
         async def xadd(self, name: str, fields: dict[str, str], *, maxlen=None, approximate=True) -> str:
             self.calls.append((name, fields))
             return "9-0"

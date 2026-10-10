@@ -100,13 +100,29 @@ COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN=...   # 仅 Secret 注入
 
 API 进程不拉起自动化作业。单独的进程入口是 `python -m app.worker`（`backend/app/worker/__main__.py`）。
 
-- 心跳文件读环境变量 `WORKER_HEARTBEAT_FILE`，默认 `/tmp/janusgate-worker.heartbeat`。每一轮循环 touch 一次。循环最大间隔是 **15 秒**（空闲时的 `XREADGROUP` 阻塞，以及在途作业期间回到循环的等待，都用这个上限）。存活探针的阈值要大于 15 秒。
-- 收到 `SIGTERM` 后不再拉取新消息，取消正在跑的作业，并在 45 秒内返回。取消后还没 ack 的消息留在 PEL，交给下一次 `XAUTOCLAIM`。
-- 根文件系统只读、只有 `/tmp` 可写。心跳路径和 `ANSIBLE_RUNTIME_ROOT` 解析后必须在 `/tmp` 下，否则进程以退出码 1 结束，不往别处建目录。部署约定是 `ANSIBLE_RUNTIME_ROOT=/tmp/janusgate-ansible-runtime`，以 uid 1000 运行。应用配置里的默认 runtime 目录保持不变；这两个路径没指到 `/tmp` 时 worker 拒绝启动。
-- 消费组使用 `XGROUP CREATE ... MKSTREAM`。组已存在（`BUSYGROUP`）时忽略。起始 id 是 `$`，只消费组创建之后写入的新消息。consumer 名是主机名或 Pod 名（`HOSTNAME`）加上 pid。卡住超过 60 秒的消息用 `XAUTOCLAIM` 取回。同一条消息投递超过 5 次时写入死信流 `janusgate:automation:jobs:dead`，并 ack 原消息。`credential.rotate` 与 `account.change_secret` 重试撞上 `automation_job_runs.message_id` 主键时直接进死信，不再重试。
-- playbook / adhoc 终态 job 审计按 `(message_id, status)` 去重，旁路表 `automation_job_audit_keys`（Alembic `t20w1a2b3c4d5`，接在 `t76bs1a2b3c4d5` 之后）。
+存活心跳和就绪文件是两个文件：
+
+- 存活心跳读环境变量 `WORKER_HEARTBEAT_FILE`，默认 `/tmp/janusgate-worker.heartbeat`。进程还在就 touch，包括空闲阻塞、在途作业和 Redis 退避重连。两次更新的最大间隔是 **15 秒**。存活探针看这个文件的 mtime，阈值要大于 15 秒。退避期间它继续更新，重连不会把进程杀掉。
+- 就绪文件读环境变量 `WORKER_READY_FILE`，默认 `/tmp/janusgate-worker.ready`。只有 Redis 已连上且消费组已就绪时，每一轮循环 touch 一次，间隔同样不超过 15 秒。进入退避时删除这个文件，重连成功后再恢复。重连期间 Pod 未就绪，但还活着。
+- 根文件系统只读，容器里只有 `/tmp` 这个 emptyDir 可写。存活心跳、就绪文件和 `ANSIBLE_RUNTIME_ROOT` 解析后必须在 `/tmp` 下，否则进程以退出码 1 结束，不往别处建目录。部署约定是 `ANSIBLE_RUNTIME_ROOT=/tmp/janusgate-ansible-runtime`，以 uid 1000 运行。应用配置里的默认 runtime 目录保持不变。
+
+消费和续约：
+
+- 每次入队前都执行 `XGROUP CREATE <stream> <group> $ MKSTREAM`，不按进程缓存，这样流被淘汰后重建也能再把组建上。忽略 `BUSYGROUP`，不移动游标。起始 id 固定是 `$`，不用 `0`。建组前已经在流里的消息不重放；那些从未执行的 queued 行由 runbook「首次启用前的 queued 行」收口。组一旦建好，之后写入的消息都不会被跳过。
+- Redis 不可用时入队返回 **503**，`code` 为 `AUTOMATION_QUEUE_UNAVAILABLE`。不会返回成功，也不会把 Redis 异常原文放进响应。
+- consumer 名是主机名或 Pod 名（`HOSTNAME`）加上 pid。流是 `janusgate:automation:jobs`，组是 `janusgate-automation-workers`。
+- 取回最小空闲是 `ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS + 60` 秒，默认 **360 秒**。已知最长硬超时是 playbook 与 adhoc 的 300 秒。轮换、备份和 SSH 账号作业没有更长的硬超时，处理函数里也没有重试循环。
+- 作业在跑时不 `XREADGROUP`、不 `XAUTOCLAIM`。每一轮对自己手上的消息做 `XCLAIM <stream> <group> <self> 0 <id> JUSTID`。间隔是循环上限，默认不超过 **15 秒**，远小于 360 秒。存活心跳的 mtime 不会重置 PEL 空闲时间，这次续约才会。其它副本因此拿不走在跑的消息。硬超时只是补充。
+- 硬超时：playbook / adhoc 用 `asyncio.wait_for`，默认 300 秒（`ANSIBLE_PLAYBOOK_TIMED_OUT` / `ANSIBLE_ADHOC_TIMED_OUT`），没有应用层重试。轮换没有作业级超时；本地 Vault 立即拒绝（`LOCAL_VAULT_ROTATION_REFUSED`）；HTTP Vault 与 KMS 客户端超时默认 5 秒，没有重试循环。备份没有作业级超时，HTTP unwrap 默认 5 秒。SSH 账号作业的连接超时默认 10 秒（`SSH_CONNECT_TIMEOUT`），主机密钥采集超时默认 10 秒（`SSH_HOST_KEY_SCAN_TIMEOUT`），交互读取超时默认 30 秒（`SSH_INTERACTIVE_READ_TIMEOUT`），没有重试循环。
+- `XREADGROUP`、`XAUTOCLAIM` 和 `XCLAIM` 遇到 Redis 连接错误时进程不退出。退避从 **1 秒**起，每次翻倍，上限 **30 秒**。等待按最多 15 秒切分，可被 `SIGTERM` 打断，不忙等。退避期间继续 touch 存活心跳，并删除就绪文件。
+- 同一条消息投递超过 5 次，或 `credential.rotate` / `account.change_secret` 撞上 `automation_job_runs.message_id` 主键时：先把 run 写成 `failed` 并写入白名单错误码（`AUTOMATION_DELIVERY_EXHAUSTED` 或 `AUTOMATION_POISON_PRIMARY_KEY`），再 `XADD` 死信流 `janusgate:automation:jobs:dead`（近似 `MAXLEN` 10000），最后 ack。死信只存 `original_message_id`、`job_type`、`reason`（白名单码）、`times_delivered` 和 `run_id`（有 run 时，值是 `automation_job_runs.message_id`）。不存 `payload_json`。重放从库里的 run 取。计数指标是 `janusgate_automation_dead_letters_total`。
+- 收到 `SIGTERM` 后不再拉新消息，取消正在跑的作业，并在 45 秒内返回。取消后还没 ack 的消息留在 PEL。Helm `terminationGracePeriodSeconds` 默认 30 秒，Compose `stop_grace_period` 默认 10 秒，都短于这 45 秒；探针要读存活心跳文件。这两项归 DevOps，本切片不改部署文件。
+
+首次启用：消费组用 `$` 创建，不会重放建组前已经在流里的消息。启用前库里仍是 `queued` 的作业运行和作业执行，按操作 Runbook 的 SQL 收口。先 SELECT 预览，再 UPDATE。截止时间用 worker 首次启用时刻，或 `now() - interval '1 hour'`。不要在启动时自动改这些行。`credential_rotations.status = scheduled` 不在这条 SQL 里。
+
+- playbook / adhoc 终态 job 审计按 `(message_id, status)` 去重，旁路表 `automation_job_audit_keys`（Alembic `t20w1a2b3c4d5`，接在 `t76bs1a2b3c4d5` 之后）。审计写入失败只记异常类名、`message_id` 和 `job_type`，不记异常文本，也不附 traceback。去重键删除失败计入 `janusgate_automation_audit_key_release_failures_total`。这张表还没有按时间清理的策略。
 - `VAULT_PROVIDER=local` 时拒绝执行轮换，错误码 `LOCAL_VAULT_ROTATION_REFUSED`。HTTP Vault 当前没有主机侧改密执行器，失败码是 `CONNECTOR_ROTATION_FAILED`。
-- 本进程不跑周期 `tick_due_jobs` / `run_due_rotations`，也不做跨副本单例锁。镜像、Compose 和 Helm 的 worker 部署清单不在这一切片里。
+- 本进程不跑周期 `tick_due_jobs` / `run_due_rotations`，也不做跨副本单例锁，也不 `XGROUP DELCONSUMER`。镜像、Compose 和 Helm 的 worker 部署清单不在这一切片里。
 
 ## 多副本前置条件
 

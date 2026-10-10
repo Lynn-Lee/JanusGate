@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import signal
 import socket
@@ -10,8 +11,9 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.audits.service import audit_service
@@ -21,13 +23,21 @@ from app.core.database import Base
 from app.models.account import Account
 from app.models.asset import Asset, Platform
 from app.models.automation import AutomationJobAuditKey, AutomationJobRun
+from app.observability.metrics import metrics_registry
 from app.services.ansible_playbook import AnsiblePlaybookWorkerHandler
 from app.services.automation_worker import (
+    CLAIM_MIN_IDLE_MS,
     DEFAULT_HEARTBEAT_FILE,
+    DEFAULT_READY_FILE,
     MAX_DELIVERY_ATTEMPTS,
     MAX_LOOP_INTERVAL_SECONDS,
+    REDIS_BACKOFF_INITIAL_SECONDS,
+    REDIS_BACKOFF_MAX_SECONDS,
     SHUTDOWN_GRACE_SECONDS,
+    AutomationJobQueue,
+    AutomationQueueUnavailableError,
     AutomationWorker,
+    claim_min_idle_ms,
     default_consumer_name,
 )
 from app.services.credential_rotation import (
@@ -50,6 +60,16 @@ class _FakeRedis:
         self.pending: dict[str, int] = {}
         self.busygroup = False
         self.group_error: Exception | None = None
+        self.xclaims: list[dict[str, object]] = []
+        self.autoclaim_calls: list[tuple[str, int]] = []
+        self.read_failures = 0
+        self.renew_failures = 0
+        self.idle_ms: dict[str, int] = {}
+        self.owner: dict[str, str] = {}
+        self.bodies: dict[str, dict[str, str]] = {}
+        self.dead_meta: list[tuple[int | None, bool]] = []
+        self.events: list[str] = []
+        self.session_factory = None
 
     async def xadd(
         self,
@@ -59,8 +79,16 @@ class _FakeRedis:
         maxlen: int | None = None,
         approximate: bool = True,
     ) -> str:
-        del name, maxlen, approximate
+        if self.session_factory is not None and "original_message_id" in fields:
+            async with self.session_factory() as session:
+                run = await session.get(AutomationJobRun, fields["original_message_id"])
+            assert run is not None
+            assert run.status == "failed"
+            assert run.error_code == fields["reason"]
+            assert fields["original_message_id"] not in self.acks
         self.dead.append(dict(fields))
+        self.dead_meta.append((maxlen, approximate))
+        self.events.append("dead" if "original_message_id" in fields else "xadd")
         return "9-0"
 
     async def xgroup_create(
@@ -90,8 +118,15 @@ class _FakeRedis:
         del groupname, count
         self.reads.append(consumername)
         stream_name = next(iter(streams))
+        if self.read_failures:
+            self.read_failures -= 1
+            raise RedisConnectionError("temporary blip")
         if self.new_messages:
             message = self.new_messages.pop(0)
+            message_id, fields = message
+            self.idle_ms[message_id] = 0
+            self.owner[message_id] = consumername
+            self.bodies[message_id] = dict(fields)
             return [(stream_name, [message])]
         await asyncio.sleep((block or 1) / 1000)
         return []
@@ -106,10 +141,44 @@ class _FakeRedis:
         *,
         count: int | None = None,
     ) -> list[tuple[str, dict[str, str]]]:
-        del name, groupname, consumername, min_idle_time, start_id, count
-        if not self.claims:
-            return []
-        return [self.claims.pop(0)]
+        del name, groupname, start_id
+        self.autoclaim_calls.append((consumername, min_idle_time))
+        if self.claims:
+            return [self.claims.pop(0)]
+        stolen: list[tuple[str, dict[str, str]]] = []
+        for message_id, idle in list(self.idle_ms.items()):
+            if idle >= min_idle_time and self.owner.get(message_id) != consumername:
+                stolen.append((message_id, dict(self.bodies[message_id])))
+                self.owner[message_id] = consumername
+                self.idle_ms[message_id] = 0
+        return stolen[: count or 1]
+
+    async def xclaim(
+        self,
+        name: str,
+        groupname: str,
+        consumername: str,
+        min_idle_time: int,
+        message_ids: list[str],
+        *,
+        justid: bool = False,
+    ) -> list[str]:
+        del name, groupname
+        self.xclaims.append(
+            {
+                "consumer": consumername,
+                "min_idle_time": min_idle_time,
+                "ids": list(message_ids),
+                "justid": justid,
+            }
+        )
+        if self.renew_failures:
+            self.renew_failures -= 1
+            raise RedisConnectionError("temporary blip")
+        for message_id in message_ids:
+            self.idle_ms[message_id] = 0
+            self.owner[message_id] = consumername
+        return list(message_ids)
 
     async def times_delivered(self, name: str, groupname: str, message_id: str) -> int:
         del name, groupname
@@ -117,6 +186,7 @@ class _FakeRedis:
 
     async def xack(self, name: str, groupname: str, message_id: str) -> int:
         del name, groupname
+        self.events.append("ack")
         self.acks.append(message_id)
         return 1
 
@@ -140,15 +210,23 @@ def _worker(
     *,
     heartbeat: Path,
     consumer_name: str = "pod-a-1",
+    session_factory=None,
+    ready: Path | None = None,
+    redis_backoff_initial_seconds: float = 0.01,
+    redis_backoff_max_seconds: float = 0.05,
 ) -> AutomationWorker:
     return AutomationWorker(
         redis=redis,
         handlers={"asset.scan": handler, "credential.rotate": handler, "ansible.playbook": handler},
         consumer_name=consumer_name,
         heartbeat_path=heartbeat,
+        ready_path=ready,
+        session_factory=session_factory,
         max_loop_interval_seconds=0.05,
         shutdown_grace_seconds=0.3,
         max_delivery_attempts=MAX_DELIVERY_ATTEMPTS,
+        redis_backoff_initial_seconds=redis_backoff_initial_seconds,
+        redis_backoff_max_seconds=redis_backoff_max_seconds,
     )
 
 
@@ -178,7 +256,12 @@ def test_loop_bounds_are_inside_the_deploy_probes() -> None:
     assert MAX_LOOP_INTERVAL_SECONDS == 15
     assert SHUTDOWN_GRACE_SECONDS == 45
     assert MAX_LOOP_INTERVAL_SECONDS < 60
+    assert CLAIM_MIN_IDLE_MS == 360_000
+    assert claim_min_idle_ms() == 360_000
+    assert REDIS_BACKOFF_INITIAL_SECONDS == 1.0
+    assert REDIS_BACKOFF_MAX_SECONDS == 30.0
     assert DEFAULT_HEARTBEAT_FILE == "/tmp/janusgate-worker.heartbeat"
+    assert DEFAULT_READY_FILE == "/tmp/janusgate-worker.ready"
 
 
 def test_consumer_name_uses_hostname_and_pid(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,16 +274,25 @@ def test_consumer_name_uses_hostname_and_pid(monkeypatch: pytest.MonkeyPatch) ->
 def test_write_roots_reject_paths_outside_tmp() -> None:
     ensure_worker_write_roots(
         heartbeat_file=Path("/tmp/janusgate-worker.heartbeat"),
+        ready_file=Path("/tmp/janusgate-worker.ready"),
         ansible_runtime_root=Path("/tmp/janusgate-ansible-runtime"),
     )
     with pytest.raises(ValueError, match="ANSIBLE_RUNTIME_ROOT must stay under /tmp"):
         ensure_worker_write_roots(
             heartbeat_file=Path("/tmp/janusgate-worker.heartbeat"),
+            ready_file=Path("/tmp/janusgate-worker.ready"),
             ansible_runtime_root=Path("/var/lib/janusgate/ansible-runtime"),
         )
     with pytest.raises(ValueError, match="WORKER_HEARTBEAT_FILE must stay under /tmp"):
         ensure_worker_write_roots(
             heartbeat_file=Path("/var/lib/janusgate-worker.heartbeat"),
+            ready_file=Path("/tmp/janusgate-worker.ready"),
+            ansible_runtime_root=Path("/tmp/janusgate-ansible-runtime"),
+        )
+    with pytest.raises(ValueError, match="WORKER_READY_FILE must stay under /tmp"):
+        ensure_worker_write_roots(
+            heartbeat_file=Path("/tmp/janusgate-worker.heartbeat"),
+            ready_file=Path("/var/lib/janusgate-worker.ready"),
             ansible_runtime_root=Path("/tmp/janusgate-ansible-runtime"),
         )
 
@@ -245,39 +337,70 @@ async def test_reclaim_runs_handler_then_acks(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_delivery_over_max_is_dead_lettered_without_handler(tmp_path: Path) -> None:
+async def test_delivery_over_max_is_dead_lettered_without_handler(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
     redis = _FakeRedis()
-    redis.claims.append(_message("2-0"))
+    redis.session_factory = session_factory
+    message_id, fields = _message("2-0")
+    fields["payload_json"] = '{"extra_vars":{"token":"s3cret-extra"},"asset_id":1}'
+    redis.claims.append((message_id, fields))
     redis.pending["2-0"] = MAX_DELIVERY_ATTEMPTS + 1
     seen: list[str] = []
 
     async def handler(**kwargs: object) -> None:
         seen.append("ran")
 
-    worker = _worker(redis, handler, heartbeat=tmp_path / "beat")
+    worker = _worker(redis, handler, heartbeat=tmp_path / "beat", session_factory=session_factory)
     await _serve_one(worker, redis)
     assert seen == []
+    assert redis.events == ["dead", "ack"]
     assert redis.acks == ["2-0"]
-    assert redis.dead[0]["dead_letter_reason"] == "max_retries"
+    assert set(redis.dead[0]) == {
+        "original_message_id",
+        "job_type",
+        "reason",
+        "times_delivered",
+        "run_id",
+    }
+    assert redis.dead[0]["reason"] == "AUTOMATION_DELIVERY_EXHAUSTED"
     assert redis.dead[0]["original_message_id"] == "2-0"
+    assert redis.dead[0]["run_id"] == "2-0"
     assert redis.dead[0]["times_delivered"] == str(MAX_DELIVERY_ATTEMPTS + 1)
+    assert "extra_vars" not in redis.dead[0]
+    assert "payload_json" not in redis.dead[0]
+    assert "payload" not in redis.dead[0]
+    assert "s3cret-extra" not in str(redis.dead[0])
+    assert redis.dead_meta == [(10_000, True)]
+    assert "janusgate_automation_dead_letters_total 1\n" in metrics_registry.render()
 
 
 @pytest.mark.asyncio
-async def test_rotation_primary_key_conflict_is_poison(tmp_path: Path) -> None:
+async def test_rotation_primary_key_conflict_is_poison(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
     redis = _FakeRedis()
+    redis.session_factory = session_factory
     redis.new_messages.append(_message("3-0", "credential.rotate"))
     redis.pending["3-0"] = 1
 
     async def handler(**kwargs: object) -> None:
         del kwargs
-        raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+        raise IntegrityError("INSERT", {"password": "s3cret-parameter"}, Exception("duplicate key"))
 
-    worker = _worker(redis, handler, heartbeat=tmp_path / "beat")
+    worker = _worker(redis, handler, heartbeat=tmp_path / "beat", session_factory=session_factory)
     await _serve_one(worker, redis)
     assert redis.acks == ["3-0"]
-    assert redis.dead[0]["dead_letter_reason"] == "poison_primary_key"
+    assert redis.dead[0]["reason"] == "AUTOMATION_POISON_PRIMARY_KEY"
     assert redis.dead[0]["job_type"] == "credential.rotate"
+    assert "s3cret-parameter" not in str(redis.dead[0])
+    async with session_factory() as session:
+        run = await session.get(AutomationJobRun, "3-0")
+    assert run is not None
+    assert run.status == "failed"
+    assert run.error_code == "AUTOMATION_POISON_PRIMARY_KEY"
 
 
 @pytest.mark.asyncio
@@ -552,6 +675,14 @@ class _RawRedis:
         self.acked += 1
         return self.acked
 
+    async def xclaim(self, *args: object, **kwargs: object) -> list[str]:
+        self.claim_args = (args, kwargs)
+        message_ids = args[4]
+        assert isinstance(message_ids, list)
+        if kwargs.get("justid"):
+            return [str(item) for item in message_ids]
+        return [str(message_ids[0])]
+
 
 @pytest.mark.asyncio
 async def test_redis_adapter_normalizes_claim_read_and_delivery_count() -> None:
@@ -568,6 +699,10 @@ async def test_redis_adapter_normalizes_claim_read_and_delivery_count() -> None:
     raw.pending_rows = []
     assert await adapter.times_delivered("jobs", "group", "missing") == 1
     assert await adapter.xack("jobs", "group", "4-0") == 1
+    renewed = await adapter.xclaim("jobs", "group", "pod-1", 0, ["4-0"], justid=True)
+    assert renewed == ["4-0"]
+    assert raw.claim_args[1]["justid"] is True
+    assert "idle" not in raw.claim_args[1]
 
 
 @pytest.mark.asyncio
@@ -602,3 +737,436 @@ async def test_heartbeat_is_refreshed_while_a_job_is_running(tmp_path: Path) -> 
     await asyncio.wait_for(task, timeout=2)
     assert touches >= 2
     assert (tmp_path / "beat").is_file()
+
+
+@pytest.mark.asyncio
+async def test_long_job_renews_claim_so_another_consumer_cannot_take_it(tmp_path: Path) -> None:
+    redis = _FakeRedis()
+    redis.new_messages.append(_message("10-0", "ansible.playbook"))
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(**kwargs: object) -> None:
+        del kwargs
+        started.set()
+        await release.wait()
+
+    heartbeat = tmp_path / "beat"
+    ready = tmp_path / "ready"
+    worker = _worker(
+        redis,
+        handler,
+        heartbeat=heartbeat,
+        ready=ready,
+        consumer_name="pod-a-1",
+    )
+    task = asyncio.create_task(worker.serve())
+    await asyncio.wait_for(started.wait(), timeout=2)
+    reads_while_running = len(redis.reads)
+    claims_while_running = len(redis.autoclaim_calls)
+    for _ in range(50):
+        if redis.xclaims:
+            break
+        await asyncio.sleep(0.02)
+    assert redis.xclaims
+    assert redis.xclaims[0]["min_idle_time"] == 0
+    assert redis.xclaims[0]["justid"] is True
+    assert redis.xclaims[0]["consumer"] == "pod-a-1"
+    assert redis.xclaims[0]["ids"] == ["10-0"]
+    assert len(redis.reads) == reads_while_running
+    assert len(redis.autoclaim_calls) == claims_while_running
+    redis.idle_ms["10-0"] = 400_000
+    would_steal = [
+        message_id
+        for message_id, idle in redis.idle_ms.items()
+        if idle >= 360_000 and redis.owner.get(message_id) != "pod-b"
+    ]
+    assert would_steal == ["10-0"]
+    await worker._renew_inflight()
+    stolen = await redis.xautoclaim(
+        "janusgate:automation:jobs",
+        "janusgate-automation-workers",
+        "pod-b",
+        360_000,
+        "0-0",
+        count=1,
+    )
+    assert stolen == []
+    assert ready.is_file()
+    release.set()
+    worker.request_stop()
+    await asyncio.wait_for(task, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_redis_blip_backs_off_keeps_liveness_and_drops_readiness(tmp_path: Path) -> None:
+    redis = _FakeRedis()
+    redis.read_failures = 3
+    redis.new_messages.append(_message("11-0"))
+    heartbeat = tmp_path / "beat"
+    ready = tmp_path / "ready"
+    seen: list[str] = []
+
+    async def handler(**kwargs: object) -> None:
+        seen.append(str(kwargs["message_id"]))
+
+    worker = _worker(
+        redis,
+        handler,
+        heartbeat=heartbeat,
+        ready=ready,
+        redis_backoff_initial_seconds=0.05,
+        redis_backoff_max_seconds=0.12,
+    )
+    delays: list[float] = []
+    heartbeat_updates: list[int] = []
+    original = worker._backoff
+
+    async def _spy(seconds: float) -> bool:
+        delays.append(seconds)
+        assert not ready.exists()
+        assert heartbeat.is_file()
+        before = heartbeat.stat().st_mtime_ns
+        stopped = await original(seconds)
+        heartbeat_updates.append(heartbeat.stat().st_mtime_ns - before)
+        return stopped
+
+    worker._backoff = _spy  # type: ignore[method-assign]
+    await _serve_one(worker, redis)
+    assert seen == ["11-0"]
+    assert delays == [0.05, 0.10, 0.12]
+    assert all(delay <= 0.12 for delay in delays)
+    assert ready.is_file()
+    assert heartbeat.is_file()
+
+
+@pytest.mark.asyncio
+async def test_sigterm_during_backoff_returns_promptly(tmp_path: Path) -> None:
+    redis = _FakeRedis()
+    redis.read_failures = 100
+    heartbeat = tmp_path / "beat"
+    ready = tmp_path / "ready"
+    worker = _worker(
+        redis,
+        _noop,
+        heartbeat=heartbeat,
+        ready=ready,
+        redis_backoff_initial_seconds=5,
+        redis_backoff_max_seconds=30,
+    )
+    entered = asyncio.Event()
+    original = worker._backoff
+
+    async def _spy(seconds: float) -> bool:
+        assert seconds <= 30
+        assert not ready.exists()
+        entered.set()
+        return await original(seconds)
+
+    worker._backoff = _spy  # type: ignore[method-assign]
+    task = asyncio.create_task(worker.serve())
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    os.kill(os.getpid(), signal.SIGTERM)
+    await asyncio.wait_for(task, timeout=1)
+    assert not ready.exists()
+    assert heartbeat.is_file()
+
+
+@pytest.mark.asyncio
+async def test_dead_letter_is_not_written_when_the_run_cannot_be_stored(
+    tmp_path: Path,
+) -> None:
+    redis = _FakeRedis()
+
+    class _BoomSession:
+        async def __aenter__(self) -> _BoomSession:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            del args
+
+        async def get(self, *args: object) -> None:
+            del args
+            return None
+
+        def add(self, row: object) -> None:
+            del row
+
+        async def scalar(self, *args: object) -> None:
+            del args
+            return None
+
+        async def commit(self) -> None:
+            raise RuntimeError("db down")
+
+    worker = _worker(
+        redis,
+        _noop,
+        heartbeat=tmp_path / "beat",
+        session_factory=lambda: _BoomSession(),  # type: ignore[arg-type]
+    )
+    with pytest.raises(RuntimeError, match="db down"):
+        await worker._settle_and_dead_letter(
+            "janusgate:automation:jobs",
+            "12-0",
+            {"tenant_id": "tenant-a", "job_type": "asset.scan", "requested_by": "user-1"},
+            error_code="AUTOMATION_DELIVERY_EXHAUSTED",
+            times_delivered=6,
+        )
+    assert redis.dead == []
+    assert redis.acks == []
+    assert "janusgate_automation_dead_letters_total 0\n" in metrics_registry.render()
+
+
+@pytest.mark.asyncio
+async def test_handler_failure_log_omits_exception_text(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    redis = _FakeRedis()
+    redis.new_messages.append(_message("13-0"))
+
+    async def handler(**kwargs: object) -> None:
+        del kwargs
+        raise ValueError("s3cret-in-message [parameters: audit-body]")
+
+    worker = _worker(redis, handler, heartbeat=tmp_path / "beat")
+    caplog.set_level(logging.ERROR)
+    await _serve_one(worker, redis)
+    assert "s3cret-in-message" not in caplog.text
+    assert "parameters" not in caplog.text.lower()
+    assert "ValueError" in caplog.text
+    assert "13-0" in caplog.text
+    assert "Traceback" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_audit_write_failure_log_omits_parameters(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "audit-secret-parameter"
+    release_secret = "release-secret-parameter"
+    exc = DBAPIError("INSERT", {"metadata": secret}, Exception("boom"))
+    release_exc = DBAPIError("DELETE", {"metadata": release_secret}, Exception("boom"))
+    assert secret in str(exc)
+    assert "parameters" in str(exc).lower()
+
+    async def _boom(**kwargs: object) -> None:
+        del kwargs
+        raise exc
+
+    async def _release_boom(**kwargs: object) -> None:
+        del kwargs
+        raise release_exc
+
+    monkeypatch.setattr("app.api.audits.typed.record_job_log", _boom)
+    monkeypatch.setattr("app.api.audits.typed._release_job_audit_key", _release_boom)
+    monkeypatch.setattr("app.api.audits.typed._claim_job_audit_key", _claim_ok)
+    caplog.set_level(logging.ERROR)
+    await record_job_terminal(
+        tenant_id="tenant-a",
+        requested_by="user-1",
+        message_id="playbook-secret",
+        job_type="ansible.playbook",
+        status="failed",
+        metadata={"error_code": "ANSIBLE_PLAYBOOK_FAILED", "note": secret},
+    )
+    assert secret not in caplog.text
+    assert release_secret not in caplog.text
+    assert "parameters" not in caplog.text.lower()
+    assert "DBAPIError" in caplog.text
+    assert "playbook-secret" in caplog.text
+    assert "ansible.playbook" in caplog.text
+    assert "Traceback" not in caplog.text
+    rendered = metrics_registry.render()
+    assert "janusgate_automation_audit_key_release_failures_total 1\n" in rendered
+    assert "janusgate_audit_write_failures_total 1\n" in rendered
+
+
+async def _claim_ok(**kwargs: object) -> bool:
+    del kwargs
+    return True
+
+
+def test_queued_backlog_sql_has_a_time_lower_bound() -> None:
+    text = (Path(__file__).resolve().parents[2] / "docs/site/runbooks.md").read_text(encoding="utf-8")
+    section = text.split("## 首次启用前的 queued 行", 1)[1].split("## ", 1)[0]
+    assert section.count("created_at < :cutoff") == 2
+    assert section.count("queued_at < :cutoff") == 2
+    assert "status = 'failed'" in section
+    assert "UPDATE credential_rotations" not in section
+    assert "scheduled" in section
+    assert "error_code NOT IN (" not in section
+    assert "now() - interval '1 hour'" in section
+
+
+@pytest.mark.asyncio
+async def test_enqueue_creates_group_at_dollar_before_each_xadd_and_skips_history() -> None:
+    redis = _CursorRedis()
+    await redis.xadd(
+        "janusgate:automation:jobs",
+        {
+            "tenant_id": "tenant-a",
+            "job_type": "asset.scan",
+            "requested_by": "user-1",
+            "payload_json": '{"asset_id":1}',
+            "payload_format": "json",
+        },
+    )
+    queue = AutomationJobQueue(redis=redis)
+    first = await queue.enqueue(
+        tenant_id="tenant-a",
+        job_type="asset.scan",
+        requested_by="user-1",
+        payload={"asset_id": 2},
+    )
+    second = await queue.enqueue(
+        tenant_id="tenant-a",
+        job_type="asset.scan",
+        requested_by="user-1",
+        payload={"asset_id": 3},
+    )
+    assert redis.group_creates == ["$", "$"]
+    assert first != "1-0"
+    seen: list[str] = []
+
+    async def handler(**kwargs: object) -> None:
+        seen.append(str(kwargs["message_id"]))
+        if len(seen) == 2:
+            worker.request_stop()
+
+    worker = AutomationWorker(
+        redis=redis,
+        handlers={"asset.scan": handler},
+        consumer_name="pod-a-1",
+        max_loop_interval_seconds=0.05,
+        shutdown_grace_seconds=0.2,
+        heartbeat_path=None,
+    )
+    await asyncio.wait_for(worker.serve(), timeout=2)
+    assert seen == [first, second]
+    assert "1-0" not in seen
+
+
+@pytest.mark.asyncio
+async def test_enqueue_raises_when_redis_is_down() -> None:
+    class _Down:
+        async def xgroup_create(self, *args: object, **kwargs: object) -> None:
+            del args, kwargs
+            raise RedisConnectionError("redis down secret-host")
+
+        async def xadd(self, *args: object, **kwargs: object) -> str:
+            del args, kwargs
+            raise AssertionError("xadd must not run")
+
+    with pytest.raises(AutomationQueueUnavailableError):
+        await AutomationJobQueue(redis=_Down()).enqueue(  # type: ignore[arg-type]
+            tenant_id="tenant-a",
+            job_type="asset.scan",
+            requested_by="user-1",
+            payload={"asset_id": 1},
+        )
+
+    class _DownAfterGroup:
+        async def xgroup_create(self, *args: object, **kwargs: object) -> None:
+            del args, kwargs
+
+        async def xadd(self, *args: object, **kwargs: object) -> str:
+            del args, kwargs
+            raise RedisConnectionError("redis down secret-host")
+
+    with pytest.raises(AutomationQueueUnavailableError):
+        await AutomationJobQueue(redis=_DownAfterGroup()).enqueue(  # type: ignore[arg-type]
+            tenant_id="tenant-a",
+            job_type="asset.scan",
+            requested_by="user-1",
+            payload={"asset_id": 1},
+        )
+
+
+class _CursorRedis:
+    """起始 id ``$``：建组前的条目不可见，之后的 XADD 可见。"""
+
+    def __init__(self) -> None:
+        self.entries: list[tuple[str, dict[str, str]]] = []
+        self.cursor: int | None = None
+        self.group_creates: list[str] = []
+        self.seq = 0
+
+    async def xgroup_create(
+        self,
+        name: str,
+        groupname: str,
+        *,
+        id: str = "$",
+        mkstream: bool = False,
+    ) -> None:
+        del name, groupname, mkstream
+        self.group_creates.append(id)
+        if self.cursor is not None:
+            raise RuntimeError("BUSYGROUP Consumer Group name already exists")
+        self.cursor = len(self.entries) if id == "$" else 0
+
+    async def xadd(
+        self,
+        name: str,
+        fields: dict[str, str],
+        *,
+        maxlen: int | None = None,
+        approximate: bool = True,
+    ) -> str:
+        del name, maxlen, approximate
+        self.seq += 1
+        message_id = f"{self.seq}-0"
+        self.entries.append((message_id, dict(fields)))
+        return message_id
+
+    async def xreadgroup(
+        self,
+        groupname: str,
+        consumername: str,
+        streams: dict[str, str],
+        *,
+        count: int | None = None,
+        block: int | None = None,
+    ) -> list[tuple[str, list[tuple[str, dict[str, str]]]]]:
+        del groupname, consumername, count
+        stream_name = next(iter(streams))
+        if self.cursor is None or self.cursor >= len(self.entries):
+            await asyncio.sleep((block or 1) / 1000)
+            return []
+        message = self.entries[self.cursor]
+        self.cursor += 1
+        return [(stream_name, [message])]
+
+    async def xautoclaim(
+        self,
+        name: str,
+        groupname: str,
+        consumername: str,
+        min_idle_time: int,
+        start_id: str,
+        *,
+        count: int | None = None,
+    ) -> list[tuple[str, dict[str, str]]]:
+        del name, groupname, consumername, min_idle_time, start_id, count
+        return []
+
+    async def xclaim(
+        self,
+        name: str,
+        groupname: str,
+        consumername: str,
+        min_idle_time: int,
+        message_ids: list[str],
+        *,
+        justid: bool = False,
+    ) -> list[str]:
+        del name, groupname, consumername, min_idle_time, justid
+        return list(message_ids)
+
+    async def times_delivered(self, name: str, groupname: str, message_id: str) -> int:
+        del name, groupname, message_id
+        return 1
+
+    async def xack(self, name: str, groupname: str, message_id: str) -> int:
+        del name, groupname, message_id
+        return 1
