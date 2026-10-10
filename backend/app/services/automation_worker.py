@@ -103,13 +103,23 @@ class RedisStreamConsumerClient(RedisStreamClient, Protocol):
     async def xack(self, name: str, groupname: str, message_id: str) -> int: ...
 
 
+def container_writable_root() -> Path:
+    """容器里唯一可写的目录。
+
+    部署约定固定这个根，不读 ``TMPDIR``。路径由分隔符和目录名拼出来，
+    失败时 worker 拒绝启动，不会改到别的目录。
+    """
+
+    return Path(os.sep + "tmp")
+
+
 # 空闲时 XREADGROUP 的阻塞上限，也是在途作业期间两次心跳的最大间隔。
 # 必须小于部署探针（Compose 60 秒、Helm 存活 90 秒）。
 MAX_LOOP_INTERVAL_SECONDS = 15
 SHUTDOWN_GRACE_SECONDS = 45
 MAX_DELIVERY_ATTEMPTS = 5
 CLAIM_MIN_IDLE_MS = 60_000
-DEFAULT_HEARTBEAT_FILE = "/tmp/janusgate-worker.heartbeat"
+DEFAULT_HEARTBEAT_FILE = str(container_writable_root() / "janusgate-worker.heartbeat")
 DEFAULT_DEAD_LETTER_STREAM = "janusgate:automation:jobs:dead"
 ROTATION_JOB_TYPES = frozenset({"credential.rotate", "account.change_secret"})
 

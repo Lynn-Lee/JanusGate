@@ -23,6 +23,7 @@ from app.models.asset import Asset, Platform
 from app.models.automation import AutomationJobAuditKey, AutomationJobRun
 from app.services.ansible_playbook import AnsiblePlaybookWorkerHandler
 from app.services.automation_worker import (
+    DEFAULT_HEARTBEAT_FILE,
     MAX_DELIVERY_ATTEMPTS,
     MAX_LOOP_INTERVAL_SECONDS,
     SHUTDOWN_GRACE_SECONDS,
@@ -177,6 +178,7 @@ def test_loop_bounds_are_inside_the_deploy_probes() -> None:
     assert MAX_LOOP_INTERVAL_SECONDS == 15
     assert SHUTDOWN_GRACE_SECONDS == 45
     assert MAX_LOOP_INTERVAL_SECONDS < 60
+    assert DEFAULT_HEARTBEAT_FILE == "/tmp/janusgate-worker.heartbeat"
 
 
 def test_consumer_name_uses_hostname_and_pid(monkeypatch: pytest.MonkeyPatch) -> None:
