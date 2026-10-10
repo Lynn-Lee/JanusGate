@@ -57,11 +57,11 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 
 ## 生产 worker 装配
 
-对齐 `dev` `dc81f72ab` 的这一切片是部分实现。代码里有独立入口 `python -m app.worker`：创建 Redis 消费组、`XAUTOCLAIM` 取回、超过 5 次或轮换主键冲突时进死信、`SIGTERM` 后 45 秒内停止，并按 `(message_id, status)` 挡住重复的 job 审计。本地 Vault 拒绝轮换。
+对齐 `dev` `dc81f72ab` 的这一切片是部分实现。代码里有独立入口 `python -m app.worker`：创建 Redis 消费组、`XAUTOCLAIM` 取回、超过 5 次或轮换主键冲突时进死信、`SIGTERM` 后 45 秒内停止，并按 `(message_id, status)` 挡住重复的 job 审计。本地 Vault 拒绝轮换。持有 Redis 单例锁时，这个进程会调用 `tick_due_jobs` / `run_due_rotations`。
 
-还没有做、也不要写成生产已落账的部分：
+生产打开 worker 必须等这一变更合入 `dev` 之后。还没有做、也不要写成生产已落账的部分：
 
-- 周期 `tick_due_jobs` / `run_due_rotations` 和跨副本单例锁不在这个进程里
+- `automation_job_audit_keys` 按时间清理仍未做
 - `devops/automation-worker` 上的 worker 镜像、Compose 和 Helm 没有合入本切片
 - `app.main` 的 lifespan 仍然只在退出时释放数据库引擎，不启动 `AutomationWorker`
 - API 镜像的 `CMD` 仍是 `uvicorn app.main:app`

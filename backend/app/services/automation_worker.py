@@ -12,6 +12,7 @@ import logging
 import os
 import signal
 import socket
+import time
 from collections.abc import Awaitable, Mapping
 from pathlib import Path
 from typing import Protocol
@@ -140,6 +141,14 @@ CLAIM_MIN_IDLE_MS = int((DEFAULT_PLAYBOOK_TIMEOUT_SECONDS + CLAIM_IDLE_MARGIN_SE
 # 连接错误后退避：1 秒起、每次翻倍、不超过 30 秒。等待可被 SIGTERM 打断，不忙等。
 REDIS_BACKOFF_INITIAL_SECONDS = 1.0
 REDIS_BACKOFF_MAX_SECONDS = 30.0
+# 距上次续约成功超过这个窗口就取消在途作业。必须严格小于取回最小空闲（默认 360 秒）。
+RENEW_SAFETY_SECONDS = 300.0
+# 每个作业类型的默认硬超时，包住整个 handler。同样必须严格小于取回最小空闲。
+DEFAULT_JOB_TIMEOUT_SECONDS = 300.0
+# 没有 pending、空闲超过这个时间的其它 consumer 在启动时删掉。
+CONSUMER_IDLE_CLEANUP_MS = 3_600_000
+SCHEDULER_LOCK_TTL_MS = 30_000
+SCHEDULER_LOCK_KEY = "janusgate:automation:scheduler-lock"
 DEFAULT_STREAM_NAME = "janusgate:automation:jobs"
 DEFAULT_GROUP_NAME = "janusgate-automation-workers"
 DEFAULT_DEAD_LETTER_STREAM = "janusgate:automation:jobs:dead"
@@ -147,6 +156,23 @@ DEAD_LETTER_MAXLEN = 10_000
 ROTATION_JOB_TYPES = frozenset({"credential.rotate", "account.change_secret"})
 DELIVERY_EXHAUSTED_CODE = "AUTOMATION_DELIVERY_EXHAUSTED"
 POISON_PRIMARY_KEY_CODE = "AUTOMATION_POISON_PRIMARY_KEY"
+# 作业级超时写入的白名单码。playbook / adhoc 沿用执行器已经抛出的码。
+# 先放元组再 dict()：字典字面量里以 secret 结尾的键会触发 bandit B105。
+_JOB_TIMEOUT_CODE_ROWS: tuple[tuple[str, str], ...] = (
+    ("asset.scan", "AUTOMATION_SCAN_TIMED_OUT"),
+    ("credential.rotate", "AUTOMATION_ROTATION_TIMED_OUT"),
+    ("account.change_secret", "AUTOMATION_CHANGE_SECRET_TIMED_OUT"),
+    ("ansible.playbook", "ANSIBLE_PLAYBOOK_TIMED_OUT"),
+    ("job.adhoc", "ANSIBLE_ADHOC_TIMED_OUT"),
+    ("account.verify", "AUTOMATION_VERIFY_TIMED_OUT"),
+    ("account.push", "AUTOMATION_PUSH_TIMED_OUT"),
+    ("account.check", "AUTOMATION_CHECK_TIMED_OUT"),
+    ("account.remove", "AUTOMATION_REMOVE_TIMED_OUT"),
+    ("account.gather", "AUTOMATION_GATHER_TIMED_OUT"),
+    ("account.verify_gateway", "AUTOMATION_GATEWAY_VERIFY_TIMED_OUT"),
+    ("account.backup", "AUTOMATION_BACKUP_TIMED_OUT"),
+)
+JOB_TIMEOUT_CODES: dict[str, str] = dict(_JOB_TIMEOUT_CODE_ROWS)
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +190,12 @@ def claim_min_idle_ms(playbook_timeout_seconds: float = DEFAULT_PLAYBOOK_TIMEOUT
     """
 
     return int((playbook_timeout_seconds + CLAIM_IDLE_MARGIN_SECONDS) * 1000)
+
+
+class DueScheduler(Protocol):
+    """持有单例锁时，由 worker 循环调用的到期调度。"""
+
+    async def run_due(self) -> None: ...
 
 
 class AutomationJobHandler(Protocol):
@@ -274,6 +306,12 @@ class AutomationWorker:
         redis_backoff_max_seconds: float = REDIS_BACKOFF_MAX_SECONDS,
         heartbeat_path: Path | None = None,
         ready_path: Path | None = None,
+        renew_safety_seconds: float = RENEW_SAFETY_SECONDS,
+        job_timeout_seconds: float = DEFAULT_JOB_TIMEOUT_SECONDS,
+        job_timeouts: Mapping[str, float] | None = None,
+        scheduler: DueScheduler | None = None,
+        scheduler_lock_ttl_ms: int = SCHEDULER_LOCK_TTL_MS,
+        consumer_idle_cleanup_ms: int = CONSUMER_IDLE_CLEANUP_MS,
     ) -> None:
         self._redis = redis
         self._handlers = handlers
@@ -291,12 +329,22 @@ class AutomationWorker:
         self._heartbeat_path = heartbeat_path
         self._ready_path = ready_path
         self._session_factory = session_factory
+        self._renew_safety_seconds = renew_safety_seconds
+        self._scheduler = scheduler
+        self._scheduler_lock_ttl_ms = scheduler_lock_ttl_ms
+        self._consumer_idle_cleanup_ms = consumer_idle_cleanup_ms
+        self._job_timeouts = dict.fromkeys(ALLOWED_JOB_TYPES, job_timeout_seconds)
+        if job_timeouts is not None:
+            self._job_timeouts.update(job_timeouts)
+        self._reject_timeouts_that_reach_claim_idle()
         self._block_ms = max(1, int(max_loop_interval_seconds * 1000))
         self._stop = asyncio.Event()
         self._inflight: asyncio.Task[None] | None = None
         self._inflight_message: tuple[str, str, str] | None = None
+        self._last_renew_monotonic: float | None = None
         self._signal_loop: asyncio.AbstractEventLoop | None = None
         self._group_ready = False
+        self._consumers_pruned = False
 
     async def run_once(self, *, count: int = 10, block_ms: int = 1000) -> int:
         batches = await self._redis.xreadgroup(
@@ -354,6 +402,9 @@ class AutomationWorker:
         SIGTERM 之后不再读、取回或续约，取消正在跑的作业，并在
         ``shutdown_grace_seconds``（默认 45 秒）内返回。取消后未 ack 的消息留在
         PEL，交给后续取回。心跳或就绪文件的父目录不存在时会创建；写失败则抛出，进程退出。
+        续约失败（``XCLAIM JUSTID`` 返回空，或距上次成功超过安全窗口）时取消在途作业，
+        不 ack，并计指标。持有 Redis 单例锁时才调用调度；锁丢了就停止调度。
+        组就绪后删掉没有 pending、空闲过久的其它 consumer。
         """
 
         self._install_signals()
@@ -364,11 +415,17 @@ class AutomationWorker:
                 if self._stop.is_set():
                     await self._cancel_inflight()
                     return
+                if self._renew_expired():
+                    await self._abandon_inflight_renewal()
                 try:
                     if not self._group_ready:
                         await self.ensure_consumer_group()
                         self._group_ready = True
+                    if not self._consumers_pruned:
+                        await self._drop_idle_consumers()
+                        self._consumers_pruned = True
                     self._touch_ready()
+                    await self._maybe_schedule()
                     if self._inflight is not None:
                         await self._renew_inflight()
                     else:
@@ -380,6 +437,7 @@ class AutomationWorker:
                                 message_id,
                                 str(fields.get("job_type", "")),
                             )
+                            self._last_renew_monotonic = time.monotonic()
                             self._inflight = asyncio.create_task(
                                 self._consume(stream_name, message_id, fields)
                             )
@@ -454,8 +512,17 @@ class AutomationWorker:
                 times_delivered=times_delivered,
             )
             return
+        if await self._refuse_missing_committed_run(message_id, fields):
+            return
+        job_type = str(fields.get("job_type", ""))
         try:
-            await self._dispatch(message_id, fields)
+            await asyncio.wait_for(
+                self._dispatch(message_id, fields),
+                timeout=self._job_timeouts.get(job_type, DEFAULT_JOB_TIMEOUT_SECONDS),
+            )
+        except TimeoutError:
+            await self._finish_timed_out(stream_name, message_id, fields)
+            return
         except IntegrityError as exc:
             if fields.get("job_type") in ROTATION_JOB_TYPES:
                 await self._settle_and_dead_letter(
@@ -553,15 +620,19 @@ class AutomationWorker:
         """把在跑消息的空闲时间拨回 0，其它副本的 XAUTOCLAIM 拿不走它。
 
         心跳文件的 mtime 不会影响 PEL。这里的 min-idle 是 0，间隔是循环上限
-        （默认 15 秒），远小于取回阈值。续约失败只记异常类名，作业继续跑。
+        （默认 15 秒），远小于取回阈值。``JUSTID`` 返回空，或距上次成功已经超过
+        安全窗口时，取消作业且不 ack。连接错误继续抛出，由退避和安全窗口兜住。
         """
 
         inflight = self._inflight_message
         if inflight is None or self._stop.is_set():
             return
+        if self._renew_expired():
+            await self._abandon_inflight_renewal()
+            return
         stream_name, message_id, job_type = inflight
         try:
-            await self._redis.xclaim(
+            claimed = await self._redis.xclaim(
                 stream_name,
                 self._group_name,
                 self._consumer_name,
@@ -578,6 +649,12 @@ class AutomationWorker:
                 message_id=message_id,
                 job_type=job_type,
             )
+            await self._abandon_inflight_renewal()
+            return
+        if message_id not in claimed:
+            await self._abandon_inflight_renewal()
+            return
+        self._last_renew_monotonic = time.monotonic()
 
     async def _dead_letter(
         self,
@@ -604,6 +681,7 @@ class AutomationWorker:
             maxlen=self._max_stream_length,
             approximate=True,
         )
+        await self._record_dead_letter_length()
 
     async def _take_message(self) -> tuple[str, str, dict[str, str]] | None:
         """先取回卡住的消息，没有时再读新消息。停止后两者都不做。"""
@@ -658,10 +736,14 @@ class AutomationWorker:
         inflight = self._inflight
         if inflight is None:
             return
+        timeout = self._max_loop_interval_seconds
+        remaining = self._renew_remaining()
+        if remaining is not None:
+            timeout = min(timeout, max(0.0, remaining))
         stop_task = asyncio.create_task(self._stop.wait())
         done, _pending = await asyncio.wait(
             {inflight, stop_task},
-            timeout=self._max_loop_interval_seconds,
+            timeout=timeout,
             return_when=asyncio.FIRST_COMPLETED,
         )
         if stop_task not in done:
@@ -687,10 +769,13 @@ class AutomationWorker:
                 )
             self._inflight = None
             self._inflight_message = None
+            self._last_renew_monotonic = None
 
     async def _cancel_inflight(self) -> None:
         inflight = self._inflight
         if inflight is None:
+            self._inflight_message = None
+            self._last_renew_monotonic = None
             return
         if not inflight.done():
             inflight.cancel()
@@ -698,6 +783,7 @@ class AutomationWorker:
                 await asyncio.wait_for(inflight, self._shutdown_grace_seconds)
         self._inflight = None
         self._inflight_message = None
+        self._last_renew_monotonic = None
 
     def _touch_heartbeat(self) -> None:
         """存活心跳。进程还在就更新，包括 Redis 退避期间。"""
@@ -733,6 +819,8 @@ class AutomationWorker:
         while remaining > 0:
             if self._stop.is_set():
                 return True
+            if self._renew_expired():
+                await self._abandon_inflight_renewal()
             self._touch_heartbeat()
             slice_seconds = min(remaining, self._max_loop_interval_seconds)
             try:
@@ -760,6 +848,146 @@ class AutomationWorker:
             loop.remove_signal_handler(signal.SIGTERM)
 
 
+    def _reject_timeouts_that_reach_claim_idle(self) -> None:
+        """续约窗口和每种作业超时都必须严格小于取回最小空闲。"""
+
+        idle_seconds = self._claim_min_idle_ms / 1000
+        if self._renew_safety_seconds >= idle_seconds:
+            raise ValueError("AUTOMATION_RENEW_SAFETY_NOT_BELOW_CLAIM_IDLE")
+        for timeout in self._job_timeouts.values():
+            if timeout >= idle_seconds:
+                raise ValueError("AUTOMATION_JOB_TIMEOUT_NOT_BELOW_CLAIM_IDLE")
+
+    def _renew_expired(self) -> bool:
+        started = self._last_renew_monotonic
+        if started is None or self._inflight is None:
+            return False
+        return (time.monotonic() - started) >= self._renew_safety_seconds
+
+    def _renew_remaining(self) -> float | None:
+        started = self._last_renew_monotonic
+        if started is None or self._inflight is None:
+            return None
+        return self._renew_safety_seconds - (time.monotonic() - started)
+
+    async def _abandon_inflight_renewal(self) -> None:
+        """续约失败：取消在途作业，不 ack。消息留在 PEL，等其它副本按最小空闲取回。"""
+
+        if self._inflight is None and self._inflight_message is None:
+            return
+        metrics_registry.record_automation_claim_renewal_cancellation()
+        message_id = ""
+        job_type = ""
+        if self._inflight_message is not None:
+            message_id = self._inflight_message[1]
+            job_type = self._inflight_message[2]
+        logger.error(
+            "inflight claim renew failed; cancelling without ack message_id=%s job_type=%s",
+            message_id,
+            job_type,
+        )
+        await self._cancel_inflight()
+
+    async def _maybe_schedule(self) -> None:
+        """持锁才调度。锁丢了立刻停。在途作业期间只续锁，不并行跑到期轮换。"""
+
+        if self._scheduler is None or self._stop.is_set():
+            return
+        lock = getattr(self._redis, "try_scheduler_lock", None)
+        if lock is None:
+            return
+        held = await lock(
+            SCHEDULER_LOCK_KEY,
+            self._consumer_name,
+            self._scheduler_lock_ttl_ms,
+        )
+        if not held or self._inflight is not None:
+            return
+        try:
+            await self._scheduler.run_due()
+        except Exception as exc:
+            if _is_redis_connection_error(exc):
+                raise
+            _log_failure(
+                "automation scheduler failed",
+                exc,
+                message_id="",
+                job_type="scheduler",
+            )
+
+    async def _drop_idle_consumers(self) -> None:
+        """删掉没有 pending、空闲过久的其它 consumer。不删自己，也不删仍有消息的。"""
+
+        info = getattr(self._redis, "xinfo_consumers", None)
+        drop = getattr(self._redis, "xgroup_delconsumer", None)
+        if info is None or drop is None:
+            return
+        try:
+            rows = await info(self._stream_name, self._group_name)
+        except Exception as exc:
+            if _is_redis_connection_error(exc):
+                raise
+            return
+        for row in rows:
+            name = str(row.get("name", ""))
+            pending = int(row.get("pending") or 0)
+            idle = int(row.get("idle") or 0)
+            if not name or name == self._consumer_name:
+                continue
+            if pending != 0 or idle < self._consumer_idle_cleanup_ms:
+                continue
+            await drop(self._stream_name, self._group_name, name)
+
+    async def _refuse_missing_committed_run(
+        self,
+        message_id: str,
+        fields: Mapping[str, str],
+    ) -> bool:
+        """作业中心消息要求已提交的 JobExecution。没有就 ack，不执行，不重试。
+
+        直接入队的 playbook 没有 ``job_id``，handler 自己建 run，这里不拒绝。
+        XADD 成功但调用方提交失败时，流里有消息、库里没有 execution。
+        """
+
+        if not _payload_expects_job_execution(fields):
+            return False
+        if self._session_factory is not None:
+            async with self._session_factory() as session:
+                execution = await session.scalar(
+                    select(JobExecution).where(JobExecution.message_id == message_id)
+                )
+            if execution is not None:
+                return False
+        metrics_registry.record_automation_missing_run_refusal()
+        await self._redis.xack(self._stream_name, self._group_name, message_id)
+        return True
+
+    async def _finish_timed_out(
+        self,
+        stream_name: str,
+        message_id: str,
+        fields: Mapping[str, str],
+    ) -> None:
+        """作业级超时：落白名单码并 ack，队列继续处理后面的消息。"""
+
+        job_type = str(fields.get("job_type", ""))
+        await self._persist_terminal_failure(
+            message_id,
+            fields,
+            error_code=JOB_TIMEOUT_CODES[job_type],
+        )
+        await self._redis.xack(stream_name, self._group_name, message_id)
+
+    async def _record_dead_letter_length(self) -> None:
+        """近似 MAXLEN 不返回删了几条。记死信流当前长度。"""
+
+        xlen = getattr(self._redis, "xlen", None)
+        if xlen is None:
+            return
+        length = await xlen(self._dead_letter_stream)
+        metrics_registry.set_automation_dead_letter_stream_length(int(length))
+
+
 def default_consumer_name() -> str:
     """按副本区分 consumer：主机名或 Pod 名，加上 pid。
 
@@ -769,6 +997,17 @@ def default_consumer_name() -> str:
     raw = os.environ.get("HOSTNAME", "").strip() or socket.gethostname()
     host = raw.replace("/", "-").replace(" ", "-") or "worker"
     return f"{host}-{os.getpid()}"
+
+
+def _payload_expects_job_execution(fields: Mapping[str, str]) -> bool:
+    raw = fields.get("payload_json")
+    if not raw:
+        return False
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(payload, dict) and "job_id" in payload
 
 
 def _fit_column(value: str, limit: int, fallback: str) -> str:

@@ -33,10 +33,36 @@ from app.models.zone import ZoneGateway
 from app.services.account_backup import restore_account_backup
 from app.services.account_gateway_verify import GATEWAY_STATUS_VERIFYING
 from app.services.account_verify import VERIFY_STATUS_VERIFYING
-from app.services.automation_worker import AutomationJobQueue, RedisStreamClient
+from app.services.automation_worker import (
+    AutomationJobQueue,
+    AutomationQueueUnavailableError,
+    RedisStreamClient,
+)
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/accounts", tags=["账号托管"])
+
+
+async def _commit_status_then_enqueue(
+    db: AsyncSession,
+    account: Account,
+    *,
+    status_attr: str,
+    verifying_value: str,
+    enqueue: Any,
+) -> str:
+    """先提交 verifying。入队失败时把状态改回提交前的值，再把 503 抛回去。"""
+
+    previous = getattr(account, status_attr)
+    setattr(account, status_attr, verifying_value)
+    await db.commit()
+    try:
+        message_id = await enqueue()
+    except AutomationQueueUnavailableError:
+        setattr(account, status_attr, previous)
+        await db.commit()
+        raise
+    return str(message_id)
 
 
 def get_automation_job_queue(
@@ -185,14 +211,17 @@ async def trigger_account_verify(
     if account.protocol.lower() != "ssh":
         raise HTTPException(status_code=400, detail="仅支持 SSH 账号校验")
 
-    account.verify_status = VERIFY_STATUS_VERIFYING
-    await db.commit()
-
-    job_id = await queue.enqueue(
-        tenant_id=account.tenant_id,
-        requested_by=str(user.get("id") or ""),
-        job_type="account.verify",
-        payload={"account_id": account.id},
+    job_id = await _commit_status_then_enqueue(
+        db,
+        account,
+        status_attr="verify_status",
+        verifying_value=VERIFY_STATUS_VERIFYING,
+        enqueue=lambda: queue.enqueue(
+            tenant_id=account.tenant_id,
+            requested_by=str(user.get("id") or ""),
+            job_type="account.verify",
+            payload={"account_id": account.id},
+        ),
     )
     account.last_verify_message_id = job_id
     await db.commit()
@@ -260,13 +289,17 @@ async def trigger_account_gateway_verify(
     if not await _asset_is_zone_gateway(db, tenant_id=account.tenant_id, asset_id=account.asset_id):
         raise HTTPException(status_code=400, detail="该账号不是网关账号")
 
-    account.gateway_verify_status = GATEWAY_STATUS_VERIFYING
-    await db.commit()
-    job_id = await queue.enqueue(
-        tenant_id=account.tenant_id,
-        requested_by=str(user.get("id") or ""),
-        job_type="account.verify_gateway",
-        payload={"account_id": account.id},
+    job_id = await _commit_status_then_enqueue(
+        db,
+        account,
+        status_attr="gateway_verify_status",
+        verifying_value=GATEWAY_STATUS_VERIFYING,
+        enqueue=lambda: queue.enqueue(
+            tenant_id=account.tenant_id,
+            requested_by=str(user.get("id") or ""),
+            job_type="account.verify_gateway",
+            payload={"account_id": account.id},
+        ),
     )
     account.last_gateway_verify_message_id = job_id
     await db.commit()

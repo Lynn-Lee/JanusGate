@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import resource
+import signal
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -503,6 +505,7 @@ async def _run_ansible_command(
         *args,
         cwd=cwd,
         env=env,
+        start_new_session=True,
         preexec_fn=_build_process_limit_preexec(process_limits),
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
@@ -510,6 +513,20 @@ async def _run_ansible_command(
     try:
         return await process.wait()
     except asyncio.CancelledError:
-        process.kill()
-        await process.wait()
+        _kill_subprocess_tree(process)
+        with contextlib.suppress(ProcessLookupError):
+            await process.wait()
         raise
+
+
+def _kill_subprocess_tree(process: asyncio.subprocess.Process) -> None:
+    """取消时杀掉 playbook 及其子进程，避免 sleep/ansible 模块继续占着宽限期。"""
+
+    pid = process.pid
+    if pid is None:
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
