@@ -22,6 +22,7 @@ import {
   SystemMessageSubscriptionPanel
 } from './settings/NotificationChannelPanels';
 import { TicketFlowPanels } from './settings/TicketFlowPanels';
+import { AdminUserPanels } from './settings/AdminUserPanels';
 import { UserGroupPanels } from './settings/UserGroupPanels';
 import type {
   AccountTemplate,
@@ -243,6 +244,7 @@ export function SettingsPage() {
   const permissions = effectivePermissions(user?.permissions, token);
   const showOverlayAcls = canReadAcls(Boolean(user?.is_superuser), permissions);
   const writeOverlayAcls = canWriteAcls(Boolean(user?.is_superuser), permissions);
+  const showAdminUsers = Boolean(user?.is_superuser) || permissions.includes('admin');
   const showUserGroups = canReadUserGroups(Boolean(user?.is_superuser), permissions);
   const writeUserGroups = canWriteUserGroups(Boolean(user?.is_superuser), permissions);
   const showAccountTemplates = canReadAccountTemplates(Boolean(user?.is_superuser), permissions);
@@ -410,6 +412,7 @@ export function SettingsPage() {
         {showChannels ? <NotificationChannelPanel canWrite={writeChannels} /> : null}
         {showSubscriptions ? <SystemMessageSubscriptionPanel canWrite={writeSubscriptions} /> : null}
         <InAppMessagePanel />
+        {showAdminUsers ? <AdminUserPanels /> : null}
         {showUserGroups ? <UserGroupPanels canWrite={writeUserGroups} /> : null}
         {showOverlayAcls ? <ZonePanels canWrite={writeOverlayAcls} /> : null}
         {showOverlayAcls ? <OverlayAclPanels canWrite={writeOverlayAcls} /> : null}
