@@ -15,6 +15,7 @@
 - **namespace 作用域强制**：通道以 `NamespaceScope`（授权 namespace 集合）授权。目标 namespace 不在集合内一律拒绝（`K8S_NAMESPACE_FORBIDDEN`），且在**建连之前**即阻断——即使调用方透传了越权的 `K8sTarget`，也绝不会向该 namespace 发起 exec。作用域应来自授权模型（资产授权 / #t68 namespace 作用域），不得由不可信输入直接构造。
 - **TLS 强校验**（对标 SSH 的 P0#17 主机密钥强校验）：API Server 证书由调用方预置的 CA（`server_ca`，PEM）严格校验且校验主机名（`check_hostname` + `CERT_REQUIRED`）。未提供 CA 一律拒绝（`K8S_TLS_CA_MISSING`），绝不 trust on first use，也不暴露任何关闭校验的开关；不可信证书在握手阶段失败（`K8S_TLS_HANDSHAKE_FAILED`）。`api_server` 必须为 `https://`，明文 `http://` 被拒绝（`K8S_INSECURE_TRANSPORT`）。
 - **凭据仅内存、不经命令行/URL**（对标 P0#15 / P0#16）：Bearer token 仅在内存持有、经 `Authorization` 请求头发送，绝不进入 URL query 或任何命令行；`K8sCredential` 的 token 字段在 `repr` 中屏蔽，避免日志、异常回溯与审计意外泄露。
+- **库异常 detail**：握手、建连和 TokenRequest 的底层异常进入 `K8sChannelError.detail` 时只保留异常类名。原文经脱敏日志留下。连接超时和带 HTTP 状态码的固定提示保持原句。
 
 ## 命令事件入库端点
 

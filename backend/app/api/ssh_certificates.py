@@ -1,4 +1,6 @@
 """Phase 4 SSH CA temporary certificate API routes."""
+
+import logging
 from datetime import UTC, datetime
 from functools import lru_cache
 from hashlib import sha256
@@ -19,6 +21,7 @@ from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.models.account import Account
 from app.models.ssh_ca import SshCertificate
+from app.services.http_public_error import logged_client_error
 from app.services.ssh_ca import (
     SshCaSecretProvider,
     SshCertificateService,
@@ -29,6 +32,7 @@ from app.tenancy.scope import actor_scope_from_user, scoped_select
 from app.vault.provider import LocalEncryptedSecretProvider
 
 router = APIRouter(prefix="/ssh-certificates", tags=["SSH CA"])
+logger = logging.getLogger(__name__)
 
 
 @lru_cache
@@ -96,7 +100,7 @@ async def issue_ssh_certificate(
             requested_by=str(user.get("id") or ""),
         )
     except ValueError as exc:
-        _raise_service_error(str(exc))
+        _raise_service_error(logged_client_error(logger, "ssh certificate rejected", exc))
     return _certificate_response(certificate)
 
 

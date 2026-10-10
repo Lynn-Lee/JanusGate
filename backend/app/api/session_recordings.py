@@ -1,4 +1,5 @@
 """Phase 4 session recording and command search API routes."""
+
 from __future__ import annotations
 
 import hashlib
@@ -50,6 +51,8 @@ from app.services.command_search import (
     CommandSearchBackendError,
     ElasticsearchCommandSearchBackend,
 )
+from app.services.http_public_error import logged_client_error
+from app.services.safe_exception import log_redacted_exception
 from app.services.session_observation import session_observation_broker
 from app.tenancy.scope import actor_scope_from_user
 
@@ -84,9 +87,7 @@ def _playback_response(session: GraphicalPlaybackSession) -> GraphicalPlaybackSe
     )
 
 
-_SECRET_ASSIGNMENT_PATTERN = re.compile(
-    r"(?i)\b(token|password|secret|credential)=\S+"
-)
+_SECRET_ASSIGNMENT_PATTERN = re.compile(r"(?i)\b(token|password|secret|credential)=\S+")
 
 
 @router.post(
@@ -237,7 +238,10 @@ async def search_session_commands(
         try:
             search_result = await backend.search(tenant_id=tenant_id, query=query, limit=200)
         except CommandSearchBackendError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=503,
+                detail=logged_client_error(logger, "command search failed", exc),
+            ) from exc
         items = [
             SessionCommandEventResponse(
                 id=hit.id,
@@ -358,7 +362,6 @@ async def get_session_graphical_recording(
     return _playback_response(session)
 
 
-
 async def _persist_command_event(
     *,
     db: AsyncSession,
@@ -402,9 +405,7 @@ async def _persist_command_event(
             audit_event_id=f"pde_{uuid4().hex}",
         )
     if decision.effect in (CommandFilterEffect.DENY, CommandFilterEffect.REVIEW):
-        await _audit_rejected_command(
-            user=user, recording=recording, data=data, decision=decision
-        )
+        await _audit_rejected_command(user=user, recording=recording, data=data, decision=decision)
         raise HTTPException(status_code=403, detail=decision.reason_code)
 
     masking = policy.mask(
@@ -448,8 +449,8 @@ async def _publish_observation_event(event: SessionCommandEvent) -> None:
                 "occurred_at": occurred_at.isoformat() if occurred_at else None,
             },
         )
-    except Exception:  # noqa: BLE001 - observation is an optional side channel
-        logger.exception("session observation broker publish failed")
+    except Exception as exc:  # noqa: BLE001 - observation is an optional side channel
+        log_redacted_exception(logger, "session observation broker publish failed", exc)
 
 
 async def _audit_rejected_command(
@@ -504,7 +505,9 @@ async def _get_active_scoped_connector(
 ) -> Connector:
     tenant_id = str(user.get("tenant_id") or "default")
     result = await db.execute(
-        select(Connector).where(Connector.id == connector_id).where(Connector.tenant_id == tenant_id)
+        select(Connector)
+        .where(Connector.id == connector_id)
+        .where(Connector.tenant_id == tenant_id)
     )
     connector = result.scalar_one_or_none()
     if connector is None:

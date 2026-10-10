@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 from typing import Any
 
@@ -22,6 +23,7 @@ from app.core.security import create_mfa_token
 from app.models.passkey import PasskeyCredential
 from app.models.user import User
 from app.schemas.auth import TokenResponse
+from app.services.http_public_error import logged_client_error
 from app.services.login_rate_limit import guard_json_login
 from app.services.passkey_auth import (
     b64url_decode,
@@ -31,6 +33,7 @@ from app.services.passkey_auth import (
 )
 
 router = APIRouter(prefix="/auth/passkeys", tags=["通行密钥"])
+logger = logging.getLogger(__name__)
 PASSKEY_FAIL = "无法登录"
 CHALLENGE_TTL_SECONDS = 300
 
@@ -98,7 +101,9 @@ async def register_options(
         json.dumps({"challenge": b64url_encode(challenge), "user_id": int(user["id"])}),
         ex=CHALLENGE_TTL_SECONDS,
     )
-    return PasskeyOptionsResponse(challenge_id=challenge_id, challenge=b64url_encode(challenge), rp_id=settings.WEBAUTHN_RP_ID)
+    return PasskeyOptionsResponse(
+        challenge_id=challenge_id, challenge=b64url_encode(challenge), rp_id=settings.WEBAUTHN_RP_ID
+    )
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -125,8 +130,12 @@ async def register_passkey(
         credential_id = b64url_decode(data.credential_id)
         public_key = b64url_decode(data.public_key_spki)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    existing = await db.execute(select(PasskeyCredential).where(PasskeyCredential.credential_id == credential_id))
+        raise HTTPException(
+            status_code=400, detail=logged_client_error(logger, "passkey register rejected", exc)
+        ) from exc
+    existing = await db.execute(
+        select(PasskeyCredential).where(PasskeyCredential.credential_id == credential_id)
+    )
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="PASSKEY_ALREADY_REGISTERED")
     account = await db.get(User, int(user["id"]))
@@ -166,7 +175,9 @@ async def login_options(
         json.dumps({"challenge": b64url_encode(challenge), "username": data.username}),
         ex=CHALLENGE_TTL_SECONDS,
     )
-    return PasskeyOptionsResponse(challenge_id=challenge_id, challenge=b64url_encode(challenge), rp_id=settings.WEBAUTHN_RP_ID)
+    return PasskeyOptionsResponse(
+        challenge_id=challenge_id, challenge=b64url_encode(challenge), rp_id=settings.WEBAUTHN_RP_ID
+    )
 
 
 @router.post("/login", response_model=TokenResponse, responses=LOGIN_RATE_LIMITED_RESPONSES)
@@ -182,7 +193,9 @@ async def login_passkey(
         raise HTTPException(status_code=401, detail=PASSKEY_FAIL)
     payload = json.loads(raw)
     result = await db.execute(
-        select(User).where(User.username == str(payload["username"])).where(User.is_active.is_(True))
+        select(User)
+        .where(User.username == str(payload["username"]))
+        .where(User.is_active.is_(True))
     )
     account = result.scalar_one_or_none()
     credential_id = _safe_decode(data.credential_id)
@@ -221,7 +234,9 @@ async def login_passkey(
         return TokenResponse(
             requires_2fa=True,
             mfa_method=method,
-            two_fa_token=create_mfa_token({"sub": str(account.id), "username": account.username, "mfa_method": method}),
+            two_fa_token=create_mfa_token(
+                {"sub": str(account.id), "username": account.username, "mfa_method": method}
+            ),
         )
     return await issue_login_tokens(db, account, request, "passkey", redis)
 

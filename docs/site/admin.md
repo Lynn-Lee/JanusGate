@@ -36,6 +36,10 @@
 - `Client Secret 不能为空`
 - `Issuer URL 不能为空`
 - `Issuer 必须是 HTTPS`
+- `OIDC discovery 响应无效`
+- `OIDC discovery 缺少 authorization_endpoint`
+- `OIDC discovery 缺少 token_endpoint`
+- `OIDC 端点必须是 HTTPS`
 - `OAUTH2_AUTHORIZATION_ARGUMENT_MISSING`
 - `OAUTH2_CLIENT_CREDENTIALS_REQUIRED`
 - `OAUTH2_EMAIL_MISSING`
@@ -59,8 +63,16 @@
 - `SAML_SIGNATURE_INVALID`
 - `SAML_SSO_MUST_BE_HTTPS`
 - `SAML_STATUS_FAILED`
+- `token 响应无效`
+- `缺少邮箱`
 - `无法登录`
 - `显示名称不能为空`
+- 双因素设置、启用、关闭，以及本地改密返回 400 时，`detail` 与 `message` 只保留固定提示或异常类名。固定提示包括「当前密码错误」「TOTP 验证码错误」「当前账号未设置本地密码」「用户不存在」「LDAP 来源用户的密码由目录管理，不能在本地修改或重置」「密码出现在泄露密码库中，请更换」「不能使用最近用过的密码」，以及密码策略里的长度句（N 为 8–128）和「必须包含至少 1 个大写字母 / 小写字母 / 数字 / 特殊字符」。夹带其它片段时整句改成异常类名。
+- 未捕获的 `ValueError` 仍是 400，`code` 保持 `VALIDATION_ERROR`，`message` 与 `detail` 使用同一套白名单或类名。
+- 工作流、RBAC、治理设置、资产协议、RADIUS、通行密钥登记、SSH 证书签发和命令检索的 400/403/404/503 `detail` 同样只留白名单或类名。工单进行中仍是「有进行中的工单」，不支持的审批流类型仍是「不支持的审批流类型」。
+- 安全密钥 step-up、登记和登录失败的审计 metadata `reason` 使用同一规则。接口正文仍是「验证失败」等固定句。`JSONDecodeError` 记类名；不是 `ValueError` 的解码失败仍记 `PASSKEY_PAYLOAD_INVALID`。
+- SSH 与 K8s 通道把底层库异常放进 `SshChannelError` / `K8sChannelError` 的 detail 时只写异常类名。连接超时、复制被拒绝和 HTTP 状态句保持原句。会话响应仍优先读 `.code`。
+- 口令、PEM、token、数据库 `[parameters: ...]` 和 URL 里的 `user:secret@host` 只进脱敏日志。登录限流的 401/429/503 正文不变。
 - LDAP 登录仅在显式启用 LDAPS 配置后作为本地密码认证失败时的 fallback，服务账号搜索和用户 bind 均有超时。
 - **升级说明（开关关闭路径）**：升级后 LDAP 登录只绑定本租户 `auth_type=ldap` 且 active 的用户，用户名或非空邮箱任一匹配。空邮箱不再参与匹配（避免目录无 `mail`、本地用户 email 也为空时撞上超管）。同名或同邮箱的本地用户（`auth_type=local`）不会再被目录账号接管；若该人本来就是目录人员，管理员须先把其 `auth_type` 改为 `ldap`（目前没有修改入口，只能直接改数据库，例如 `UPDATE users SET auth_type = 'ldap' WHERE tenant_id = '<LDAP_TENANT_ID>' AND username = '<用户名>' AND auth_type = 'local';`。系统设置「用户」只展示归一后的来源，不能在页面或 API 里修改）。比较 `auth_type` 时忽略大小写，并去掉首尾的空格、制表符、回车和换行（`LDAP`、前后带空格的 `ldap`，以及带制表符、换行或回车的 `ldap` 都按 `ldap` 处理）。不换行空格和垂直制表符仍保留。升级迁移 `t76n1a2b3c4d5` 先去掉首尾半角空格并转小写，`t76w1a2b3c4d5` 再去掉首尾制表符、回车和换行；建议仍写 `ldap`。不要把唯一的本地超管改成 `ldap`。`auth_type=ldap` 的用户也不能再用本地密码登录，即使库里还留着旧的 bcrypt hash。
   - LDAP 关闭（`LDAP_ENABLED=false`）或目录不可用时，`auth_type=ldap` 的用户完全无法登录；建议始终保留至少一个 `auth_type=local` 的应急超管。

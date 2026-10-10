@@ -10,6 +10,7 @@
 - **P0#15 私钥落盘**：私钥仅以内存字节/字符串经 `asyncssh.import_private_key` 加载，全程不写临时文件、不引用磁盘路径。`SshCredential` 的私钥与密码字段在 `repr` 中屏蔽，避免日志、异常回溯与审计意外泄露。
 - **P0#16 凭据经命令行**：凭据作为库调用参数传入，无子进程、无命令行参数。同时显式关闭 SSH agent（`agent_path=None`）、默认密钥扫描与用户 `ssh_config`（`config=None`），杜绝磁盘凭据来源。
 - **P0#17 AutoAddPolicy**：`known_hosts` 由调用方提供的可信主机公钥严格构造。未知或不匹配的主机密钥一律拒绝连接（`SSH_HOST_KEY_REJECTED`），绝不 trust on first use。
+- **库异常 detail**：`asyncssh` 等底层异常进入 `SshChannelError` 或 `SshSessionError` 的 detail 时只保留异常类名。原文经脱敏日志留下。连接超时和复制被拒绝等固定提示保持原句。会话响应仍优先读稳定 `.code`。
 
 ## 算法白名单要点
 

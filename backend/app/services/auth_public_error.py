@@ -23,6 +23,10 @@ AUTH_PUBLIC_ERROR_CODES: frozenset[str] = frozenset(
         "Client Secret 不能为空",
         "Issuer URL 不能为空",
         "Issuer 必须是 HTTPS",
+        "OIDC discovery 响应无效",
+        "OIDC discovery 缺少 authorization_endpoint",
+        "OIDC discovery 缺少 token_endpoint",
+        "OIDC 端点必须是 HTTPS",
         "OAUTH2_AUTHORIZATION_ARGUMENT_MISSING",
         "OAUTH2_CLIENT_CREDENTIALS_REQUIRED",
         "OAUTH2_EMAIL_MISSING",
@@ -46,7 +50,9 @@ AUTH_PUBLIC_ERROR_CODES: frozenset[str] = frozenset(
         "SAML_SIGNATURE_INVALID",
         "SAML_SSO_MUST_BE_HTTPS",
         "SAML_STATUS_FAILED",
+        "token 响应无效",
         "无法登录",
+        "缺少邮箱",
         "显示名称不能为空",
     }
 )

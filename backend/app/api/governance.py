@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
 from typing import Any
@@ -45,6 +46,7 @@ from app.models.governance import (
     ResourceLabelBinding,
     TenantSettingRevision,
 )
+from app.services.http_public_error import logged_client_error
 from app.services.leak_passwords import (
     BUILTIN_LEAK_SHA256,
     leak_password_sha256,
@@ -63,6 +65,7 @@ from app.services.tenant_settings import (
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/governance", tags=["平台治理"])
+logger = logging.getLogger(__name__)
 
 _COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _ASSET_TYPE = "asset"
@@ -134,7 +137,9 @@ async def list_labels(
 ) -> LabelListResponse:
     _require_any(user, "assets:read", "assets:write")
     actor_scope = actor_scope_from_user(user)
-    result = await db.execute(scoped_select(ResourceLabel, actor_scope).order_by(ResourceLabel.id.asc()))
+    result = await db.execute(
+        scoped_select(ResourceLabel, actor_scope).order_by(ResourceLabel.id.asc())
+    )
     labels = list(result.scalars().all())
     grouped = await _bindings_by_label(db, actor_scope.tenant_id, [row.id for row in labels])
     items = [_label_response(row, grouped.get(row.id, [])) for row in labels]
@@ -223,9 +228,7 @@ async def replace_label_assets(
     label = await _get_label(db, actor_scope, label_id)
     unique_ids = sorted({int(item) for item in data.asset_ids})
     if unique_ids:
-        assets = await db.execute(
-            scoped_select(Asset, actor_scope).where(Asset.id.in_(unique_ids))
-        )
+        assets = await db.execute(scoped_select(Asset, actor_scope).where(Asset.id.in_(unique_ids)))
         found = {row.id for row in assets.scalars().all()}
         if found != set(unique_ids):
             raise HTTPException(status_code=404, detail="ASSET_NOT_FOUND")
@@ -279,7 +282,9 @@ async def put_settings(
             updates=updates,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400, detail=logged_client_error(logger, "governance value rejected", exc)
+        ) from exc
     return SettingListResponse(items=[SettingItem(**item) for item in setting_items(values)])
 
 
@@ -336,7 +341,9 @@ async def put_preferences(
             updates=updates,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400, detail=logged_client_error(logger, "governance value rejected", exc)
+        ) from exc
     return PreferenceListResponse(items=[SettingItem(**item) for item in preference_items(values)])
 
 
@@ -402,9 +409,7 @@ async def check_leak_password(
 ) -> LeakPasswordCheckResponse:
     _require(user, "admin")
     actor_scope = actor_scope_from_user(user)
-    leaked = await password_is_leaked(
-        db, tenant_id=actor_scope.tenant_id, password=data.password
-    )
+    leaked = await password_is_leaked(db, tenant_id=actor_scope.tenant_id, password=data.password)
     return LeakPasswordCheckResponse(leaked=leaked)
 
 
@@ -485,7 +490,9 @@ async def run_report(
     template_key = data.template_key
     if data.report_id is not None:
         result = await db.execute(
-            scoped_select(ReportDefinition, actor_scope).where(ReportDefinition.id == data.report_id)
+            scoped_select(ReportDefinition, actor_scope).where(
+                ReportDefinition.id == data.report_id
+            )
         )
         saved = result.scalar_one_or_none()
         if saved is None:
@@ -528,7 +535,10 @@ def _digest_from_create(data: LeakPasswordCreate) -> str:
         try:
             provided = normalize_sha256(data.sha256)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=400,
+                detail=logged_client_error(logger, "governance value rejected", exc),
+            ) from exc
         if digest != provided:
             raise HTTPException(status_code=400, detail="LEAK_PASSWORD_HASH_MISMATCH")
         return digest
@@ -537,4 +547,6 @@ def _digest_from_create(data: LeakPasswordCreate) -> str:
     try:
         return normalize_sha256(str(data.sha256))
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400, detail=logged_client_error(logger, "governance value rejected", exc)
+        ) from exc

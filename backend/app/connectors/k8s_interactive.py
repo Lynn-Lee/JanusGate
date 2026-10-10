@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import ssl
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidHandshake
 
 from app.connectors.command_policy import CommandPolicyGuard, default_command_policy_guard
+from app.connectors.exception_detail import connector_failure_detail
 from app.connectors.k8s_exec import (
     V4_CHANNEL_SUBPROTOCOL,
     K8sChannelError,
@@ -52,6 +54,7 @@ _CHANNEL_RESIZE = 4
 
 _DEFAULT_PTY_SHELL = "/bin/sh"
 _OUTPUT_EXCERPT_LIMIT = 4096
+logger = logging.getLogger(__name__)
 
 
 class K8sStreamMode(StrEnum):
@@ -224,9 +227,7 @@ class K8sStreamingSession:
         if command_argv:
             for arg in command_argv:
                 params.append(("command", arg))
-        return (
-            f"{wss_base}/api/v1/namespaces/{namespace}/pods/{pod}/{kind}?{urlencode(params)}"
-        )
+        return f"{wss_base}/api/v1/namespaces/{namespace}/pods/{pod}/{kind}?{urlencode(params)}"
 
     @classmethod
     async def _connect(
@@ -247,13 +248,22 @@ class K8sStreamingSession:
                 open_timeout=connect_timeout,
             )
         except ssl.SSLError as exc:
-            raise K8sChannelError("K8S_TLS_HANDSHAKE_FAILED", str(exc)) from exc
+            raise K8sChannelError(
+                "K8S_TLS_HANDSHAKE_FAILED",
+                connector_failure_detail(logger, "k8s stream handshake failed", exc),
+            ) from exc
         except InvalidHandshake as exc:
-            raise K8sChannelError("K8S_EXEC_REJECTED", str(exc)) from exc
+            raise K8sChannelError(
+                "K8S_EXEC_REJECTED",
+                connector_failure_detail(logger, "k8s stream rejected", exc),
+            ) from exc
         except TimeoutError as exc:
             raise K8sChannelError("K8S_CONNECT_TIMEOUT", "connection timed out") from exc
         except OSError as exc:
-            raise K8sChannelError("K8S_CONNECT_FAILED", str(exc)) from exc
+            raise K8sChannelError(
+                "K8S_CONNECT_FAILED",
+                connector_failure_detail(logger, "k8s stream connect failed", exc),
+            ) from exc
 
     async def write_stdin(self, data: bytes | str) -> None:
         """向容器 stdin 写入数据（channel 0）。"""
@@ -295,7 +305,9 @@ class K8sStreamingSession:
             except ConnectionClosedOK:
                 return b""
             except ConnectionClosed as exc:
-                raise K8sChannelError("K8S_SESSION_CLOSED", "streaming session closed by peer") from exc
+                raise K8sChannelError(
+                    "K8S_SESSION_CLOSED", "streaming session closed by peer"
+                ) from exc
         frame = message if isinstance(message, bytes) else message.encode("utf-8")
         if not frame:
             return b""

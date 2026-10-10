@@ -13,15 +13,19 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 
 import asyncssh
 
+from app.connectors.exception_detail import connector_failure_detail
 from app.connectors.ssh_channel import (
     MODERN_HOST_KEY_ALGS,
     MODERN_KEX_ALGS,
     SshChannelError,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -72,7 +76,10 @@ async def scan_host_key(host: str, port: int = 22, *, connect_timeout: float = 1
     except TimeoutError as exc:
         raise SshChannelError("SSH_HOST_KEY_SCAN_TIMEOUT", "host key scan timed out") from exc
     except (asyncssh.Error, OSError) as exc:
-        raise SshChannelError("SSH_HOST_KEY_SCAN_FAILED", str(exc)) from exc
+        raise SshChannelError(
+            "SSH_HOST_KEY_SCAN_FAILED",
+            connector_failure_detail(logger, "host key scan failed", exc),
+        ) from exc
     if key is None:
         raise SshChannelError(
             "SSH_HOST_KEY_SCAN_FAILED",

@@ -26,7 +26,7 @@ scripts/build-docs-site.sh dist/docs-site
 ## 主要 API 分组
 
 - Auth：`/api/v1/auth/login`、refresh、MFA、当前用户和 API key。
-- Auth sources：`/api/v1/auth/oidc/*`、`/api/v1/auth/oauth2/*`、`/api/v1/auth/radius/*`、`/api/v1/auth/cas/*`、`/api/v1/auth/saml/*` 与 `/api/v1/auth/passkeys/*`。OIDC 与 OAuth2 使用 PKCE/state 和一次性登录 ticket，只绑定已有用户。RADIUS、CAS、SAML2 与通行密钥同样不自动开户。Client Secret、RADIUS 共享密钥和断言原文不在响应中返回。设置接口校验失败只返回白名单错误文本或异常类名；start 和回调失败仍是「无法登录」。邮件与短信验证码只存 HMAC 摘要。
+- Auth sources：`/api/v1/auth/oidc/*`、`/api/v1/auth/oauth2/*`、`/api/v1/auth/radius/*`、`/api/v1/auth/cas/*`、`/api/v1/auth/saml/*` 与 `/api/v1/auth/passkeys/*`。OIDC 与 OAuth2 使用 PKCE/state 和一次性登录 ticket，只绑定已有用户。RADIUS、CAS、SAML2 与通行密钥同样不自动开户。Client Secret、RADIUS 共享密钥和断言原文不在响应中返回。设置接口校验失败只返回白名单错误文本或异常类名；start 和回调失败仍是「无法登录」。双因素、改密，以及工作流、RBAC、治理、资产协议、RADIUS、通行密钥、SSH 证书和命令检索的 `detail` / `message` 同样只留白名单或类名。安全密钥审计 metadata 的 `reason` 使用同一规则。邮件与短信验证码只存 HMAC 摘要。
 - Assets：`/api/v1/assets/`、平台列表和受控连接测试。
 - Zones：`/api/v1/zones/` 与 `gateway-candidates`。详见[网域与网关](zones.md)。
 - Sessions：`/api/v1/sessions/`、connection token、`POST /api/v1/sessions/graphical-token`、图形 WebSocket、会话创建与关闭。详见[图形通道](connectors-graphical.md)。
@@ -60,5 +60,7 @@ scripts/build-docs-site.sh dist/docs-site
 ```
 
 前端和外部集成应优先读取 `code` 做稳定分支，不要解析本地化 `message`。
+
+业务接口的 `message` 与 `detail`，以及安全密钥审计 metadata 的 `reason`，只包含白名单错误码、固定提示或异常类名。异常原文只进脱敏日志。脱敏覆盖口令赋值、PEM、Bearer/JWT、SAML 断言、URL 中的 `user:secret@host`，以及 DBAPI `[parameters: ...]`。未捕获的 `ValueError` 仍返回 `VALIDATION_ERROR`。登录限流的 401/429/503 正文不变。
 
 口令登录、登录申请、二次验证、安全密钥断言和通行密钥登录超限时返回 `429`。正文 `code` 为 `LOGIN_RATE_LIMITED`，并带 `Retry-After: 60`。机器可读定义在 `docs/site/openapi.json` 对应路由的 `responses`。

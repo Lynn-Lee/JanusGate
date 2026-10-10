@@ -16,18 +16,22 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
 import asyncssh
 
+from app.connectors.exception_detail import connector_failure_detail
 from app.connectors.ssh_channel import (
     SshChannel,
     SshChannelError,
     SshCredential,
     SshTarget,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class FileTransferDirection(StrEnum):
@@ -133,7 +137,10 @@ class SftpChannel:
                 await handle.write(data)
         except (asyncssh.Error, OSError) as exc:
             await self._emit_failed(remote_path, FileTransferDirection.UPLOAD, len(data), exc)
-            raise SshChannelError("SSH_SFTP_UPLOAD_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_SFTP_UPLOAD_FAILED",
+                connector_failure_detail(logger, "sftp upload failed", exc),
+            ) from exc
         return await self._emit_success(remote_path, FileTransferDirection.UPLOAD, data)
 
     async def download_bytes(self, remote_path: str) -> bytes:
@@ -148,7 +155,10 @@ class SftpChannel:
                 data = await handle.read()
         except (asyncssh.Error, OSError) as exc:
             await self._emit_failed(remote_path, FileTransferDirection.DOWNLOAD, 0, exc)
-            raise SshChannelError("SSH_SFTP_DOWNLOAD_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_SFTP_DOWNLOAD_FAILED",
+                connector_failure_detail(logger, "sftp download failed", exc),
+            ) from exc
         payload = data if isinstance(data, bytes) else data.encode("utf-8")
         await self._emit_success(remote_path, FileTransferDirection.DOWNLOAD, payload)
         return payload
