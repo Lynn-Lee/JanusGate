@@ -14,6 +14,7 @@ from app.core.database import get_read_db
 from app.core.deps import current_user
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
+from app.services.auth_type_norm import normalize_auth_type
 from app.services.mfa_method import (
     effective_mfa_method,
     mfa_method_after_security_key_clear,
@@ -46,11 +47,10 @@ def _require_admin(user: dict[str, Any]) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
 
 
-def normalize_auth_type(value: str | None) -> str:
-    """来源归一：去首尾空白并转小写。空值按 local。"""
+def display_auth_type(value: str | None) -> str:
+    """与登录使用同一组首尾空白。空来源按 local。"""
 
-    text = (value or "").strip().lower()
-    return text or "local"
+    return normalize_auth_type(value) or "local"
 
 
 def _contains_pattern(term: str) -> str:
@@ -73,7 +73,7 @@ def _to_item(account: User, key_count: int) -> AdminUserItem:
         username=account.username,
         display_name=account.display_name or "",
         email=account.email or "",
-        auth_type=normalize_auth_type(account.auth_type),
+        auth_type=display_auth_type(account.auth_type),
         is_active=bool(account.is_active),
         security_key_count=key_count,
         mfa_method=effective_mfa_method(account),

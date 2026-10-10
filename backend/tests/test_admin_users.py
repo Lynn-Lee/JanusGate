@@ -19,6 +19,8 @@ from app.main import app
 from app.models.audit import AuditEventModel
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
+from app.services.auth_type_norm import normalize_auth_type, normalized_auth_type
+from app.services.ldap_provisioning import LDAP_AUTH_TYPE
 
 PASSWORD_HASH = hash_password("Correct-1!")
 TOTP_SECRET = "totp-secret-should-not-leak"
@@ -309,6 +311,35 @@ async def test_list_does_not_write_audit(
     response = api.get("/api/v1/admin/users/")
     assert response.status_code == 200
     assert await _audit_count(audit_db) == before
+
+
+async def test_nbsp_auth_type_matches_login(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+) -> None:
+    """不换行空格不按 ldap。列表展示和登录绑定用同一组首尾空白。"""
+
+    nbsp = "ldap\u00a0"
+    await _add_user(factory, username="nbsp-user", auth_type=nbsp)
+    await _add_user(factory, username="edged-user", auth_type="\tLdap\r\n")
+
+    response = api.get("/api/v1/admin/users/")
+    assert response.status_code == 200
+    by_name = {item["username"]: item for item in response.json()["items"]}
+    assert by_name["nbsp-user"]["auth_type"] == normalize_auth_type(nbsp) == nbsp
+    assert by_name["nbsp-user"]["auth_type"] != LDAP_AUTH_TYPE
+    assert by_name["edged-user"]["auth_type"] == LDAP_AUTH_TYPE
+
+    async with factory() as session:
+        matched = set(
+            (
+                await session.scalars(
+                    select(User.username).where(normalized_auth_type(User.auth_type) == LDAP_AUTH_TYPE)
+                )
+            ).all()
+        )
+    assert "nbsp-user" not in matched
+    assert matched == {"edged-user"}
 
 
 async def _audit_count(factory: async_sessionmaker[AsyncSession]) -> int:
