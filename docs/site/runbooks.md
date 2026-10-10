@@ -227,6 +227,8 @@ WHERE error_code IS NOT NULL
     'ANSIBLE_PLAYBOOK_NOT_ALLOWED',
     'ANSIBLE_PLAYBOOK_TIMED_OUT',
     'ASSET_INACTIVE',
+    'AUTOMATION_DELIVERY_EXHAUSTED',
+    'AUTOMATION_POISON_PRIMARY_KEY',
     'BACKUP_KEY_UNAVAILABLE',
     'BACKUP_NOT_FOUND',
     'CONNECTOR_ROTATION_FAILED',
@@ -257,6 +259,7 @@ WHERE error_code IS NOT NULL
     'SSH_CREDENTIAL_MISSING',
     'SSH_HOST_KEY_REJECTED',
     'SSH_HOST_KEY_SCAN_FAILED',
+    'SSH_HOST_KEY_SCAN_TIMEOUT',
     'SSH_INTERACTIVE_IO_FAILED',
     'SSH_INTERACTIVE_OPEN_FAILED',
     'SSH_PRIVATE_KEY_INVALID',
@@ -321,6 +324,8 @@ WHERE job_type IN (
     'ANSIBLE_PLAYBOOK_NOT_ALLOWED',
     'ANSIBLE_PLAYBOOK_TIMED_OUT',
     'ASSET_INACTIVE',
+    'AUTOMATION_DELIVERY_EXHAUSTED',
+    'AUTOMATION_POISON_PRIMARY_KEY',
     'BACKUP_KEY_UNAVAILABLE',
     'BACKUP_NOT_FOUND',
     'CONNECTOR_ROTATION_FAILED',
@@ -351,6 +356,7 @@ WHERE job_type IN (
     'SSH_CREDENTIAL_MISSING',
     'SSH_HOST_KEY_REJECTED',
     'SSH_HOST_KEY_SCAN_FAILED',
+    'SSH_HOST_KEY_SCAN_TIMEOUT',
     'SSH_INTERACTIVE_IO_FAILED',
     'SSH_INTERACTIVE_OPEN_FAILED',
     'SSH_PRIVATE_KEY_INVALID',
@@ -367,6 +373,37 @@ WHERE job_type IN (
     'VAULT_SECRET_RESPONSE_INVALID',
     'VAULT_SECRET_UNAVAILABLE',
 );
+```
+
+## 首次启用前的 queued 行
+
+自动化 worker 的消费组用起始 id `$` 创建，不重放建组前已经在流里的消息。生产流里可能有几周前从未执行的改密和 playbook，起始 id 不能改成 `0`。组一旦建好，之后的新消息都会被消费。建组前留在库里、状态仍是 `queued` 的行用下面的语句收口。不随进程启动自动执行，也不是迁移。
+
+`automation_job_runs` 上没有单独的 `expired`、`skipped` 或 `cancelled`。这里把仍为 `queued` 的行改成已经存在的终态 `failed`，不改错误码列。`job_executions` 同样只改状态为 `queued` 的行，时间列是 `queued_at`。`credential_rotations` 的 `scheduled` 留给下一刀的定时 tick，下面的语句不动那张表。
+
+`:cutoff` 取 worker 首次启用时刻，或 `now() - interval '1 hour'`，避免误伤正在排队的新 run。SELECT 预览和 UPDATE 都带这个时间下限。先看行数，再更新。只匹配 `queued`，重复执行不会改已经收口的行。
+
+```sql
+-- 把 :cutoff 换成首次启用时刻，或 now() - interval '1 hour'。
+SELECT message_id, tenant_id, job_type, status, created_at
+FROM automation_job_runs
+WHERE status = 'queued'
+  AND created_at < :cutoff;
+
+UPDATE automation_job_runs
+SET status = 'failed'
+WHERE status = 'queued'
+  AND created_at < :cutoff;
+
+SELECT id, message_id, status, queued_at
+FROM job_executions
+WHERE status = 'queued'
+  AND queued_at < :cutoff;
+
+UPDATE job_executions
+SET status = 'failed'
+WHERE status = 'queued'
+  AND queued_at < :cutoff;
 ```
 
 ## Secret handling

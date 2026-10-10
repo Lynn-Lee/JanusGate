@@ -29,11 +29,23 @@ class PrometheusMetricsRegistry:
             HttpMetricSample
         )
         self._audit_write_failures = 0
+        self._automation_dead_letters = 0
+        self._automation_audit_key_release_failures = 0
 
     def record_audit_write_failure(self) -> None:
         """业务已经提交、审计写入失败时加一。指标不带租户或资源标签。"""
 
         self._audit_write_failures += 1
+
+    def record_automation_dead_letter(self) -> None:
+        """一条消息已经写入死信流时加一。不带租户、消息 ID 或错误原文。"""
+
+        self._automation_dead_letters += 1
+
+    def record_automation_audit_key_release_failure(self) -> None:
+        """删除 ``automation_job_audit_keys`` 去重键失败时加一。不带审计正文。"""
+
+        self._automation_audit_key_release_failures += 1
 
     def record_http_request(
         self,
@@ -93,6 +105,13 @@ class PrometheusMetricsRegistry:
                 "# HELP janusgate_audit_write_failures_total Audit writes that failed after the business commit.",
                 "# TYPE janusgate_audit_write_failures_total counter",
                 f"janusgate_audit_write_failures_total {self._audit_write_failures}",
+                "# HELP janusgate_automation_dead_letters_total Automation messages written to the dead-letter stream.",
+                "# TYPE janusgate_automation_dead_letters_total counter",
+                f"janusgate_automation_dead_letters_total {self._automation_dead_letters}",
+                "# HELP janusgate_automation_audit_key_release_failures_total Failed deletes of automation job audit dedup keys.",
+                "# TYPE janusgate_automation_audit_key_release_failures_total counter",
+                "janusgate_automation_audit_key_release_failures_total "
+                f"{self._automation_audit_key_release_failures}",
             ]
         )
         return "\n".join(lines) + "\n"
@@ -100,6 +119,8 @@ class PrometheusMetricsRegistry:
     def reset(self) -> None:
         self._samples.clear()
         self._audit_write_failures = 0
+        self._automation_dead_letters = 0
+        self._automation_audit_key_release_failures = 0
 
 
 metrics_registry = PrometheusMetricsRegistry()

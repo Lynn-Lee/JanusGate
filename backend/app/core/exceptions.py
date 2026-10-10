@@ -60,6 +60,24 @@ class UnauthorizedError(AppError):
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    from app.services.automation_worker import AutomationQueueUnavailableError
+
+    @app.exception_handler(AutomationQueueUnavailableError)
+    async def automation_queue_unavailable_handler(
+        request: Request, _exc: AutomationQueueUnavailableError
+    ) -> JSONResponse:
+        """入队没有写入。固定文案，不回显 Redis 异常。"""
+
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=_error_payload(
+                code="AUTOMATION_QUEUE_UNAVAILABLE",
+                message="自动化队列暂不可用",
+                detail="AUTOMATION_QUEUE_UNAVAILABLE",
+                request_id=_request_id(request),
+            ),
+        )
+
     @app.exception_handler(AppError)
     async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
         return JSONResponse(

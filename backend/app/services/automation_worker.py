@@ -16,7 +16,14 @@ from collections.abc import Awaitable, Mapping
 from pathlib import Path
 from typing import Protocol
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models.automation import AutomationJobRun
+from app.models.job_center import JobExecution
+from app.observability.metrics import metrics_registry
+from app.services.persisted_error_code import persisted_error_code
 
 type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
 
@@ -66,8 +73,6 @@ class RedisStreamClient(Protocol):
         approximate: bool = True,
     ) -> str: ...
 
-
-class RedisStreamConsumerClient(RedisStreamClient, Protocol):
     async def xgroup_create(
         self,
         name: str,
@@ -77,6 +82,8 @@ class RedisStreamConsumerClient(RedisStreamClient, Protocol):
         mkstream: bool = False,
     ) -> None: ...
 
+
+class RedisStreamConsumerClient(RedisStreamClient, Protocol):
     async def xreadgroup(
         self,
         groupname: str,
@@ -102,28 +109,61 @@ class RedisStreamConsumerClient(RedisStreamClient, Protocol):
 
     async def xack(self, name: str, groupname: str, message_id: str) -> int: ...
 
+    async def xclaim(
+        self,
+        name: str,
+        groupname: str,
+        consumername: str,
+        min_idle_time: int,
+        message_ids: list[str],
+        *,
+        justid: bool = False,
+    ) -> list[str]: ...
 
-def container_writable_root() -> Path:
-    """容器里唯一可写的目录。
 
-    部署约定固定这个根，不读 ``TMPDIR``。路径由分隔符和目录名拼出来，
-    失败时 worker 拒绝启动，不会改到别的目录。
-    """
+# 容器里 /tmp 是唯一可写的 emptyDir。默认路径只在对应环境变量没设置时使用。
+# 不改写字符串来躲开扫描：字面量留在这里，并用 nosec 标明理由。
+CONTAINER_WRITABLE_ROOT = "/tmp"  # nosec B108
+DEFAULT_HEARTBEAT_FILE = "/tmp/janusgate-worker.heartbeat"  # nosec B108
+DEFAULT_READY_FILE = "/tmp/janusgate-worker.ready"  # nosec B108
 
-    return Path(os.sep + "tmp")
-
-
-# 空闲时 XREADGROUP 的阻塞上限，也是在途作业期间两次心跳的最大间隔。
-# 必须小于部署探针（Compose 60 秒、Helm 存活 90 秒）。
+# 空闲时 XREADGROUP 的阻塞上限，也是在途作业两次存活心跳和两次 XCLAIM 续约的最大间隔。
+# 必须远小于取回最小空闲，并小于部署探针（Compose 60 秒、Helm 存活 90 秒）。
+# Redis 退避期间也按这个上限切分等待，所以存活心跳仍然落在 15 秒内。
 MAX_LOOP_INTERVAL_SECONDS = 15
 SHUTDOWN_GRACE_SECONDS = 45
 MAX_DELIVERY_ATTEMPTS = 5
-CLAIM_MIN_IDLE_MS = 60_000
-DEFAULT_HEARTBEAT_FILE = str(container_writable_root() / "janusgate-worker.heartbeat")
+CLAIM_IDLE_MARGIN_SECONDS = 60
+DEFAULT_PLAYBOOK_TIMEOUT_SECONDS = 300.0
+# 默认 360 秒：playbook/adhoc 硬超时 300 秒再加 60 秒。轮换、备份和 SSH 没有更长的硬超时。
+CLAIM_MIN_IDLE_MS = int((DEFAULT_PLAYBOOK_TIMEOUT_SECONDS + CLAIM_IDLE_MARGIN_SECONDS) * 1000)
+# 连接错误后退避：1 秒起、每次翻倍、不超过 30 秒。等待可被 SIGTERM 打断，不忙等。
+REDIS_BACKOFF_INITIAL_SECONDS = 1.0
+REDIS_BACKOFF_MAX_SECONDS = 30.0
+DEFAULT_STREAM_NAME = "janusgate:automation:jobs"
+DEFAULT_GROUP_NAME = "janusgate-automation-workers"
 DEFAULT_DEAD_LETTER_STREAM = "janusgate:automation:jobs:dead"
+DEAD_LETTER_MAXLEN = 10_000
 ROTATION_JOB_TYPES = frozenset({"credential.rotate", "account.change_secret"})
+DELIVERY_EXHAUSTED_CODE = "AUTOMATION_DELIVERY_EXHAUSTED"
+POISON_PRIMARY_KEY_CODE = "AUTOMATION_POISON_PRIMARY_KEY"
 
 logger = logging.getLogger(__name__)
+
+
+class AutomationQueueUnavailableError(Exception):
+    """Redis 没能收下这条消息。入队不能返回成功。"""
+
+
+def claim_min_idle_ms(playbook_timeout_seconds: float = DEFAULT_PLAYBOOK_TIMEOUT_SECONDS) -> int:
+    """取回最小空闲：已知最长硬超时再加 60 秒。
+
+    playbook 与 adhoc 用 ``ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS``（默认 300 秒）。
+    轮换、备份和 SSH 账号作业没有更长的硬超时，所以不把这个值再放大。
+    在途消息另外用 XCLAIM 续约，不靠把最小空闲拉到无限大。
+    """
+
+    return int((playbook_timeout_seconds + CLAIM_IDLE_MARGIN_SECONDS) * 1000)
 
 
 class AutomationJobHandler(Protocol):
@@ -142,11 +182,13 @@ class AutomationJobQueue:
         self,
         *,
         redis: RedisStreamClient,
-        stream_name: str = "janusgate:automation:jobs",
+        stream_name: str = DEFAULT_STREAM_NAME,
+        group_name: str = DEFAULT_GROUP_NAME,
         max_stream_length: int = 10_000,
     ) -> None:
         self._redis = redis
         self._stream_name = stream_name
+        self._group_name = group_name
         self._max_stream_length = max_stream_length
 
     async def enqueue(
@@ -157,23 +199,59 @@ class AutomationJobQueue:
         requested_by: str,
         payload: Mapping[str, JsonValue],
     ) -> str:
+        """入队。Redis 不可用时抛出 AutomationQueueUnavailableError，不返回消息 ID。
+
+        每次入队前都幂等执行 ``XGROUP CREATE <stream> <group> $ MKSTREAM``，
+        不按进程缓存。流被淘汰后重建时，下一次入队仍会把组建回来。
+        起始 id 固定是 ``$``，不用 ``0``：建组前已经在流里的消息不重放。
+        生产流里可能有几周前从未执行的改密和 playbook，重放会再跑一遍。
+        那些消息对应的 queued 行由 runbook SQL 收口，启动时不改数据库。
+        组已存在则忽略 BUSYGROUP，不移动游标；组一旦建好，之后写入的消息都不会被跳过。
+        """
+
         if job_type not in ALLOWED_JOB_TYPES:
             raise ValueError("UNSUPPORTED_AUTOMATION_JOB_TYPE")
         _assert_no_sensitive_payload_keys(payload)
+        await self._ensure_consumer_group()
 
         payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        return await self._redis.xadd(
-            self._stream_name,
-            {
-                "tenant_id": tenant_id,
-                "job_type": job_type,
-                "requested_by": requested_by,
-                "payload_json": payload_json,
-                "payload_format": "json",
-            },
-            maxlen=self._max_stream_length,
-            approximate=True,
-        )
+        try:
+            return await self._redis.xadd(
+                self._stream_name,
+                {
+                    "tenant_id": tenant_id,
+                    "job_type": job_type,
+                    "requested_by": requested_by,
+                    "payload_json": payload_json,
+                    "payload_format": "json",
+                },
+                maxlen=self._max_stream_length,
+                approximate=True,
+            )
+        except Exception as exc:
+            if _is_queue_unavailable(exc):
+                raise AutomationQueueUnavailableError() from exc
+            raise
+
+    async def _ensure_consumer_group(self) -> None:
+        """每次入队都建一次组。BUSYGROUP 只表示组还在，不移动游标。
+
+        建组前已经堆在流里的消息不会被这次 ``$`` 游标重放，由 runbook SQL 收口。
+        """
+
+        try:
+            await self._redis.xgroup_create(
+                self._stream_name,
+                self._group_name,
+                id="$",
+                mkstream=True,
+            )
+        except Exception as exc:
+            if "BUSYGROUP" in str(exc):
+                return
+            if _is_queue_unavailable(exc):
+                raise AutomationQueueUnavailableError() from exc
+            raise
 
 
 class AutomationWorker:
@@ -182,16 +260,20 @@ class AutomationWorker:
         *,
         redis: RedisStreamConsumerClient,
         handlers: Mapping[str, AutomationJobHandler],
-        stream_name: str = "janusgate:automation:jobs",
-        group_name: str = "janusgate-automation-workers",
+        stream_name: str = DEFAULT_STREAM_NAME,
+        group_name: str = DEFAULT_GROUP_NAME,
         consumer_name: str = "janusgate-worker",
         dead_letter_stream: str = DEFAULT_DEAD_LETTER_STREAM,
-        max_stream_length: int = 10_000,
+        max_stream_length: int = DEAD_LETTER_MAXLEN,
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
         max_delivery_attempts: int = MAX_DELIVERY_ATTEMPTS,
         claim_min_idle_ms: int = CLAIM_MIN_IDLE_MS,
         max_loop_interval_seconds: float = MAX_LOOP_INTERVAL_SECONDS,
         shutdown_grace_seconds: float = SHUTDOWN_GRACE_SECONDS,
+        redis_backoff_initial_seconds: float = REDIS_BACKOFF_INITIAL_SECONDS,
+        redis_backoff_max_seconds: float = REDIS_BACKOFF_MAX_SECONDS,
         heartbeat_path: Path | None = None,
+        ready_path: Path | None = None,
     ) -> None:
         self._redis = redis
         self._handlers = handlers
@@ -204,11 +286,17 @@ class AutomationWorker:
         self._claim_min_idle_ms = claim_min_idle_ms
         self._max_loop_interval_seconds = max_loop_interval_seconds
         self._shutdown_grace_seconds = shutdown_grace_seconds
+        self._redis_backoff_initial_seconds = redis_backoff_initial_seconds
+        self._redis_backoff_max_seconds = redis_backoff_max_seconds
         self._heartbeat_path = heartbeat_path
+        self._ready_path = ready_path
+        self._session_factory = session_factory
         self._block_ms = max(1, int(max_loop_interval_seconds * 1000))
         self._stop = asyncio.Event()
         self._inflight: asyncio.Task[None] | None = None
+        self._inflight_message: tuple[str, str, str] | None = None
         self._signal_loop: asyncio.AbstractEventLoop | None = None
+        self._group_ready = False
 
     async def run_once(self, *, count: int = 10, block_ms: int = 1000) -> int:
         batches = await self._redis.xreadgroup(
@@ -234,7 +322,9 @@ class AutomationWorker:
     async def ensure_consumer_group(self) -> None:
         """创建消费组。组已存在（BUSYGROUP）时忽略，其它错误继续抛出。
 
-        使用 ``$`` 和 ``MKSTREAM``：只消费创建之后的新消息，流不存在时一并建出来。
+        起始 id 用 ``$`` 和 ``MKSTREAM``，不用 ``0``。建组前已经在流里的消息
+        不重放；那些从未执行的 queued 行由 runbook SQL 收口，启动时不改库。
+        组一旦存在，之后的新消息都不会被跳过。
         """
 
         try:
@@ -252,30 +342,68 @@ class AutomationWorker:
     async def serve(self) -> None:
         """循环消费，直到收到停止信号。
 
-        每轮开始时触摸心跳文件。空闲阻塞和在途作业的等待都不超过
-        ``max_loop_interval_seconds``（默认 15 秒），因此两次心跳的最大间隔就是这个值。
-        SIGTERM 之后不再 XREADGROUP / XAUTOCLAIM，取消正在跑的作业，并在
+        每轮开始时触摸存活心跳 ``WORKER_HEARTBEAT_FILE``。空闲阻塞、在途作业等待
+        和 Redis 退避都被切成不超过 ``max_loop_interval_seconds``（默认 15 秒）
+        的片段，所以进程活着时两次存活心跳的最大间隔就是这个值。
+        就绪文件 ``WORKER_READY_FILE`` 只在 Redis 已连上且消费组已就绪时每轮 touch。
+        进入退避时删掉它，重连成功后再恢复。这样重连期间探针不会杀进程，但 Pod 未就绪。
+        作业在跑时只续约自己手上的消息（``XCLAIM ... 0 <id> JUSTID``），不读新消息，
+        也不 XAUTOCLAIM。心跳文件本身不会重置 PEL 空闲时间，续约才会。
+        ``XREADGROUP`` / ``XAUTOCLAIM`` / ``XCLAIM`` 遇到 Redis 连接错误时不退出，
+        按有上限的指数退避重连。退避等待可被 SIGTERM 打断，不忙等。
+        SIGTERM 之后不再读、取回或续约，取消正在跑的作业，并在
         ``shutdown_grace_seconds``（默认 45 秒）内返回。取消后未 ack 的消息留在
-        PEL，交给后续取回。心跳路径的父目录不存在时会创建；写失败则抛出，进程退出。
+        PEL，交给后续取回。心跳或就绪文件的父目录不存在时会创建；写失败则抛出，进程退出。
         """
 
         self._install_signals()
         try:
-            await self.ensure_consumer_group()
+            attempt = 0
             while True:
                 self._touch_heartbeat()
                 if self._stop.is_set():
                     await self._cancel_inflight()
                     return
-                if self._inflight is None:
-                    message = await self._take_message()
-                    if message is not None and not self._stop.is_set():
-                        stream_name, message_id, fields = message
-                        self._inflight = asyncio.create_task(
-                            self._consume(stream_name, message_id, fields)
-                        )
-                if self._inflight is not None:
-                    await self._wait_inflight_slice()
+                try:
+                    if not self._group_ready:
+                        await self.ensure_consumer_group()
+                        self._group_ready = True
+                    self._touch_ready()
+                    if self._inflight is not None:
+                        await self._renew_inflight()
+                    else:
+                        message = await self._take_message()
+                        if message is not None and not self._stop.is_set():
+                            stream_name, message_id, fields = message
+                            self._inflight_message = (
+                                stream_name,
+                                message_id,
+                                str(fields.get("job_type", "")),
+                            )
+                            self._inflight = asyncio.create_task(
+                                self._consume(stream_name, message_id, fields)
+                            )
+                    if self._inflight is not None:
+                        await self._wait_inflight_slice()
+                except Exception as exc:
+                    if not _is_redis_connection_error(exc):
+                        raise
+                    self._group_ready = False
+                    self._clear_ready()
+                    delay = min(
+                        self._redis_backoff_max_seconds,
+                        self._redis_backoff_initial_seconds * (2 ** min(attempt, 16)),
+                    )
+                    attempt += 1
+                    logger.error(
+                        "automation redis unavailable (%s); backing off",
+                        type(exc).__name__,
+                    )
+                    if await self._backoff(delay):
+                        await self._cancel_inflight()
+                        return
+                    continue
+                attempt = 0
         finally:
             self._remove_signals()
 
@@ -310,59 +438,166 @@ class AutomationWorker:
                 stream_name, self._group_name, message_id
             )
         except Exception as exc:
-            logger.error(
-                "pending delivery count unavailable; leaving message pending (%s)",
-                type(exc).__name__,
+            _log_failure(
+                "pending delivery count unavailable; leaving message pending",
+                exc,
+                message_id=message_id,
+                job_type=str(fields.get("job_type", "")),
             )
             return
         if times_delivered > self._max_delivery_attempts:
-            await self._dead_letter(
+            await self._settle_and_dead_letter(
+                stream_name,
                 message_id,
                 fields,
-                reason="max_retries",
+                error_code=DELIVERY_EXHAUSTED_CODE,
                 times_delivered=times_delivered,
             )
-            await self._redis.xack(stream_name, self._group_name, message_id)
             return
         try:
             await self._dispatch(message_id, fields)
-        except IntegrityError:
+        except IntegrityError as exc:
             if fields.get("job_type") in ROTATION_JOB_TYPES:
-                await self._dead_letter(
+                await self._settle_and_dead_letter(
+                    stream_name,
                     message_id,
                     fields,
-                    reason="poison_primary_key",
+                    error_code=POISON_PRIMARY_KEY_CODE,
                     times_delivered=times_delivered,
                 )
-                await self._redis.xack(stream_name, self._group_name, message_id)
                 return
-            logger.error(
-                "automation job integrity conflict; leaving message pending (%s)",
-                fields.get("job_type", ""),
+            _log_failure(
+                "automation job integrity conflict; leaving message pending",
+                exc,
+                message_id=message_id,
+                job_type=str(fields.get("job_type", "")),
             )
             return
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.error(
-                "automation job failed; leaving message pending (%s)",
-                type(exc).__name__,
+            _log_failure(
+                "automation job failed; leaving message pending",
+                exc,
+                message_id=message_id,
+                job_type=str(fields.get("job_type", "")),
             )
             return
         await self._redis.xack(stream_name, self._group_name, message_id)
+
+    async def _settle_and_dead_letter(
+        self,
+        stream_name: str,
+        message_id: str,
+        fields: Mapping[str, str],
+        *,
+        error_code: str,
+        times_delivered: int,
+    ) -> None:
+        """先把终态和白名单错误码写入库，再 XADD 死信，最后 XACK。
+
+        写库失败时不进死信、不 ack，消息留在 PEL。死信流使用近似 MAXLEN 10000。
+        死信只带定位字段，不带 payload。重放从库里的 run 取。
+        """
+
+        run_id = await self._persist_terminal_failure(message_id, fields, error_code=error_code)
+        await self._dead_letter(
+            message_id,
+            fields,
+            error_code=error_code,
+            times_delivered=times_delivered,
+            run_id=run_id,
+        )
+        metrics_registry.record_automation_dead_letter()
+        await self._redis.xack(stream_name, self._group_name, message_id)
+
+    async def _persist_terminal_failure(
+        self,
+        message_id: str,
+        fields: Mapping[str, str],
+        *,
+        error_code: str,
+    ) -> str:
+        """把作业运行和已有的 job execution 收成 failed。错误码必须在白名单里。"""
+
+        if self._session_factory is None:
+            raise RuntimeError("AUTOMATION_DEAD_LETTER_STORE_UNCONFIGURED")
+        stored = persisted_error_code(ValueError(error_code))
+        if stored != error_code:
+            raise RuntimeError("AUTOMATION_DEAD_LETTER_CODE_NOT_ALLOWLISTED")
+        tenant_id = _fit_column(str(fields.get("tenant_id", "")), 64, "unknown")
+        job_type = _fit_column(str(fields.get("job_type", "")), 64, "unknown")
+        requested_by = _fit_column(str(fields.get("requested_by", "")), 64, "worker")
+        async with self._session_factory() as session:
+            run = await session.get(AutomationJobRun, message_id)
+            if run is None:
+                run = AutomationJobRun(
+                    message_id=message_id,
+                    tenant_id=tenant_id,
+                    job_type=job_type,
+                    requested_by=requested_by,
+                )
+                session.add(run)
+            run.status = "failed"
+            run.error_code = stored
+            execution = await session.scalar(
+                select(JobExecution).where(JobExecution.message_id == message_id)
+            )
+            if execution is not None:
+                execution.status = "failed"
+                execution.error_code = stored
+            await session.commit()
+        return message_id
+
+    async def _renew_inflight(self) -> None:
+        """把在跑消息的空闲时间拨回 0，其它副本的 XAUTOCLAIM 拿不走它。
+
+        心跳文件的 mtime 不会影响 PEL。这里的 min-idle 是 0，间隔是循环上限
+        （默认 15 秒），远小于取回阈值。续约失败只记异常类名，作业继续跑。
+        """
+
+        inflight = self._inflight_message
+        if inflight is None or self._stop.is_set():
+            return
+        stream_name, message_id, job_type = inflight
+        try:
+            await self._redis.xclaim(
+                stream_name,
+                self._group_name,
+                self._consumer_name,
+                0,
+                [message_id],
+                justid=True,
+            )
+        except Exception as exc:
+            if _is_redis_connection_error(exc):
+                raise
+            _log_failure(
+                "inflight claim renew failed",
+                exc,
+                message_id=message_id,
+                job_type=job_type,
+            )
 
     async def _dead_letter(
         self,
         message_id: str,
         fields: Mapping[str, str],
         *,
-        reason: str,
+        error_code: str,
         times_delivered: int,
+        run_id: str | None,
     ) -> None:
-        payload = {key: value for key, value in fields.items() if isinstance(value, str)}
-        payload["original_message_id"] = message_id
-        payload["dead_letter_reason"] = reason
-        payload["times_delivered"] = str(times_delivered)
+        """死信只存定位字段。``reason`` 是白名单错误码，不存 payload_json。"""
+
+        payload = {
+            "original_message_id": message_id,
+            "job_type": str(fields.get("job_type", "")),
+            "reason": error_code,
+            "times_delivered": str(times_delivered),
+        }
+        if run_id:
+            payload["run_id"] = run_id
         await self._redis.xadd(
             self._dead_letter_stream,
             payload,
@@ -439,8 +674,19 @@ class AutomationWorker:
             except asyncio.CancelledError:
                 pass
             except Exception as exc:
-                logger.error("automation job task failed (%s)", type(exc).__name__)
+                job_type = ""
+                message_id = ""
+                if self._inflight_message is not None:
+                    message_id = self._inflight_message[1]
+                    job_type = self._inflight_message[2]
+                _log_failure(
+                    "automation job task failed",
+                    exc,
+                    message_id=message_id,
+                    job_type=job_type,
+                )
             self._inflight = None
+            self._inflight_message = None
 
     async def _cancel_inflight(self) -> None:
         inflight = self._inflight
@@ -451,12 +697,51 @@ class AutomationWorker:
             with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                 await asyncio.wait_for(inflight, self._shutdown_grace_seconds)
         self._inflight = None
+        self._inflight_message = None
 
     def _touch_heartbeat(self) -> None:
-        if self._heartbeat_path is None:
+        """存活心跳。进程还在就更新，包括 Redis 退避期间。"""
+
+        self._touch_file(self._heartbeat_path)
+
+    def _touch_ready(self) -> None:
+        """就绪心跳。只有 Redis 已连上且消费组已就绪时调用。"""
+
+        self._touch_file(self._ready_path)
+
+    def _clear_ready(self) -> None:
+        """进入退避时删掉就绪文件，Pod 变为未就绪，但存活心跳继续。"""
+
+        if self._ready_path is None:
             return
-        self._heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
-        self._heartbeat_path.touch()
+        self._ready_path.unlink(missing_ok=True)
+
+    def _touch_file(self, path: Path | None) -> None:
+        if path is None:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    async def _backoff(self, seconds: float) -> bool:
+        """等待最多 ``seconds`` 秒。返回 True 表示已经收到停止信号。
+
+        按循环上限切分，每一片开始时更新存活心跳，不更新就绪文件，也不忙等。
+        ``stop`` 被设置时 ``wait_for`` 立刻返回。
+        """
+
+        remaining = seconds
+        while remaining > 0:
+            if self._stop.is_set():
+                return True
+            self._touch_heartbeat()
+            slice_seconds = min(remaining, self._max_loop_interval_seconds)
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=slice_seconds)
+            except TimeoutError:
+                remaining -= slice_seconds
+                continue
+            return True
+        return self._stop.is_set()
 
     def _install_signals(self) -> None:
         try:
@@ -484,6 +769,51 @@ def default_consumer_name() -> str:
     raw = os.environ.get("HOSTNAME", "").strip() or socket.gethostname()
     host = raw.replace("/", "-").replace(" ", "-") or "worker"
     return f"{host}-{os.getpid()}"
+
+
+def _fit_column(value: str, limit: int, fallback: str) -> str:
+    text = value.strip()
+    if not text or len(text) > limit:
+        return fallback
+    return text
+
+
+def _log_failure(message: str, exc: BaseException, *, message_id: str, job_type: str) -> None:
+    """只记异常类名、message_id 和 job_type。
+
+    不带 traceback，也不把异常文本写进日志。DBAPIError 的文本含
+    ``[parameters: ...]``，里面可能是审计内容。
+    """
+
+    logger.error(
+        "%s (%s) message_id=%s job_type=%s",
+        message,
+        type(exc).__name__,
+        message_id,
+        job_type,
+    )
+
+
+def _is_redis_connection_error(exc: BaseException) -> bool:
+    """连接断开或超时。语法错误和认证失败不在这里，那些仍然让进程退出。"""
+
+    from redis.exceptions import ConnectionError as RedisConnectionError
+    from redis.exceptions import TimeoutError as RedisTimeoutError
+
+    return isinstance(
+        exc,
+        (ConnectionError, TimeoutError, OSError, RedisConnectionError, RedisTimeoutError),
+    )
+
+
+def _is_queue_unavailable(exc: BaseException) -> bool:
+    """连接失败、超时和 Redis 客户端错误都算没入队。不把异常原文返回给调用方。"""
+
+    from redis.exceptions import RedisError
+
+    return isinstance(exc, (ConnectionError, TimeoutError, OSError, RedisError)) or (
+        _is_redis_connection_error(exc)
+    )
 
 
 def _assert_no_sensitive_payload_keys(payload: Mapping[str, JsonValue]) -> None:

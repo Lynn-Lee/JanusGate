@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator
 
 import pytest
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.database import Base, get_db, get_read_db
@@ -20,6 +21,17 @@ from app.models.zone import Zone, ZoneGateway
 class RecordingRedisStream:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, str], int | None]] = []
+        self.groups: list[tuple[str, str, str, bool]] = []
+
+    async def xgroup_create(
+        self,
+        name: str,
+        groupname: str,
+        *,
+        id: str = "$",
+        mkstream: bool = False,
+    ) -> None:
+        self.groups.append((name, groupname, id, mkstream))
 
     async def xadd(
         self,
@@ -512,3 +524,31 @@ async def test_account_backup_job_api_enqueues_account_id_only(
     assert response.json()["job_type"] == "account.backup"
     assert "ciphertext" not in response.json()
     assert json.loads(stream.calls[0][1]["payload_json"]) == {"account_id": 1}
+
+
+def test_asset_scan_enqueue_returns_503_when_redis_is_down() -> None:
+    class _Down:
+        async def xgroup_create(self, *args: object, **kwargs: object) -> None:
+            del args, kwargs
+            raise RedisConnectionError("redis down secret-host")
+
+        async def xadd(self, *args: object, **kwargs: object) -> str:
+            del args, kwargs
+            raise AssertionError("xadd must not run")
+
+    app.dependency_overrides[get_redis] = lambda: _Down()
+    with TestClient(app) as client:
+        install_user(tenant_id="tenant-a", permissions=["automation:write"])
+        response = client.post(
+            "/api/v1/automation/jobs/asset-scans",
+            json={"asset_id": 42, "scan_profile": "ssh-baseline"},
+        )
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 503
+    assert response.status_code != 202
+    body = response.json()
+    assert body["code"] == "AUTOMATION_QUEUE_UNAVAILABLE"
+    assert body["detail"] == "AUTOMATION_QUEUE_UNAVAILABLE"
+    assert "secret-host" not in response.text
+    assert "Traceback" not in response.text

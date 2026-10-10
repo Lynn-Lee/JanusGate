@@ -12,6 +12,17 @@ from app.services.automation_worker import AutomationJobQueue, AutomationWorker
 class RecordingRedisStream:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, str], int | None]] = []
+        self.groups: list[tuple[str, str, str, bool]] = []
+
+    async def xgroup_create(
+        self,
+        name: str,
+        groupname: str,
+        *,
+        id: str = "$",
+        mkstream: bool = False,
+    ) -> None:
+        self.groups.append((name, groupname, id, mkstream))
 
     async def xadd(
         self,
@@ -80,6 +91,9 @@ async def test_automation_job_queue_enqueues_json_only_stream_message() -> None:
     )
 
     assert job_id == "1700000000000-0"
+    assert stream.groups == [
+        ("janusgate:automation", "janusgate-automation-workers", "$", True)
+    ]
     assert len(stream.calls) == 1
     stream_name, fields, maxlen = stream.calls[0]
     assert stream_name == "janusgate:automation"
