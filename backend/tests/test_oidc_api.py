@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api import auth as auth_api
 from app.api import oidc as oidc_api
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
@@ -167,7 +168,7 @@ def stub_token_data(monkeypatch: pytest.MonkeyPatch) -> None:
             payload.update(extra)
         return payload
 
-    monkeypatch.setattr(oidc_api, "_token_data_for_user", _token_data)
+    monkeypatch.setattr(auth_api, "_token_data_for_user", _token_data)
 
 
 def _id_token_with_email(email: str) -> str:
@@ -406,8 +407,8 @@ def test_callback_success_exchange_ticket(monkeypatch: pytest.MonkeyPatch) -> No
     )
     redis = install_redis()
     monkeypatch.setattr(oidc_api, "oidc_service", OidcService(transport=mock_idp_transport()))
-    monkeypatch.setattr(oidc_api, "create_access_token", lambda payload: f"access:{payload['sub']}")
-    monkeypatch.setattr(oidc_api, "create_refresh_token", lambda payload: f"refresh:{payload['sub']}")
+    monkeypatch.setattr(auth_api, "create_access_token", lambda payload: f"access:{payload['sub']}")
+    monkeypatch.setattr(auth_api, "create_refresh_token", lambda payload: f"refresh:{payload['sub']}")
     redis.store["oidc:state:st3"] = json.dumps(
         {
             "tenant_id": "default",

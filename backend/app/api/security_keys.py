@@ -27,7 +27,7 @@ from app.api.auth import (
     _raise_or_bypass_login_review,
     _send_email_mfa_code,
     _send_sms_mfa_code,
-    _token_data_for_user,
+    issue_login_tokens,
 )
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
@@ -41,12 +41,7 @@ from app.core.deps import (
     login_session_id,
     remember_current_login_session,
 )
-from app.core.security import (
-    bind_login_session,
-    create_access_token,
-    create_refresh_token,
-    decode_token,
-)
+from app.core.security import decode_token
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
 from app.schemas.auth import TokenResponse
@@ -819,9 +814,6 @@ async def login_security_key(
     review = await _enforce_login_acl(db, account, request)
     if review is not None:
         await _raise_or_bypass_login_review(db, account, review)
-    token_data = bind_login_session(
-        await _token_data_for_user(db, account, extra={"2fa_verified": True})
-    )
     await _audit(
         actor=_actor(account),
         event_type="security_key.mfa_succeeded",
@@ -830,9 +822,8 @@ async def login_security_key(
         message="安全密钥二次验证成功",
         metadata={"key_id": credential.id},
     )
-    return TokenResponse(
-        access_token=create_access_token(token_data),
-        refresh_token=create_refresh_token(token_data),
+    return await issue_login_tokens(
+        db, account, request, "security_key", redis, extra={"2fa_verified": True}
     )
 
 

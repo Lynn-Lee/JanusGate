@@ -254,6 +254,8 @@ describe('AuditsPage typed logs', () => {
     expect(screen.getByText('轮换')).toBeInTheDocument();
     expect(screen.getByText('失败')).toBeInTheDocument();
     expect(screen.getByText('自助改密')).toBeInTheDocument();
+    expect(screen.getByText('登录密码')).toBeInTheDocument();
+    expect(screen.queryByText('auth.password_change')).not.toBeInTheDocument();
     expect(screen.getByText('成功')).toBeInTheDocument();
     expect(screen.getAllByText('auth.password_reset').length).toBeGreaterThan(0);
     expect(screen.queryByText('ROTATION_ERROR_DO_NOT_SHOW')).not.toBeInTheDocument();

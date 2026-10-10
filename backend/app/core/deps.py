@@ -10,7 +10,6 @@ from typing import Any
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.asyncio import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +18,7 @@ from app.core.database import get_read_db
 from app.core.redis import create_redis_client
 from app.core.security import decode_token
 from app.models.user import User
+from app.services.login_sessions import LoginSessionUnavailableError, read_token_block_flags
 from app.services.user_groups import resolve_enabled_group_ids
 
 # 登记安全密钥时保留的当前登录会话 id。值是「截止线秒:会话 id」，不是令牌。
@@ -57,11 +57,12 @@ async def current_user(
     jti = payload.get("jti")
     if not jti:
         raise _UNAUTHORIZED
+    sid = _token_sid(payload)
     try:
-        blacklisted = await redis.get(f"jwt:blacklist:{jti}")
-    except (ConnectionError, RedisConnectionError):
+        blacklisted, sid_revoked = await read_token_block_flags(redis, jti=str(jti), sid=sid)
+    except LoginSessionUnavailableError:
         raise _UNAUTHORIZED from None
-    if blacklisted:
+    if blacklisted or sid_revoked:
         raise _UNAUTHORIZED
 
     user_id = payload.get("sub")
@@ -93,7 +94,7 @@ async def current_user(
     group_ids = await resolve_enabled_group_ids(
         db, user_id=db_user.id, tenant_id=tenant_id
     )
-    return {
+    authenticated: dict[str, Any] = {
         "id": db_user.id,
         "username": db_user.username,
         "tenant_id": tenant_id,
@@ -103,6 +104,9 @@ async def current_user(
         "permissions": payload.get("permissions", []),
         "group_ids": list(group_ids),
     }
+    if sid:
+        authenticated["sid"] = sid
+    return authenticated
 
 
 def require_permission(perm: str) -> Callable[[dict[str, Any]], Any]:
@@ -139,6 +143,15 @@ def _epoch_seconds(value: datetime) -> int:
     if coerced is None:
         return 0
     return int(coerced.timestamp())
+
+
+def _token_sid(payload: dict[str, Any]) -> str | None:
+    """令牌上的登录会话 id。没有 ``sid`` 时返回 None，不把 ``jti`` 当成会话。"""
+
+    sid = payload.get("sid")
+    if isinstance(sid, str) and sid.strip():
+        return sid.strip()
+    return None
 
 
 def login_session_id(payload: dict[str, Any]) -> str | None:

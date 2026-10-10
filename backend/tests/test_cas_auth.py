@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.api import auth as auth_api
 from app.api import cas as cas_api
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import get_redis
@@ -134,7 +135,7 @@ async def test_cas_callback_binds_existing_user_and_rejects_unknown(
         return {"sub": str(account.id), "username": account.username, "permissions": ["assets:read"]}
 
     monkeypatch.setattr(cas_api, "_enforce_login_acl", _allow)
-    monkeypatch.setattr(cas_api, "_token_data_for_user", _tokens)
+    monkeypatch.setattr(auth_api, "_token_data_for_user", _tokens)
     async with session_factory() as session:
         session.add(
             User(

@@ -11,10 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.api import auth as auth_api
 from app.core.config import settings
 from app.core.database import Base, get_db
+from app.core.deps import get_redis
 from app.core.security import hash_password
 from app.main import app
 from app.models.user import User
 from app.services.ldap_auth import ExternalIdentity
+from tests.memory_redis import MemoryRedis
 
 
 @pytest.fixture
@@ -76,6 +78,7 @@ async def test_login_falls_back_to_ldap_and_binds_existing_tenant_user(
     monkeypatch.setattr(settings, "LDAP_ENABLED", True)
     monkeypatch.setattr(settings, "LDAP_TENANT_ID", "tenant-a")
     monkeypatch.setattr(auth_api, "ldap_authenticator", fake)
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
 
     with TestClient(app) as client:
         response = client.post(

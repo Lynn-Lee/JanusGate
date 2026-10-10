@@ -17,6 +17,7 @@ from lxml import etree
 from signxml import XMLSigner
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.api import auth as auth_api
 from app.api import saml as saml_api
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import get_redis
@@ -183,7 +184,7 @@ async def test_saml_acs_binds_existing_user_without_echoing_assertion(
     redis = MemoryRedis()
     app.dependency_overrides[get_redis] = lambda: redis
     monkeypatch.setattr(saml_api, "_enforce_login_acl", _allow)
-    monkeypatch.setattr(saml_api, "_token_data_for_user", _tokens)
+    monkeypatch.setattr(auth_api, "_token_data_for_user", _tokens)
     async with session_factory() as session:
         session.add(
             User(

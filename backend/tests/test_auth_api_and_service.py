@@ -66,14 +66,27 @@ class FakeRedis:
     def __init__(self, value: str | None = None, set_result: bool = True) -> None:
         self.value = value
         self.set_result = set_result
+        self.values: dict[str, str] = {}
+        self.sets: list[tuple[Any, ...]] = []
 
     async def get(self, key: str) -> str | None:
         self.last_key = key
+        if key in self.values:
+            return self.values[key]
         return self.value
 
-    async def set(self, key: str, value: str, *, ex: int, nx: bool) -> bool:
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
         self.last_set = (key, value, ex, nx)
-        return self.set_result
+        self.sets.append(self.last_set)
+        if not self.set_result:
+            return False
+        if nx and key in self.values:
+            return False
+        self.values[key] = value
+        return True
+
+    async def delete(self, key: str) -> int:
+        return 1 if self.values.pop(key, None) is not None else 0
 
 
 def user(**overrides: Any) -> User:
@@ -161,6 +174,7 @@ def async_raise(error: Exception) -> Any:
 
 def test_login_returns_access_and_refresh_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
     install_db(FakeDB())
+    install_redis()
     monkeypatch.setattr(AuthService, "authenticate", async_value(user()))
     monkeypatch.setattr(auth_api, "create_access_token", lambda payload: f"access:{payload['sub']}")
     monkeypatch.setattr(auth_api, "create_refresh_token", lambda payload: f"refresh:{payload['sub']}")
@@ -231,7 +245,7 @@ def test_login_2fa_exchanges_valid_challenge_for_session_tokens(monkeypatch: pyt
     assert response.status_code == 200
     assert response.json()["access_token"] == "access:True"
     assert response.json()["refresh_token"] == "refresh:1"
-    assert redis.last_set == ("mfa:challenge:consumed:mfa-jti", "1", 300, True)
+    assert ("mfa:challenge:consumed:mfa-jti", "1", 300, True) in redis.sets
     assert "assets:read" in issued_access_payloads[0]["permissions"]
 
 

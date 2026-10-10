@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.api import passkeys as passkeys_api
+from app.api import auth as auth_api
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.core.security import hash_password
@@ -105,7 +105,7 @@ async def test_passkey_login_verifies_signature_and_rejects_replay(
     app.dependency_overrides[get_read_db] = override_db
     redis = MemoryRedis()
     app.dependency_overrides[get_redis] = lambda: redis
-    monkeypatch.setattr(passkeys_api, "_token_data_for_user", _tokens)
+    monkeypatch.setattr(auth_api, "_token_data_for_user", _tokens)
 
     with TestClient(app) as client:
         options = client.post("/api/v1/auth/passkeys/login/options", json={"username": "alice"})
