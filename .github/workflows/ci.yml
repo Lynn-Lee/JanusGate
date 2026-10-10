@@ -143,6 +143,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: [backend-quality, frontend-quality, supply-chain-security]
+    env:
+      CI_PREPULL_REGISTRIES: invalid.example.invalid/library public.ecr.aws/docker/library docker.io/library
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -219,6 +221,7 @@ jobs:
       SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key-32
       JANUSGATE_GUACD_REGISTRY: mirror.gcr.io/guacamole
       COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
+      CI_PREPULL_REGISTRIES: invalid.example.invalid/library public.ecr.aws/docker/library docker.io/library
     steps:
       - name: Checkout
         uses: actions/checkout@v4
