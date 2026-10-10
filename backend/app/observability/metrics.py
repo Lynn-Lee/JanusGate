@@ -34,6 +34,7 @@ class PrometheusMetricsRegistry:
         self._automation_claim_renewal_cancellations = 0
         self._automation_missing_run_refusals = 0
         self._automation_job_timeouts = 0
+        self._automation_abandoned_handler_exits = 0
         self._automation_dead_letter_stream_length = 0
 
     def record_audit_write_failure(self) -> None:
@@ -65,6 +66,11 @@ class PrometheusMetricsRegistry:
         """作业过了截止时间、按超时落库时加一。不带消息 ID 或作业类型。"""
 
         self._automation_job_timeouts += 1
+
+    def record_automation_abandoned_handler_exit(self) -> None:
+        """宽限后 handler 仍在跑、进程因此以非 0 退出时加一。不带消息 ID。"""
+
+        self._automation_abandoned_handler_exits += 1
 
     def set_automation_dead_letter_stream_length(self, length: int) -> None:
         """死信流当前长度。近似 MAXLEN 裁剪没有精确删除条数，用这个 gauge 代替。"""
@@ -147,6 +153,10 @@ class PrometheusMetricsRegistry:
                 "# HELP janusgate_automation_job_timeouts_total Jobs settled as timed out after the deadline passed.",
                 "# TYPE janusgate_automation_job_timeouts_total counter",
                 f"janusgate_automation_job_timeouts_total {self._automation_job_timeouts}",
+                "# HELP janusgate_automation_abandoned_handler_exits_total Process exits after a handler stayed pending past the shutdown grace.",
+                "# TYPE janusgate_automation_abandoned_handler_exits_total counter",
+                "janusgate_automation_abandoned_handler_exits_total "
+                f"{self._automation_abandoned_handler_exits}",
                 "# HELP janusgate_automation_dead_letter_stream_length Current length of the automation dead-letter stream.",
                 "# TYPE janusgate_automation_dead_letter_stream_length gauge",
                 "janusgate_automation_dead_letter_stream_length "
@@ -163,6 +173,7 @@ class PrometheusMetricsRegistry:
         self._automation_claim_renewal_cancellations = 0
         self._automation_missing_run_refusals = 0
         self._automation_job_timeouts = 0
+        self._automation_abandoned_handler_exits = 0
         self._automation_dead_letter_stream_length = 0
 
 

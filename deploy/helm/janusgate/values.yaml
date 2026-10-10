@@ -199,10 +199,11 @@ affinity: {}
 
 # replicas is fixed at 1 in templates/worker-deployment.yaml.
 # Do not set worker.enabled=true in production until this change is
-# merged to dev. A handler that swallows cancellation still returns from
-# serve() within 45s and does not ack. The 60s stop grace covers that
-# wait. Renewal failure cancels in-flight jobs without ack. Each job has
-# an overall deadline.
+# merged to dev. The process exits within 45s plus margin. A handler that
+# swallows cancellation is forced out with a non-zero status so the
+# orchestrator restarts it. The 60s stop grace covers that exit. Renewal
+# failure, job timeout, and SIGTERM share that exit when the task is still
+# pending after the grace. Each job has an overall deadline.
 # terminationGracePeriodSeconds matches Compose stop_grace_period.
 # The worker cancels in-flight work and waits at most SHUTDOWN_GRACE_SECONDS
 # (45). Ansible is SIGKILLed immediately on that cancel, with no extra

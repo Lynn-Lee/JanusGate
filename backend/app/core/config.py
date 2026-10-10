@@ -163,6 +163,9 @@ class Settings(BaseSettings):
     # 距上次续约成功的安全窗口。与循环片长、停机宽限之和必须严格小于取回最小空闲。
     # 默认 240 秒：240 + 15 + 45 = 300 < 360。
     AUTOMATION_RENEW_SAFETY_SECONDS: float = 240.0
+    # 取消在途作业的宽限。到点任务仍在跑时进程以非 0 退出，不把任务交回 asyncio.run。
+    # 每种作业超时加这个宽限也必须严格小于取回最小空闲。默认 45 秒。
+    AUTOMATION_SHUTDOWN_GRACE_SECONDS: float = 45.0
     AUTOMATION_SCHEDULER_LOCK_TTL_MS: int = 30_000
     AUTOMATION_CONSUMER_IDLE_CLEANUP_MS: int = 3_600_000
     # account.push 的 SFTP 读写和 SSH run_command 的 asyncssh 操作超时。

@@ -154,7 +154,7 @@ LDAP / KMS 的开关、URL、bind DN、base DN、用户过滤器、租户、超�
 
 ### Automation worker
 
-**生产环境只有在本变更合入 `dev` 之后才能把 `worker.enabled` 设为 true。** handler 吞掉取消时 `serve()` 在 45 秒内返回，不 ack。Helm / Compose 停机宽限 60 秒盖住这段等待。续约失败会取消在途作业且不 ack。每种作业有总截止时间，默认 300 秒；过了截止时间按超时落库并 ack，handler 吞掉取消后返回也不算成功。
+**生产环境只有在本变更合入 `dev` 之后才能把 `worker.enabled` 设为 true。** 进程在 45 秒加余量内退出（吞取消的 handler 会被强制以非 0 退出，由编排器重启）。Helm / Compose 停机宽限 60 秒盖住这段退出。续约失败、作业超时或 SIGTERM 之后，宽限内仍不结束的 handler 走同一条非 0 退出，不再派发新消息。每种作业有总截止时间，默认 300 秒，超时加上 45 秒停机宽限必须严格小于取回最小空闲；过了截止时间且 handler 已返回时按超时落库并 ack，吞掉取消后返回也不算成功。
 
 Worker 镜像是 Dockerfile target `worker`（`ghcr.io/lynn-lee/janusgate-worker`）。它从 runtime 阶段安装钉死的 `ansible-core==2.21.5`（`backend/requirements-worker.txt`）和 `openssh-client`。API 构建显式 target `runtime`，Dockerfile 最后一阶段也是 `FROM runtime`，所以默认镜像的 `CMD` 仍是 `uvicorn app.main:app`。构建参数 `BASE_REGISTRY` 默认 `docker.io/library`，与 API 相同。CI 的镜像构建和 Phase 3 都使用同一次预拉取步骤的 `registry` 输出，不写死镜像仓库。`pip install --upgrade pip` 会在同一层写入 `pip/_vendor/bom.cdx.json`。runtime 阶段在这条 RUN 里删掉该文件，避免 Trivy 从历史层把 vendored 的 msgpack、setuptools、urllib3 当成已安装包。worker 阶段装完依赖后再删除整个 pip。
 
@@ -164,7 +164,7 @@ Helm `worker.enabled` 默认 `false`，不渲染 worker Deployment，也没有 S
 
 1. `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5` 的 `automation_job_audit_keys`，接在 `t76bs1a2b3c4d5` 之后）。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5`（`auth_type` 规范化）；库已经在 head 时再指定这个祖先修订会报错。
 2. 按 `docs/site/runbooks.md`「首次启用前的 queued 行」里的截止时间 SQL，先 SELECT 再 UPDATE，收口仍是 `queued` 的旧行。不要在进程启动时自动改这些行。
-3. 最后才把 `worker.enabled` 设为 true。生产环境在本变更合入 `dev` 之前，停在第 2 步。handler 吞掉取消时 `serve()` 在 45 秒内返回；停机宽限 60 秒盖住这段等待。
+3. 最后才把 `worker.enabled` 设为 true。生产环境在本变更合入 `dev` 之前，停在第 2 步。进程在 45 秒加余量内退出（吞取消的 handler 会被强制以非 0 退出，由编排器重启）；停机宽限 60 秒盖住这段退出。
 
 ```bash
 helm upgrade --install janusgate deploy/helm/janusgate \
@@ -174,11 +174,11 @@ helm upgrade --install janusgate deploy/helm/janusgate \
   --set worker.image.tag=0.1.0
 ```
 
-`terminationGracePeriodSeconds` 与 Compose `stop_grace_period` 都是 **60 秒**。进程收到 SIGTERM 后不再拉新消息，取消在途作业，并最多等代码里的 `SHUTDOWN_GRACE_SECONDS`（45 秒）。ansible / adhoc 在取消时对子进程直接 `SIGKILL`，没有单独的 terminate 等待。60 秒是这 45 秒再加上一个 15 秒循环上限，避免容器在 45 秒等待刚结束时被 SIGKILL，来不及关掉 Redis。未 ack 的消息留在 PEL。不要把宽限期拉到 300 秒以上。
+`terminationGracePeriodSeconds` 与 Compose `stop_grace_period` 都是 **60 秒**。进程收到 SIGTERM 后不再拉新消息，取消在途作业，并最多等代码里的 `SHUTDOWN_GRACE_SECONDS`（45 秒）。合作式 handler 在宽限内结束时进程以 0 退出。宽限后任务仍 pending 时，先尽力关掉 Redis，再以非 0 退出，由编排器重启，不把任务交回事件循环。ansible / adhoc 在取消时对子进程直接 `SIGKILL`，没有单独的 terminate 等待。60 秒是这 45 秒再加上一个 15 秒循环上限，盖住这段退出，避免容器在进程还没收尾时被 SIGKILL。未 ack 的消息留在 PEL。不要把宽限期拉到 300 秒以上。
 
 存活探针读 `WORKER_HEARTBEAT_FILE`（默认 `/tmp/janusgate-worker.heartbeat`），文件缺失或 mtime 超过 60 秒则失败。就绪探针读 `WORKER_READY_FILE`（默认 `/tmp/janusgate-worker.ready`），文件存在且 mtime 小于 45 秒才通过。心跳在空闲、在途和退避时最多每 15 秒更新一次。就绪文件只在 Redis 已连接且消费组就绪时更新，进入退避时删除。
 
-计数指标：`janusgate_automation_dead_letters_total`、`janusgate_automation_audit_key_release_failures_total`。
+计数指标：`janusgate_automation_dead_letters_total`、`janusgate_automation_audit_key_release_failures_total`、`janusgate_automation_abandoned_handler_exits_total`。
 
 轮换必须使用 HTTP Vault。本地 Vault 是进程内内存，worker 会拒绝在其上轮换。
 

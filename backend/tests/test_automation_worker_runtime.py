@@ -7,6 +7,8 @@ import logging
 import os
 import signal
 import socket
+import subprocess
+import sys
 import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -27,6 +29,7 @@ from app.models.automation import AutomationJobAuditKey, AutomationJobRun
 from app.observability.metrics import metrics_registry
 from app.services.ansible_playbook import AnsiblePlaybookWorkerHandler
 from app.services.automation_worker import (
+    ALLOWED_JOB_TYPES,
     CLAIM_MIN_IDLE_MS,
     DEFAULT_HEARTBEAT_FILE,
     DEFAULT_READY_FILE,
@@ -35,6 +38,7 @@ from app.services.automation_worker import (
     REDIS_BACKOFF_INITIAL_SECONDS,
     REDIS_BACKOFF_MAX_SECONDS,
     SHUTDOWN_GRACE_SECONDS,
+    AbandonedHandlerExit,
     AutomationJobQueue,
     AutomationQueueUnavailableError,
     AutomationWorker,
@@ -232,6 +236,16 @@ def _message(message_id: str, job_type: str = "asset.scan") -> tuple[str, dict[s
     )
 
 
+def _exit_raiser() -> tuple[list[int], object]:
+    codes: list[int] = []
+
+    def _exit(code: int) -> None:
+        codes.append(code)
+        raise AbandonedHandlerExit(code)
+
+    return codes, _exit
+
+
 def _worker(
     redis: _FakeRedis,
     handler,
@@ -244,7 +258,10 @@ def _worker(
     redis_backoff_max_seconds: float = 0.05,
     renew_safety_seconds: float = 300.0,
     job_timeout_seconds: float = 300.0,
+    shutdown_grace_seconds: float = 0.3,
     scheduler=None,
+    process_exit=None,
+    resource_closers=(),
 ) -> AutomationWorker:
     return AutomationWorker(
         redis=redis,
@@ -254,13 +271,15 @@ def _worker(
         ready_path=ready,
         session_factory=session_factory,
         max_loop_interval_seconds=0.05,
-        shutdown_grace_seconds=0.3,
+        shutdown_grace_seconds=shutdown_grace_seconds,
         max_delivery_attempts=MAX_DELIVERY_ATTEMPTS,
         redis_backoff_initial_seconds=redis_backoff_initial_seconds,
         redis_backoff_max_seconds=redis_backoff_max_seconds,
         renew_safety_seconds=renew_safety_seconds,
         job_timeout_seconds=job_timeout_seconds,
         scheduler=scheduler,
+        process_exit=os._exit if process_exit is None else process_exit,
+        resource_closers=resource_closers,
     )
 
 
@@ -499,11 +518,28 @@ async def test_shutdown_returns_when_handler_swallows_cancel(tmp_path: Path) -> 
         except asyncio.CancelledError:
             await asyncio.sleep(30)
 
-    worker = _worker(redis, handler, heartbeat=tmp_path / "beat")
+    codes, exit_process = _exit_raiser()
+    closed = asyncio.Event()
+
+    async def _close() -> None:
+        closed.set()
+
+    worker = _worker(
+        redis,
+        handler,
+        heartbeat=tmp_path / "beat",
+        process_exit=exit_process,
+        resource_closers=(_close,),
+    )
     task = asyncio.create_task(worker.serve())
     await asyncio.wait_for(started.wait(), timeout=2)
     worker.request_stop()
-    await asyncio.wait_for(task, timeout=2)
+    with pytest.raises(AbandonedHandlerExit) as raised:
+        await asyncio.wait_for(task, timeout=2)
+    assert raised.value.code == 1
+    assert codes == [1]
+    assert closed.is_set()
+    assert redis.acks == []
     leftover = [item for item in asyncio.all_tasks() if item is not asyncio.current_task()]
     for item in leftover:
         item.cancel()
@@ -512,7 +548,7 @@ async def test_shutdown_returns_when_handler_swallows_cancel(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_shutdown_returns_when_handler_always_swallows_cancel(tmp_path: Path) -> None:
-    """每次都吞掉 CancelledError 时，serve() 仍在宽限内返回，并且不 ack。"""
+    """每次都吞掉 CancelledError 时，宽限后走进程退出，不 ack，也不把任务交回循环。"""
 
     redis = _FakeRedis()
     redis.new_messages.append(_message("7b-0"))
@@ -530,14 +566,21 @@ async def test_shutdown_returns_when_handler_always_swallows_cancel(tmp_path: Pa
                     raise
                 continue
 
-    worker = _worker(redis, handler, heartbeat=tmp_path / "beat")
+    codes, exit_process = _exit_raiser()
+    worker = _worker(redis, handler, heartbeat=tmp_path / "beat", process_exit=exit_process)
     task = asyncio.create_task(worker.serve())
     await asyncio.wait_for(started.wait(), timeout=2)
     started_at = time.monotonic()
+    reads_at_signal = len(redis.reads)
     worker.request_stop()
-    await asyncio.wait_for(task, timeout=1)
+    with pytest.raises(AbandonedHandlerExit) as raised:
+        await asyncio.wait_for(task, timeout=1)
+    assert raised.value.code == 1
+    assert codes == [1]
     assert time.monotonic() - started_at < worker._shutdown_grace_seconds + 0.5
     assert redis.acks == []
+    assert len(redis.reads) == reads_at_signal
+    assert "janusgate_automation_abandoned_handler_exits_total 1\n" in metrics_registry.render()
     release.set()
     leftover = [
         item
@@ -549,6 +592,119 @@ async def test_shutdown_returns_when_handler_always_swallows_cancel(tmp_path: Pa
     if leftover:
         _done, pending = await asyncio.wait(leftover, timeout=1)
         assert not pending
+
+
+def _swallowing_handler(started: asyncio.Event, seen: list[str], release: asyncio.Event):
+    async def handler(**kwargs: object) -> None:
+        seen.append(str(kwargs["message_id"]))
+        started.set()
+        while True:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                if release.is_set():
+                    raise
+                continue
+
+    return handler
+
+
+async def _cancel_leftovers(release: asyncio.Event) -> None:
+    release.set()
+    leftover = [
+        item
+        for item in asyncio.all_tasks()
+        if item is not asyncio.current_task() and not item.done()
+    ]
+    for item in leftover:
+        item.cancel()
+    if leftover:
+        await asyncio.wait(leftover, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_renewal_failure_exits_when_handler_swallows_cancel(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """XCLAIM 返回空且 handler 一直吞取消时，不再派发新消息，走进程退出。"""
+
+    redis = _FakeRedis()
+    redis.claim_empty = True
+    redis.new_messages.append(_message("old-1"))
+    redis.new_messages.append(_message("new-2"))
+    started = asyncio.Event()
+    release = asyncio.Event()
+    seen: list[str] = []
+    codes, exit_process = _exit_raiser()
+    worker = _worker(
+        redis,
+        _swallowing_handler(started, seen, release),
+        heartbeat=tmp_path / "beat",
+        process_exit=exit_process,
+        shutdown_grace_seconds=0.25,
+    )
+    caplog.set_level(logging.ERROR, logger="app.services.automation_worker")
+    task = asyncio.create_task(worker.serve())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        with pytest.raises(AbandonedHandlerExit) as raised:
+            await asyncio.wait_for(task, timeout=2)
+        assert raised.value.code == 1
+        assert codes == [1]
+        assert seen == ["old-1"]
+        assert redis.acks == []
+        assert len(redis.reads) == 1
+        assert redis.new_messages[0][0] == "new-2"
+        rendered = metrics_registry.render()
+        assert "janusgate_automation_abandoned_handler_exits_total 1\n" in rendered
+        assert "janusgate_automation_claim_renewal_cancellations_total 1\n" in rendered
+        assert "reason=renewal_failure" in caplog.text
+        assert "abandoned automation handler still running after shutdown grace" in caplog.text
+    finally:
+        await _cancel_leftovers(release)
+
+
+@pytest.mark.asyncio
+async def test_job_timeout_exits_when_handler_always_swallows_cancel(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """作业超时后仍 pending：不按超时 ack，走同一条进程退出，也不派发下一条。"""
+
+    redis = _FakeRedis()
+    redis.new_messages.append(_message("old-1", "asset.scan"))
+    redis.new_messages.append(_message("new-2", "asset.scan"))
+    started = asyncio.Event()
+    release = asyncio.Event()
+    seen: list[str] = []
+    codes, exit_process = _exit_raiser()
+    worker = _worker(
+        redis,
+        _swallowing_handler(started, seen, release),
+        heartbeat=tmp_path / "beat",
+        process_exit=exit_process,
+        job_timeout_seconds=0.15,
+        shutdown_grace_seconds=0.25,
+    )
+    caplog.set_level(logging.ERROR, logger="app.services.automation_worker")
+    task = asyncio.create_task(worker.serve())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        with pytest.raises(AbandonedHandlerExit) as raised:
+            await asyncio.wait_for(task, timeout=2)
+        assert raised.value.code == 1
+        assert codes == [1]
+        assert seen == ["old-1"]
+        assert redis.acks == []
+        assert len(redis.reads) == 1
+        assert redis.new_messages[0][0] == "new-2"
+        rendered = metrics_registry.render()
+        assert "janusgate_automation_abandoned_handler_exits_total 1\n" in rendered
+        assert "janusgate_automation_job_timeouts_total 0\n" in rendered
+        assert "reason=job_timeout" in caplog.text
+    finally:
+        await _cancel_leftovers(release)
 
 
 @pytest.mark.asyncio
@@ -1279,6 +1435,30 @@ def test_renew_safety_and_job_timeouts_stay_under_claim_idle() -> None:
             shutdown_grace_seconds=SHUTDOWN_GRACE_SECONDS,
             claim_min_idle_ms=360_000,
         )
+    with pytest.raises(ValueError, match="AUTOMATION_JOB_TIMEOUT_PLUS_GRACE_REACHES_CLAIM_IDLE"):
+        AutomationWorker(
+            redis=_FakeRedis(),
+            handlers={},
+            job_timeout_seconds=350,
+            shutdown_grace_seconds=SHUTDOWN_GRACE_SECONDS,
+            claim_min_idle_ms=360_000,
+        )
+    with pytest.raises(ValueError, match="AUTOMATION_JOB_TIMEOUT_PLUS_GRACE_REACHES_CLAIM_IDLE"):
+        AutomationWorker(
+            redis=_FakeRedis(),
+            handlers={},
+            job_timeout_seconds=300,
+            job_timeouts={"ansible.playbook": 350},
+            shutdown_grace_seconds=SHUTDOWN_GRACE_SECONDS,
+            claim_min_idle_ms=360_000,
+        )
+    settings = Settings(SECRET_KEY="ci-secret-key-ci-secret-key-ci-secret-key-32")
+    idle_from_settings = claim_min_idle_ms(settings.ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS) / 1000
+    grace = settings.AUTOMATION_SHUTDOWN_GRACE_SECONDS
+    resolved = settings.automation_job_timeouts()
+    assert set(resolved) == set(ALLOWED_JOB_TYPES)
+    for job_type, timeout in resolved.items():
+        assert timeout + grace < idle_from_settings, job_type
 
 
 @pytest.mark.asyncio
@@ -1407,7 +1587,9 @@ async def test_job_timeout_is_not_success_when_handler_swallows_cancel_and_retur
     assert run is not None
     assert run.status == "failed"
     assert run.error_code == "AUTOMATION_SCAN_TIMED_OUT"
-    assert "janusgate_automation_job_timeouts_total 1\n" in metrics_registry.render()
+    rendered = metrics_registry.render()
+    assert "janusgate_automation_job_timeouts_total 1\n" in rendered
+    assert "janusgate_automation_abandoned_handler_exits_total 0\n" in rendered
 
 
 @pytest.mark.asyncio
@@ -1526,3 +1708,219 @@ async def test_startup_deletes_only_idle_consumers_without_pending(tmp_path: Pat
     worker.request_stop()
     await asyncio.wait_for(task, timeout=2)
     assert redis.deleted_consumers == ["old-worker"]
+
+
+_WORKER_SUBPROCESS_SITECUSTOMIZE = '''
+import asyncio
+import os
+from pathlib import Path
+
+_MODE = os.environ.get("JANUSGATE_WORKER_TEST_MODE", "")
+if _MODE:
+    import app.core.redis as redis_mod
+    import app.worker.assembly as assembly_mod
+    import app.worker.redis_stream as stream_mod
+    import app.worker.sessions as sessions_mod
+
+    _STARTED = Path(os.environ["JANUSGATE_WORKER_STARTED_FILE"])
+    _CLOSED = Path(os.environ["JANUSGATE_WORKER_CLOSED_FILE"])
+
+    class _FakeRedisClient:
+        async def aclose(self) -> None:
+            _CLOSED.write_text("closed")
+
+    class _FakeDatabase:
+        session_factory = None
+
+        async def close(self) -> None:
+            return None
+
+    class _FakeStream:
+        def __init__(self, redis: object) -> None:
+            self._redis = redis
+            self._delivered = False
+
+        async def xgroup_create(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        async def xautoclaim(self, *args: object, **kwargs: object) -> list[object]:
+            return []
+
+        async def xreadgroup(
+            self,
+            groupname: object,
+            consumername: object,
+            streams: dict[str, str],
+            *,
+            count: object = None,
+            block: object = None,
+        ) -> list[tuple[str, list[tuple[str, dict[str, str]]]]]:
+            del groupname, consumername, count
+            if not self._delivered:
+                self._delivered = True
+                stream_name = next(iter(streams))
+                fields = {
+                    "tenant_id": "tenant-a",
+                    "job_type": "asset.scan",
+                    "requested_by": "user-1",
+                    "payload_json": '{"asset_id":1,"scan_profile":"ssh-baseline"}',
+                    "payload_format": "json",
+                }
+                return [(stream_name, [("1-0", fields)])]
+            await asyncio.sleep(int(block or 50) / 1000)
+            return []
+
+        async def xclaim(self, *args: object, **kwargs: object) -> list[str]:
+            ids = kwargs.get("message_ids")
+            if ids is None:
+                ids = args[4]
+            return list(ids)
+
+        async def times_delivered(self, *args: object, **kwargs: object) -> int:
+            return 1
+
+        async def xack(self, *args: object, **kwargs: object) -> int:
+            return 1
+
+        async def xadd(self, *args: object, **kwargs: object) -> str:
+            return "0-0"
+
+        async def xlen(self, *args: object, **kwargs: object) -> int:
+            return 0
+
+        async def xinfo_consumers(self, *args: object, **kwargs: object) -> list[object]:
+            return []
+
+        async def xgroup_delconsumer(self, *args: object, **kwargs: object) -> int:
+            return 0
+
+        async def try_scheduler_lock(self, *args: object, **kwargs: object) -> bool:
+            return False
+
+    async def _handler(**kwargs: object) -> None:
+        del kwargs
+        _STARTED.write_text("started")
+        if _MODE == "cooperative":
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                raise
+            return
+        while True:
+            try:
+                await asyncio.sleep(0.05)
+            except asyncio.CancelledError:
+                continue
+
+    def _create_redis_client(*args: object, **kwargs: object) -> _FakeRedisClient:
+        del args, kwargs
+        return _FakeRedisClient()
+
+    def _create_worker_database(*args: object, **kwargs: object) -> _FakeDatabase:
+        del args, kwargs
+        return _FakeDatabase()
+
+    def _build_handlers(*args: object, **kwargs: object) -> dict[str, object]:
+        del args, kwargs
+        return {"asset.scan": _handler}
+
+    redis_mod.create_redis_client = _create_redis_client
+    sessions_mod.create_worker_database = _create_worker_database
+    assembly_mod.build_automation_handlers = _build_handlers
+    stream_mod.RedisStreamAdapter = _FakeStream
+'''
+
+
+def _run_production_worker(tmp_path: Path, *, mode: str) -> subprocess.CompletedProcess[str]:
+    """走 ``python -m app.worker``。依赖由子进程里的 sitecustomize 换成假的。"""
+
+    grace = 0.4
+    # 宽限 + aclose 短超时（1 秒）+ 余量。吞取消时挂住会超过这个上限。
+    limit = grace + 1.0 + 1.0
+    root = Path("/tmp") / f"jg-worker-exit-{mode}-{os.getpid()}"
+    root.mkdir(parents=True, exist_ok=True)
+    site = tmp_path / "sitecustomize.py"
+    site.write_text(_WORKER_SUBPROCESS_SITECUSTOMIZE)
+    started = root / "started"
+    closed = root / "closed"
+    log_path = root / "worker.log"
+    env = os.environ.copy()
+    backend = str(Path(__file__).resolve().parents[1])
+    env.update(
+        {
+            "PYTHONPATH": f"{tmp_path}{os.pathsep}{backend}",
+            "PYTHONNOUSERSITE": "1",
+            "SECRET_KEY": "ci-secret-key-ci-secret-key-ci-secret-key-32",
+            "REDIS_URL": "redis://localhost:6399/0",
+            "REDIS_MODE": "single",
+            "DATABASE_URL": "postgresql+asyncpg://janusgate:janusgate@127.0.0.1:1/janusgate",
+            "VAULT_PROVIDER": "local",
+            "KMS_PROVIDER": "local",
+            "LDAP_ENABLED": "false",
+            "ANSIBLE_RUNTIME_ROOT": str(root / "ansible"),
+            "WORKER_HEARTBEAT_FILE": str(root / "heartbeat"),
+            "WORKER_READY_FILE": str(root / "ready"),
+            "AUTOMATION_SHUTDOWN_GRACE_SECONDS": str(grace),
+            "JANUSGATE_WORKER_TEST_MODE": mode,
+            "JANUSGATE_WORKER_STARTED_FILE": str(started),
+            "JANUSGATE_WORKER_CLOSED_FILE": str(closed),
+        }
+    )
+    with log_path.open("w", encoding="utf-8") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "app.worker"],
+            cwd=tmp_path,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if started.is_file():
+                    break
+                if proc.poll() is not None:
+                    raise AssertionError(
+                        f"worker exited before the handler started: {proc.returncode}\n"
+                        f"{log_path.read_text(encoding='utf-8')}"
+                    )
+                time.sleep(0.05)
+            else:
+                raise AssertionError(
+                    "worker did not start the handler\n" + log_path.read_text(encoding="utf-8")
+                )
+            signaled = time.monotonic()
+            proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=limit)
+            except subprocess.TimeoutExpired as exc:
+                raise AssertionError(
+                    f"{mode} handler still running {limit:.1f}s after SIGTERM\n"
+                    + log_path.read_text(encoding="utf-8")
+                ) from exc
+            elapsed = time.monotonic() - signaled
+            output = log_path.read_text(encoding="utf-8")
+            return subprocess.CompletedProcess(proc.args, proc.returncode or 0, output, str(elapsed))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+def test_process_exits_nonzero_when_handler_always_swallows_sigterm(tmp_path: Path) -> None:
+    completed = _run_production_worker(tmp_path, mode="swallow")
+    elapsed = float(completed.stderr or "0")
+    assert completed.returncode != 0
+    assert completed.returncode == 1
+    assert elapsed < 2.4
+    assert "abandoned automation handler still running after shutdown grace" in completed.stdout
+    assert "reason=sigterm" in completed.stdout
+    assert (Path("/tmp") / f"jg-worker-exit-swallow-{os.getpid()}" / "closed").is_file()
+
+
+def test_process_exits_zero_when_handler_is_cooperative(tmp_path: Path) -> None:
+    completed = _run_production_worker(tmp_path, mode="cooperative")
+    elapsed = float(completed.stderr or "0")
+    assert completed.returncode == 0, completed.stdout
+    assert elapsed < 2.4
+

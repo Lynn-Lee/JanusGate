@@ -10,10 +10,11 @@ metadata:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 spec:
   # Fixed at 1. Do not scale. Do not enable this in production until
-  # this change is merged to dev. A handler that swallows cancellation
-  # still returns from serve() within 45s and does not ack. The 60s stop
-  # grace covers that wait. Renewal failure cancels in-flight jobs
-  # without ack, and each job has an overall deadline.
+  # this change is merged to dev. The process exits within 45s plus margin.
+  # A handler that swallows cancellation is forced out with a non-zero
+  # status so the orchestrator restarts it. The 60s stop grace covers that
+  # exit. Renewal failure, job timeout, and SIGTERM share that exit when
+  # the task is still pending, and each job has an overall deadline.
   replicas: 1
   selector:
     matchLabels:
