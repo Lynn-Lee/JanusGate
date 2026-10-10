@@ -184,13 +184,20 @@ const activityMethodLabels: Record<string, string> = {
   oidc: 'OIDC',
   oauth2: 'OAuth2',
   cas: 'CAS',
-  saml: 'SAML'
+  saml: 'SAML',
+  '2fa': '二次验证'
 };
 
 const loginSessionMethodLabels = activityMethodLabels;
 
 function activityEvent(record: AuditEvent): string {
-  if (record.event_type === 'auth.login.succeeded' || record.event_type === 'auth.login.failed') return '登录';
+  if (
+    record.event_type === 'auth.login.succeeded'
+    || record.event_type === 'auth.login.failed'
+    || record.event_type === 'auth.login.rate_limited'
+  ) {
+    return '登录';
+  }
   if (record.event_type === 'auth.logout') return '登出';
   if (record.event_type === 'auth.session.revoked') {
     const operator = record.metadata.operator_username;
@@ -212,6 +219,7 @@ function activityIp(record: AuditEvent): string {
 }
 
 function activityResult(record: AuditEvent): string {
+  if (record.event_type === 'auth.login.rate_limited') return '被限流';
   if (record.event_type === 'auth.login.failed' || record.metadata.status === 'failed') return '失败';
   if (
     record.event_type === 'auth.login.succeeded'
@@ -225,6 +233,16 @@ function activityResult(record: AuditEvent): string {
 }
 
 function activityUser(record: AuditEvent) {
+  if (record.event_type === 'auth.login.rate_limited') {
+    const attempted = record.metadata.attempted_username;
+    if (typeof attempted !== 'string' || !attempted) return '—';
+    return (
+      <span>
+        {attempted}
+        <Typography.Text type="secondary">（尝试）</Typography.Text>
+      </span>
+    );
+  }
   if (record.event_type !== 'auth.login.failed') return displayActor(record);
   const attempted = record.metadata.attempted_username;
   const name = typeof attempted === 'string' && attempted ? attempted : displayActor(record);

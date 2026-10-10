@@ -36,6 +36,7 @@ class PrometheusMetricsRegistry:
         self._automation_job_timeouts = 0
         self._automation_abandoned_handler_exits = 0
         self._automation_dead_letter_stream_length = 0
+        self._login_rate_limited = 0
 
     def record_audit_write_failure(self) -> None:
         """业务已经提交、审计写入失败时加一。指标不带租户或资源标签。"""
@@ -76,6 +77,11 @@ class PrometheusMetricsRegistry:
         """死信流当前长度。近似 MAXLEN 裁剪没有精确删除条数，用这个 gauge 代替。"""
 
         self._automation_dead_letter_stream_length = max(0, int(length))
+
+    def record_login_rate_limited(self) -> None:
+        """一次登录尝试因限流被拒绝时加一。不带用户名、IP 或维度。"""
+
+        self._login_rate_limited += 1
 
     def record_http_request(
         self,
@@ -161,6 +167,9 @@ class PrometheusMetricsRegistry:
                 "# TYPE janusgate_automation_dead_letter_stream_length gauge",
                 "janusgate_automation_dead_letter_stream_length "
                 f"{self._automation_dead_letter_stream_length}",
+                "# HELP janusgate_login_rate_limited_total Login attempts rejected by the login rate limit.",
+                "# TYPE janusgate_login_rate_limited_total counter",
+                f"janusgate_login_rate_limited_total {self._login_rate_limited}",
             ]
         )
         return "\n".join(lines) + "\n"
@@ -175,6 +184,7 @@ class PrometheusMetricsRegistry:
         self._automation_job_timeouts = 0
         self._automation_abandoned_handler_exits = 0
         self._automation_dead_letter_stream_length = 0
+        self._login_rate_limited = 0
 
 
 metrics_registry = PrometheusMetricsRegistry()

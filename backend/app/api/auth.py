@@ -58,6 +58,12 @@ from app.services.ldap_provisioning import (
     audit_ldap_login_denied,
     resolve_or_provision_ldap_user,
 )
+from app.services.login_rate_limit import (
+    guard_json_login,
+    mfa_attempt_method,
+    mfa_attempt_username,
+    record_username_failure_or_reject,
+)
 from app.services.login_sessions import (
     LoginSessionUnavailableError,
     client_ip,
@@ -111,10 +117,12 @@ async def login(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
+    await guard_json_login(redis, request, method="password", username=data.username)
     try:
         return await _login_with_password(data, request, db, redis)
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            await record_username_failure_or_reject(redis, data.username)
             await record_login_failed(
                 username=data.username,
                 method="password",
@@ -444,6 +452,12 @@ async def login_2fa(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
+    await guard_json_login(
+        redis,
+        request,
+        method=mfa_attempt_method(data.two_fa_token, "2fa"),
+        username=mfa_attempt_username(data.two_fa_token),
+    )
     try:
         payload = decode_token(data.two_fa_token)
     except Exception:
@@ -470,13 +484,16 @@ async def login_2fa(
         raise HTTPException(status_code=401, detail="无法登录")
     if method == "email":
         if not await consume_email_code(redis, user_id=user.id, code=data.totp_code):
+            await record_username_failure_or_reject(redis, str(user.username))
             await _record_second_factor_failure(user, request, "email")
             raise HTTPException(status_code=400, detail="验证码错误")
     elif method == "sms":
         if not await consume_sms_code(redis, user_id=user.id, code=data.totp_code):
+            await record_username_failure_or_reject(redis, str(user.username))
             await _record_second_factor_failure(user, request, "sms")
             raise HTTPException(status_code=400, detail="验证码错误")
     elif not await AuthService.verify_totp(db, user.id, data.totp_code):
+        await record_username_failure_or_reject(redis, str(user.username))
         await _record_second_factor_failure(user, request, "totp")
         raise HTTPException(status_code=400, detail="TOTP 验证码错误")
     review = await _enforce_login_acl(db, user, request)

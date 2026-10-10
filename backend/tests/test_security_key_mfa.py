@@ -150,6 +150,8 @@ def api(factory: async_sessionmaker[AsyncSession], redis: MemoryRedis, actor: di
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_read_db] = override_db
     app.dependency_overrides[get_redis] = lambda: redis
+    monkeypatch.setattr(settings, "RATE_LIMIT_LOGIN_PER_MINUTE", 10_000)
+    monkeypatch.setattr(settings, "RATE_LIMIT_LOGIN_IP_PER_MINUTE", 10_000)
     monkeypatch.setattr(auth_api, "_login_redis", open_login_redis)
     app.dependency_overrides[current_user] = lambda: actor
     monkeypatch.setattr(auth_api, "_enforce_login_acl", allow)
@@ -870,6 +872,7 @@ def test_ldap_login_prefers_security_key_over_totp(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(auth_api, "_ldap_login_user", _ldap)
     monkeypatch.setattr(auth_api, "_enforce_login_acl", _allow)
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
     with TestClient(app) as client:
         response = client.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
     app.dependency_overrides.clear()

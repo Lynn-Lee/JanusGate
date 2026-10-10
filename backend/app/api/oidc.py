@@ -26,6 +26,7 @@ from app.schemas.oidc import (
     OidcSettingsResponse,
     OidcSettingsUpdate,
 )
+from app.services.login_rate_limit import login_attempt_blocked
 from app.services.oidc import (
     DEFAULT_SCOPES,
     OIDC_LOGIN_FAIL,
@@ -154,6 +155,8 @@ async def oidc_callback(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> RedirectResponse:
+    if await login_attempt_blocked(redis, request, method="oidc"):
+        return _fail_redirect()
     if error or not code or not state:
         return _fail_redirect()
     state_payload = await oidc_service.consume_state(redis, state)

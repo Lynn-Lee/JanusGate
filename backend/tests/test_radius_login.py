@@ -118,6 +118,7 @@ async def test_radius_reject_stays_generic_unauthorized(
     install_db(session_factory)
     await seed_user(session_factory)
     monkeypatch.setattr(auth_api, "radius_authenticator", FakeRadius(accepted=False))
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
     app.dependency_overrides[current_user] = lambda: {
         "id": "1",
         "username": "admin",

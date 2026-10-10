@@ -17,6 +17,8 @@ data:
   SESSION_CONNECTION_TOKEN_REDIS_KEY_PREFIX: {{ .Values.config.sessionConnectionTokenRedisKeyPrefix | quote }}
   CORS_ORIGINS: {{ .Values.config.corsOrigins | quote }}
   RATE_LIMIT_LOGIN_PER_MINUTE: {{ .Values.config.rateLimitLoginPerMinute | quote }}
+  RATE_LIMIT_LOGIN_IP_PER_MINUTE: {{ .Values.config.rateLimitLoginIpPerMinute | quote }}
+  TRUSTED_PROXY_CIDRS: {{ .Values.config.trustedProxyCidrs | quote }}
   RATE_LIMIT_GLOBAL_PER_MINUTE: {{ .Values.config.rateLimitGlobalPerMinute | quote }}
   GRAPHICAL_GATEWAY_ENABLED: {{ .Values.graphicalGateway.enabled | quote }}
   GRAPHICAL_GATEWAY_HOST: {{ include "janusgate.graphicalGateway.fullname" . | quote }}

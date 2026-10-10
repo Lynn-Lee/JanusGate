@@ -93,6 +93,7 @@ async def test_interactive_login_rejected_by_login_acl(
         )
         await session.commit()
 
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
     try:
         with TestClient(app) as client:
             response = client.post(
