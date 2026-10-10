@@ -4,7 +4,7 @@ Revision ID: t76bs1a2b3c4d5
 Revises: t76b1a2b3c4d5
 Create Date: 2026-10-09 16:00:00.000000
 
-跟着 t76b1a2b3c4d5。尾刀 t76n 合入时，把它自己的迁移改挂到本修订，不要把这条链改挂到 t76n。
+跟着 t76b1a2b3c4d5。t20w1a2b3c4d5 接在本修订之后，t76n1a2b3c4d5 已改挂到 t20w1a2b3c4d5，不要把这条链改挂到 t76n。
 
 """
 from collections.abc import Sequence

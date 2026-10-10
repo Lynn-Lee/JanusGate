@@ -6,6 +6,7 @@
 >
 > 产品边界：JanusGate 覆盖 JumpServer 的核心 PAM 能力，不覆盖 Applet、RemoteApp、VirtualApp、xpack 和人脸核验。
 > #t78a 审计写入钩子对齐 `dev` `cd5039b6d`。
+> LDAP `auth_type` 规范化与 `ldap.login_denied` 对齐 `dev` `dc81f72ab`。
 > 作业与轮换 `error_code` 改为精确白名单，基线 `dev` `9f8689bd7`。不再用 `^[A-Z][A-Z0-9_]{0,119}$` 或 `isupper()`。
 > 纳入目标的 19 个功能域都有可运行实现，没有一个达到等价。安全重构的 P0 是 19/20。
 
@@ -91,7 +92,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore。失败 `error_code` 走同一精确白名单：枚举或异常类名 | 更广风险类型。恢复失败已记 `restore_failed` |
 | #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
-| #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `cc10d9535`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节） |
+| #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `cc10d9535`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件。本刀在 `dev` `dc81f72ab` 上叠加：开关关闭时按 `lower(trim(auth_type))` 绑定（大小写与首尾半角空格），`ambiguous_match` / `no_local_ldap_user` 写 `ldap.login_denied`（只记 username 与 tenant_id），对外仍是与口令错误逐字节一致的 401。开户路径按 `strip().lower()` 比较来源。迁移 `t76n1a2b3c4d5` 执行 `UPDATE users SET auth_type = lower(trim(auth_type))`，downgrade 为 no-op | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节）。`auth_type` 的制表符、换行等非半角空白与 Python `strip()` 不一致，会 fail-closed（见第 4 节） |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据。playbook / adhoc 的 `error_code` 走同一精确白名单 | 真实目标机批量执行验收 |
 | #t78 审计与会话 | 代码已合入，现场未验收；worker 消费为部分实现 | 对齐 `dev` `cd5039b6d` 的 #t78a：资产增删改、账号增改、发起轮换写入 `operate`（写入时保存 `resource_name`）；自助改密与 `credential.rotate` 成功/失败（`run_due_rotations` 和 `CredentialRotateWorkerHandler`）写入 `password_change`（保存账号名和资产名）；`ansible.playbook` / `job.adhoc` 终态各一条 `job`。三个标签按设计列展示，新到旧。审计失败不回滚业务。分类视图、会话共享、观察 WebSocket、端点路由、命令检索仍在。对齐 `dev` `dc81f72ab` 的 worker PR1：`python -m app.worker` 消费 Redis Streams，终态 job 审计按 `automation_job_audit_keys` 的 `(message_id, status)` 去重 | 集成应用日志。真实环境录像验收。**非阻塞、部分实现**：定时 `tick_due_jobs` / `run_due_rotations`、单例锁、`XGROUP DELCONSUMER` 和 `automation_job_audit_keys` 清理未做；`devops/automation-worker` 的镜像、compose、Helm 未合入（Helm `terminationGracePeriodSeconds` 默认 30 秒、Compose `stop_grace_period` 默认 10 秒，都短于 worker 的 45 秒，探针要读存活心跳）；现场未验收。API 进程不启动 worker |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
@@ -161,6 +162,10 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
     `account.check` 的历史 `error_code` 不在错误码清洗 SQL 的 `job_type` 条件里（见 `docs/site/runbooks.md`「错误码历史值」）。那些行即使含有清洗范围外的旧值，现有 `NOT IN` 语句也不会改到它们。
 
 22. **backlog**：`automation_job_audit_keys` 只有占位插入，以及审计没写成功时的单行删除。没有按 `created_at` 的保留窗口，行会随终态作业累积。清理不放在 worker 启动时，避免启动扫表。删除失败计入 `janusgate_automation_audit_key_release_failures_total`，不把异常文本写入日志。策略留到后续。
+23. `auth_type=ldap` 的用户如果有 RADIUS 账号，仍能走 RADIUS 登录（`backend/app/api/auth.py` `_authenticate_radius_user` 不看 `auth_type`）。这是既有行为，需要另外的 RADIUS 凭据才能利用；等 RADIUS 策略整体重看时再定。
+24. `LDAP_AUTO_PROVISION` 关闭时按 email 匹配本地用户区分大小写（`User.email == email`）。这是既有行为，会 fail-closed：目录 `mail` 与本地 email 大小写不同时，合法用户按邮箱匹配不到、登录失败。
+25. 登录审计没有限流或合并机制：`ldap.login_denied` 每次 bind 成功但本地绑定被拒都写一条（`user.provision_denied` 同样），同一账号反复尝试会逐条进入审计链与 SIEM。需要时另起一刀统一设计登录审计的限流/合并。
+26. 统一 auth_type 的空白字符集。PG 的 `trim()` 只去半角空格，Python 的 `strip()` 去掉所有空白；结果是 `'ldap\t'`、`'ldap\n'` 这类值迁移后保持原样，开关关闭时走 LDAP 返回 401，本地密码也返回 401，用户被锁死（fail-closed）。下一把动 auth 的刀里用 `btrim` 或 regexp 统一。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
@@ -170,7 +175,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 | 域 | 已有 | 缺口 |
 |----|------|------|
-| 身份认证 | 口令、TOTP、邮件/短信验证码、通行密钥、FIDO2 安全密钥第二因子、OIDC、LDAP（含首登自动开户，默认关）、OAuth2、RADIUS、CAS、SAML2 | 真实 FIDO2 硬件验收、真实 IdP；LDAP 自动开户真实目录现场验收 |
+| 身份认证 | 口令、TOTP、邮件/短信验证码、通行密钥、FIDO2 安全密钥第二因子、OIDC、LDAP（含首登自动开户，默认关；`auth_type` 按大小写与首尾半角空格归一，拒绝写 `ldap.login_denied`）、OAuth2、RADIUS、CAS、SAML2 | 真实 FIDO2 硬件验收、真实 IdP；LDAP 自动开户真实目录现场验收；`auth_type` 非半角空白 fail-closed（第 4 节） |
 | 用户与用户组 | 用户和偏好；用户组目录 CRUD/成员；鉴权边界从成员表解析 `group_ids`（忽略 JWT 伪造）；本地密码历史近 5 条 | 嵌套/LDAP 同步 |
 | RBAC | 角色、绑定、对象权限、菜单 | `admin` 通配符仍在 |
 | 组织 | 组织/团队/项目和租户过滤 | 组织切换 |

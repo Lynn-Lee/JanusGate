@@ -315,7 +315,7 @@ function AssetConnectPanel() {
         <Empty
           description={
             <Space direction="vertical" size={0}>
-              <span>没有可连接的资产。</span>
+              <span>没有可连接的资产</span>
               <Typography.Text type="secondary">请联系管理员授权</Typography.Text>
             </Space>
           }

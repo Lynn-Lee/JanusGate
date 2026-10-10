@@ -744,7 +744,9 @@ template=soc2-access
 - 之后照常执行 LoginACL（reject `403`「当前无法登录」/ review `LOGIN_REVIEW_REQUIRED`）和本人 MFA。
 - 审计：`user.provisioned`（category `auth`，action `user.provision`，resource `user/<id>`，
   metadata `source`/`username`/`tenant_id`）；`user.provision_denied`（resource 为登录用户名，metadata
-  `source`/`reason`/`tenant_id`）。不记录口令、DN、邮箱或目录属性原文。
+  `source`/`reason`/`tenant_id`）；开关 `false` 时 bind 成功但本地绑定被拒写 `ldap.login_denied`（category `auth`，
+  action `ldap.login`，resource 为登录用户名，metadata 仅 `reason`（`ambiguous_match` / `no_local_ldap_user`）/
+  `username`/`tenant_id`；bind 失败不写）。`ldap.login_denied` 只表示 LDAP 路径没有绑定到本地用户，登录随后仍可能经 RADIUS 成功，登录结果以会话或登录成功事件为准。不记录口令、DN、邮箱或目录属性原文。
 
 LDAP 来源用户（`auth_type=ldap`）不能本地改密/重置：`POST /api/v1/auth/password/change` 返回 `400`
 「LDAP 来源用户的密码由目录管理，不能在本地修改或重置」，不入密码历史；服务层 `reset_local_password`
