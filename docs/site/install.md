@@ -47,7 +47,22 @@
 
 有网机器：`skopeo copy --all --preserve-digests docker://docker.io/library/postgres@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea oci-archive:postgres.tar`。内网仓库：`skopeo copy --all --preserve-digests oci-archive:postgres.tar docker://<internal>/<namespace>/postgres:16-alpine`。skopeo 的源引用写成 `镜像名@sha256`。tag 写在推送目标上。python 和 redis 同样处理。guacd 源是 `docker://docker.io/guacamole/guacd@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f`。
 
-单机、没有内网仓库时，不要用 `docker load` 充当镜像源。经典 Docker 镜像库在 load 之后没有 RepoDigest，Compose 的 `@sha256` 会再去拉取并失败。用 skopeo/oci-archive 导入 `registry:2` 并在本机运行，再用 skopeo 推入上面四张镜像，然后设 `JANUSGATE_IMAGE_REGISTRY=localhost:5000/library`、`JANUSGATE_GUACD_REGISTRY=localhost:5000/guacamole`。也可以改用 containerd image store。`docker pull --platform` 加 `docker save` / `docker load` 只带一个平台，digest 会变。
+单机、没有内网仓库时，经典 Docker 镜像库在 `docker load` 之后没有 RepoDigest，Compose 的 `@sha256` 会再去拉取并失败。在离线机器上跑一个 `registry:2`。这张镜像没有 digest 钉扎：有网机器执行 `docker save registry:2 -o registry.tar`，离线机器执行 `docker load -i registry.tar`；也可以 `skopeo copy docker://docker.io/library/registry:2 docker-daemon:registry:2`。然后只绑定回环地址，不得暴露到其他网卡：
+
+```bash
+docker run -d --restart=always -p 127.0.0.1:5000:5000 --name registry registry:2
+```
+
+本地仓库是明文 HTTP。推送到它的每条 `skopeo copy` 都要加 `--dest-tls-verify=false`，目标路径和下面两个变量一致：`JANUSGATE_IMAGE_REGISTRY=localhost:5000/library`，`JANUSGATE_GUACD_REGISTRY=localhost:5000/guacamole`。
+
+```bash
+skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:postgres.tar docker://localhost:5000/library/postgres:16-alpine
+skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:redis.tar docker://localhost:5000/library/redis:7-alpine
+skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:python.tar docker://localhost:5000/library/python:3.12-slim-bookworm
+skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:guacd.tar docker://localhost:5000/guacamole/guacd:1.6.0
+```
+
+也可以改用 containerd image store。`docker pull --platform` 加 `docker save` / `docker load` 只带一个平台，这四张应用镜像的 digest 会变。
 
 ## Helm 安装
 
