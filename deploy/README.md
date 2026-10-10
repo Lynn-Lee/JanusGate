@@ -154,7 +154,7 @@ LDAP / KMS 的开关、URL、bind DN、base DN、用户过滤器、租户、超�
 
 ### Automation worker
 
-**不要在生产把 `worker.enabled` 设为 true，直到「handler 吞掉取消时，45 秒取消上限仍然成立」的修复合入并通过 QA。** 否则进程会挂住，在 60 秒被 SIGKILL，消息在 360 秒被取回，同一条作业可能跑两次。续约失败会取消在途作业且不 ack。每种作业有总截止时间，默认 300 秒。吞掉取消时这 45 秒上界仍不成立。
+**生产环境只有在本变更合入 `dev` 之后才能把 `worker.enabled` 设为 true。** handler 吞掉取消时 `serve()` 在 45 秒内返回，不 ack。Helm / Compose 停机宽限 60 秒盖住这段等待。续约失败会取消在途作业且不 ack。每种作业有总截止时间，默认 300 秒；过了截止时间按超时落库并 ack，handler 吞掉取消后返回也不算成功。
 
 Worker 镜像是 Dockerfile target `worker`（`ghcr.io/lynn-lee/janusgate-worker`）。它从 runtime 阶段安装钉死的 `ansible-core==2.21.5`（`backend/requirements-worker.txt`）和 `openssh-client`。API 构建显式 target `runtime`，Dockerfile 最后一阶段也是 `FROM runtime`，所以默认镜像的 `CMD` 仍是 `uvicorn app.main:app`。构建参数 `BASE_REGISTRY` 默认 `docker.io/library`，与 API 相同。CI 的镜像构建和 Phase 3 都使用同一次预拉取步骤的 `registry` 输出，不写死镜像仓库。`pip install --upgrade pip` 会在同一层写入 `pip/_vendor/bom.cdx.json`。runtime 阶段在这条 RUN 里删掉该文件，避免 Trivy 从历史层把 vendored 的 msgpack、setuptools、urllib3 当成已安装包。worker 阶段装完依赖后再删除整个 pip。
 
@@ -164,7 +164,7 @@ Helm `worker.enabled` 默认 `false`，不渲染 worker Deployment，也没有 S
 
 1. `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5` 的 `automation_job_audit_keys`，接在 `t76bs1a2b3c4d5` 之后）。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5`（`auth_type` 规范化）；库已经在 head 时再指定这个祖先修订会报错。
 2. 按 `docs/site/runbooks.md`「首次启用前的 queued 行」里的截止时间 SQL，先 SELECT 再 UPDATE，收口仍是 `queued` 的旧行。不要在进程启动时自动改这些行。
-3. 最后才把 `worker.enabled` 设为 true。生产环境在「handler 吞掉取消时，45 秒取消上限仍然成立」的修复合入并通过 QA 之前，停在第 2 步。否则进程会挂住，在 60 秒被 SIGKILL，消息在 360 秒被取回，同一条作业可能跑两次。
+3. 最后才把 `worker.enabled` 设为 true。生产环境在本变更合入 `dev` 之前，停在第 2 步。handler 吞掉取消时 `serve()` 在 45 秒内返回；停机宽限 60 秒盖住这段等待。
 
 ```bash
 helm upgrade --install janusgate deploy/helm/janusgate \

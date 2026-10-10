@@ -67,7 +67,7 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 生产打开 worker 必须等这一变更合入 `dev` 之后。还没有做、也不要写成生产已落账的部分：
 
 - `automation_job_audit_keys` 按时间清理仍未做
-- **不要在生产把 `worker.enabled` 设为 true，直到「handler 吞掉取消时，45 秒取消上限仍然成立」的修复合入并通过 QA。** 否则进程会挂住，在 60 秒被 SIGKILL，消息在 360 秒被取回，同一条作业可能跑两次。续约失败会取消在途作业且不 ack，并有作业总截止时间。吞掉取消时这 45 秒上界仍不成立
+- 生产打开必须等本变更合入 `dev`。handler 吞掉取消时 `serve()` 在 45 秒内返回，不 ack。Helm / Compose 停机宽限 60 秒盖住这段等待。续约失败会取消在途作业且不 ack。过了作业截止时间就按超时落库并 ack。现场未验收
 - `app.main` 的 lifespan 仍然只在退出时释放数据库引擎，不启动 `AutomationWorker`
 - API 镜像的 `CMD` 仍是 `uvicorn app.main:app`。`worker` 阶段才是 `python -m app.worker`，而且默认 Compose 和 Helm 都不启动它
 

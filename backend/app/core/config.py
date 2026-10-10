@@ -160,8 +160,9 @@ class Settings(BaseSettings):
     AUTOMATION_TIMEOUT_ACCOUNT_GATHER_SECONDS: float | None = None
     AUTOMATION_TIMEOUT_ACCOUNT_GATEWAY_VERIFY_SECONDS: float | None = None
     AUTOMATION_TIMEOUT_ACCOUNT_BACKUP_SECONDS: float | None = None
-    # 距上次续约成功的安全窗口，必须严格小于取回最小空闲。
-    AUTOMATION_RENEW_SAFETY_SECONDS: float = 300.0
+    # 距上次续约成功的安全窗口。与循环片长、停机宽限之和必须严格小于取回最小空闲。
+    # 默认 240 秒：240 + 15 + 45 = 300 < 360。
+    AUTOMATION_RENEW_SAFETY_SECONDS: float = 240.0
     AUTOMATION_SCHEDULER_LOCK_TTL_MS: int = 30_000
     AUTOMATION_CONSUMER_IDLE_CLEANUP_MS: int = 3_600_000
     # account.push 的 SFTP 读写和 SSH run_command 的 asyncssh 操作超时。
