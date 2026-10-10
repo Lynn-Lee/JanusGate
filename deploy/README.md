@@ -23,7 +23,7 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `deploy/monitoring/phase5-alertmanager.yaml`：Alertmanager 路由基线（phase5/janusgate-backend → `janusgate-incident`）
 - `deploy/helm/janusgate/values-ha.yaml`：Phase 5 #t53 HA overlay（`replicaCount: 2` + Redis token store；默认 `values.yaml` 仍为单副本）
 - Trivy high/critical vulnerability gate：对仓库文件系统执行高危/严重漏洞扫描
-- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR
+- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR。CI 不使用 Docker Hub 匿名拉取：官方库镜像走 `public.ecr.aws/docker/library/<name>:<tag>@sha256:<index>`，digest 是多架构 index，并与 Docker Hub 同 tag 的 index 一致。`guacamole/guacd` 和 `moby/buildkit` 不在 ECR Public library，改用同一 index 的 `mirror.gcr.io`。更新某个 digest 时运行 `docker buildx imagetools inspect <mirror>/<image>:<tag>`，把输出里的 index `Digest` 写回该 tag 后面。Dependabot 的 docker 源不会同时改 Dockerfile、Compose、shell 和 Buildx `driver-opts`，所以这里不启用。
 - release tag SBOM：对已推送的 backend 镜像 digest 生成 SPDX JSON SBOM artifact
 - release tag Cosign signing：通过 GitHub OIDC 对 backend 镜像 digest 执行 keyless signing
 - `helm lint deploy/helm/janusgate`：Helm chart 基础校验
