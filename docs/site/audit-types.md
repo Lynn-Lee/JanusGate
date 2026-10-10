@@ -57,7 +57,7 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 
 ## 生产 worker 装配
 
-对齐 `dev` `26cc7db9a`。代码里有独立入口 `python -m app.worker`：创建 Redis 消费组、`XAUTOCLAIM` 取回、超过 5 次或轮换主键冲突时进死信、`SIGTERM` 后 45 秒内停止，并按 `(message_id, status)` 挡住重复的 job 审计。本地 Vault 拒绝轮换。镜像 target `worker`、Compose profile `worker` 和 Helm `worker.enabled`（默认 false）已接上。宽限期是 60 秒。
+对齐 `dev` `dc81f72ab` 的消费循环仍是部分实现；部署清单对齐 `dev` `26cc7db9a`。代码里有独立入口 `python -m app.worker`：创建 Redis 消费组、`XAUTOCLAIM` 取回、超过 5 次或轮换主键冲突时进死信、`SIGTERM` 后 45 秒内停止，并按 `(message_id, status)` 挡住重复的 job 审计。本地 Vault 拒绝轮换。镜像 target `worker`、Compose profile `worker` 和 Helm `worker.enabled`（默认 false）已接上。宽限期是 60 秒。
 
 还没有做、也不要写成生产已落账的部分：
 
