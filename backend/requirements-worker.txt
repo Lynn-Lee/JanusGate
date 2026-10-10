@@ -5,5 +5,5 @@ ansible-core==2.21.5
 # The runtime image already has these. The worker image scan fails on the
 # older copies, so this stage upgrades them to the fixed releases.
 msgpack==1.2.1
-setuptools==78.1.1
+setuptools==83.0.0
 urllib3==2.8.0
