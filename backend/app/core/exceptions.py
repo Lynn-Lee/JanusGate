@@ -1,6 +1,8 @@
 """FastAPI 统一异常处理。"""
+
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Literal
 
@@ -8,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 
 class ErrorResponse(BaseModel):
@@ -20,7 +24,10 @@ class ErrorResponse(BaseModel):
 
 
 API_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
-    status.HTTP_400_BAD_REQUEST: {"model": ErrorResponse, "description": "请求参数或业务状态不合法"},
+    status.HTTP_400_BAD_REQUEST: {
+        "model": ErrorResponse,
+        "description": "请求参数或业务状态不合法",
+    },
     status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse, "description": "未认证或认证失效"},
     status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "无权限访问"},
     status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "资源不存在"},
@@ -145,12 +152,19 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ValueError)
     async def value_error_handler(_request: Request, exc: ValueError) -> JSONResponse:
+        from app.services.http_public_error import CLIENT_PUBLIC_ERROR_CODES, client_public_error
+        from app.services.safe_exception import log_redacted_exception
+
+        log_redacted_exception(
+            logger, "unhandled value error", exc, allowlist=CLIENT_PUBLIC_ERROR_CODES
+        )
+        public = client_public_error(exc)
         return JSONResponse(
             status_code=400,
             content=_error_payload(
                 code="VALIDATION_ERROR",
-                message=str(exc),
-                detail=str(exc),
+                message=public,
+                detail=public,
                 request_id=_request_id(_request),
             ),
         )

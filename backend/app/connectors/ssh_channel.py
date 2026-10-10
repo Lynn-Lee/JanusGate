@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -26,10 +27,12 @@ from typing import Any, Protocol
 import asyncssh
 
 from app.connectors.command_policy import CommandPolicyGuard, default_command_policy_guard
+from app.connectors.exception_detail import connector_failure_detail
 from app.core.config import settings
 from app.policy.schemas import ResourceRef, SubjectRef
 
 PROTOCOL = "ssh"
+logger = logging.getLogger(__name__)
 
 # 命令事件输出摘要上限，与 SessionCommandEventCreate.output_excerpt 的约束一致。
 _OUTPUT_EXCERPT_LIMIT = 4096
@@ -176,7 +179,10 @@ def _load_client_keys(credential: SshCredential) -> list[asyncssh.SSHKey] | None
             passphrase=credential.private_key_passphrase,
         )
     except asyncssh.KeyImportError as exc:
-        raise SshChannelError("SSH_PRIVATE_KEY_INVALID", str(exc)) from exc
+        raise SshChannelError(
+            "SSH_PRIVATE_KEY_INVALID",
+            connector_failure_detail(logger, "ssh private key rejected", exc),
+        ) from exc
     return [key]
 
 
@@ -326,15 +332,27 @@ class SshChannel:
                 connect_timeout=connect_timeout,
             )
         except asyncssh.HostKeyNotVerifiable as exc:
-            raise SshChannelError("SSH_HOST_KEY_REJECTED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_HOST_KEY_REJECTED",
+                connector_failure_detail(logger, "ssh host key rejected", exc),
+            ) from exc
         except asyncssh.KeyExchangeFailed as exc:
-            raise SshChannelError("SSH_ALGORITHM_NEGOTIATION_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_ALGORITHM_NEGOTIATION_FAILED",
+                connector_failure_detail(logger, "ssh algorithm negotiation failed", exc),
+            ) from exc
         except asyncssh.PermissionDenied as exc:
-            raise SshChannelError("SSH_AUTH_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_AUTH_FAILED",
+                connector_failure_detail(logger, "ssh auth failed", exc),
+            ) from exc
         except TimeoutError as exc:
             raise SshChannelError("SSH_CONNECT_TIMEOUT", "connection timed out") from exc
         except (asyncssh.Error, OSError) as exc:
-            raise SshChannelError("SSH_CONNECT_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_CONNECT_FAILED",
+                connector_failure_detail(logger, "ssh connect failed", exc),
+            ) from exc
 
     async def run_command(
         self,
@@ -374,7 +392,10 @@ class SshChannel:
             self.abort()
             raise
         except asyncssh.Error as exc:
-            raise SshChannelError("SSH_COMMAND_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_COMMAND_FAILED",
+                connector_failure_detail(logger, "ssh command failed", exc),
+            ) from exc
         exit_code = result.exit_status if isinstance(result.exit_status, int) else None
         excerpt = self._policy.mask_text(_excerpt(result.stdout, result.stderr))
         event = CommandEvent(
@@ -397,9 +418,7 @@ class SshChannel:
 
         events: list[CommandEvent] = []
         for offset, command in enumerate(commands):
-            events.append(
-                await self.run_command(command, sink, sequence=start_sequence + offset)
-            )
+            events.append(await self.run_command(command, sink, sequence=start_sequence + offset))
         return events
 
     async def start_interactive(
@@ -427,7 +446,10 @@ class SshChannel:
                 encoding=encoding,
             )
         except asyncssh.Error as exc:
-            raise SshChannelError("SSH_INTERACTIVE_OPEN_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_INTERACTIVE_OPEN_FAILED",
+                connector_failure_detail(logger, "ssh interactive open failed", exc),
+            ) from exc
 
     async def start_sftp(self) -> asyncssh.SFTPClient:
         """在已建立的安全连接上打开一个 SFTP 客户端会话。
@@ -441,7 +463,10 @@ class SshChannel:
         try:
             return await self._connection.start_sftp_client()
         except asyncssh.Error as exc:
-            raise SshChannelError("SSH_SFTP_OPEN_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_SFTP_OPEN_FAILED",
+                connector_failure_detail(logger, "ssh sftp open failed", exc),
+            ) from exc
 
     def abort(self) -> None:
         """立刻断开，让取消和操作超时不用等远端命令自己退出。"""

@@ -1,4 +1,6 @@
 """认证 API 路由。"""
+
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -54,6 +56,7 @@ from app.services.email_mfa import (
     consume_email_code,
     issue_email_code,
 )
+from app.services.http_public_error import CLIENT_PUBLIC_ERROR_CODES, client_public_error
 from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
 from app.services.ldap_provisioning import (
     LDAP_AUTH_TYPE,
@@ -80,6 +83,7 @@ from app.services.login_sessions import (
 )
 from app.services.mfa_method import SECURITY_KEY, mfa_token_for, security_key_required
 from app.services.radius_auth import RadiusAuthenticator
+from app.services.safe_exception import log_redacted_exception
 from app.services.sms_mfa import (
     HttpsSmsGatewaySender,
     SmsMfaSender,
@@ -91,6 +95,7 @@ from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 users_router = APIRouter(tags=["用户"])
+logger = logging.getLogger(__name__)
 
 MVP_CONSOLE_PERMISSIONS = ("assets:read", "sessions:connect")
 ADMIN_CONSOLE_PERMISSIONS = (
@@ -506,9 +511,7 @@ async def login_2fa(
     review = await _enforce_login_acl(db, user, request)
     if review is not None:
         await _raise_or_bypass_login_review(db, user, review)
-    return await issue_login_tokens(
-        db, user, request, method, redis, extra={"2fa_verified": True}
-    )
+    return await issue_login_tokens(db, user, request, method, redis, extra={"2fa_verified": True})
 
 
 @router.post("/token/refresh", response_model=TokenResponse)
@@ -591,7 +594,9 @@ async def logout(
     try:
         await revoke_login_sid(redis, sid)
     except LoginSessionUnavailableError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="暂时无法登出") from None
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="暂时无法登出"
+        ) from None
     await record_logout(
         actor={
             "id": str(user.get("id") or ""),
@@ -643,8 +648,8 @@ async def setup_2fa(
 ) -> TwoFASetupResponse:
     try:
         result = await AuthService.setup_totp(db, user["id"])
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from e
+    except ValueError as exc:
+        raise HTTPException(400, _auth_error("totp setup rejected", exc)) from exc
     return TwoFASetupResponse(**result)
 
 
@@ -656,8 +661,8 @@ async def verify_2fa(
 ) -> dict[str, str]:
     try:
         await AuthService.enable_totp(db, user["id"], data.totp_code)
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from e
+    except ValueError as exc:
+        raise HTTPException(400, _auth_error("totp enable rejected", exc)) from exc
     return {"status": "ok", "msg": "2FA 已启用"}
 
 
@@ -669,8 +674,8 @@ async def disable_2fa(
 ) -> dict[str, str]:
     try:
         await AuthService.disable_totp(db, user["id"], data.totp_code)
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from e
+    except ValueError as exc:
+        raise HTTPException(400, _auth_error("totp disable rejected", exc)) from exc
     return {"status": "ok", "msg": "2FA 已禁用"}
 
 
@@ -682,8 +687,8 @@ async def change_password(
 ) -> dict[str, str]:
     try:
         await AuthService.change_password(db, user["id"], data.old_password, data.new_password)
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from e
+    except ValueError as exc:
+        raise HTTPException(400, _auth_error("password change rejected", exc)) from exc
     from app.api.audits.typed import record_password_change
 
     await record_password_change(
@@ -698,6 +703,11 @@ async def change_password(
     return {"status": "ok", "msg": "密码已修改"}
 
 
+def _auth_error(message: str, exc: ValueError) -> str:
+    log_redacted_exception(logger, message, exc, allowlist=CLIENT_PUBLIC_ERROR_CODES)
+    return client_public_error(exc)
+
+
 @router.post("/apikeys", response_model=dict)
 async def create_api_key(
     data: CreateApiKeyRequest,
@@ -705,7 +715,6 @@ async def create_api_key(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     return await AuthService.create_api_key(db, user["id"], data.name)
-
 
 
 @users_router.get("/users/", response_model=UserDirectoryListResponse)
@@ -739,9 +748,6 @@ def _require_users_directory(user: dict[str, Any]) -> None:
     if "admin" in permissions or "acl:read" in permissions or "assets:read" in permissions:
         return
     raise HTTPException(status_code=404, detail="USERS_NOT_FOUND")
-
-
-
 
 
 @router.post("/login-requests", responses=LOGIN_RATE_LIMITED_RESPONSES)
@@ -801,9 +807,7 @@ async def _create_login_request_ticket(
         "tenant_id": tenant_id,
         "permissions": [],
     }
-    before = await wf.find_pending_login_request(
-        tenant_id=tenant_id, subject_id=str(user.id)
-    )
+    before = await wf.find_pending_login_request(tenant_id=tenant_id, subject_id=str(user.id))
     ticket = await wf.ensure_login_request_ticket(
         actor=actor,
         reviewer_subject_ids=list(review.get("reviewer_subject_ids") or []),
@@ -873,9 +877,7 @@ async def _raise_or_bypass_login_review(
     grant = await wf.has_login_allow_grant(tenant_id=tenant_id, subject_id=str(user.id))
     if grant is not None:
         return
-    pending = await wf.find_pending_login_request(
-        tenant_id=tenant_id, subject_id=str(user.id)
-    )
+    pending = await wf.find_pending_login_request(tenant_id=tenant_id, subject_id=str(user.id))
     raise HTTPException(
         status_code=403,
         detail={
@@ -944,7 +946,9 @@ async def issue_login_tokens(
             issued_at=issued_at,
         )
     except LoginSessionUnavailableError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="暂时无法登录") from None
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="暂时无法登录"
+        ) from None
     await record_login_succeeded(
         user=user,
         method=method,
@@ -968,9 +972,7 @@ async def _token_data_for_user(
         await ensure_default_user_binding(db, tenant_id=tenant_id, user_id=str(user.id))
 
     actor_scope = ActorScope(user_id=str(user.id), tenant_id=tenant_id)
-    group_ids = await resolve_enabled_group_ids(
-        db, user_id=user.id, tenant_id=tenant_id
-    )
+    group_ids = await resolve_enabled_group_ids(db, user_id=user.id, tenant_id=tenant_id)
     effective = await RbacResolver.resolve(
         db,
         actor_scope=actor_scope,

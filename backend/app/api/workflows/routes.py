@@ -1,6 +1,8 @@
 """Workflow/JIT request API routes."""
+
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -32,11 +34,14 @@ from app.core.database import AsyncSessionLocal, get_db, get_read_db
 from app.core.deps import current_user
 from app.policy.decision import PolicyDecisionService
 from app.policy.schemas import PolicyDecisionRequest, PolicyDecisionResponse
+from app.services.http_public_error import CLIENT_PUBLIC_ERROR_CODES, client_public_error
+from app.services.safe_exception import log_redacted_exception
 from app.workflows.audit import WorkflowAuditSink
 from app.workflows.repository import SQLAlchemyWorkflowRepository
 from app.workflows.ticket_flows import TicketFlowRepository, TicketFlowSnapshot
 
 router = APIRouter(prefix="/workflows", tags=["Workflow/JIT"])
+logger = logging.getLogger(__name__)
 
 _workflow_audit_sink = WorkflowAuditSink(audit_service)
 _host_key_trust = HostKeyTrustService(session_factory=AsyncSessionLocal)
@@ -47,9 +52,7 @@ def _ticket_flow_loader(
 ) -> Callable[[str, str], Awaitable[TicketFlowSnapshot | None]]:
     repo = TicketFlowRepository(db)
 
-    async def loader(
-        tenant_id: str, flow_type: str = "asset_grant"
-    ) -> TicketFlowSnapshot | None:
+    async def loader(tenant_id: str, flow_type: str = "asset_grant") -> TicketFlowSnapshot | None:
         return await repo.get_enabled_flow(tenant_id=tenant_id, flow_type=flow_type)
 
     return loader
@@ -71,8 +74,6 @@ def get_read_workflow_service(db: AsyncSession = Depends(get_read_db)) -> Workfl
         session_revoker=get_session_revoker(),
         ticket_flow_loader=_ticket_flow_loader(db),
     )
-
-
 
 
 @router.get("/ticket-flows", response_model=TicketFlowListResponse)
@@ -152,7 +153,7 @@ async def delete_ticket_flow(
 
 
 def _ticket_flow_value_error_to_http(exc: ValueError) -> HTTPException:
-    detail = str(exc)
+    detail = _public_detail("ticket flow rejected", exc)
     if detail == "TICKET_FLOW_NOT_FOUND":
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
     if detail == "TICKET_FLOW_IN_PROGRESS":
@@ -160,6 +161,7 @@ def _ticket_flow_value_error_to_http(exc: ValueError) -> HTTPException:
     if detail == "TICKET_FLOW_TYPE_INVALID":
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不支持的审批流类型")
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
 
 @router.get("/approval-policies", response_model=ApprovalPolicyListResponse)
 async def list_approval_policies(
@@ -234,7 +236,9 @@ async def create_approval_policy_version(
             rollout_percentage=data.rollout_percentage,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APPROVAL_POLICY_NOT_FOUND") from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="APPROVAL_POLICY_NOT_FOUND"
+        ) from exc
     await db.commit()
     await db.refresh(policy)
     return ApprovalPolicyResponse.from_model(policy)
@@ -257,7 +261,9 @@ async def rollback_approval_policy(
             policy_id=policy_id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APPROVAL_POLICY_NOT_FOUND") from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="APPROVAL_POLICY_NOT_FOUND"
+        ) from exc
     await db.commit()
     await db.refresh(policy)
     return ApprovalPolicyResponse.from_model(policy)
@@ -334,7 +340,9 @@ async def get_workflow_request(
         actor=user,
     )
     if record is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="WORKFLOW_REQUEST_NOT_FOUND")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="WORKFLOW_REQUEST_NOT_FOUND"
+        )
     return WorkflowRequestResponse.from_record(record)
 
 
@@ -352,7 +360,10 @@ async def submit_workflow_request(
             actor=user,
         )
     except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_public_detail("workflow permission rejected", exc),
+        ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
     return WorkflowRequestResponse.from_record(record)
@@ -383,7 +394,10 @@ async def approve_workflow_request(
                 db=db,
             )
     except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_public_detail("workflow permission rejected", exc),
+        ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
     return WorkflowRequestResponse.from_record(record)
@@ -412,7 +426,10 @@ async def reject_workflow_request(
             db=db,
         )
     except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_public_detail("workflow permission rejected", exc),
+        ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
     return WorkflowRequestResponse.from_record(record)
@@ -428,7 +445,10 @@ async def revoke_workflow_request(
     try:
         record = await service.revoke_request(request_id, actor=user, reason=data.reason)
     except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_public_detail("workflow permission rejected", exc),
+        ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
     return WorkflowRequestResponse.from_record(record)
@@ -445,13 +465,18 @@ async def list_active_jit_grants(
 
 
 def _value_error_to_http(exc: ValueError) -> HTTPException:
-    detail = str(exc)
+    detail = _public_detail("workflow request rejected", exc)
     status_code = (
         status.HTTP_404_NOT_FOUND
         if detail in {"WORKFLOW_REQUEST_NOT_FOUND"}
         else status.HTTP_400_BAD_REQUEST
     )
     return HTTPException(status_code=status_code, detail=detail)
+
+
+def _public_detail(message: str, exc: BaseException) -> str:
+    log_redacted_exception(logger, message, exc, allowlist=CLIENT_PUBLIC_ERROR_CODES)
+    return client_public_error(exc)
 
 
 def _require_workflow_admin_permission(user: dict[str, Any]) -> None:
@@ -461,7 +486,11 @@ def _require_workflow_admin_permission(user: dict[str, Any]) -> None:
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: workflow:admin")
 
 
-@router.post("/asset-login-reviews", response_model=WorkflowRequestResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/asset-login-reviews",
+    response_model=WorkflowRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_asset_login_review(
     data: WorkflowRequestCreate,
     user: dict[str, Any] = Depends(current_user),
@@ -535,4 +564,3 @@ async def create_asset_login_review(
         matched_acl_id=matched_acl_id,
     )
     return WorkflowRequestResponse.from_record(request)
-

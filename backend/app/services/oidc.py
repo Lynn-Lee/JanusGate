@@ -6,6 +6,7 @@
 - 回调 next 经 safe_next_url，拒绝 `//` 开放重定向
 - 仅按邮箱绑定已有用户；无账号 → 无法登录（不自动建户）
 """
+
 from __future__ import annotations
 
 import base64
@@ -117,9 +118,7 @@ class OidcService:
         )
 
     async def get_provider(self, db: AsyncSession, tenant_id: str) -> OidcProvider | None:
-        result = await db.execute(
-            select(OidcProvider).where(OidcProvider.tenant_id == tenant_id)
-        )
+        result = await db.execute(select(OidcProvider).where(OidcProvider.tenant_id == tenant_id))
         return result.scalar_one_or_none()
 
     async def upsert_settings(
@@ -195,9 +194,13 @@ class OidcService:
             data = response.json()
         if not isinstance(data, dict):
             raise ValueError("OIDC discovery 响应无效")
-        for key in ("authorization_endpoint", "token_endpoint"):
+        missing = {
+            "authorization_endpoint": "OIDC discovery 缺少 authorization_endpoint",
+            "token_endpoint": "OIDC discovery 缺少 token_endpoint",
+        }
+        for key, message in missing.items():
             if not data.get(key):
-                raise ValueError(f"OIDC discovery 缺少 {key}")
+                raise ValueError(message)
             endpoint = str(data[key])
             if not endpoint.startswith("https://"):
                 raise ValueError("OIDC 端点必须是 HTTPS")

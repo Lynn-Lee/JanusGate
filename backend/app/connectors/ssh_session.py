@@ -13,11 +13,13 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import asyncssh
 
+from app.connectors.exception_detail import connector_failure_detail
 from app.connectors.ssh_channel import (
     CommandEvent,
     CommandEventSink,
@@ -26,6 +28,8 @@ from app.connectors.ssh_channel import (
     SshCredential,
     SshTarget,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class SshSessionError(RuntimeError):
@@ -141,4 +145,7 @@ class SshConnectorSession:
         try:
             await channel.close()
         except (asyncssh.Error, OSError) as exc:
-            raise SshSessionError("SSH_CLOSE_FAILED", str(exc)) from exc
+            raise SshSessionError(
+                "SSH_CLOSE_FAILED",
+                connector_failure_detail(logger, "ssh close failed", exc),
+            ) from exc

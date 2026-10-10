@@ -87,16 +87,33 @@ def test_redaction_and_public_code_drop_secrets(caplog: pytest.LogCaptureFixture
     cleaned = redact_sensitive_text(raw)
     for secret in (_PASSWORD, "MIIEsecret", _TOKEN, "secret-assertion"):
         assert secret not in cleaned
+    userinfo = redact_sensitive_text("https://alice:s3cret@idp.example/callback")
+    assert "s3cret" not in userinfo
+    assert userinfo == "https://[redacted-userinfo]@idp.example/callback"
+    assert redact_sensitive_text("https://idp.example/ok") == "https://idp.example/ok"
     assert auth_public_error(LeakError()) == "LeakError"
     assert auth_public_error(ValueError("Issuer 必须是 HTTPS")) == "Issuer 必须是 HTTPS"
     assert auth_public_error(ValueError(_FORGED)) == "ValueError"
-    assert session_public_error(ValueError("CONNECTION_TOKEN_EXPIRED")) == "CONNECTION_TOKEN_EXPIRED"
-    assert session_public_error(PermissionError("JIT_GRANT_NOT_ACTIVE:used")) == "JIT_GRANT_NOT_ACTIVE:used"
-    assert session_public_error(PermissionError("JIT_GRANT_NOT_ACTIVE:SUP3RS3CRET")) == "PermissionError"
+    assert (
+        session_public_error(ValueError("CONNECTION_TOKEN_EXPIRED")) == "CONNECTION_TOKEN_EXPIRED"
+    )
+    assert (
+        session_public_error(PermissionError("JIT_GRANT_NOT_ACTIVE:used"))
+        == "JIT_GRANT_NOT_ACTIVE:used"
+    )
+    assert (
+        session_public_error(PermissionError("JIT_GRANT_NOT_ACTIVE:SUP3RS3CRET"))
+        == "PermissionError"
+    )
     assert public_exception_code(LeakError(), frozenset()) == "LeakError"
 
     caplog.set_level(logging.ERROR)
-    log_redacted_exception(logging.getLogger("test.auth.exception"), "closed", LeakError(), allowlist=AUTH_PUBLIC_ERROR_CODES)
+    log_redacted_exception(
+        logging.getLogger("test.auth.exception"),
+        "closed",
+        LeakError(),
+        allowlist=AUTH_PUBLIC_ERROR_CODES,
+    )
     _hidden(caplog.text)
     unlabeled = ValueError("plain-hunter2-secret")
     log_redacted_exception(logging.getLogger("test.auth.exception"), "plain", unlabeled)
@@ -119,14 +136,17 @@ def test_auth_and_session_codes_have_real_sources_and_docs() -> None:
         assert f'"{code}"' in auth_blob or f"'{code}'" in auth_blob
     for code in SESSION_PUBLIC_ERROR_CODES:
         assert f'"{code}"' in session_blob or f"'{code}'" in session_blob
-    assert frozenset(
-        {
-            "JIT_GRANT_NOT_ACTIVE:active",
-            "JIT_GRANT_NOT_ACTIVE:used",
-            "JIT_GRANT_NOT_ACTIVE:expired",
-            "JIT_GRANT_NOT_ACTIVE:revoked",
-        }
-    ) == JIT_GRANT_INACTIVE_CODES
+    assert (
+        frozenset(
+            {
+                "JIT_GRANT_NOT_ACTIVE:active",
+                "JIT_GRANT_NOT_ACTIVE:used",
+                "JIT_GRANT_NOT_ACTIVE:expired",
+                "JIT_GRANT_NOT_ACTIVE:revoked",
+            }
+        )
+        == JIT_GRANT_INACTIVE_CODES
+    )
     admin = (_REPO_ROOT / "docs" / "site" / "admin.md").read_text(encoding="utf-8")
     runbook = (_REPO_ROOT / "docs" / "site" / "runbooks.md").read_text(encoding="utf-8")
     for code in AUTH_PUBLIC_ERROR_CODES:
@@ -198,23 +218,35 @@ def test_sso_settings_and_callbacks_hide_exception_text(
     assert saved.json()["detail"] == "LeakError"
     _hidden(saved.text)
 
-    monkeypatch.setattr(saml_api, "validate_sso_url", lambda _url: (_ for _ in ()).throw(LeakError()))
+    monkeypatch.setattr(
+        saml_api, "validate_sso_url", lambda _url: (_ for _ in ()).throw(LeakError())
+    )
     install_db(FakeDB())
     with TestClient(app) as client:
         saved = client.put(
             "/api/v1/auth/saml/settings",
-            json={"enabled": False, "display_name": "SAML", "sso_url": "https://idp.example.com/sso"},
+            json={
+                "enabled": False,
+                "display_name": "SAML",
+                "sso_url": "https://idp.example.com/sso",
+            },
         )
     assert saved.status_code == 400
     assert saved.json()["detail"] == "LeakError"
     _hidden(saved.text)
 
-    monkeypatch.setattr(cas_api, "validate_cas_server_url", lambda _url: (_ for _ in ()).throw(LeakError()))
+    monkeypatch.setattr(
+        cas_api, "validate_cas_server_url", lambda _url: (_ for _ in ()).throw(LeakError())
+    )
     install_db(FakeDB())
     with TestClient(app) as client:
         saved = client.put(
             "/api/v1/auth/cas/settings",
-            json={"enabled": False, "display_name": "CAS", "server_url": "https://idp.example.com/cas"},
+            json={
+                "enabled": False,
+                "display_name": "CAS",
+                "server_url": "https://idp.example.com/cas",
+            },
         )
     assert saved.status_code == 400
     assert saved.json()["detail"] == "LeakError"
@@ -257,7 +289,11 @@ def test_sso_settings_and_callbacks_hide_exception_text(
         client_id="client",
         client_secret_encrypted=encrypt_field("secret"),
     )
-    monkeypatch.setattr(oauth2_api.oauth2_service, "build_authorization_url", lambda **_kwargs: (_ for _ in ()).throw(LeakError()))
+    monkeypatch.setattr(
+        oauth2_api.oauth2_service,
+        "build_authorization_url",
+        lambda **_kwargs: (_ for _ in ()).throw(LeakError()),
+    )
     install_db(FakeDB(ScalarResult(oauth_row)))
     install_redis()
     with TestClient(app) as client:
@@ -277,7 +313,9 @@ def test_sso_settings_and_callbacks_hide_exception_text(
     install_db(FakeDB(ScalarResult(oauth_row)))
     with TestClient(app) as client:
         _assert_login_fail(
-            client.get("/api/v1/auth/oauth2/callback?code=abc&state=state-1", follow_redirects=False)
+            client.get(
+                "/api/v1/auth/oauth2/callback?code=abc&state=state-1", follow_redirects=False
+            )
         )
 
     saml_row = SamlProvider(
@@ -288,7 +326,9 @@ def test_sso_settings_and_callbacks_hide_exception_text(
         sso_url="https://idp.example.com/sso",
         certificate_pem="-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
     )
-    monkeypatch.setattr(saml_api, "build_redirect_url", lambda **_kwargs: (_ for _ in ()).throw(LeakError()))
+    monkeypatch.setattr(
+        saml_api, "build_redirect_url", lambda **_kwargs: (_ for _ in ()).throw(LeakError())
+    )
     install_db(FakeDB(ScalarResult(saml_row)))
     install_redis()
     with TestClient(app) as client:
@@ -304,7 +344,9 @@ def test_sso_settings_and_callbacks_hide_exception_text(
             "next": "/assets",
         }
     )
-    monkeypatch.setattr(saml_api, "parse_verified_username", lambda **_kwargs: (_ for _ in ()).throw(LeakError()))
+    monkeypatch.setattr(
+        saml_api, "parse_verified_username", lambda **_kwargs: (_ for _ in ()).throw(LeakError())
+    )
     install_db(FakeDB(ScalarResult(saml_row)))
     with TestClient(app) as client:
         _assert_login_fail(
@@ -322,7 +364,9 @@ def test_sso_settings_and_callbacks_hide_exception_text(
         display_name="CAS",
         server_url="https://idp.example.com/cas",
     )
-    monkeypatch.setattr(cas_api, "build_login_url", lambda **_kwargs: (_ for _ in ()).throw(LeakError()))
+    monkeypatch.setattr(
+        cas_api, "build_login_url", lambda **_kwargs: (_ for _ in ()).throw(LeakError())
+    )
     install_db(FakeDB(ScalarResult(cas_row)))
     install_redis()
     with TestClient(app) as client:
@@ -345,7 +389,9 @@ def test_sso_settings_and_callbacks_hide_exception_text(
     install_db(FakeDB(ScalarResult(cas_row)))
     with TestClient(app) as client:
         _assert_login_fail(
-            client.get("/api/v1/auth/cas/callback?ticket=ST-1&state=state-1", follow_redirects=False)
+            client.get(
+                "/api/v1/auth/cas/callback?ticket=ST-1&state=state-1", follow_redirects=False
+            )
         )
     _hidden(caplog.text)
 
@@ -364,7 +410,9 @@ class _Audit:
 
 
 class _Tokens:
-    def __init__(self, exc: BaseException | None = None, token: ConnectionToken | None = None) -> None:
+    def __init__(
+        self, exc: BaseException | None = None, token: ConnectionToken | None = None
+    ) -> None:
         self.exc = exc
         self.token = token
 
@@ -380,7 +428,10 @@ class _Scheduler:
         self.release_exc = release_exc
 
     async def dispatch(self, _request: object) -> dict[str, str]:
-        return {"connector_session_id": "connector-1", "connection_url": "wss://connector.example/1"}
+        return {
+            "connector_session_id": "connector-1",
+            "connection_url": "wss://connector.example/1",
+        }
 
     async def release(self, _connector_session_id: str) -> None:
         if self.release_exc is not None:
@@ -477,7 +528,9 @@ async def test_connector_release_publishes_class_name(caplog: pytest.LogCaptureF
         connector_id="connector-1",
         expires_at=now + timedelta(minutes=5),
     )
-    service, _store, audit = _service(token_store=_Tokens(token=token), scheduler=_Scheduler(release_exc=LeakError()))
+    service, _store, audit = _service(
+        token_store=_Tokens(token=token), scheduler=_Scheduler(release_exc=LeakError())
+    )
     created = await service.create_session(
         subject_id="user-1",
         tenant_id="default",
@@ -488,7 +541,9 @@ async def test_connector_release_publishes_class_name(caplog: pytest.LogCaptureF
         client_ip="203.0.113.10",
     )
     await service.close_session(session_id=created.id, subject_id="user-1", reason="user")
-    released = [event for event in audit.events if event["type"] == "session.connector_release_failed"]
+    released = [
+        event for event in audit.events if event["type"] == "session.connector_release_failed"
+    ]
     assert released[-1]["reason_code"] == "LeakError"
     _hidden(json.dumps(released))
     _hidden(caplog.text)
@@ -536,8 +591,12 @@ async def test_auth_type_edge_whitespace_matches_on_sqlite() -> None:
 
     expr = "lower(trim(auth_type, char(32) || char(9) || char(13) || char(10)))"
     async with factory() as session:
-        first = await session.execute(text(f"UPDATE users SET auth_type = {expr} WHERE auth_type <> {expr}"))
-        second = await session.execute(text(f"UPDATE users SET auth_type = {expr} WHERE auth_type <> {expr}"))
+        first = await session.execute(
+            text(f"UPDATE users SET auth_type = {expr} WHERE auth_type <> {expr}")
+        )
+        second = await session.execute(
+            text(f"UPDATE users SET auth_type = {expr} WHERE auth_type <> {expr}")
+        )
         await session.commit()
         stored = set((await session.scalars(select(User.auth_type))).all())
     assert first.rowcount == 5  # type: ignore[attr-defined]

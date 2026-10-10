@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import ssl
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosedOK, InvalidHandshake
 
 from app.connectors.command_policy import CommandPolicyGuard, default_command_policy_guard
+from app.connectors.exception_detail import connector_failure_detail
 from app.connectors.ssh_channel import CommandEvent, CommandEventSink
 from app.policy.schemas import ResourceRef, SubjectRef
 
@@ -62,6 +64,7 @@ TOKEN_TTL_MAX = 3600
 # 默认以 ``/bin/sh -c`` 包裹操作员命令，对齐 kubectl exec 的常见交互式用法；审计事件
 # 记录的是操作员命令原文，而非包裹后的 argv。
 _DEFAULT_EXEC_SHELL = "/bin/sh"
+logger = logging.getLogger(__name__)
 
 
 class K8sChannelError(RuntimeError):
@@ -97,13 +100,13 @@ class NamespaceScope:
         return namespace in self.namespaces
 
 
-
 @dataclass(frozen=True)
 class K8sPodInfo:
     """资产单一 namespace 内可 exec 的 Pod 摘要（名称 + 容器名）。"""
 
     name: str
     containers: tuple[str, ...] = ()
+
 
 @dataclass(frozen=True)
 class K8sTarget:
@@ -217,7 +220,10 @@ def _build_ssl_context(target: K8sTarget) -> ssl.SSLContext:
     try:
         context.load_verify_locations(cadata=ca)
     except ssl.SSLError as exc:
-        raise K8sChannelError("K8S_TLS_CA_INVALID", str(exc)) from exc
+        raise K8sChannelError(
+            "K8S_TLS_CA_INVALID",
+            connector_failure_detail(logger, "k8s ca rejected", exc),
+        ) from exc
     return context
 
 
@@ -255,7 +261,6 @@ def assert_single_namespace(scope: NamespaceScope, namespace: str) -> str:
     return ns
 
 
-
 async def list_namespaced_pods(
     *,
     api_server: str,
@@ -284,11 +289,17 @@ async def list_namespaced_pods(
         async with httpx.AsyncClient(**client_kwargs) as client:
             response = await client.get(url)
     except ssl.SSLError as exc:
-        raise K8sChannelError("K8S_TLS_HANDSHAKE_FAILED", str(exc)) from exc
+        raise K8sChannelError(
+            "K8S_TLS_HANDSHAKE_FAILED",
+            connector_failure_detail(logger, "k8s list pods handshake failed", exc),
+        ) from exc
     except httpx.TimeoutException as exc:
         raise K8sChannelError("K8S_CONNECT_TIMEOUT", "connection timed out") from exc
     except httpx.HTTPError as exc:
-        raise K8sChannelError("K8S_CONNECT_FAILED", str(exc)) from exc
+        raise K8sChannelError(
+            "K8S_CONNECT_FAILED",
+            connector_failure_detail(logger, "k8s list pods failed", exc),
+        ) from exc
     if response.status_code in {401, 403}:
         raise K8sChannelError(
             "K8S_NAMESPACE_FORBIDDEN",
@@ -323,7 +334,6 @@ async def list_namespaced_pods(
         )
         pods.append(K8sPodInfo(name=name, containers=containers))
     return pods
-
 
 
 def clamp_token_ttl_seconds(value: int | None) -> int:
@@ -389,11 +399,17 @@ async def request_service_account_token(
         async with httpx.AsyncClient(**client_kwargs) as client:
             response = await client.post(url, json=body)
     except ssl.SSLError as exc:
-        raise K8sChannelError("K8S_TOKEN_REQUEST_FAILED", str(exc)) from exc
+        raise K8sChannelError(
+            "K8S_TOKEN_REQUEST_FAILED",
+            connector_failure_detail(logger, "k8s token request handshake failed", exc),
+        ) from exc
     except httpx.TimeoutException as exc:
         raise K8sChannelError("K8S_TOKEN_REQUEST_FAILED", "connection timed out") from exc
     except httpx.HTTPError as exc:
-        raise K8sChannelError("K8S_TOKEN_REQUEST_FAILED", str(exc)) from exc
+        raise K8sChannelError(
+            "K8S_TOKEN_REQUEST_FAILED",
+            connector_failure_detail(logger, "k8s token request failed", exc),
+        ) from exc
     if response.status_code >= 400:
         raise K8sChannelError(
             "K8S_TOKEN_REQUEST_FAILED",
@@ -402,7 +418,9 @@ async def request_service_account_token(
     try:
         payload = response.json()
     except ValueError as exc:
-        raise K8sChannelError("K8S_TOKEN_REQUEST_FAILED", "TokenRequest response is not json") from exc
+        raise K8sChannelError(
+            "K8S_TOKEN_REQUEST_FAILED", "TokenRequest response is not json"
+        ) from exc
     status_obj = payload.get("status") if isinstance(payload, dict) else None
     token = ""  # nosec B105
     if isinstance(status_obj, dict):
@@ -542,14 +560,23 @@ class K8sExecChannel:
             ) as connection:
                 stdout, stderr, status = await self._pump(connection)
         except ssl.SSLError as exc:
-            raise K8sChannelError("K8S_TLS_HANDSHAKE_FAILED", str(exc)) from exc
+            raise K8sChannelError(
+                "K8S_TLS_HANDSHAKE_FAILED",
+                connector_failure_detail(logger, "k8s exec handshake failed", exc),
+            ) from exc
         except InvalidHandshake as exc:
             # 覆盖 InvalidStatus（API Server 返回 401/403 鉴权/RBAC 拒绝）等握手失败。
-            raise K8sChannelError("K8S_EXEC_REJECTED", str(exc)) from exc
+            raise K8sChannelError(
+                "K8S_EXEC_REJECTED",
+                connector_failure_detail(logger, "k8s exec rejected", exc),
+            ) from exc
         except TimeoutError as exc:
             raise K8sChannelError("K8S_CONNECT_TIMEOUT", "connection timed out") from exc
         except OSError as exc:
-            raise K8sChannelError("K8S_CONNECT_FAILED", str(exc)) from exc
+            raise K8sChannelError(
+                "K8S_CONNECT_FAILED",
+                connector_failure_detail(logger, "k8s exec connect failed", exc),
+            ) from exc
 
         event = CommandEvent(
             sequence=sequence,
@@ -571,9 +598,7 @@ class K8sExecChannel:
 
         events: list[CommandEvent] = []
         for offset, command in enumerate(commands):
-            events.append(
-                await self.run_command(command, sink, sequence=start_sequence + offset)
-            )
+            events.append(await self.run_command(command, sink, sequence=start_sequence + offset))
         return events
 
     @staticmethod

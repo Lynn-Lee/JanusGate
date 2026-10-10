@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 from typing import Any
@@ -15,9 +16,11 @@ from app.core.deps import current_user
 from app.core.security import encrypt_field
 from app.models.radius import RadiusProvider
 from app.schemas.radius import RadiusSettingsResponse, RadiusSettingsUpdate
+from app.services.http_public_error import logged_client_error
 from app.tenancy.scope import actor_scope_from_user
 
 router = APIRouter(prefix="/auth/radius", tags=["RADIUS"])
+logger = logging.getLogger(__name__)
 
 _HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,253}[A-Za-z0-9]$|^[A-Za-z0-9]$")
 _NAS_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -67,7 +70,9 @@ async def update_radius_settings(
         host = _validate_host(data.host)
         nas_identifier = _validate_nas(data.nas_identifier)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400, detail=logged_client_error(logger, "radius settings rejected", exc)
+        ) from exc
 
     provider = await _get_provider(db, tenant_id)
     if provider is None:

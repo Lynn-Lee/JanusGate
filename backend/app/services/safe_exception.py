@@ -2,7 +2,7 @@
 
 落库、审计 metadata 和 HTTP ``detail`` 只使用白名单错误码或异常类名。
 原文只经过 :func:`log_redacted_exception` 进入服务端日志，并先去掉口令、PEM、
-token、SAML/OIDC 断言和 DBAPI ``[parameters: ...]``。
+token、SAML/OIDC 断言、URL userinfo 和 DBAPI ``[parameters: ...]``。
 
 失败时：读不到 ``code`` 或 ``str(exc)`` 就跳过该候选；脱敏失败则摘要记为 ``-``，
 不把原文写进日志。
@@ -35,12 +35,14 @@ _ASSIGNMENT = re.compile(
 _QUERY_SECRET = re.compile(
     r"(?i)([?&](?:code|access_token|id_token|refresh_token|client_secret|samlresponse|ticket)=)[^&\s]+"
 )
+# https://user:secret@host/path 里的 userinfo。只改写「用户:口令@」，普通 URL 保持不变。
+_URL_USERINFO = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@")
 _FORGED_CODE = re.compile(r"\b[A-Z][A-Z0-9_]{7,}\b")
 _SUMMARY_LIMIT = 180
 
 
 def redact_sensitive_text(text: str) -> str:
-    """去掉日志里不能出现的口令、PEM、token、断言和数据库参数。
+    """去掉日志里不能出现的口令、PEM、token、断言、URL userinfo 和数据库参数。
 
     没有敏感片段时原文保持不变，调用方用这个差别决定要不要写入摘要。
     """
@@ -52,6 +54,7 @@ def redact_sensitive_text(text: str) -> str:
     cleaned = _BEARER.sub("Bearer [redacted]", cleaned)
     cleaned = _JWT.sub("[redacted-token]", cleaned)
     cleaned = _ASSIGNMENT.sub(r"\1=[redacted]", cleaned)
+    cleaned = _URL_USERINFO.sub(r"\1[redacted-userinfo]@", cleaned)
     return _QUERY_SECRET.sub(r"\1[redacted]", cleaned)
 
 
@@ -110,7 +113,9 @@ def _summary(exc: BaseException, allowlist: frozenset[str]) -> str:
         return "-"
     try:
         cleaned = redact_sensitive_text(raw)
-        cleaned = _FORGED_CODE.sub(lambda match: _keep_or_redact(match.group(0), allowlist), cleaned)
+        cleaned = _FORGED_CODE.sub(
+            lambda match: _keep_or_redact(match.group(0), allowlist), cleaned
+        )
     except Exception:
         return "-"
     if cleaned == raw:

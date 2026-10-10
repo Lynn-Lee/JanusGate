@@ -1,7 +1,9 @@
 """资产 API 路由。"""
+
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -31,9 +33,11 @@ from app.schemas.asset import (
     PlatformResponse,
 )
 from app.services.asset import AssetService
+from app.services.http_public_error import logged_client_error
 from app.tenancy.scope import actor_scope_from_user
 
 router = APIRouter(prefix="/assets", tags=["资产管理"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/", response_model=list[AssetResponse])
@@ -46,9 +50,11 @@ async def list_assets(
     """使用面：只返回当前有效 connect 的资产。admin 不绕过。"""
 
     visible = await _visible_assets(db, user)
-    sliced = visible[skip: skip + limit]
+    sliced = visible[skip : skip + limit]
     protocol_map = await _connect_protocols_by_asset(db, user, sliced)
-    return [_asset_response(asset, connect_protocols=protocol_map.get(asset.id, [])) for asset in sliced]
+    return [
+        _asset_response(asset, connect_protocols=protocol_map.get(asset.id, [])) for asset in sliced
+    ]
 
 
 @router.post("/", response_model=AssetResponse)
@@ -63,7 +69,10 @@ async def create_asset(
             db, asset_type=data.asset_type, platform_id=data.platform_id
         )
     except ProtocolValidationError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400,
+            detail=logged_client_error(logger, "asset protocol rejected", exc),
+        ) from exc
     asset = await AssetService.create_asset(db, data.model_dump())
     await record_operate_after_commit(
         actor=user,
@@ -78,8 +87,6 @@ async def create_asset(
         },
     )
     return _asset_response(asset)
-
-
 
 
 @router.patch("/{asset_id}", response_model=AssetResponse)
@@ -117,6 +124,7 @@ async def update_asset(
         },
     )
     return _asset_response(asset)
+
 
 @router.delete("/{asset_id}")
 async def delete_asset(
@@ -162,7 +170,9 @@ async def test_connection(
 
 @router.post("/platforms", response_model=PlatformResponse)
 async def create_platform(
-    data: PlatformCreate, db: AsyncSession = Depends(get_db), _user: dict[str, Any] = Depends(require_permission("assets:write"))
+    data: PlatformCreate,
+    db: AsyncSession = Depends(get_db),
+    _user: dict[str, Any] = Depends(require_permission("assets:write")),
 ) -> PlatformResponse:
     await ensure_builtin_protocols(db)
     payload = data.model_dump()
@@ -178,14 +188,12 @@ async def create_platform(
 
 @router.get("/platforms", response_model=list[PlatformResponse])
 async def list_platforms(
-    db: AsyncSession = Depends(get_read_db), _user: dict[str, Any] = Depends(require_permission("assets:read"))
+    db: AsyncSession = Depends(get_read_db),
+    _user: dict[str, Any] = Depends(require_permission("assets:read")),
 ) -> list[PlatformResponse]:
     result = await db.execute(select(Platform).order_by(Platform.id))
     platforms = result.scalars().all()
-    return [
-        _platform_response(p)
-        for p in platforms
-    ]
+    return [_platform_response(p) for p in platforms]
 
 
 def _platform_response(platform: Platform) -> PlatformResponse:
@@ -216,6 +224,7 @@ def _asset_response(asset: Asset, *, connect_protocols: list[str] | None = None)
         connect_protocols=list(connect_protocols or []),
         zone_id=getattr(asset, "zone_id", None),
     )
+
 
 @router.get("/{asset_id}/k8s/pods", response_model=K8sPodListResponse)
 async def list_k8s_pods(

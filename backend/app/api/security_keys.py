@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -48,6 +49,7 @@ from app.models.user import User
 from app.schemas.auth import TokenResponse
 from app.services.auth import AuthService
 from app.services.email_mfa import consume_email_code
+from app.services.http_public_error import CLIENT_PUBLIC_ERROR_CODES, client_public_error
 from app.services.login_rate_limit import (
     LoginRateLimitUnavailableError,
     guard_json_login,
@@ -67,9 +69,11 @@ from app.services.passkey_auth import (
     check_registration,
     verify_assertion,
 )
+from app.services.safe_exception import log_redacted_exception
 from app.services.sms_mfa import consume_sms_code
 
 router = APIRouter(prefix="/auth/security-keys", tags=["安全密钥"])
+logger = logging.getLogger(__name__)
 admin_router = APIRouter(prefix="/admin/users", tags=["安全密钥"])
 
 VERIFY_FAIL = "验证失败"
@@ -234,7 +238,8 @@ def _safe_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     for key, value in metadata.items():
         lowered = key.lower()
         if lowered in _AUDIT_DROPPED or any(
-            part in lowered for part in ("public_key", "signature", "attestation", "client_data", "credential")
+            part in lowered
+            for part in ("public_key", "signature", "attestation", "client_data", "credential")
         ):
             continue
         if isinstance(value, (bytes, bytearray)):
@@ -292,6 +297,15 @@ async def _drop_keep_record(redis: Redis, user_id: int) -> None:
         await forget_kept_login_session(redis, user_id=user_id)
     except Exception:
         return
+
+
+def _audit_reason(exc: BaseException, message: str) -> str:
+    """审计 reason 只留白名单码；KeyError 等非 ValueError 仍用原来的固定码。"""
+
+    log_redacted_exception(logger, message, exc, allowlist=CLIENT_PUBLIC_ERROR_CODES)
+    if isinstance(exc, ValueError):
+        return client_public_error(exc)
+    return "PASSKEY_PAYLOAD_INVALID"
 
 
 async def _audit(
@@ -415,7 +429,9 @@ def _read_mfa_payload(token: str) -> dict[str, Any]:
 def _es256_spki(encoded: str) -> bytes:
     public_key = b64url_decode(encoded)
     parsed = load_der_public_key(public_key)
-    if not isinstance(parsed, ec.EllipticCurvePublicKey) or not isinstance(parsed.curve, ec.SECP256R1):
+    if not isinstance(parsed, ec.EllipticCurvePublicKey) or not isinstance(
+        parsed.curve, ec.SECP256R1
+    ):
         raise ValueError("PASSKEY_KEY_UNSUPPORTED")
     return public_key
 
@@ -478,13 +494,19 @@ async def _issue_step_up(redis: Redis, *, user_id: int, purpose: str) -> str:
 async def _peek_step_up(redis: Redis, token: str, *, user_id: int, purpose: str) -> None:
     raw = await _peek(redis, f"security-key:step-up:{token}")
     if not raw:
-        raise HTTPException(status_code=400, detail=REGISTER_FAIL if purpose == "register" else VERIFY_FAIL)
+        raise HTTPException(
+            status_code=400, detail=REGISTER_FAIL if purpose == "register" else VERIFY_FAIL
+        )
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError:
-        raise HTTPException(status_code=400, detail=REGISTER_FAIL if purpose == "register" else VERIFY_FAIL) from None
+        raise HTTPException(
+            status_code=400, detail=REGISTER_FAIL if purpose == "register" else VERIFY_FAIL
+        ) from None
     if int(payload.get("user_id") or 0) != user_id or payload.get("purpose") != purpose:
-        raise HTTPException(status_code=400, detail=REGISTER_FAIL if purpose == "register" else VERIFY_FAIL)
+        raise HTTPException(
+            status_code=400, detail=REGISTER_FAIL if purpose == "register" else VERIFY_FAIL
+        )
 
 
 @router.get("/", response_model=SecurityKeyListResponse)
@@ -585,7 +607,10 @@ async def step_up(
             action="security_key.step_up",
             resource_id=str(account.id),
             message="安全密钥操作身份验证失败",
-            metadata={"reason": exc.__class__.__name__ if not isinstance(exc, ValueError) else str(exc), "purpose": data.purpose},
+            metadata={
+                "reason": _audit_reason(exc, "security key step-up failed"),
+                "purpose": data.purpose,
+            },
             severity=AuditSeverity.medium,
         )
         raise HTTPException(status_code=400, detail=VERIFY_FAIL) from None
@@ -646,7 +671,7 @@ async def register_security_key(
         credential_id = b64url_decode(data.credential_id)
         public_key = _es256_spki(data.public_key_spki)
     except (ValueError, json.JSONDecodeError, KeyError) as exc:
-        reason = str(exc) if isinstance(exc, ValueError) else "PASSKEY_PAYLOAD_INVALID"
+        reason = _audit_reason(exc, "security key register failed")
         await _audit(
             actor=_actor(account),
             event_type="security_key.register_failed",
@@ -808,7 +833,7 @@ async def login_security_key(
             signature=data.signature,
         )
     except (ValueError, json.JSONDecodeError, KeyError) as exc:
-        reason = str(exc) if isinstance(exc, ValueError) else "PASSKEY_PAYLOAD_INVALID"
+        reason = _audit_reason(exc, "security key login failed")
         await _audit(
             actor=_actor(account),
             event_type="security_key.mfa_failed",
@@ -820,7 +845,9 @@ async def login_security_key(
         )
         await _count_security_key_failure(redis, attempted or str(account.username))
         raise HTTPException(status_code=401, detail=LOGIN_FAIL) from None
-    consumed = await redis.set(f"mfa:challenge:consumed:{jti}", "1", ex=CHALLENGE_TTL_SECONDS, nx=True)
+    consumed = await redis.set(
+        f"mfa:challenge:consumed:{jti}", "1", ex=CHALLENGE_TTL_SECONDS, nx=True
+    )
     if not consumed:
         await _count_security_key_failure(redis, attempted or str(account.username))
         raise HTTPException(status_code=401, detail=LOGIN_FAIL)

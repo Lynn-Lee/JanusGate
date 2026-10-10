@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -36,9 +37,11 @@ from app.rbac.repository import (
     validate_scope,
 )
 from app.rbac.resolver import RbacResolver
+from app.services.http_public_error import logged_client_error
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(tags=["RBAC"])
+logger = logging.getLogger(__name__)
 
 
 def _require_rbac_permission(user: dict[str, Any], permission: str) -> None:
@@ -131,7 +134,9 @@ async def create_role(
     try:
         validate_scope(scope_type=data.scope_type, organization_id=data.organization_id)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400, detail=logged_client_error(logger, "rbac scope rejected", exc)
+        ) from exc
 
     existing = await db.execute(
         scoped_select(RoleModel, actor_scope).where(
@@ -262,16 +267,16 @@ async def create_role_binding(
     try:
         validate_scope(scope_type=data.scope_type, organization_id=data.organization_id)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400, detail=logged_client_error(logger, "rbac scope rejected", exc)
+        ) from exc
 
     role = await RbacResolver.get_role(db, actor_scope, data.role_id)
     if role is None:
         _not_found("ROLE_NOT_FOUND")
     if data.subject_type == SUBJECT_USER_GROUP:
         group = await db.execute(
-            scoped_select(UserGroupModel, actor_scope).where(
-                UserGroupModel.id == data.subject_id
-            )
+            scoped_select(UserGroupModel, actor_scope).where(UserGroupModel.id == data.subject_id)
         )
         if group.scalar_one_or_none() is None:
             raise HTTPException(status_code=400, detail="USER_GROUP_NOT_FOUND")

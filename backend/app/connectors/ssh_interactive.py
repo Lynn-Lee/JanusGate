@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from typing import Any
 
 import asyncssh
 
 from app.connectors.command_policy import CommandPolicyGuard, default_command_policy_guard
+from app.connectors.exception_detail import connector_failure_detail
 from app.connectors.ssh_channel import (
     _OUTPUT_EXCERPT_LIMIT,
     CommandEvent,
@@ -32,6 +34,8 @@ from app.connectors.ssh_channel import (
     SshTarget,
 )
 from app.policy.schemas import ResourceRef, SubjectRef
+
+logger = logging.getLogger(__name__)
 
 # 控制字符
 _ESC = "\x1b"
@@ -201,8 +205,12 @@ class SshInteractiveSession:
             db=db,
         )
         channel = await SshChannel.open(
-            target, credential, connect_timeout=connect_timeout, policy=resolved,
-            jump_target=jump_target, jump_credential=jump_credential,
+            target,
+            credential,
+            connect_timeout=connect_timeout,
+            policy=resolved,
+            jump_target=jump_target,
+            jump_credential=jump_credential,
         )
         try:
             process = await channel.start_interactive(term_type=term_type)
@@ -249,7 +257,10 @@ class SshInteractiveSession:
             self._process.stdin.write(command_line + "\n")
             raw = await self._read_until_prompt()
         except (asyncssh.Error, OSError) as exc:
-            raise SshChannelError("SSH_INTERACTIVE_IO_FAILED", str(exc)) from exc
+            raise SshChannelError(
+                "SSH_INTERACTIVE_IO_FAILED",
+                connector_failure_detail(logger, "ssh interactive io failed", exc),
+            ) from exc
         output = self._clean_output(raw, canonical)
         output = self._policy.mask_text(output)
         event = CommandEvent(
