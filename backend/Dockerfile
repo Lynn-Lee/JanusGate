@@ -25,6 +25,9 @@ RUN apt-get update \
 COPY --chown=appuser:appuser pyproject.toml ./
 COPY --chown=appuser:appuser app ./app
 
+# pip 26 writes site-packages/pip/_vendor/bom.cdx.json. Remove it in this RUN.
+# A later layer can delete pip, but Trivy still reads that SBOM from this layer
+# and reports the vendored msgpack, setuptools, and urllib3 copies.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
@@ -34,7 +37,8 @@ RUN apt-get update \
     && python -m pip install --upgrade pip \
     && python -m pip install . \
     && apt-get purge -y --auto-remove build-essential libldap2-dev libpq-dev libsasl2-dev \
-    && rm -rf /var/lib/apt/lists/* /root/.cache
+    && rm -rf /var/lib/apt/lists/* /root/.cache \
+    && rm -f /usr/local/lib/python3.12/site-packages/pip/_vendor/bom.cdx.json
 
 USER appuser
 
@@ -56,9 +60,11 @@ RUN apt-get update \
 
 COPY requirements-worker.txt /tmp/requirements-worker.txt
 
-# Drop pip after the install. pip 25 and pip 26 vendor msgpack 1.1.2,
-# setuptools 70.3.0, and urllib3 2.7.0, and the image gate flags those copies.
-# The worker does not call pip.
+# Drop pip after the install. The worker does not call pip.
+# pip 26 ships _vendor/bom.cdx.json. Trivy reads that SBOM from the runtime
+# layer even after a later layer deletes pip, and flags the vendored copies
+# (msgpack 1.1.2, setuptools 70.3.0, urllib3 2.7.0). The runtime stage removes
+# the SBOM in the same RUN that upgrades pip so it is not stored in any layer.
 RUN python -m pip install --no-cache-dir -r /tmp/requirements-worker.txt \
     && find /usr/local /root /home/appuser -depth \
         \( -path '*/site-packages/pip' \

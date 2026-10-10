@@ -156,7 +156,7 @@ LDAP / KMS 的开关、URL、bind DN、base DN、用户过滤器、租户、超�
 
 **不要在生产把 `worker.enabled` 设为 true，直到 PR2 合入。** PR2 必须在租约续约失败时取消在途作业且不 ack，并加上作业总截止时间。当前续约失败只记日志，作业继续跑；除 playbook / adhoc 的 300 秒硬超时外，没有总截止时间。
 
-Worker 镜像是 Dockerfile target `worker`（`ghcr.io/lynn-lee/janusgate-worker`）。它从 runtime 阶段安装钉死的 `ansible-core==2.21.5`（`backend/requirements-worker.txt`）和 `openssh-client`。API 构建显式 target `runtime`，Dockerfile 最后一阶段也是 `FROM runtime`，所以默认镜像的 `CMD` 仍是 `uvicorn app.main:app`。构建参数 `BASE_REGISTRY` 默认 `docker.io/library`，与 API 相同。CI 的镜像构建和 Phase 3 都使用同一次预拉取步骤的 `registry` 输出，不写死镜像仓库。
+Worker 镜像是 Dockerfile target `worker`（`ghcr.io/lynn-lee/janusgate-worker`）。它从 runtime 阶段安装钉死的 `ansible-core==2.21.5`（`backend/requirements-worker.txt`）和 `openssh-client`。API 构建显式 target `runtime`，Dockerfile 最后一阶段也是 `FROM runtime`，所以默认镜像的 `CMD` 仍是 `uvicorn app.main:app`。构建参数 `BASE_REGISTRY` 默认 `docker.io/library`，与 API 相同。CI 的镜像构建和 Phase 3 都使用同一次预拉取步骤的 `registry` 输出，不写死镜像仓库。`pip install --upgrade pip` 会在同一层写入 `pip/_vendor/bom.cdx.json`。runtime 阶段在这条 RUN 里删掉该文件，避免 Trivy 从历史层把 vendored 的 msgpack、setuptools、urllib3 当成已安装包。worker 阶段装完依赖后再删除整个 pip。
 
 Helm `worker.enabled` 默认 `false`，不渲染 worker Deployment，也没有 Service 或 HPA。打开后副本数在模板里固定为 1，不要横向扩。
 

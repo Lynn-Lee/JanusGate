@@ -232,10 +232,6 @@ jobs:
           file: backend/Dockerfile
           target: worker
           build-args: BASE_REGISTRY=${{ steps.prepull.outputs.registry }}
-          # Attestations keep the base image SBOM, and Trivy then reports pip's
-          # vendored copies after this stage has deleted them.
-          provenance: false
-          sbom: false
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
           load: ${{ !startsWith(github.ref, 'refs/tags/v') }}
           # Local tag only when the image is loaded for Trivy. A bare name would be pushed to Docker Hub on v* tags.
