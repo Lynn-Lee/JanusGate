@@ -55,7 +55,7 @@
 ## Phase 3 核心 API 分组
 
 - Auth：`/api/v1/auth/*`，登录、2FA、refresh、当前用户、密码/API key。
-- Assets：`/api/v1/assets/*`，资产、平台、受控连接测试。
+- Assets：`/api/v1/assets/*`，资产、平台、受控连接测试，以及当前用户的资产收藏。
 - Accounts：`/api/v1/accounts/*`，Phase 4 资产账号托管与 Vault secret 引用。
 - Sessions：`/api/v1/sessions/*`，会话创建/关闭，JIT grant 绑定。
 - Workflow/JIT：`/api/v1/workflows/*`，申请、提交、审批、拒绝、撤销、active grant。
@@ -70,6 +70,16 @@
 - In-App Messages：`/api/v1/in-app-messages/`，Phase 6 #t75 当前用户站内信列表。
 - Governance：`/api/v1/governance/*`，Phase 6 #t79 平台治理：资源标签、动态系统配置、用户偏好、泄露密码库与报表目录；动态配置拒绝未知键与密钥类字段，泄露密码库只存 SHA-256，报表运行不返回审计明细。本地密码历史近 5 条 bcrypt（改密复用拒绝文案「不能使用最近用过的密码」），API 永不回显 `password_hash`。
 - Admin：`/api/v1/admin/license-summary` 与 `/api/v1/admin/license-config`，Phase 5 #t58 Edition / License 边界摘要和 admin-only 持久化配置 foundation，不返回 license key、签名 secret、外部 validation token 或任何商业密钥材料。
+
+## 资产收藏
+
+收藏只标记当前用户已经可以 connect 的资产，不授予访问权。
+
+- `PUT /api/v1/assets/{asset_id}/favorite`：幂等收藏。需要 `assets:read`。已收藏时不新增行，响应 `200` `{"is_favorite": true}`。
+- `DELETE /api/v1/assets/{asset_id}/favorite`：幂等取消。未收藏时同样 `200` `{"is_favorite": false}`，只删除当前租户、当前用户的行。
+- `GET /api/v1/assets/?favorite=true`：在使用面可见资产上再按当前用户收藏收窄。每一项包含 `is_favorite`。省略该参数或传 `false` 时返回全部可连接资产，并带上是否已收藏。
+
+无 AssetPermission、资产不存在或跨租户一律 `404`，`message` 与 `detail` 为「资产不存在」。缺少 `assets:read` 仍是 `403`。授权收回后收藏行保留，但列表和详情都不再返回该资产，会话创建仍是 `404`。删除资产时 `asset_favorites.asset_id` 级联删除。
 
 ## Phase 5 Edition / License Boundary（#t58）
 

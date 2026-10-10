@@ -71,6 +71,11 @@ class AssetResponse(BaseModel):
     has_server_ca: bool = False
     connect_protocols: list[str] = Field(default_factory=list)
     zone_id: int | None = None
+    is_favorite: bool = False
+
+
+class AssetFavoriteState(BaseModel):
+    is_favorite: bool
 
 
 class K8sPodResponse(BaseModel):

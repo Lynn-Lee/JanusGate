@@ -37,3 +37,13 @@
 - 后端回归覆盖根节点保护、树移动、祖先继承、未分组资产、过期授权、用户组授权、跨租户隔离和会话创建。
 - 所有节点、资产挂载和授权加载查询经过 `app.tenancy.scope.scoped_select`，不允许直接无租户过滤读取。
 - 用户组目录 CRUD/成员与设置页控制台已接入（`/api/v1/user-groups/`）；嵌套组、LDAP 同步、审批绑组、LoginACL 绑组不做。
+
+## 收藏
+
+收藏记录在 `asset_favorites`（租户、用户、资产、创建时间），同一用户与资产只有一行。资产删除时级联删除。授权被收回后不做后台清理，列表查询按当时仍有效的 connect 授权过滤。
+
+- `PUT /api/v1/assets/{asset_id}/favorite`：收藏。已收藏时再次调用仍返回 `{ "is_favorite": true }`，不新增行。
+- `DELETE /api/v1/assets/{asset_id}/favorite`：取消。未收藏时同样返回 `{ "is_favorite": false }`。
+- `GET /api/v1/assets/?favorite=true`：只返回当前用户自己的、且当前仍可 connect 的收藏。列表每一项都有 `is_favorite`。
+
+只能收藏自己有 AssetPermission（含用户组主体）的资产。没有授权、资产不存在或跨租户都返回 404，`message` 为「资产不存在」。收藏不创建授权，也不能用来打开会话。控制台只在 `/assets`「连接」视图显示星标和「只看收藏」开关。
