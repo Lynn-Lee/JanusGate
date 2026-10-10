@@ -13,6 +13,14 @@ type OidcLoginOption = {
 
 type OAuth2LoginOption = OidcLoginOption;
 
+const LOGIN_RATE_LIMIT_MESSAGE = '尝试过于频繁，请稍后再试';
+
+function loginRateLimitMessage(err: unknown): string | null {
+  const apiErr = err as ApiError;
+  if (apiErr?.status === 429) return LOGIN_RATE_LIMIT_MESSAGE;
+  return null;
+}
+
 export function LoginPage() {
   const {
     login,
@@ -204,7 +212,7 @@ export function LoginPage() {
                 await verifyTwoFa(values.totpCode);
                 navigate('/assets');
               } catch (err) {
-                setError(err instanceof Error ? err.message : 'MFA 验证失败');
+                setError(loginRateLimitMessage(err) ?? (err instanceof Error ? err.message : 'MFA 验证失败'));
               } finally {
                 setLoading(false);
               }
@@ -281,7 +289,7 @@ export function LoginPage() {
                     });
                     setError('');
                   } else {
-                    setError(err instanceof Error ? err.message : '登录失败');
+                    setError(loginRateLimitMessage(err) ?? (err instanceof Error ? err.message : '登录失败'));
                   }
                 } finally {
                   setLoading(false);
@@ -399,11 +407,13 @@ function SecurityKeyLoginStep({
   onSuccess: () => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const [failureMessage, setFailureMessage] = useState('无法登录');
   const [busy, setBusy] = useState(false);
 
   const start = async () => {
     setBusy(true);
     setFailed(false);
+    setFailureMessage('无法登录');
     try {
       const options = await prepare();
       const assertion = await requestSecurityKeyAssertion({
@@ -420,7 +430,8 @@ function SecurityKeyLoginStep({
         signature: assertion.signature
       });
       onSuccess();
-    } catch {
+    } catch (err) {
+      setFailureMessage(loginRateLimitMessage(err) ?? '无法登录');
       setFailed(true);
     } finally {
       setBusy(false);
@@ -431,7 +442,7 @@ function SecurityKeyLoginStep({
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       {failed ? (
         <>
-          <Alert showIcon type="error" message="无法登录" />
+          <Alert showIcon type="error" message={failureMessage} />
           <Button autoInsertSpace={false} block onClick={onBack}>
             返回登录
           </Button>

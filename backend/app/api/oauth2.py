@@ -31,6 +31,7 @@ from app.schemas.oauth2 import (
     OAuth2SettingsResponse,
     OAuth2SettingsUpdate,
 )
+from app.services.login_rate_limit import login_attempt_blocked
 from app.services.oauth2 import (
     DEFAULT_SCOPES,
     OAUTH2_LOGIN_FAIL,
@@ -192,6 +193,8 @@ async def callback(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> RedirectResponse:
+    if await login_attempt_blocked(redis, request, method="oauth2"):
+        return _fail_redirect(request)
     if error or not code or not state:
         return _fail_redirect(request)
     raw_state = await _consume(redis, f"{STATE_REDIS_PREFIX}{state}")

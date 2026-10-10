@@ -2042,19 +2042,19 @@ metadata，不记录 token 或 secret 明文。
 | GET, POST | `/api/v1/auth/cas/start`、`callback`、`exchange` | 校验 service ticket。拒绝 DOCTYPE。只绑定已有用户名 |
 | GET, PUT | `/api/v1/auth/saml/settings` | IdP 必须 HTTPS。证书用于验签，不接收私钥 |
 | GET, POST | `/api/v1/auth/saml/start`、`acs`、`exchange` | 拒绝未签名断言和 DOCTYPE |
-| POST | `/api/v1/auth/passkeys/register`、`register/options`、`login`、`login/options` | ES256。挑战码只用一次 |
+| POST | `/api/v1/auth/passkeys/register`、`register/options`、`login`、`login/options` | ES256。挑战码只用一次。`login` 与 `login/options` 在签发或消费挑战之前按 IP 限流 |
 | GET | `/api/v1/auth/passkeys/` | 只列出当前用户的公钥记录 |
 | GET | `/api/v1/auth/security-keys/` | 只返回 id、名称、登记时间。不含 credential id 或公钥 |
 | POST | `/api/v1/auth/security-keys/step-up/options`、`step-up/send`、`step-up` | 登记或删除前再验证当前第二因子。未启用 MFA 时登记可直接拿到一次性 step-up |
 | POST | `/api/v1/auth/security-keys/register/options`、`register` | ES256、cross-platform、residentKey 与 userVerification 均为 discouraged。重复密钥返回「这把安全密钥已登记」。登记成功后按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话。截止线是 `sessions_revoked_at`，不改 `password_changed_at`。当前会话的访问令牌、refresh，以及用该 refresh 换出的新访问令牌共用 `sid`。Redis 保留时间不少于 refresh 的 7 天寿命；连接失败时访问校验和 refresh 返回 401。审计 `security_key.sessions_revoked` 不含令牌 |
 | POST | `/api/v1/auth/security-keys/{key_id}/delete` | 删除自己的一把。删光后回落 TOTP、短信、邮件 |
-| POST | `/api/v1/auth/login`、`/login/2fa` | 口令 401 的响应体与「用户不存在」逐字节一致，仍是「用户名或密码错误」。三种验证码失败仍是「验证码错误」或「TOTP 验证码错误」。成功签发时登记登录会话。Redis 不可用时 503「暂时无法登录」，不签发。失败审计不回传给客户端 |
+| POST | `/api/v1/auth/login`、`/login/2fa` | 限流检查在校验口令或验证码之前。口令 401 的响应体与「用户不存在」逐字节一致，仍是「用户名或密码错误」。三种验证码失败仍是「验证码错误」或「TOTP 验证码错误」。超限为 429，见下方「登录限流」。成功签发时登记登录会话。Redis 不可用时 503「暂时无法登录」，不签发、不校验口令。失败审计不回传给客户端 |
 | POST | `/api/v1/auth/logout` | 吊销当前 `sid` 的 access 和 refresh，204。没有 `sid` 的旧令牌也是 204，且令牌继续有效直到过期。Redis 写入失败时 503「暂时无法登出」；访问校验已经因 Redis 不可用拒绝时先 401 |
 | POST | `/api/v1/auth/token/refresh` | 沿用原 `sid`。会话键还在时只顺延该键和租户索引的 TTL，不另记一行。键已经不在，或旧 refresh 没有 `sid`，按用户和租户补登记。Redis 不可用或续期写入失败时 401「refresh_token 无效或已过期」，不签发。`sid` 已吊销时同样 401 |
 | GET | `/api/v1/audits/activity-logs` | `audit:read` 或 `admin`。只列当前租户。按 `sequence_number` 降序，`limit`（默认 50，最大 200）和 `offset` 分页。操作日志、文件传输、改密、作业和合规报表仍升序 |
 | GET | `/api/v1/audits/login-sessions` | `audit:read` 或 `admin`。只列当前租户、本次进程登记过的会话，按签发时间倒序，`limit`（默认 50，最大 200）和 `offset` 分页。`current` 标出调用者自己的 `sid`。Redis 不可用时 503「暂时无法访问登录会话」 |
 | POST | `/api/v1/audits/login-sessions/{sid}/revoke` | 仅 `admin`。其它租户或不存在为 404，不写吊销键。同租户 204，access 与 refresh 立即失效。可以踢自己的当前会话 |
-| POST | `/api/v1/auth/security-keys/login/options`、`login` | 只接受 `mfa_method=security_key` 的一次性 MFA 令牌。失败统一「无法登录」。不能用 `/auth/login/2fa` 代替。成功时同样登记登录会话 |
+| POST | `/api/v1/auth/security-keys/login/options`、`login` | 只接受 `mfa_method=security_key` 的一次性 MFA 令牌。`/login` 在校验断言之前按待验证用户和 IP 限流；`/login/options` 不限流。失败统一「无法登录」。不能用 `/auth/login/2fa` 代替。成功时同样登记登录会话。Redis 不可用时 `/login` 为 503「暂时无法登录」 |
 | POST | `/api/v1/admin/users/{user_id}/security-keys/clear` | 管理员清除他人全部安全密钥。`confirm: true`。不能清除自己。不撤销会话或 refresh。响应只有清除数量和是否仍有其他 MFA |
 | POST | `/api/v1/auth/email-mfa/enable`、`disable`、`challenge` | 验证码只存 HMAC 摘要。响应不回显验证码 |
 | POST | `/api/v1/auth/sms-mfa/enable`、`disable`、`challenge` | 与邮件验证码隔离存储。优先级是 TOTP、短信、邮件 |
@@ -2067,6 +2067,16 @@ metadata，不记录 token 或 secret 明文。
 | GET, PATCH, DELETE | `/api/v1/zones/{zone_id}` | 删除网域不清空资产本身，只去掉所属关系 |
 | POST | `/api/v1/connectors/{connector_id}/file-transfers` | 写入 `session.file_transfer`。正文不含文件内容 |
 | GET | `/api/v1/audits/file-transfers` | 按当前租户列出文件传输审计 |
+
+登录限流（基线 `dev` `2abc0be2d`）：
+
+- `RATE_LIMIT_LOGIN_PER_MINUTE` 默认 5。按用户名只计失败。用户名做 Unicode NFKC、去首尾空白、大小写折叠。用户不存在也计数。成功登录不加这一维。
+- `RATE_LIMIT_LOGIN_IP_PER_MINUTE` 默认 30。按 IP 计每一次尝试。覆盖 `POST /api/v1/auth/login`（本地、LDAP、RADIUS）、`POST /api/v1/auth/login/2fa`（TOTP、短信、邮件）、`POST /api/v1/auth/security-keys/login`、`POST /api/v1/auth/passkeys/login/options`、`POST /api/v1/auth/passkeys/login`，以及 OIDC、OAuth2、CAS 回调和 SAML `/acs`。通行密钥和 SSO 只有 IP 维。安全密钥 `/login/options` 不限流。
+- 检查在口令、验证码、断言和换票之前。超限时密码正确也拒绝，并且不查询用户。
+- JSON 入口超限返回 429。`Retry-After` 固定为窗口长度 `60`，不是剩余秒数，也不随维度变化。正文 `code` 为 `LOGIN_RATE_LIMITED`，`message` 与 `detail` 都是「尝试过于频繁，请稍后再试」。无论用户是否存在、密码是否正确、哪一维超限，状态码、正文和 `Retry-After` 都一致。
+- SSO 回调超限时不返回 429，跳回登录页，错误与其它 SSO 失败相同，为「无法登录」。
+- 每个限流键每个窗口只写一条活动日志 `auth.login.rate_limited`。同一窗口里其余被拒请求只增加 `janusgate_login_rate_limited_total`，指标不带用户名或 IP 标签。
+- Redis 不可用时拒绝登录，不返回 500。JSON 入口为 503，`detail` 为「暂时无法登录」。SSO 按登录失败跳转。
 
 
 ## 登录申请 / 资产登录复核（#t74 扩展）
