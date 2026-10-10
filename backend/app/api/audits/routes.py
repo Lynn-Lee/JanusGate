@@ -127,7 +127,11 @@ async def list_activity_logs(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AuditEventList:
-    return await _list_typed_logs(user, kind="activity", limit=limit, offset=offset)
+    """活动日志按 ``sequence_number`` 降序分页。其它分类列表和合规报表仍升序。"""
+
+    return await _list_typed_logs(
+        user, kind="activity", limit=limit, offset=offset, newest_first=True
+    )
 
 
 @router.get("/file-transfers", response_model=AuditEventList)
@@ -196,7 +200,7 @@ async def list_tenant_login_sessions(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> LoginSessionList:
-    """当前租户在线登录会话。只含本次进程在 Redis 里登记过的 sid。"""
+    """当前租户在线登录会话，按签发时间倒序，``limit``/``offset`` 分页。"""
 
     require_audit_permission("audit:read", user)
     tenant_id = str(user["tenant_id"])
@@ -269,7 +273,12 @@ async def get_audit_compliance_report(
 
 
 async def _list_typed_logs(
-    user: dict[str, Any], *, kind: str, limit: int, offset: int
+    user: dict[str, Any],
+    *,
+    kind: str,
+    limit: int,
+    offset: int,
+    newest_first: bool = False,
 ) -> AuditEventList:
     require_audit_permission("audit:read", user)
     items, total = await audit_service.list_events(
@@ -279,6 +288,7 @@ async def _list_typed_logs(
         categories=list(TYPED_LIST_CATEGORIES[kind]),
         limit=limit,
         offset=offset,
+        newest_first=newest_first,
     )
     return AuditEventList(items=items, total=total, limit=limit, offset=offset)
 

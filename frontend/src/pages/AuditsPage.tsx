@@ -44,6 +44,8 @@ const typedLogTabs: Array<{ key: string; label: string }> = [
   { key: 'job', label: '作业日志' }
 ];
 
+export const AUDIT_PAGE_SIZE = 50;
+
 export function safeMetadata(metadata: Record<string, unknown>) {
   return JSON.stringify(
     metadata,
@@ -267,15 +269,27 @@ export function AuditsPage() {
   const [activeTab, setActiveTab] = useState('all');
   const [downloadingCompliance, setDownloadingCompliance] = useState(false);
   const [complianceReport, setComplianceReport] = useState<AuditComplianceReport | null>(null);
+  const [activityPage, setActivityPage] = useState(1);
+  const [loginSessionPage, setLoginSessionPage] = useState(1);
   const summary = useApiData(() => api.get<AuditReportSummary>('/api/v1/audits/reports/summary'), []);
   const events = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/events'), []);
   const operateLogs = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/operate-logs'), []);
-  const activityLogs = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/activity-logs'), []);
+  const activityLogs = useApiData(
+    () => api.get<AuditListResponse>(
+      `/api/v1/audits/activity-logs?limit=${AUDIT_PAGE_SIZE}&offset=${(activityPage - 1) * AUDIT_PAGE_SIZE}`
+    ),
+    [activityPage]
+  );
   const fileTransfers = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/file-transfers'), []);
   const passwordChanges = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/password-changes'), []);
   const jobLogs = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/job-logs'), []);
   const onlineSessions = useApiData(() => api.get<OnlineSessionListResponse>('/api/v1/audits/online-sessions'), []);
-  const loginSessions = useApiData(() => api.get<LoginSessionListResponse>('/api/v1/audits/login-sessions'), []);
+  const loginSessions = useApiData(
+    () => api.get<LoginSessionListResponse>(
+      `/api/v1/audits/login-sessions?limit=${AUDIT_PAGE_SIZE}&offset=${(loginSessionPage - 1) * AUDIT_PAGE_SIZE}`
+    ),
+    [loginSessionPage]
+  );
   const [replayRecordingId, setReplayRecordingId] = useState<number | null>(null);
   const [replayableBySession, setReplayableBySession] = useState<Record<string, number>>({});
 
@@ -376,7 +390,8 @@ export function AuditsPage() {
     source: ReturnType<typeof useApiData<AuditListResponse>>,
     emptyText: string,
     columns?: ColumnsType<AuditEvent>,
-    sortNewest = false
+    sortNewest = false,
+    serverPage?: { current: number; onChange: (page: number) => void }
   ) => (
     <>
       {source.loading ? <LoadingState /> : null}
@@ -388,7 +403,16 @@ export function AuditsPage() {
             ...item,
             graphical_recording_id: item.session_id ? replayableBySession[item.session_id] : undefined
           }))}
-          pagination={{ pageSize: 10 }}
+          pagination={serverPage
+            ? {
+                current: serverPage.current,
+                pageSize: AUDIT_PAGE_SIZE,
+                total: source.data?.total ?? 0,
+                showSizeChanger: false,
+                hideOnSinglePage: true,
+                onChange: serverPage.onChange
+              }
+            : { pageSize: 10 }}
           locale={{ emptyText }}
           columns={columns ?? [
             { title: '时间', dataIndex: 'created_at' },
@@ -486,7 +510,10 @@ export function AuditsPage() {
                   typedSources[tab.key],
                   columns ? '还没有记录' : `暂无${tab.label}。`,
                   columns,
-                  Boolean(columns)
+                  tab.key !== 'activity' && Boolean(columns),
+                  tab.key === 'activity'
+                    ? { current: activityPage, onChange: setActivityPage }
+                    : undefined
                 )
               };
             }),
@@ -503,8 +530,15 @@ export function AuditsPage() {
                   {!loginSessions.loading && !loginSessions.error ? (
                     <Table
                       rowKey="sid"
-                      dataSource={[...(loginSessions.data?.items ?? [])].sort((left, right) => right.issued_at.localeCompare(left.issued_at))}
-                      pagination={{ pageSize: 10 }}
+                      dataSource={loginSessions.data?.items ?? []}
+                      pagination={{
+                        current: loginSessionPage,
+                        pageSize: AUDIT_PAGE_SIZE,
+                        total: loginSessions.data?.total ?? 0,
+                        showSizeChanger: false,
+                        hideOnSinglePage: true,
+                        onChange: setLoginSessionPage
+                      }}
                       locale={{ emptyText: '没有在线的登录会话' }}
                       columns={[
                         {

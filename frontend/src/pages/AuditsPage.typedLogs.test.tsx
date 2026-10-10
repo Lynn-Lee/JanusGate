@@ -191,7 +191,7 @@ function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; jo
       if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(summary);
       if (url.endsWith('/api/v1/audits/events')) return Response.json(list([]));
       if (url.endsWith('/api/v1/audits/operate-logs')) return Response.json(list(typed.operate));
-      if (url.endsWith('/api/v1/audits/activity-logs')) return Response.json(list([]));
+      if (new URL(url, 'http://localhost').pathname === '/api/v1/audits/activity-logs') return Response.json(list([]));
       if (url.endsWith('/api/v1/audits/file-transfers')) return Response.json(list([]));
       if (url.endsWith('/api/v1/audits/password-changes')) return Response.json(list(typed.password));
       if (url.endsWith('/api/v1/audits/job-logs')) return Response.json(list(typed.job));

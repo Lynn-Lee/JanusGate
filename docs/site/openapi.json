@@ -22985,6 +22985,7 @@
           "audits"
         ],
         "summary": "List Activity Logs",
+        "description": "活动日志按 ``sequence_number`` 降序分页。其它分类列表和合规报表仍升序。",
         "operationId": "list_activity_logs_api_v1_audits_activity_logs_get",
         "security": [
           {
@@ -23466,7 +23467,7 @@
           "audits"
         ],
         "summary": "List Tenant Login Sessions",
-        "description": "当前租户在线登录会话。只含本次进程在 Redis 里登记过的 sid。",
+        "description": "当前租户在线登录会话，按签发时间倒序，``limit``/``offset`` 分页。",
         "operationId": "list_tenant_login_sessions_api_v1_audits_login_sessions_get",
         "security": [
           {
