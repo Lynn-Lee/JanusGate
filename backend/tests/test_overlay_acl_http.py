@@ -9,13 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.database import Base, get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_user, get_redis
 from app.core.security import hash_password
 from app.main import app
 from app.models.acl import LoginAclModel, LoginAssetAclModel, OverlayAclAction
 from app.models.asset import Asset
 from app.models.asset_tree import ASSET_RESOURCE, CONNECT_ACTION, AssetPermissionModel
 from app.models.user import User
+from tests.memory_redis import MemoryRedis
 
 
 @pytest.fixture
@@ -113,6 +114,7 @@ async def test_interactive_login_without_login_acl_still_works(
 ) -> None:
     install_db(session_factory)
     await seed_user(session_factory)
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
     try:
         with TestClient(app) as client:
             response = client.post(

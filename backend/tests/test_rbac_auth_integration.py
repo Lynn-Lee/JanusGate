@@ -9,9 +9,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.database import Base, get_db, get_read_db
+from app.core.deps import get_redis
 from app.core.security import hash_password
 from app.main import app
 from app.models.user import User
+from tests.memory_redis import MemoryRedis
 
 
 @pytest.fixture
@@ -56,6 +58,7 @@ async def test_login_issues_rbac_permissions_for_superuser(
         await session.commit()
 
     install_db(session_factory)
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/auth/login",
@@ -90,6 +93,7 @@ async def test_login_issues_default_user_permissions(
         await session.commit()
 
     install_db(session_factory)
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/auth/login",

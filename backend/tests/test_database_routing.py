@@ -104,6 +104,7 @@ AUDIT_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/api/v1/audits/file-transfers"),
     ("GET", "/api/v1/audits/password-changes"),
     ("GET", "/api/v1/audits/job-logs"),
+    ("GET", "/api/v1/audits/login-sessions"),
     ("GET", "/api/v1/audits/reports/compliance"),
     ("GET", "/api/v1/audits/reports/summary"),
 }

@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 from app.api import auth as auth_api
-from app.api import passkeys as passkeys_api
 from app.api import security_keys as security_keys_api
 from app.core.config import settings
 from app.core.database import Base, get_db, get_read_db
@@ -156,8 +155,6 @@ def api(factory: async_sessionmaker[AsyncSession], redis: MemoryRedis, actor: di
     monkeypatch.setattr(auth_api, "_enforce_login_acl", allow)
     monkeypatch.setattr(security_keys_api, "_enforce_login_acl", allow)
     monkeypatch.setattr(auth_api, "_token_data_for_user", tokens)
-    monkeypatch.setattr(security_keys_api, "_token_data_for_user", tokens)
-    monkeypatch.setattr(passkeys_api, "_token_data_for_user", tokens)
     sms = OkSender()
     email = OkSender()
     monkeypatch.setattr(auth_api, "sms_mfa_sender", sms)
@@ -897,6 +894,7 @@ def test_user_without_security_key_keeps_password_session(monkeypatch: pytest.Mo
     monkeypatch.setattr(auth_api, "_token_data_for_user", _tokens)
     monkeypatch.setattr(auth_api, "create_access_token", lambda payload: f"access:{payload['sub']}")
     monkeypatch.setattr(auth_api, "create_refresh_token", lambda payload: f"refresh:{payload['sub']}")
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
     with TestClient(app) as client:
         response = client.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
     app.dependency_overrides.clear()

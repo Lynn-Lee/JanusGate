@@ -14,16 +14,15 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import _enforce_login_acl, _raise_or_bypass_login_review, _token_data_for_user
+from app.api.auth import (
+    _enforce_login_acl,
+    _raise_or_bypass_login_review,
+    issue_login_tokens,
+)
 from app.api.security_keys import security_key_login_response
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
-from app.core.security import (
-    bind_login_session,
-    create_access_token,
-    create_mfa_token,
-    create_refresh_token,
-)
+from app.core.security import create_mfa_token
 from app.models.user import User
 from app.schemas.auth import TokenResponse
 from app.schemas.oauth2 import (
@@ -238,11 +237,11 @@ async def callback(
                 "next": safe_oauth2_next_url(state_payload.get("next")),
             }
         else:
-            token_data = bind_login_session(await _token_data_for_user(db, user))
+            issued = await issue_login_tokens(db, user, request, "oauth2", redis)
             ticket_payload = {
                 "kind": "tokens",
-                "access_token": create_access_token(token_data),
-                "refresh_token": create_refresh_token(token_data),
+                "access_token": issued.access_token,
+                "refresh_token": issued.refresh_token,
                 "next": safe_oauth2_next_url(state_payload.get("next")),
             }
         ticket = secrets.token_urlsafe(32)

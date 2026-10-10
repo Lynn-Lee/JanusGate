@@ -6,23 +6,18 @@ import json
 import secrets
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import _token_data_for_user
+from app.api.auth import issue_login_tokens
 from app.api.security_keys import security_key_login_response
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
-from app.core.security import (
-    bind_login_session,
-    create_access_token,
-    create_mfa_token,
-    create_refresh_token,
-)
+from app.core.security import create_mfa_token
 from app.models.passkey import PasskeyCredential
 from app.models.user import User
 from app.schemas.auth import TokenResponse
@@ -166,6 +161,7 @@ async def login_options(data: PasskeyLoginOptionsRequest, redis: Redis = Depends
 @router.post("/login", response_model=TokenResponse)
 async def login_passkey(
     data: PasskeyLoginRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
@@ -215,11 +211,7 @@ async def login_passkey(
             mfa_method=method,
             two_fa_token=create_mfa_token({"sub": str(account.id), "username": account.username, "mfa_method": method}),
         )
-    token_data = bind_login_session(await _token_data_for_user(db, account))
-    return TokenResponse(
-        access_token=create_access_token(token_data),
-        refresh_token=create_refresh_token(token_data),
-    )
+    return await issue_login_tokens(db, account, request, "passkey", redis)
 
 
 async def _consume(redis: Redis, key: str) -> str | None:

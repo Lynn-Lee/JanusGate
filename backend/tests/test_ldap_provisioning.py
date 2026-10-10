@@ -85,10 +85,18 @@ class FakeConnection:
 
 
 class FakeRedis:
-    """CI 不起 Redis：只实现 current_user 用到的 get，JWT 黑名单查询恒为未命中。"""
+    """CI 不起 Redis。get 恒为未命中；set/delete 供登录会话登记，不保存值。"""
 
     async def get(self, key: str) -> None:
         return None
+
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
+        del key, value, ex, nx
+        return True
+
+    async def delete(self, key: str) -> int:
+        del key
+        return 1
 
 
 class RecordingAudit:

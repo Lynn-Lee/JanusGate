@@ -9,11 +9,12 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 | JumpServer | JanusGate category | 写入 | 列表 |
 | --- | --- | --- | --- |
 | OperateLog | `operate` | 见下方「已落账」。另保留 `POST /api/v1/audits/operate-logs` | `GET /api/v1/audits/operate-logs` |
-| ActivityLog | `activity`（列表同时包含 `auth` / `session`） | `POST /api/v1/audits/activity-logs`。登录活动自动写入未接 | `GET /api/v1/audits/activity-logs` |
+| ActivityLog | `activity`（列表同时包含 `auth` / `session`） | `POST /api/v1/audits/activity-logs`；登录成功/失败、登出、强制下线自动写入 | `GET /api/v1/audits/activity-logs` |
 | FTPLog | `file_transfer` | 连接器 `POST /api/v1/connectors/{connector_id}/file-transfers` | `GET /api/v1/audits/file-transfers` |
 | PasswordChangeLog | `password_change` | 登录自助改密；`credential.rotate` 成功和失败 | `GET /api/v1/audits/password-changes` |
 | JobLog | `job` | `ansible.playbook` 与 `job.adhoc` 的 `completed` / `failed` 各一条 | `GET /api/v1/audits/job-logs` |
 | UserSession | 在线 PAM 会话 | 读 `sessions` 未关闭状态 | `GET /api/v1/audits/online-sessions` |
+| 登录会话 | Redis `login-session:{sid}` | 8 个登录签发点登记；不建表 | `GET /api/v1/audits/login-sessions` |
 
 通用列表 `GET /api/v1/audits/events` 增加可选 `category` 过滤。所有分类写入仍走 `AuditService.create_event`：租户序号、`previous_event_hash`、SHA-256 `event_hash`、SIEM 与合规报表/WORM 不变。
 
@@ -35,21 +36,25 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 | `asset.create` / `asset.update` / `asset.delete` | `operate` | `POST/PATCH/DELETE /api/v1/assets/` | 写入时保存 `resource_name`（资产名），删除后仍可显示。更新只记 `changed_fields` 字段名 |
 | `account.create` / `account.update` | `operate` | `POST/PATCH /api/v1/accounts/` | `resource_name` 是账号名。创建另记协议、资产 id。更新只记改过的字段名，不记值 |
 | `account.rotation.schedule` | `operate` | `POST /api/v1/accounts/{id}/rotations` | `resource_name`、轮换 id、协议。这是发起轮换，不是轮换结果 |
-| `password.change` | `password_change` | `POST /api/v1/auth/password/change` | 自助改密。不记旧密码或新密码 |
+| `password.change` | `password_change` | `POST /api/v1/auth/password/change` | 自助改密。不记旧密码或新密码。控制台账号列显示「登录密码」 |
+| `auth.login.succeeded` | `activity` | `issue_login_tokens`（口令、TOTP、短信、邮件、安全密钥、通行密钥、OIDC、OAuth2、CAS、SAML） | `method`、`sid`、`ip`、`user_agent`。审计失败不影响登录 |
+| `auth.login.failed` | `activity` | `POST /api/v1/auth/login` 返回 401；`/login/2fa` 的 TOTP、短信、邮件验证码错误 | 尝试的用户名截断 120 字。不记密码或验证码，也不写能区分「用户不存在」和「密码错误」的原因。无效 2FA 票据和安全密钥要求不记这条 |
+| `auth.logout` | `activity` | `POST /api/v1/auth/logout` | 当前 `sid`。没有 `sid` 的旧令牌返回 204，不写吊销键 |
+| `auth.session.revoked` | `activity` | `POST /api/v1/audits/login-sessions/{sid}/revoke` | 操作人和被踢的 `sid`、用户名。仅 admin |
 | `credential.rotate` | `password_change` | `CredentialRotationWorker.run_due_rotations` 与 `CredentialRotateWorkerHandler.__call__` | 成功和失败都记。metadata 为 `rotation_id`、`protocol`、`status`、`account_username`、`asset_name`。不记失败原因原文。操作人用 `requested_by`，空白则记 `system` |
 | `job.completed` / `job.failed` | `job` | `AnsiblePlaybookWorkerHandler._record_run`、`AnsibleAdhocWorkerHandler._record_run` | `job_type` 为 `ansible.playbook` 或 `job.adhoc`。metadata 含 playbook 名、check mode、目标数、错误码。`running` 不写。`sync_job_execution` 不写，避免一次终态双写 |
 
 控制台仍是 `/audits` 里的「操作日志 / 改密日志 / 作业日志」三个已有标签，按时间新到旧排列，空态都是「还没有记录」。三个标签只在页内做小映射，对不上的值回退显示原始 `event_type`。没有过滤、导出或详情抽屉，也没有新页面或新导航。
 
 - 操作日志：时间、操作人、动作（创建 / 更新 / 删除 / 发起轮换）、资源（`资产 · 名称` 或 `账号 · 名称`）、摘要（更新为「修改了：字段名」，其它为「—」）。
-- 改密日志：时间、操作人（无发起人时显示「系统」）、账号（`账号名 @ 资产名`）、方式（自助改密 / 轮换）、结果（成功 / 失败，不显示错误原文）。
+- 改密日志：时间、操作人（无发起人时显示「系统」）、账号（轮换为 `账号名 @ 资产名`；自助改密为「登录密码」）、方式（自助改密 / 轮换）、结果（成功 / 失败，不显示错误原文）。
+- 活动日志：时间、用户、事件、方式、IP、结果，新到旧。登录成功和失败的事件都显示「登录」，结果列区分成功/失败。失败用户名后加灰字「（尝试）」，不做链接。登出显示「登出」。强制下线显示「被强制下线（操作人：用户名）」。不显示失败原因，也不显示 UA。没有方式时显示「—」。
 - 作业日志：时间、发起人、作业类型（`Playbook：名称`，检查模式追加「（检查模式）」；临时命令显示「临时命令」）、目标数、结果。
 
 ## 未接的动作
 
 这些不在本切片里，文档不把它们写成待办：
 
-- 登录活动、在线会话和踢下线
 - 管理员重置密码
 - RBAC、ACL、用户组以及其它资源的操作日志
 - 过滤、导出、保留期
@@ -73,13 +78,20 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 - metadata 继续走 `redact_metadata`（password / token / secret / credential 等）
 - 改密日志不记录旧/新密码或 Vault `secret_id`
 - 作业日志丢弃 `stdout` / `stderr` / `inventory` / `output`
-- 在线会话不返回 `connection_url`、`connection_token_id`
-- 读接口要 `audit:read`（或 `admin`）；连接器入库要 `connectors:write`（或 `admin`）
+- 在线 PAM 会话不返回 `connection_url`、`connection_token_id`
+- 登录会话列表不含令牌。IP 是 `request.client.host`；经反向代理时这是代理地址，不读 `X-Forwarded-For`
+- 读接口要 `audit:read`（或 `admin`）；强制下线只要 `admin`，`audit:write` 不够。跨租户或不存在返回 404。连接器入库要 `connectors:write`（或 `admin`）
+- Redis 不可用时，登录返回 503「暂时无法登录」，列表和强制下线返回 503「暂时无法访问登录会话」，访问校验和 refresh 返回 401。登出时若吊销写入失败返回 503「暂时无法登出」；若访问校验已经因 Redis 不可用拒绝，则先返回 401
+- 会话记录和 `jwt:revoked-sid` 的 TTL 等于签发当时的 refresh 寿命（默认 7 天）。刷新令牌沿用原 `sid`，不延长这条 TTL，也不在列表里再记一行。Redis 重启或 TTL 到期后列表清空，已踢下线的标记也一并丢失，历史只留在活动日志
+- OIDC、OAuth2、CAS、SAML 在回调时就签发会话。用户不来换票时，这条会话仍占着列表，直到 TTL 到期
+- 本切片上线前签发、令牌里没有 `sid` 的会话不会出现在列表里，强制下线也踢不掉，最长随 refresh 过期
 - 查询强制当前用户 `tenant_id`，不接受前端传入 tenant
 
 ## 控制台
 
-`/audits` 增加标签页：全部事件、操作日志、活动日志、文件传输、改密日志、作业日志、在线会话。详情抽屉仍只展示脱敏 metadata。
+`/audits` 的标签页：全部事件、操作日志、活动日志、文件传输、改密日志、作业日志、登录会话、在线 PAM 会话。详情抽屉仍只展示脱敏 metadata。
+
+登录会话页头固定一行灰字：「仅列出本次上线后签发的登录会话；会话缓存重启后列表会清空，历史登录记录请看活动日志。」空态是「没有在线的登录会话」。管理员看到自己的当前会话时有灰色标签「当前会话」。操作列只对 admin 显示，按钮是「强制下线」。确认正文是「下线后该会话立即失效，对方需要重新登录。」踢自己当前会话时改为「这是你当前的会话，下线后你将被登出。」确认后回到登录页。成功提示「已下线」；404 刷新列表并提示「该会话已不在线」；其它错误提示「下线失败」。
 
 `/sessions` 提供创建会话共享和加入观察入口；分享 Token 只在创建响应中展示，不回显连接地址或凭据。
 实时观察事件可用 `scripts/phase6-session-observation-redis-smoke.sh` 在真实 Redis pub/sub 上验证；

@@ -6,13 +6,13 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from redis.asyncio import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import (
+    _token_sid,
     current_user,
     get_redis,
     login_session_id,
@@ -58,6 +58,17 @@ from app.services.ldap_provisioning import (
     audit_ldap_login_denied,
     resolve_or_provision_ldap_user,
 )
+from app.services.login_sessions import (
+    LoginSessionUnavailableError,
+    client_ip,
+    client_user_agent,
+    read_token_block_flags,
+    record_login_failed,
+    record_login_succeeded,
+    record_logout,
+    register_login_session,
+    revoke_login_sid,
+)
 from app.services.mfa_method import SECURITY_KEY, mfa_token_for, security_key_required
 from app.services.radius_auth import RadiusAuthenticator
 from app.services.sms_mfa import (
@@ -97,6 +108,26 @@ async def login(
     data: LoginRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> TokenResponse:
+    try:
+        return await _login_with_password(data, request, db, redis)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            await record_login_failed(
+                username=data.username,
+                method="password",
+                ip=client_ip(request),
+                tenant_id=await _tenant_id_for_username(db, data.username),
+            )
+        raise
+
+
+async def _login_with_password(
+    data: LoginRequest,
+    request: Request,
+    db: AsyncSession,
+    redis: Redis,
 ) -> TokenResponse:
     user = await AuthService.authenticate(db, data.username, data.password)
     if user is None and settings.LDAP_ENABLED:
@@ -144,11 +175,20 @@ async def login(
             mfa_method="email",
         )
 
-    token_data = bind_login_session(await _token_data_for_user(db, user))
-    return TokenResponse(
-        access_token=create_access_token(token_data),
-        refresh_token=create_refresh_token(token_data),
-    )
+    return await issue_login_tokens(db, user, request, "password", redis)
+
+
+async def _tenant_id_for_username(db: AsyncSession, username: str) -> str:
+    """失败审计落到已有用户的租户。查不到或查询失败时用 default，不改变 401 响应。"""
+
+    try:
+        result = await db.execute(select(User.tenant_id).where(User.username == username))
+        tenant = result.scalar_one_or_none()
+    except Exception:
+        return "default"
+    if not tenant:
+        return "default"
+    return str(tenant)
 
 
 async def _authenticate_ldap(username: str, password: str) -> ExternalIdentity | None:
@@ -429,21 +469,20 @@ async def login_2fa(
         raise HTTPException(status_code=401, detail="无法登录")
     if method == "email":
         if not await consume_email_code(redis, user_id=user.id, code=data.totp_code):
+            await _record_second_factor_failure(user, request, "email")
             raise HTTPException(status_code=400, detail="验证码错误")
     elif method == "sms":
         if not await consume_sms_code(redis, user_id=user.id, code=data.totp_code):
+            await _record_second_factor_failure(user, request, "sms")
             raise HTTPException(status_code=400, detail="验证码错误")
     elif not await AuthService.verify_totp(db, user.id, data.totp_code):
+        await _record_second_factor_failure(user, request, "totp")
         raise HTTPException(status_code=400, detail="TOTP 验证码错误")
     review = await _enforce_login_acl(db, user, request)
     if review is not None:
         await _raise_or_bypass_login_review(db, user, review)
-    token_data = bind_login_session(
-        await _token_data_for_user(db, user, extra={"2fa_verified": True})
-    )
-    return TokenResponse(
-        access_token=create_access_token(token_data),
-        refresh_token=create_refresh_token(token_data),
+    return await issue_login_tokens(
+        db, user, request, method, redis, extra={"2fa_verified": True}
     )
 
 
@@ -463,10 +502,12 @@ async def refresh_token_endpoint(
     if not jti:
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
     try:
-        blacklisted = await redis.get(f"jwt:blacklist:{jti}")
-    except (ConnectionError, RedisConnectionError):
+        blacklisted, sid_revoked = await read_token_block_flags(
+            redis, jti=jti, sid=_token_sid(payload)
+        )
+    except LoginSessionUnavailableError:
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期") from None
-    if blacklisted:
+    if blacklisted or sid_revoked:
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
     user_id = cast(str, payload.get("sub"))
     result = await db.execute(select(User).where(cast(Any, User.id) == int(user_id)))
@@ -495,6 +536,33 @@ async def refresh_token_endpoint(
     return TokenResponse(
         access_token=create_access_token(token_data),
         refresh_token=create_refresh_token(token_data),
+    )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(
+    request: Request,
+    redis: Redis = Depends(get_redis),
+    user: dict[str, Any] = Depends(current_user),
+) -> None:
+    """吊销当前登录会话。没有 sid 的旧令牌无法按会话吊销，仍返回 204。"""
+
+    sid = user.get("sid")
+    if not isinstance(sid, str) or not sid:
+        return None
+    try:
+        await revoke_login_sid(redis, sid)
+    except LoginSessionUnavailableError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="暂时无法登出") from None
+    await record_logout(
+        actor={
+            "id": str(user.get("id") or ""),
+            "username": str(user.get("username") or ""),
+            "tenant_id": str(user.get("tenant_id") or "default"),
+            "permissions": list(user.get("permissions") or []),
+        },
+        sid=sid,
+        ip=client_ip(request),
     )
 
 
@@ -782,6 +850,55 @@ def _coerce_datetime(value: Any) -> datetime | None:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
+
+
+async def _record_second_factor_failure(user: User, request: Request, method: str) -> None:
+    await record_login_failed(
+        username=str(user.username),
+        method=method,
+        ip=client_ip(request),
+        tenant_id=str(getattr(user, "tenant_id", None) or "default"),
+    )
+
+
+async def issue_login_tokens(
+    db: AsyncSession,
+    user: User,
+    request: Request,
+    method: str,
+    redis: Redis,
+    *,
+    extra: dict[str, Any] | None = None,
+) -> TokenResponse:
+    """8 个登录签发点的唯一出口。刷新令牌不走这里。"""
+
+    token_data = bind_login_session(await _token_data_for_user(db, user, extra=extra))
+    sid = str(token_data["sid"])
+    issued_at = datetime.now(UTC)
+    ip = client_ip(request)
+    user_agent = client_user_agent(request)
+    access_token = create_access_token(token_data)
+    refresh_token = create_refresh_token(token_data)
+    try:
+        await register_login_session(
+            redis,
+            sid=sid,
+            user=user,
+            method=method,
+            ip=ip,
+            user_agent=user_agent,
+            issued_at=issued_at,
+        )
+    except LoginSessionUnavailableError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="暂时无法登录") from None
+    await record_login_succeeded(
+        user=user,
+        method=method,
+        sid=sid,
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return TokenResponse(access_token=access_token, refresh_token=refresh_token)
 
 
 async def _token_data_for_user(
