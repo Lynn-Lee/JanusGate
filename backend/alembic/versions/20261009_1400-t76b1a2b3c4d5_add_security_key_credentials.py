@@ -4,7 +4,7 @@ Revision ID: t76b1a2b3c4d5
 Revises: t74l1a2b3c4d5
 Create Date: 2026-10-09 14:00:00.000000
 
-down_revision 接在 dev 头 t74l1a2b3c4d5 上。尾刀 t76n 尚未进入 dev；它合入时把自己的迁移改挂到 t76bs1a2b3c4d5，不要改本修订。
+down_revision 接在 t74l1a2b3c4d5 上。t20w1a2b3c4d5 接在 t76bs1a2b3c4d5 之后，t76n1a2b3c4d5 已改挂到 t20w1a2b3c4d5，不要改本修订。
 
 """
 from collections.abc import Sequence

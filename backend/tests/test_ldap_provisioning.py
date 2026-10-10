@@ -196,7 +196,7 @@ async def test_switch_off_keeps_bind_only_behavior(
 
     assert response.status_code == 401
     assert await _users(factory) == []
-    assert audit.events == []
+    assert [payload.event_type for payload, _ in audit.events] == ["ldap.login_denied"]
 
 
 # ② 开关 true：首登建号、可登录、零角色/零组/零资产权限（仅登录链既有的内置普通用户基线）。
@@ -879,3 +879,71 @@ async def test_local_user_local_login_unchanged(
     [user] = await _users(factory)
     assert _sub(ok) == str(user.id)
     assert audit.events == []
+
+
+# ---- ldap.login_denied 审计；auth_type 忽略大小写与首尾空格 ----
+
+
+@pytest.mark.parametrize(
+    ("seeds", "reason"),
+    [
+        ([("u1", "shared@dir.test"), ("u2", "shared@dir.test")], "ambiguous_match"),
+        ([], "no_local_ldap_user"),
+    ],
+)
+async def test_off_switch_denial_writes_ldap_login_denied_audit(
+    off_client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    directory: FakeDirectory,
+    audit: RecordingAudit,
+    seeds: list[tuple[str, str]],
+    reason: str,
+) -> None:
+    for username, email in seeds:
+        await _seed_ldap(factory, username, email)
+    dn = directory.add("nina", "Ldap-Pw-S3cret", mail="shared@dir.test", displayName="Nina Raw")
+
+    denied = _login(off_client, "nina", "Ldap-Pw-S3cret")
+    wrong_password = _login(off_client, "nina", "not-the-pw")
+
+    assert denied.status_code == wrong_password.status_code == 401
+    assert denied.content == wrong_password.content
+    assert _failure_body(denied) == _failure_body(wrong_password)
+    [(payload, actor)] = audit.events  # bind 失败（密码错）不写审计
+    assert payload.event_type == "ldap.login_denied"
+    assert payload.category == "auth"
+    assert payload.metadata == {"reason": reason, "username": "nina", "tenant_id": TENANT}
+    assert actor == {"id": "anonymous", "username": "nina", "tenant_id": TENANT}
+    recorded = json.dumps(payload.model_dump(mode="json"), ensure_ascii=False) + json.dumps(actor)
+    for raw in ("Ldap-Pw-S3cret", "not-the-pw", "shared@dir.test", dn, "ou=people", "Nina Raw"):
+        assert raw not in recorded
+
+
+@pytest.mark.parametrize("auto_provision", [False, True])
+@pytest.mark.parametrize("auth_type", ["LDAP", " ldap "])
+async def test_mixed_case_or_padded_ldap_auth_type_is_treated_as_ldap(
+    client: TestClient,
+    factory: async_sessionmaker[AsyncSession],
+    directory: FakeDirectory,
+    audit: RecordingAudit,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_type: str,
+    auto_provision: bool,
+) -> None:
+    monkeypatch.setattr(settings, "LDAP_AUTO_PROVISION", auto_provision)
+    await _seed(
+        factory,
+        username="ivy",
+        email="ivy@corp.test",
+        tenant_id=TENANT,
+        password_hash=hash_password("Legacy-Local-Pw-1"),
+        auth_type=auth_type,
+    )
+    directory.add("ivy", "ldap-pw", mail="ivy@corp.test")
+
+    assert _login(client, "ivy", "Legacy-Local-Pw-1").status_code == 401
+    via_ldap = _login(client, "ivy", "ldap-pw")
+    assert via_ldap.status_code == 200
+    [user] = await _users(factory)
+    assert _sub(via_ldap) == str(user.id)
+    assert audit.of("ldap.login_denied") == audit.of("user.provision_denied") == []
