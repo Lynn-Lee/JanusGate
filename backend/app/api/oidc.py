@@ -1,6 +1,7 @@
 """OIDC 设置与登录路由（#t76）。"""
 from __future__ import annotations
 
+import logging
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -26,6 +27,7 @@ from app.schemas.oidc import (
     OidcSettingsResponse,
     OidcSettingsUpdate,
 )
+from app.services.auth_public_error import AUTH_PUBLIC_ERROR_CODES, auth_public_error
 from app.services.login_rate_limit import login_attempt_blocked
 from app.services.oidc import (
     DEFAULT_SCOPES,
@@ -36,8 +38,10 @@ from app.services.oidc import (
     oidc_service,
     safe_next_url,
 )
+from app.services.safe_exception import log_redacted_exception
 from app.tenancy.scope import actor_scope_from_user
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth/oidc", tags=["OIDC"])
 
 
@@ -107,7 +111,8 @@ async def update_oidc_settings(
             scopes=data.scopes,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        log_redacted_exception(logger, "oidc settings rejected", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
+        raise HTTPException(status_code=400, detail=auth_public_error(exc)) from exc
     return _settings_response(provider, request=request)
 
 
@@ -141,7 +146,8 @@ async def oidc_start(
             callback_url=callback_url,
             next_url=next_url,
         )
-    except Exception:
+    except Exception as exc:
+        log_redacted_exception(logger, "oidc start failed", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
         return _fail_redirect()
     return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
 
@@ -183,10 +189,10 @@ async def oidc_callback(
         if review is not None:
             await _raise_or_bypass_login_review(db, user, review)
     except HTTPException as exc:
-        if exc.status_code == 403:
-            return _fail_redirect()
+        log_redacted_exception(logger, "oidc callback rejected", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
         return _fail_redirect()
-    except Exception:
+    except Exception as exc:
+        log_redacted_exception(logger, "oidc callback failed", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
         return _fail_redirect()
 
     next_path = safe_next_url(str(state_payload.get("next") or "/assets"))

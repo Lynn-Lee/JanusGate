@@ -36,7 +36,7 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 | `asset.create` / `asset.update` / `asset.delete` | `operate` | `POST/PATCH/DELETE /api/v1/assets/` | 写入时保存 `resource_name`（资产名），删除后仍可显示。更新只记 `changed_fields` 字段名 |
 | `account.create` / `account.update` | `operate` | `POST/PATCH /api/v1/accounts/` | `resource_name` 是账号名。创建另记协议、资产 id。更新只记改过的字段名，不记值 |
 | `account.rotation.schedule` | `operate` | `POST /api/v1/accounts/{id}/rotations` | `resource_name`、轮换 id、协议。这是发起轮换，不是轮换结果 |
-| `password.change` | `password_change` | `POST /api/v1/auth/password/change` | 自助改密。不记旧密码或新密码。控制台账号列显示「登录密码」 |
+| `password.change` | `password_change` | `POST /api/v1/auth/password/change` | 自助改密。不记旧密码或新密码。metadata 另存登录用户名 `account_username`。控制台账号列仍显示「登录密码」，不读这个字段 |
 | `auth.login.succeeded` | `activity` | `issue_login_tokens`（口令、TOTP、短信、邮件、安全密钥、通行密钥、OIDC、OAuth2、CAS、SAML） | `method`、`sid`、`ip`、`user_agent`。审计失败不影响登录 |
 | `auth.login.failed` | `activity` | `POST /api/v1/auth/login` 返回 401；`/login/2fa` 的 TOTP、短信、邮件验证码错误 | 尝试的用户名截断 120 字。不记密码或验证码，也不写能区分「用户不存在」和「密码错误」的原因。无效 2FA 票据和安全密钥要求不记这条。同一用户名在一个窗口内达到失败限额后，后续请求不再写这条 |
 | `auth.login.rate_limited` | `activity` | 登录限流拒绝 | 每个限流键每个 60 秒窗口只写一条。`dimension` 为 `username` 或 `ip`，另有 `method`、截断后的 `attempted_username`、`ip`、`rejected_count`、`status=rate_limited`。不查用户，操作人匿名，租户为 `default`。同一窗口里其余被拒请求只计 `janusgate_login_rate_limited_total` |

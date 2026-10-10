@@ -17,6 +17,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.user import ApiKey, User
+from app.services.auth_type_norm import normalize_auth_type
 from app.services.leak_passwords import reject_if_leaked
 from app.services.password_history import (
     enqueue_password_history,
@@ -31,7 +32,7 @@ DIRECTORY_MANAGED_MESSAGE = "LDAP 来源用户的密码由目录管理，不能�
 
 
 def _is_directory_managed(user: User) -> bool:
-    return (user.auth_type or "").strip().lower() in _DIRECTORY_MANAGED_AUTH_TYPES
+    return normalize_auth_type(user.auth_type) in _DIRECTORY_MANAGED_AUTH_TYPES
 
 
 def _reject_directory_managed_password(user: User) -> None:

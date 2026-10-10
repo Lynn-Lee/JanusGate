@@ -928,7 +928,10 @@ async def test_off_switch_denial_writes_ldap_login_denied_audit(
 
 
 @pytest.mark.parametrize("auto_provision", [False, True])
-@pytest.mark.parametrize("auth_type", ["LDAP", " ldap "])
+@pytest.mark.parametrize(
+    "auth_type",
+    ["LDAP", " ldap ", "ldap\t", "ldap\n", "ldap\r", "\tLdap\r\n"],
+)
 async def test_mixed_case_or_padded_ldap_auth_type_is_treated_as_ldap(
     client: TestClient,
     factory: async_sessionmaker[AsyncSession],

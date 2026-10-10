@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 from typing import Any, cast
 from urllib.parse import quote, urlencode
@@ -31,11 +32,14 @@ from app.schemas.cas import (
     CasSettingsResponse,
     CasSettingsUpdate,
 )
+from app.services.auth_public_error import AUTH_PUBLIC_ERROR_CODES, auth_public_error
 from app.services.cas_auth import CasServiceValidator, build_login_url, validate_cas_server_url
 from app.services.login_rate_limit import login_attempt_blocked
 from app.services.oidc import frontend_base_url, safe_next_url
+from app.services.safe_exception import log_redacted_exception
 from app.tenancy.scope import actor_scope_from_user
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth/cas", tags=["CAS"])
 cas_validator = CasServiceValidator()
 CAS_LOGIN_FAIL = "无法登录"
@@ -102,7 +106,8 @@ async def update_cas_settings(
     try:
         server_url = validate_cas_server_url(data.server_url) if data.server_url.strip() else ""
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        log_redacted_exception(logger, "cas settings rejected", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
+        raise HTTPException(status_code=400, detail=auth_public_error(exc)) from exc
     if data.enabled and (not server_url or not data.display_name.strip()):
         raise HTTPException(status_code=400, detail="CAS_CONFIGURATION_INCOMPLETE")
     provider = await _get_provider(db, tenant_id)
@@ -155,7 +160,8 @@ async def start(
     )
     try:
         login_url = build_login_url(server_url=provider.server_url, service_url=f"{service_url}?state={state}")
-    except ValueError:
+    except ValueError as exc:
+        log_redacted_exception(logger, "cas start failed", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
         return _fail_redirect(request)
     return RedirectResponse(url=login_url, status_code=status.HTTP_302_FOUND)
 
@@ -229,7 +235,8 @@ async def callback(
             }
         frontend_ticket = secrets.token_urlsafe(32)
         await redis.set(f"{TICKET_PREFIX}{frontend_ticket}", json.dumps(ticket_payload), ex=TICKET_TTL_SECONDS)
-    except Exception:
+    except Exception as exc:
+        log_redacted_exception(logger, "cas callback failed", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
         return _fail_redirect(request)
     return RedirectResponse(
         url=f"{frontend_base_url()}/login?{urlencode({'ticket': frontend_ticket, 'provider': 'cas'})}",

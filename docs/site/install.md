@@ -182,7 +182,7 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 
 续约失败先取消且不 ack。handler 在 45 秒内结束时循环继续。宽限后仍 pending 才 `os._exit(1)`，由 Compose `restart: unless-stopped` 或 Kubernetes `restartPolicy: Always` 重启。停机宽限 60 秒必须大于 45 秒加 1 秒关闭余量。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时一起调高容器宽限。宽限内结束的作业超时仍按超时落库并 ack。重启后要等 360 秒最小空闲才取回同一条消息。
 
-启用顺序：先 `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5`），再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在现场验收通过前不要做最后一步。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5`（`auth_type` 规范化）；库已经在 head 时再指定这个祖先修订会报错。
+启用顺序：先 `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5`），再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在现场验收通过前不要做最后一步。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5` 和当前 head `t76w1a2b3c4d5`（`auth_type` 规范化，后者再去掉首尾制表符、回车和换行）；库已经在 head 时再指定这个祖先修订会报错。
 
 容器宽限期是 60 秒，理由见上一节。只读根文件系统，`/tmp` 是 emptyDir（Compose 用 `tmpfs`）。环境变量是 `ANSIBLE_RUNTIME_ROOT`、`WORKER_HEARTBEAT_FILE`、`WORKER_READY_FILE`。worker 进程没有 `/metrics`。`janusgate_automation_dead_letters_total` 只在 worker 内存里。`janusgate_automation_audit_key_release_failures_total` 由 API 审计路径写入，出现在 API 的 `/metrics`。详见 `deploy/README.md` 和操作 Runbook「Worker 退出与重启」。
 

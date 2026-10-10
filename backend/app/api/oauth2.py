@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import secrets
 from typing import Any, cast
 from urllib.parse import quote, urlencode
@@ -31,6 +32,7 @@ from app.schemas.oauth2 import (
     OAuth2SettingsResponse,
     OAuth2SettingsUpdate,
 )
+from app.services.auth_public_error import AUTH_PUBLIC_ERROR_CODES, auth_public_error
 from app.services.login_rate_limit import login_attempt_blocked
 from app.services.oauth2 import (
     DEFAULT_SCOPES,
@@ -43,7 +45,10 @@ from app.services.oauth2 import (
     oauth2_provider_service,
     safe_oauth2_next_url,
 )
+from app.services.safe_exception import log_redacted_exception
 from app.tenancy.scope import actor_scope_from_user
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth/oauth2", tags=["OAuth2"])
 oauth2_service = OAuth2Service()
@@ -133,7 +138,10 @@ async def update_settings(
             scopes=data.scopes,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        log_redacted_exception(
+            logger, "oauth2 settings rejected", exc, allowlist=AUTH_PUBLIC_ERROR_CODES
+        )
+        raise HTTPException(status_code=400, detail=auth_public_error(exc)) from exc
     return _settings_response(provider, request)
 
 
@@ -179,7 +187,8 @@ async def start(
             code_challenge=challenge,
             next_url=safe_oauth2_next_url(next_url),
         )
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as exc:
+        log_redacted_exception(logger, "oauth2 start failed", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
         return _fail_redirect(request)
     return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
 
@@ -251,7 +260,10 @@ async def callback(
         await redis.set(
             f"{TICKET_REDIS_PREFIX}{ticket}", json.dumps(ticket_payload), ex=TICKET_TTL_SECONDS
         )
-    except Exception:
+    except Exception as exc:
+        log_redacted_exception(
+            logger, "oauth2 callback failed", exc, allowlist=AUTH_PUBLIC_ERROR_CODES
+        )
         return _fail_redirect(request)
     return RedirectResponse(
         url=f"{_frontend_base_url(request)}/login?{urlencode({'ticket': ticket, 'provider': 'oauth2'})}",

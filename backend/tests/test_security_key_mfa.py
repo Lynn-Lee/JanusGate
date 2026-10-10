@@ -1386,3 +1386,128 @@ async def test_redis_connection_error_on_me_and_refresh_is_401(
     refreshed = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
     assert refreshed.status_code == 401
     assert refreshed.json()["detail"] == "refresh_token 无效或已过期"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_last_key_deletes_lock_the_user_row(
+    factory: async_sessionmaker[AsyncSession],
+    redis: MemoryRedis,
+) -> None:
+    """第二把删除要等第一把提交后再数剩余密钥。
+
+    SQLite 不执行 FOR UPDATE。这里用同一把锁模拟 PostgreSQL 把行锁留到 commit，
+    并断言删除路径编出来的语句在 PostgreSQL 上带 FOR UPDATE。
+    """
+
+    import asyncio
+
+    from sqlalchemy import func
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.ext.asyncio import AsyncSession as SessionType
+
+    from app.api.security_keys import DeleteRequest, _sync_flag, delete_security_key
+
+    user_id = await _add_user(factory, security_key_mfa_enabled=True)
+    async with factory() as session:
+        now = datetime.now(UTC)
+        session.add_all(
+            [
+                SecurityKeyCredential(
+                    user_id=user_id,
+                    tenant_id="tenant-a",
+                    credential_id=b"key-one-bytes-0001",
+                    public_key_spki=b"spki",
+                    sign_count=0,
+                    name="one",
+                    created_at=now,
+                ),
+                SecurityKeyCredential(
+                    user_id=user_id,
+                    tenant_id="tenant-a",
+                    credential_id=b"key-two-bytes-0002",
+                    public_key_spki=b"spki",
+                    sign_count=0,
+                    name="two",
+                    created_at=now,
+                ),
+            ]
+        )
+        await session.commit()
+        rows = list(
+            (await session.scalars(select(SecurityKeyCredential).where(SecurityKeyCredential.user_id == user_id))).all()
+        )
+    key_ids = [int(row.id) for row in rows]
+    assert len(key_ids) == 2
+    for _key_id, token in zip(key_ids, ("step-up-token-one", "step-up-token-two"), strict=True):
+        redis.values[f"security-key:step-up:{token}"] = json.dumps({"user_id": user_id, "purpose": "delete"})
+
+    gate = asyncio.Lock()
+    entered = 0
+    first_inside = asyncio.Event()
+    release_first = asyncio.Event()
+    locked_sql: list[str] = []
+    original_execute = SessionType.execute
+    original_commit = SessionType.commit
+    original_sync = _sync_flag
+
+    async def execute(self: SessionType, statement: object, *args: object, **kwargs: object) -> object:
+        if getattr(statement, "_for_update_arg", None) is not None:
+            locked_sql.append(str(statement.compile(dialect=postgresql.dialect())))  # type: ignore[attr-defined]
+            await gate.acquire()
+            self._test_row_lock = True  # type: ignore[attr-defined]
+        return await original_execute(self, statement, *args, **kwargs)  # type: ignore[arg-type]
+
+    async def commit(self: SessionType, *args: object, **kwargs: object) -> None:
+        try:
+            await original_commit(self, *args, **kwargs)  # type: ignore[arg-type]
+        finally:
+            if getattr(self, "_test_row_lock", False):
+                self._test_row_lock = False  # type: ignore[attr-defined]
+                gate.release()
+
+    async def pausing(db: AsyncSession, account: User) -> int:
+        nonlocal entered
+        entered += 1
+        if entered == 1:
+            first_inside.set()
+            await release_first.wait()
+        return await original_sync(db, account)
+
+    SessionType.execute = execute  # type: ignore[method-assign]
+    SessionType.commit = commit  # type: ignore[method-assign]
+    security_keys_api._sync_flag = pausing
+    actor = {"id": user_id, "username": "alice", "tenant_id": "tenant-a", "permissions": ["assets:read"]}
+    try:
+        async def run(key_id: int, token: str) -> None:
+            async with factory() as session:
+                await delete_security_key(
+                    key_id,
+                    DeleteRequest(step_up_token=token),
+                    session,
+                    redis,  # type: ignore[arg-type]
+                    actor,
+                )
+
+        first = asyncio.create_task(run(key_ids[0], "step-up-token-one"))
+        await asyncio.wait_for(first_inside.wait(), timeout=2)
+        assert entered == 1
+        second = asyncio.create_task(run(key_ids[1], "step-up-token-two"))
+        await asyncio.sleep(0.05)
+        assert entered == 1
+        release_first.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=2)
+    finally:
+        SessionType.execute = original_execute  # type: ignore[method-assign]
+        SessionType.commit = original_commit  # type: ignore[method-assign]
+        security_keys_api._sync_flag = original_sync
+
+    assert locked_sql
+    assert all("FOR UPDATE" in sql for sql in locked_sql)
+    async with factory() as session:
+        account = await session.get(User, user_id)
+        remaining = await session.scalar(
+            select(func.count()).select_from(SecurityKeyCredential).where(SecurityKeyCredential.user_id == user_id)
+        )
+    assert account is not None
+    assert account.security_key_mfa_enabled is False
+    assert int(remaining or 0) == 0

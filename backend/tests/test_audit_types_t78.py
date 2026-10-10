@@ -247,6 +247,7 @@ async def test_password_change_route_writes_redacted_log(audit_db, monkeypatch: 
     assert "OldPass-123" not in str(item)
     assert "NewPass-123" not in str(item)
     assert item["metadata"]["status"] == "completed"
+    assert item["metadata"]["account_username"] == "alice"
     del auth_api
 
 

@@ -1,6 +1,7 @@
 """Session Gateway API routes."""
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, NoReturn, cast
@@ -63,6 +64,8 @@ from app.graphical.recording import (
 )
 from app.policy.decision import PolicyDecisionService
 from app.services.endpoint_router import SqlAlchemyEndpointRouter
+from app.services.safe_exception import log_redacted_exception
+from app.services.session_public_error import SESSION_LOG_ALLOWLIST, session_public_error
 from app.workflows.audit import WorkflowAuditSink
 
 if TYPE_CHECKING:
@@ -137,9 +140,11 @@ _K8S_HTTPS_CA_DENY_REASONS = frozenset(
     }
 )
 K8S_HTTPS_CA_DENIED_COPY = "无法连接（需要 HTTPS 和 CA）"
+logger = logging.getLogger(__name__)
 
 
 def _raise_connect_denied(exc: BaseException) -> NoReturn:
+    log_redacted_exception(logger, "session connect denied", exc, allowlist=SESSION_LOG_ALLOWLIST)
     reason = getattr(exc, "code", None) or str(exc)
     if reason in _ASSET_CONNECT_DENY_REASONS:
         raise HTTPException(status_code=404, detail="资产不存在") from exc
@@ -166,7 +171,7 @@ def _raise_connect_denied(exc: BaseException) -> NoReturn:
         raise HTTPException(status_code=403, detail="无法连接") from exc
     if "没有权限" in str(reason) or "越权" in str(reason):
         raise HTTPException(status_code=403, detail="无法连接") from exc
-    raise HTTPException(status_code=403, detail=reason) from exc
+    raise HTTPException(status_code=403, detail=session_public_error(exc)) from exc
 
 
 async def _tenant_policy_client(
@@ -337,7 +342,8 @@ async def issue_connection_token(
     except PermissionError as exc:
         _raise_connect_denied(exc)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        log_redacted_exception(logger, "connection token rejected", exc, allowlist=SESSION_LOG_ALLOWLIST)
+        raise HTTPException(status_code=400, detail=session_public_error(exc)) from exc
     return SessionConnectionTokenResponse.from_issue(issue)
 
 
@@ -393,7 +399,8 @@ async def issue_graphical_token(
     except PermissionError as exc:
         _raise_connect_denied(exc)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        log_redacted_exception(logger, "graphical token rejected", exc, allowlist=SESSION_LOG_ALLOWLIST)
+        raise HTTPException(status_code=400, detail=session_public_error(exc)) from exc
     return GraphicalSessionTokenResponse(
         lease_id=issue.lease_id,
         graphical_ticket=issue.ticket,
@@ -624,7 +631,10 @@ async def create_session(
         ):
             _raise_connect_denied(exc)
         if isinstance(exc, ValueError):
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            log_redacted_exception(
+                logger, "session create rejected", exc, allowlist=SESSION_LOG_ALLOWLIST
+            )
+            raise HTTPException(status_code=400, detail=session_public_error(exc)) from exc
         raise
     return SessionResponse.from_record(session)
 
@@ -643,9 +653,11 @@ async def close_session(
             reason=data.reason,
         )
     except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        log_redacted_exception(logger, "session close rejected", exc, allowlist=SESSION_LOG_ALLOWLIST)
+        raise HTTPException(status_code=403, detail=session_public_error(exc)) from exc
     except ValueError as exc:
-        detail = str(exc)
+        log_redacted_exception(logger, "session close rejected", exc, allowlist=SESSION_LOG_ALLOWLIST)
+        detail = session_public_error(exc)
         status_code = 404 if detail == "SESSION_NOT_FOUND" else 400
         raise HTTPException(status_code=status_code, detail=detail) from exc
     return SessionResponse.from_record(session)

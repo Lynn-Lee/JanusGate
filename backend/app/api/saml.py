@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import secrets
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -29,8 +30,10 @@ from app.models.saml import SamlProvider
 from app.models.user import User
 from app.schemas.auth import TokenResponse
 from app.schemas.cas import CasExchangeRequest, CasLoginOptionResponse
+from app.services.auth_public_error import AUTH_PUBLIC_ERROR_CODES, auth_public_error
 from app.services.login_rate_limit import login_attempt_blocked
 from app.services.oidc import frontend_base_url, safe_next_url
+from app.services.safe_exception import log_redacted_exception
 from app.services.saml_auth import (
     build_redirect_url,
     parse_verified_username,
@@ -38,6 +41,7 @@ from app.services.saml_auth import (
     validate_sso_url,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth/saml", tags=["SAML2"])
 SAML_LOGIN_FAIL = "无法登录"
 STATE_PREFIX = "saml:state:"
@@ -121,7 +125,8 @@ async def update_saml_settings(
     try:
         sso_url = validate_sso_url(data.sso_url) if data.sso_url.strip() else ""
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        log_redacted_exception(logger, "saml settings rejected", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
+        raise HTTPException(status_code=400, detail=auth_public_error(exc)) from exc
     provider = await _get_provider(db, tenant_id)
     if provider is None:
         provider = SamlProvider(id=secrets.token_hex(16), tenant_id=tenant_id)
@@ -130,7 +135,10 @@ async def update_saml_settings(
         try:
             provider.certificate_pem = validate_idp_certificate(data.certificate_pem)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            log_redacted_exception(
+                logger, "saml certificate rejected", exc, allowlist=AUTH_PUBLIC_ERROR_CODES
+            )
+            raise HTTPException(status_code=400, detail=auth_public_error(exc)) from exc
     if data.enabled and (not sso_url or not data.display_name.strip() or not provider.certificate_pem):
         raise HTTPException(status_code=400, detail="SAML_CONFIGURATION_INCOMPLETE")
     provider.enabled = data.enabled
@@ -187,7 +195,8 @@ async def start(
             issuer=settings.SAML_SP_ENTITY_ID,
             relay_state=relay_state,
         )
-    except ValueError:
+    except ValueError as exc:
+        log_redacted_exception(logger, "saml start failed", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
         return _fail_redirect()
     return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
 
@@ -261,7 +270,8 @@ async def acs(
             }
         ticket = secrets.token_urlsafe(32)
         await redis.set(f"{TICKET_PREFIX}{ticket}", json.dumps(ticket_payload), ex=TICKET_TTL_SECONDS)
-    except Exception:
+    except Exception as exc:
+        log_redacted_exception(logger, "saml acs failed", exc, allowlist=AUTH_PUBLIC_ERROR_CODES)
         return _fail_redirect()
     return RedirectResponse(
         url=f"{frontend_base_url()}/login?{urlencode({'ticket': ticket, 'provider': 'saml'})}",

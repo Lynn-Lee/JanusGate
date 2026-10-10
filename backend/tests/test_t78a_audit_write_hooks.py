@@ -708,10 +708,12 @@ def test_slice_does_not_touch_auth_or_add_migrations() -> None:
     assert "record_operate_after_commit" not in auth
     assert "record_job_terminal" not in auth
     versions = list((BACKEND_ROOT / "alembic/versions").glob("*.py"))
-    # dev 在 t20w1a2b3c4d5 合入后是 40。t76n1a2b3c4d5 接在 t20w 之后，现为 41。
-    assert len(versions) == 41
+    # dev 在 t20w1a2b3c4d5 合入后是 40。t76n1a2b3c4d5 接在 t20w 之后为 41。
+    # auth 空白收口增加 t76w1a2b3c4d5，接在 t76n 之后，现为 42。
+    assert len(versions) == 42
     assert any("t20w1a2b3c4d5" in path.name for path in versions)
     assert any("t76n1a2b3c4d5" in path.name for path in versions)
+    assert any("t76w1a2b3c4d5" in path.name for path in versions)
     routes = (BACKEND_ROOT / "app/api/audits/routes.py").read_text(encoding="utf-8")
     assert routes.count('"/operate-logs"') == 2
 
