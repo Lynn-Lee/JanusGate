@@ -53,6 +53,14 @@ jobs:
       - name: Validate docs OpenAPI export
         run: cd .. && scripts/export-openapi-json.sh docs/site/openapi.json
 
+      - name: Fail if OpenAPI export drifted
+        run: |
+          cd ..
+          if ! git diff --exit-code -- docs/site/openapi.json; then
+            echo "docs/site/openapi.json does not match the generated export. Run scripts/export-openapi-json.sh and commit docs/site/openapi.json." >&2
+            exit 1
+          fi
+
       - name: Validate docs site static package
         run: cd .. && scripts/build-docs-site.sh dist/docs-site
 

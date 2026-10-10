@@ -411,7 +411,7 @@ WHERE job_type IN (
 abandoned automation handler still running after shutdown grace; exiting process reason=<renewal_failure|sigterm|job_timeout>
 ```
 
-Compose 的 worker 服务是 `restart: unless-stopped`。Kubernetes Deployment 的 `restartPolicy` 是 `Always`。重启后不会立刻重取同一条消息：`XAUTOCLAIM` 要等最小空闲（默认 360 秒）。未 ack 的消息留在 PEL，所以退出码 1 不会马上打成崩溃循环。
+Compose 的 worker 服务是 `restart: unless-stopped`。`docker stop` 或 `compose down` 之后的退出码 1 不会被 `unless-stopped` 再拉起，这是正常停机，不是故障。Kubernetes Deployment 的 `restartPolicy` 是 `Always`。重启后不会立刻重取同一条消息：`XAUTOCLAIM` 要等最小空闲（默认 360 秒）。未 ack 的消息留在 PEL，所以退出码 1 不会马上打成崩溃循环。
 
 告警看重启次数，不要等 worker 的 `/metrics`。Kubernetes 用 `kube_pod_container_status_restarts_total`。Compose 用 `docker inspect` 的 `RestartCount`。同时匹配上面的退出日志。
 
