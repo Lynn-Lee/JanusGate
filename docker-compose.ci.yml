@@ -1,0 +1,8 @@
+# CI-only overlay. Loaded when COMPOSE_FILE=docker-compose.yml:docker-compose.ci.yml.
+# User deploys do not set COMPOSE_FILE, so docker compose config stays on Docker Hub.
+# Digests are the same multi-arch indexes as docker-compose.yml.
+services:
+  postgres:
+    image: ${JANUSGATE_POSTGRES_REGISTRY:-mirror.gcr.io/library}/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+  redis:
+    image: ${JANUSGATE_REDIS_REGISTRY:-mirror.gcr.io/library}/redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499

@@ -215,9 +215,13 @@ jobs:
       SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key-32
       JANUSGATE_IMAGE_REGISTRY: public.ecr.aws/docker/library
       JANUSGATE_GUACD_REGISTRY: mirror.gcr.io/guacamole
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Pre-pull postgres and redis
+        run: scripts/ci-prepull-data-images.sh
 
       - name: Write CI Compose env file
         run: |
@@ -245,6 +249,7 @@ jobs:
     env:
       JANUSGATE_IMAGE_REGISTRY: public.ecr.aws/docker/library
       JANUSGATE_GUACD_REGISTRY: mirror.gcr.io/guacamole
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
     steps:
       - name: Checkout
         uses: actions/checkout@v4

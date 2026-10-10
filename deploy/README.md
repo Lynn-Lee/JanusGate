@@ -23,7 +23,7 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `deploy/monitoring/phase5-alertmanager.yaml`：Alertmanager 路由基线（phase5/janusgate-backend → `janusgate-incident`）
 - `deploy/helm/janusgate/values-ha.yaml`：Phase 5 #t53 HA overlay（`replicaCount: 2` + Redis token store；默认 `values.yaml` 仍为单副本）
 - Trivy high/critical vulnerability gate：对仓库文件系统执行高危/严重漏洞扫描
-- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR。用户部署默认仍从 Docker Hub 拉镜像。CI 才把 `BASE_REGISTRY` / `JANUSGATE_IMAGE_REGISTRY` 设为 `public.ecr.aws/docker/library`，把 `JANUSGATE_GUACD_REGISTRY` 设为 `mirror.gcr.io/guacamole`。Buildx 的 `moby/buildkit` 只在 CI 使用 `mirror.gcr.io`。更新 digest：`docker buildx imagetools inspect docker.io/library/<image>:<tag>`，把 index `Digest` 写回 tag 后面。
+- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR。用户部署默认仍从 Docker Hub 拉镜像。CI 才把 `BASE_REGISTRY` / `JANUSGATE_IMAGE_REGISTRY` 设为 `public.ecr.aws/docker/library`，把 `JANUSGATE_GUACD_REGISTRY` 设为 `mirror.gcr.io/guacamole`。CI 的 `COMPOSE_FILE` 额外加载 `docker-compose.ci.yml`，只把 postgres 和 redis 指到 `mirror.gcr.io/library`（digest 不变），并在 `compose up` 前按 mirror → ECR Public → Docker Hub 预拉取，每个仓库最多 3 次、间隔 5/10/20 秒。Buildx 的 `moby/buildkit` 只在 CI 使用 `mirror.gcr.io`。更新 digest：`docker buildx imagetools inspect docker.io/library/<image>:<tag>`，把 index `Digest` 写回 tag 后面。
 - release tag SBOM：对已推送的 backend 镜像 digest 生成 SPDX JSON SBOM artifact
 - release tag Cosign signing：通过 GitHub OIDC 对 backend 镜像 digest 执行 keyless signing
 - `helm lint deploy/helm/janusgate`：Helm chart 基础校验
@@ -74,7 +74,7 @@ docker compose down -v
 - `JANUSGATE_GUACD_REGISTRY` 默认 `docker.io/guacamole`（后面接 `/guacd`）。
 - Dockerfile 的 `BASE_REGISTRY` 默认 `docker.io/library`。Compose 用 `JANUSGATE_IMAGE_REGISTRY` 传入。未设置这些变量时 `docker compose config` 渲染 `docker.io`。
 
-CI 设置 `JANUSGATE_IMAGE_REGISTRY=public.ecr.aws/docker/library`、`JANUSGATE_GUACD_REGISTRY=mirror.gcr.io/guacamole`、`BASE_REGISTRY=public.ecr.aws/docker/library`。脚本在变量为空时仍回到 Docker Hub。
+CI 设置 `JANUSGATE_IMAGE_REGISTRY=public.ecr.aws/docker/library`、`JANUSGATE_GUACD_REGISTRY=mirror.gcr.io/guacamole`、`BASE_REGISTRY=public.ecr.aws/docker/library`。同一 CI 通过 `docker-compose.ci.yml` 把 postgres 和 redis 改到 `mirror.gcr.io/library`，digest 与 Docker Hub 相同；`compose up` 前会预拉取这两张镜像。未设置 `COMPOSE_FILE` 时 `docker compose config` 仍渲染 `docker.io`。脚本在变量为空时仍回到 Docker Hub。
 
 中国大陆：把同一 index 镜像同步到自己的 ACR 命名空间后，设 `JANUSGATE_IMAGE_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。仓库是 `<namespace>/postgres` 这类路径，所以变量是前缀。digest 只有整份多架构 index 原样复制才一致（`docker buildx imagetools create`、`skopeo copy --all --preserve-digests` 或 `crane copy`）。单架构 `docker pull` 再 tag、push 会改掉 index digest。
 
