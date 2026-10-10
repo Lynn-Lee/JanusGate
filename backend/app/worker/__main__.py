@@ -13,18 +13,21 @@ import os
 from pathlib import Path
 
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal
 from app.core.redis import create_redis_client
+from app.services.automation_scheduler import AutomationDueScheduler
 from app.services.automation_worker import (
     CONTAINER_WRITABLE_ROOT,
     DEFAULT_HEARTBEAT_FILE,
     DEFAULT_READY_FILE,
+    AutomationJobQueue,
     AutomationWorker,
     claim_min_idle_ms,
     default_consumer_name,
 )
+from app.services.credential_rotation import VaultBoundCredentialRotator
 from app.worker.assembly import build_automation_handlers
 from app.worker.redis_stream import RedisStreamAdapter
+from app.worker.sessions import create_worker_database
 
 logger = logging.getLogger(__name__)
 
@@ -58,19 +61,41 @@ def _is_under_tmp(path: Path) -> bool:
 
 async def _run(heartbeat: Path, ready: Path) -> None:
     redis = create_redis_client()
-    worker = AutomationWorker(
-        redis=RedisStreamAdapter(redis),
-        handlers=build_automation_handlers(),
-        consumer_name=default_consumer_name(),
-        heartbeat_path=heartbeat,
-        ready_path=ready,
-        session_factory=AsyncSessionLocal,
-        claim_min_idle_ms=claim_min_idle_ms(settings.ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS),
+    database = create_worker_database(
+        settings=settings,
+        statement_timeout_ms=settings.WORKER_STATEMENT_TIMEOUT_MS,
+        lock_timeout_ms=settings.WORKER_LOCK_TIMEOUT_MS,
     )
+    stream = RedisStreamAdapter(redis)
+    try:
+        worker = AutomationWorker(
+            redis=stream,
+            handlers=build_automation_handlers(session_factory=database.session_factory),
+            consumer_name=default_consumer_name(),
+            heartbeat_path=heartbeat,
+            ready_path=ready,
+            session_factory=database.session_factory,
+            claim_min_idle_ms=claim_min_idle_ms(settings.ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS),
+            renew_safety_seconds=settings.AUTOMATION_RENEW_SAFETY_SECONDS,
+            job_timeouts=settings.automation_job_timeouts(),
+            scheduler_lock_ttl_ms=settings.AUTOMATION_SCHEDULER_LOCK_TTL_MS,
+            consumer_idle_cleanup_ms=settings.AUTOMATION_CONSUMER_IDLE_CLEANUP_MS,
+            scheduler=AutomationDueScheduler(
+                session_factory=database.session_factory,
+                queue=AutomationJobQueue(redis=stream),
+                rotator=VaultBoundCredentialRotator(provider=settings.VAULT_PROVIDER),
+            ),
+        )
+    except ValueError as exc:
+        logger.error("%s", type(exc).__name__)
+        await redis.aclose()
+        await database.close()
+        raise SystemExit(1) from exc
     try:
         await worker.serve()
     finally:
         await redis.aclose()
+        await database.close()
 
 
 def main() -> None:

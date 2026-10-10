@@ -70,6 +70,11 @@ class _FakeRedis:
         self.dead_meta: list[tuple[int | None, bool]] = []
         self.events: list[str] = []
         self.session_factory = None
+        self.claim_empty = False
+        self.consumers: list[dict[str, str | int]] = []
+        self.deleted_consumers: list[str] = []
+        self.lock_results: list[bool] | None = None
+        self.lock_calls = 0
 
     async def xadd(
         self,
@@ -175,6 +180,8 @@ class _FakeRedis:
         if self.renew_failures:
             self.renew_failures -= 1
             raise RedisConnectionError("temporary blip")
+        if self.claim_empty:
+            return []
         for message_id in message_ids:
             self.idle_ms[message_id] = 0
             self.owner[message_id] = consumername
@@ -189,6 +196,26 @@ class _FakeRedis:
         self.events.append("ack")
         self.acks.append(message_id)
         return 1
+
+    async def xlen(self, name: str) -> int:
+        del name
+        return len(self.dead)
+
+    async def xinfo_consumers(self, name: str, groupname: str) -> list[dict[str, str | int]]:
+        del name, groupname
+        return list(self.consumers)
+
+    async def xgroup_delconsumer(self, name: str, groupname: str, consumername: str) -> int:
+        del name, groupname
+        self.deleted_consumers.append(consumername)
+        return 1
+
+    async def try_scheduler_lock(self, key: str, owner: str, ttl_ms: int) -> bool:
+        del key, owner, ttl_ms
+        self.lock_calls += 1
+        if not self.lock_results:
+            return False
+        return self.lock_results.pop(0)
 
 
 def _message(message_id: str, job_type: str = "asset.scan") -> tuple[str, dict[str, str]]:
@@ -214,6 +241,9 @@ def _worker(
     ready: Path | None = None,
     redis_backoff_initial_seconds: float = 0.01,
     redis_backoff_max_seconds: float = 0.05,
+    renew_safety_seconds: float = 300.0,
+    job_timeout_seconds: float = 300.0,
+    scheduler=None,
 ) -> AutomationWorker:
     return AutomationWorker(
         redis=redis,
@@ -227,6 +257,9 @@ def _worker(
         max_delivery_attempts=MAX_DELIVERY_ATTEMPTS,
         redis_backoff_initial_seconds=redis_backoff_initial_seconds,
         redis_backoff_max_seconds=redis_backoff_max_seconds,
+        renew_safety_seconds=renew_safety_seconds,
+        job_timeout_seconds=job_timeout_seconds,
+        scheduler=scheduler,
     )
 
 
@@ -1170,3 +1203,199 @@ class _CursorRedis:
     async def xack(self, name: str, groupname: str, message_id: str) -> int:
         del name, groupname, message_id
         return 1
+
+
+def test_renew_safety_and_job_timeouts_stay_under_claim_idle() -> None:
+    from app.services.automation_worker import DEFAULT_JOB_TIMEOUT_SECONDS, RENEW_SAFETY_SECONDS
+
+    assert RENEW_SAFETY_SECONDS == 300
+    assert DEFAULT_JOB_TIMEOUT_SECONDS == 300
+    assert RENEW_SAFETY_SECONDS < CLAIM_MIN_IDLE_MS / 1000
+    assert DEFAULT_JOB_TIMEOUT_SECONDS < CLAIM_MIN_IDLE_MS / 1000
+    with pytest.raises(ValueError, match="AUTOMATION_RENEW_SAFETY_NOT_BELOW_CLAIM_IDLE"):
+        AutomationWorker(
+            redis=_FakeRedis(),
+            handlers={},
+            renew_safety_seconds=360,
+            claim_min_idle_ms=360_000,
+        )
+
+
+@pytest.mark.asyncio
+async def test_empty_claim_renewal_cancels_without_ack(tmp_path: Path) -> None:
+    redis = _FakeRedis()
+    redis.claim_empty = True
+    redis.new_messages.append(_message("11-0"))
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def handler(**kwargs: object) -> None:
+        del kwargs
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    worker = _worker(redis, handler, heartbeat=tmp_path / "beat")
+    task = asyncio.create_task(worker.serve())
+    await asyncio.wait_for(started.wait(), timeout=2)
+    await asyncio.wait_for(cancelled.wait(), timeout=2)
+    assert "11-0" not in redis.acks
+    rendered = metrics_registry.render()
+    assert "janusgate_automation_claim_renewal_cancellations_total 1\n" in rendered
+    worker.request_stop()
+    await asyncio.wait_for(task, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_stale_renewal_window_cancels_without_ack(tmp_path: Path) -> None:
+    redis = _FakeRedis()
+    redis.renew_failures = 20
+    redis.new_messages.append(_message("12-0"))
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def handler(**kwargs: object) -> None:
+        del kwargs
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    worker = _worker(
+        redis,
+        handler,
+        heartbeat=tmp_path / "beat",
+        renew_safety_seconds=0.05,
+    )
+    task = asyncio.create_task(worker.serve())
+    await asyncio.wait_for(started.wait(), timeout=2)
+    await asyncio.wait_for(cancelled.wait(), timeout=2)
+    assert "12-0" not in redis.acks
+    assert "janusgate_automation_claim_renewal_cancellations_total 1\n" in metrics_registry.render()
+    worker.request_stop()
+    await asyncio.wait_for(task, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_stuck_job_times_out_and_the_queue_continues(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    redis = _FakeRedis()
+    redis.session_factory = session_factory
+    redis.new_messages.append(_message("13-0", "asset.scan"))
+    redis.new_messages.append(_message("14-0", "asset.scan"))
+    second = asyncio.Event()
+
+    async def handler(**kwargs: object) -> None:
+        if kwargs["message_id"] == "13-0":
+            await asyncio.sleep(30)
+        second.set()
+
+    worker = _worker(
+        redis,
+        handler,
+        heartbeat=tmp_path / "beat",
+        session_factory=session_factory,
+        job_timeout_seconds=0.1,
+    )
+    task = asyncio.create_task(worker.serve())
+    await asyncio.wait_for(second.wait(), timeout=2)
+    worker.request_stop()
+    await asyncio.wait_for(task, timeout=2)
+    assert "13-0" in redis.acks
+    assert "14-0" in redis.acks
+    async with session_factory() as session:
+        run = await session.get(AutomationJobRun, "13-0")
+    assert run is not None
+    assert run.status == "failed"
+    assert run.error_code == "AUTOMATION_SCAN_TIMED_OUT"
+
+
+@pytest.mark.asyncio
+async def test_missing_job_execution_is_acked_without_running(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    redis = _FakeRedis()
+    redis.new_messages.append(
+        (
+            "15-0",
+            {
+                "tenant_id": "tenant-a",
+                "job_type": "ansible.playbook",
+                "requested_by": "user-1",
+                "payload_json": '{"job_id":7,"playbook_name":"site.yml"}',
+                "payload_format": "json",
+            },
+        )
+    )
+    called = asyncio.Event()
+
+    async def handler(**kwargs: object) -> None:
+        del kwargs
+        called.set()
+
+    worker = _worker(
+        redis,
+        handler,
+        heartbeat=tmp_path / "beat",
+        session_factory=session_factory,
+    )
+    await _serve_one(worker, redis)
+    assert called.is_set() is False
+    assert redis.acks == ["15-0"]
+    assert "janusgate_automation_missing_run_refusals_total 1\n" in metrics_registry.render()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_stops_when_the_lock_is_lost(tmp_path: Path) -> None:
+    redis = _FakeRedis()
+    redis.lock_results = [True, False, False, False]
+    calls = 0
+
+    class _Scheduler:
+        async def run_due(self) -> None:
+            nonlocal calls
+            calls += 1
+
+    worker = _worker(
+        redis,
+        _noop,
+        heartbeat=tmp_path / "beat",
+        scheduler=_Scheduler(),
+    )
+    task = asyncio.create_task(worker.serve())
+    for _ in range(40):
+        if redis.lock_calls >= 2 and calls == 1:
+            break
+        await asyncio.sleep(0.02)
+    worker.request_stop()
+    await asyncio.wait_for(task, timeout=2)
+    assert calls == 1
+    assert redis.lock_calls >= 2
+
+
+@pytest.mark.asyncio
+async def test_startup_deletes_only_idle_consumers_without_pending(tmp_path: Path) -> None:
+    redis = _FakeRedis()
+    redis.consumers = [
+        {"name": "old-worker", "pending": 0, "idle": 4_000_000},
+        {"name": "busy-worker", "pending": 2, "idle": 4_000_000},
+        {"name": "fresh-worker", "pending": 0, "idle": 10},
+        {"name": "pod-a-1", "pending": 0, "idle": 9_000_000},
+    ]
+    worker = _worker(redis, _noop, heartbeat=tmp_path / "beat")
+    task = asyncio.create_task(worker.serve())
+    for _ in range(40):
+        if redis.deleted_consumers:
+            break
+        await asyncio.sleep(0.02)
+    worker.request_stop()
+    await asyncio.wait_for(task, timeout=2)
+    assert redis.deleted_consumers == ["old-worker"]

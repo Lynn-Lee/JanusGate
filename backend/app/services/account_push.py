@@ -1,6 +1,7 @@
 """#t73 account.push automation: Vault unwrap → SSH/SFTP authorized_keys upsert (mockable)."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from collections.abc import Awaitable
 from dataclasses import dataclass
@@ -12,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connectors.host_key_trust import HostKeyTrustStore
-from app.connectors.ssh_channel import SshChannel, SshCredential, SshTarget
+from app.connectors.ssh_channel import SshChannel, SshChannelError, SshCredential, SshTarget
+from app.core.config import settings
 from app.models.account import Account, AccountRisk
 from app.models.asset import Asset
 from app.models.automation import AutomationJobRun
@@ -152,6 +154,9 @@ def _pubkey_match_token(line: str) -> str:
 class SftpAuthorizedKeysPusher:
     """使用现有 SSH/SFTP 栈写入 authorized_keys（.ssh 700 / authorized_keys 600）。"""
 
+    def __init__(self, *, operation_timeout: float | None = None) -> None:
+        self._operation_timeout = operation_timeout
+
     async def push(
         self,
         *,
@@ -168,16 +173,19 @@ class SftpAuthorizedKeysPusher:
         )
         credential = SshCredential(private_key=private_key_plaintext)
         channel = await SshChannel.open(ssh_target, credential)
+        timeout = (
+            settings.SSH_OPERATION_TIMEOUT_SECONDS
+            if self._operation_timeout is None
+            else self._operation_timeout
+        )
         try:
-            sftp = await channel.start_sftp()
+            sftp = await _await_sftp(channel.start_sftp(), timeout=timeout, channel=channel)
             try:
-                await _ensure_ssh_dir(sftp)
-                remote_path = ".ssh/authorized_keys"
-                existing = await _read_text_if_exists(sftp, remote_path)
-                payload = upsert_authorized_keys_content(existing, public_key_line).encode("utf-8")
-                async with sftp.open(remote_path, "wb") as handle:
-                    await handle.write(payload)
-                await sftp.chmod(remote_path, 0o600)
+                await _await_sftp(
+                    _write_authorized_keys(sftp, public_key_line),
+                    timeout=timeout,
+                    channel=channel,
+                )
             finally:
                 with_context = getattr(sftp, "exit", None)
                 if callable(with_context):
@@ -185,6 +193,49 @@ class SftpAuthorizedKeysPusher:
                         sftp.exit()
         finally:
             await channel.close()
+
+
+async def _write_authorized_keys(sftp: asyncssh.SFTPClient, public_key_line: str) -> None:
+    await _ensure_ssh_dir(sftp)
+    remote_path = ".ssh/authorized_keys"
+    existing = await _read_text_if_exists(sftp, remote_path)
+    payload = upsert_authorized_keys_content(existing, public_key_line).encode("utf-8")
+    async with sftp.open(remote_path, "wb") as handle:
+        await handle.write(payload)
+    await sftp.chmod(remote_path, 0o600)
+
+
+def _drop_task_result(task: asyncio.Task[object]) -> None:
+    if task.cancelled():
+        return
+    task.exception()
+
+
+async def _await_sftp[T](
+    awaitable: Awaitable[T],
+    *,
+    timeout: float,
+    channel: SshChannel,
+) -> T:
+    """SFTP 读写挂起时按操作超时失败；任务被取消时立刻断开。
+
+    读请求还挂在服务端时，asyncssh 会在取消路径里等待 CLOSE 响应，这个等待要等读结束才返回。
+    因此把操作放进独立任务并 shield，取消或超时先 abort 连接，而不是等 CLOSE。
+    """
+
+    inner: asyncio.Task[T] = asyncio.ensure_future(awaitable)
+    try:
+        return await asyncio.wait_for(asyncio.shield(inner), timeout=timeout)
+    except TimeoutError as exc:
+        channel.abort()
+        inner.cancel()
+        inner.add_done_callback(_drop_task_result)
+        raise SshChannelError("SSH_SFTP_TIMEOUT", "sftp operation timed out") from exc
+    except asyncio.CancelledError:
+        channel.abort()
+        inner.cancel()
+        inner.add_done_callback(_drop_task_result)
+        raise
 
 
 async def _ensure_ssh_dir(sftp: asyncssh.SFTPClient) -> None:

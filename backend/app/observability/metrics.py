@@ -31,6 +31,9 @@ class PrometheusMetricsRegistry:
         self._audit_write_failures = 0
         self._automation_dead_letters = 0
         self._automation_audit_key_release_failures = 0
+        self._automation_claim_renewal_cancellations = 0
+        self._automation_missing_run_refusals = 0
+        self._automation_dead_letter_stream_length = 0
 
     def record_audit_write_failure(self) -> None:
         """业务已经提交、审计写入失败时加一。指标不带租户或资源标签。"""
@@ -46,6 +49,21 @@ class PrometheusMetricsRegistry:
         """删除 ``automation_job_audit_keys`` 去重键失败时加一。不带审计正文。"""
 
         self._automation_audit_key_release_failures += 1
+
+    def record_automation_claim_renewal_cancellation(self) -> None:
+        """续约失败后取消在途作业、且不 ack 时加一。不带消息 ID。"""
+
+        self._automation_claim_renewal_cancellations += 1
+
+    def record_automation_missing_run_refusal(self) -> None:
+        """消息对应的已提交 run 不存在、因而 ack 且不执行时加一。"""
+
+        self._automation_missing_run_refusals += 1
+
+    def set_automation_dead_letter_stream_length(self, length: int) -> None:
+        """死信流当前长度。近似 MAXLEN 裁剪没有精确删除条数，用这个 gauge 代替。"""
+
+        self._automation_dead_letter_stream_length = max(0, int(length))
 
     def record_http_request(
         self,
@@ -112,6 +130,18 @@ class PrometheusMetricsRegistry:
                 "# TYPE janusgate_automation_audit_key_release_failures_total counter",
                 "janusgate_automation_audit_key_release_failures_total "
                 f"{self._automation_audit_key_release_failures}",
+                "# HELP janusgate_automation_claim_renewal_cancellations_total In-flight jobs cancelled after claim renewal failed, without ack.",
+                "# TYPE janusgate_automation_claim_renewal_cancellations_total counter",
+                "janusgate_automation_claim_renewal_cancellations_total "
+                f"{self._automation_claim_renewal_cancellations}",
+                "# HELP janusgate_automation_missing_run_refusals_total Messages acked without running because the committed run row was missing.",
+                "# TYPE janusgate_automation_missing_run_refusals_total counter",
+                "janusgate_automation_missing_run_refusals_total "
+                f"{self._automation_missing_run_refusals}",
+                "# HELP janusgate_automation_dead_letter_stream_length Current length of the automation dead-letter stream.",
+                "# TYPE janusgate_automation_dead_letter_stream_length gauge",
+                "janusgate_automation_dead_letter_stream_length "
+                f"{self._automation_dead_letter_stream_length}",
             ]
         )
         return "\n".join(lines) + "\n"
@@ -121,6 +151,9 @@ class PrometheusMetricsRegistry:
         self._audit_write_failures = 0
         self._automation_dead_letters = 0
         self._automation_audit_key_release_failures = 0
+        self._automation_claim_renewal_cancellations = 0
+        self._automation_missing_run_refusals = 0
+        self._automation_dead_letter_stream_length = 0
 
 
 metrics_registry = PrometheusMetricsRegistry()

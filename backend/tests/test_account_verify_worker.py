@@ -148,3 +148,34 @@ async def test_account_verify_enqueue_rejects_credential_payload() -> None:
                 payload={"account_id": 1, key: "nope"},
             )
     assert "password" in SENSITIVE_PAYLOAD_KEYS
+
+
+@pytest.mark.asyncio
+async def test_verify_enqueue_failure_restores_previous_status(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from app.api.accounts import _commit_status_then_enqueue
+    from app.services.automation_worker import AutomationQueueUnavailableError
+
+    await seed_ssh_account(session_factory)
+    async with session_factory() as session:
+        account = await session.get(Account, 1)
+        assert account is not None
+        account.verify_status = "success"
+        await session.commit()
+
+        async def _down() -> str:
+            raise AutomationQueueUnavailableError()
+
+        with pytest.raises(AutomationQueueUnavailableError):
+            await _commit_status_then_enqueue(
+                session,
+                account,
+                status_attr="verify_status",
+                verifying_value="verifying",
+                enqueue=_down,
+            )
+    async with session_factory() as session:
+        account = await session.get(Account, 1)
+    assert account is not None
+    assert account.verify_status == "success"
