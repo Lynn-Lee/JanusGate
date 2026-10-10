@@ -156,7 +156,7 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 - 同一条消息投递超过 5 次，或 `credential.rotate` / `account.change_secret` 撞上 `automation_job_runs.message_id` 主键时：先把 run 写成 `failed` 并写入白名单错误码（`AUTOMATION_DELIVERY_EXHAUSTED` 或 `AUTOMATION_POISON_PRIMARY_KEY`），再 `XADD` 死信流 `janusgate:automation:jobs:dead`（近似 `MAXLEN` 10000），最后 ack。死信只存 `original_message_id`、`job_type`、`reason`（白名单码）、`times_delivered` 和 `run_id`（有 run 时，值是 `automation_job_runs.message_id`）。不存 `payload_json`。重放从库里的 run 取。计数指标是 `janusgate_automation_dead_letters_total`。近似裁剪不返回删了几条，另外用 gauge `janusgate_automation_dead_letter_stream_length` 记录死信流当前长度。
 - 带 `job_id` 的作业中心消息要求库里已经提交了对应的 `job_executions` 行。XADD 成功但提交失败时，worker ack 这条消息、计数 `janusgate_automation_missing_run_refusals_total`，不执行、不重试。直接入队、载荷里没有 `job_id` 的 playbook 仍由 handler 自己建 run。
 - `account.verify` 和 `account.verify_gateway` 会先把状态写成 `verifying` 并提交。入队返回 503 时把状态改回提交前的值，客户端仍然收到 503。
-- 收到 `SIGTERM` 后不再拉新消息，取消正在跑的作业。合作式 handler 在 `SHUTDOWN_GRACE_SECONDS`（45 秒）内结束时，进程以退出码 0 返回。宽限到点任务仍 pending 时，先写日志，计入 `janusgate_automation_abandoned_handler_exits_total`，再尽力 `aclose`（短超时），然后 `os._exit` 非 0，不把丢掉的任务交回 `asyncio.run`。续约失败和作业超时在宽限后仍 pending 时走同一条退出，由编排器重启；宽限内结束的，循环可以继续。取消后还没 ack 的消息留在 PEL。ansible 子进程在取消时直接 `SIGKILL`，没有额外的 terminate 超时。XCLAIM 续约在停止后不再做，进程也不等待 360 秒的取回空闲。Helm `terminationGracePeriodSeconds` 和 Compose `stop_grace_period` 都是 **60 秒**：45 秒取消预算再加一个 15 秒循环上限，盖住这段退出，避免容器在进程还没收尾时被 SIGKILL。存活探针看 `WORKER_HEARTBEAT_FILE` 的 mtime，超过 60 秒失败。就绪探针看 `WORKER_READY_FILE`，文件存在且 mtime 小于 45 秒才通过。
+- 收到 `SIGTERM` 后不再拉新消息，取消正在跑的作业。合作式 handler 在 `SHUTDOWN_GRACE_SECONDS`（45 秒）内结束时，进程以退出码 0 返回。宽限到点任务仍 pending 时，先写日志，计入 `janusgate_automation_abandoned_handler_exits_total`，再尽力 `aclose`（短超时），然后 `os._exit` 非 0，不把丢掉的任务交回 `asyncio.run`。续约失败和作业超时在宽限后仍 pending 时走同一条退出，由编排器重启；宽限内结束的，循环可以继续。取消后还没 ack 的消息留在 PEL。ansible 子进程在取消时直接 `SIGKILL`，没有额外的 terminate 超时。XCLAIM 续约在停止后不再做，进程也不等待 360 秒的取回空闲。Helm `terminationGracePeriodSeconds` 和 Compose `stop_grace_period` 都是 **60 秒**，必须大于 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 加余量。余量至少包含退出前 1 秒的 `aclose`。45 + 1 < 60，所以保持 60 秒。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时必须同时调高这两处。退出码是 1，日志是 `abandoned automation handler still running after shutdown grace; exiting process reason=%s`。Compose 的 worker 服务是 `restart: unless-stopped`。Kubernetes `restartPolicy` 是 `Always`。重启后 `XAUTOCLAIM` 要等最小空闲（默认 360 秒）才取回同一条未 ack 消息，不会立刻打成崩溃循环。worker 进程没有 `/metrics`，这些 `janusgate_automation_*` 计数留在进程内存里，退出后抓不到。API 的 `GET /metrics` 只渲染 API 进程。异常退出看重启次数和这行日志。存活探针看 `WORKER_HEARTBEAT_FILE` 的 mtime，超过 60 秒失败。就绪探针看 `WORKER_READY_FILE`，文件存在且 mtime 小于 45 秒才通过。
 - 取消耗时（`scripts/measure_automation_cancel_latency.py`，每种触发 2 次取最大，墙钟）。触发点：`SIGTERM` 是发出信号的时刻；续约失败是 `XCLAIM JUSTID` 返回空的时刻；作业超时是截止时刻。作业停下是阻塞操作返回的时刻，进程退出是子进程 `wait` 返回的时刻。测量里循环上限是 0.05 秒，所以续约行是取消传播，不含生产环境里空 `XCLAIM` 最多 15 秒的发现等待。安全窗口在截止点醒来，不再加这 15 秒。
 
 | 作业 | SIGTERM 停下 | SIGTERM 退出 | 续约失败停下 | 续约失败退出 | 作业超时停下 | 作业超时退出 |
@@ -166,7 +166,7 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 | SFTP 读 | 0.64 ms | 164.23 ms | 0.40 ms | 163.79 ms | 1.10 ms | 165.00 ms |
 | 卡在 DB advisory lock | 7.91 ms | 164.28 ms | 6.57 ms | 163.70 ms | 7.35 ms | 165.56 ms |
 
-上表只适用于合作式取消（阻塞操作收到取消后返回）。合作式取消的实测上界：作业停下 **7.91 ms**，进程退出 **215.86 ms**。handler 吞掉 `CancelledError` 并继续跑时，不以这张表为准：取消发出后最多再等 **45 秒**（`SHUTDOWN_GRACE_SECONDS`），然后进程以非 0 退出，由编排器重启，不 ack。Helm `terminationGracePeriodSeconds` 与 Compose `stop_grace_period` 都是 **60 秒**，盖住这 45 秒加余量。存活探针 60 秒，就绪探针 45 秒。`SSH_OPERATION_TIMEOUT_SECONDS`（30 秒）和 `WORKER_LOCK_TIMEOUT_MS`（5 秒）是操作自己的上限；这次测量里 SFTP `abort` 和 asyncpg 取消都在上表的毫秒级返回，没有走到这两个上限。
+上表只适用于合作式取消（阻塞操作收到取消后返回）。合作式取消的实测上界：作业停下 **7.91 ms**，进程退出 **215.86 ms**。handler 吞掉 `CancelledError` 并继续跑时，不以这张表为准：取消发出后最多再等 **45 秒**（`SHUTDOWN_GRACE_SECONDS`），然后进程 `os._exit(1)`，日志是 `abandoned automation handler still running after shutdown grace; exiting process reason=%s`，由编排器重启，不 ack。重启后要等 360 秒最小空闲才取回同一条消息。Helm `terminationGracePeriodSeconds` 与 Compose `stop_grace_period` 都是 **60 秒**，必须大于这 45 秒加 1 秒关闭余量。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时一起调高容器宽限。worker 进程没有 `/metrics`。存活探针 60 秒，就绪探针 45 秒。`SSH_OPERATION_TIMEOUT_SECONDS`（30 秒）和 `WORKER_LOCK_TIMEOUT_MS`（5 秒）是操作自己的上限；这次测量里 SFTP `abort` 和 asyncpg 取消都在上表的毫秒级返回，没有走到这两个上限。
 
 首次启用：消费组用 `$` 创建，不会重放建组前已经在流里的消息。启用前库里仍是 `queued` 的作业运行和作业执行，按操作 Runbook 的 SQL 收口。先 SELECT 预览，再 UPDATE。截止时间用 worker 首次启用时刻，或 `now() - interval '1 hour'`。不要在启动时自动改这些行。`credential_rotations.status = scheduled` 不在这条 SQL 里。
 
@@ -174,17 +174,17 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 - `VAULT_PROVIDER=local` 时拒绝执行轮换，错误码 `LOCAL_VAULT_ROTATION_REFUSED`。HTTP Vault 当前没有主机侧改密执行器，失败码是 `CONNECTOR_ROTATION_FAILED`。
 - 本进程在持有 Redis 单例锁时调用 `tick_due_jobs`（全部租户）和 `run_due_rotations`。锁是 `SET key value NX PX`，键 `janusgate:automation:scheduler-lock`，值是 consumer 名，TTL 默认 30 秒，循环里续期。选用 Redis 而不是 Postgres advisory lock，是因为消费和入队本来就依赖 Redis：Redis 不可用时调度进队列也会失败。锁丢了（过期或被别的副本持有）这一轮就停止调度，不继续入队。在途作业期间只续锁，不并行执行到期轮换。
 - 启动并在消费组就绪后，对没有 pending、空闲达到 `AUTOMATION_CONSUMER_IDLE_CLEANUP_MS`（默认 1 小时）的其它 consumer 执行 `XGROUP DELCONSUMER`。不删自己，也不删仍有 pending 的 consumer。
-- 生产环境只有在本变更合入 `dev` 之后才能打开 worker。合入前不要打开。宽限期、探针和镜像以已经合入的部署清单为准，本切片不改那些数值。
+- **不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。** PR2 已作为 #65 合入 `dev`（`7c405ca53`）。默认仍是 false。宽限期保持 60 秒。
 
 ### 部署
 
 镜像 target 是 `worker`，在 runtime 上安装 `ansible-core==2.21.5` 和 `openssh-client`。API 镜像仍是 target `runtime`，`CMD` 是 `uvicorn app.main:app`。`BASE_REGISTRY` 默认 `docker.io/library`。runtime 阶段在升级 pip 的同一条 RUN 里删除 `pip/_vendor/bom.cdx.json`，worker 阶段装完依赖后再删除整个 pip。Trivy 会读取历史层里的这份 SBOM，后一层删除 pip 盖不住它。Helm `worker.enabled` 默认 **false**，不渲染 Deployment，也没有 Service。副本固定为 1。Compose 服务在 profile `worker` 下，默认 `docker compose up` 不启动。
 
-进程在 45 秒加余量内退出（吞取消的 handler 会被强制以非 0 退出，由编排器重启）。停机宽限 60 秒盖住这段退出。续约失败或作业超时后仍不结束的 handler 走同一条退出，不再派发新消息。宽限内结束的作业超时仍按超时落库并 ack。
+续约失败先取消且不 ack。handler 在 45 秒内结束时循环继续。宽限后仍 pending 才 `os._exit(1)`，由 Compose `restart: unless-stopped` 或 Kubernetes `restartPolicy: Always` 重启。停机宽限 60 秒必须大于 45 秒加 1 秒关闭余量。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时一起调高容器宽限。宽限内结束的作业超时仍按超时落库并 ack。重启后要等 360 秒最小空闲才取回同一条消息。
 
-启用顺序：先 `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5`），再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在本变更合入 `dev` 前不要做最后一步。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5`（`auth_type` 规范化）；库已经在 head 时再指定这个祖先修订会报错。
+启用顺序：先 `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5`），再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在现场验收通过前不要做最后一步。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5`（`auth_type` 规范化）；库已经在 head 时再指定这个祖先修订会报错。
 
-宽限期是 60 秒，理由见上一节。只读根文件系统，`/tmp` 是 emptyDir（Compose 用 `tmpfs`）。环境变量是 `ANSIBLE_RUNTIME_ROOT`、`WORKER_HEARTBEAT_FILE`、`WORKER_READY_FILE`。死信计数是 `janusgate_automation_dead_letters_total`。去重键删除失败计数是 `janusgate_automation_audit_key_release_failures_total`。详见 `deploy/README.md`。
+容器宽限期是 60 秒，理由见上一节。只读根文件系统，`/tmp` 是 emptyDir（Compose 用 `tmpfs`）。环境变量是 `ANSIBLE_RUNTIME_ROOT`、`WORKER_HEARTBEAT_FILE`、`WORKER_READY_FILE`。worker 进程没有 `/metrics`。`janusgate_automation_dead_letters_total` 只在 worker 内存里。`janusgate_automation_audit_key_release_failures_total` 由 API 审计路径写入，出现在 API 的 `/metrics`。详见 `deploy/README.md` 和操作 Runbook「Worker 退出与重启」。
 
 ## 多副本前置条件
 

@@ -401,6 +401,24 @@ WHERE job_type IN (
 );
 ```
 
+## Worker 退出与重启
+
+`python -m app.worker` 没有 HTTP 服务，也没有 `/metrics`。`janusgate_automation_claim_renewal_cancellations_total`、`janusgate_automation_abandoned_handler_exits_total`、`janusgate_automation_job_timeouts_total`、`janusgate_automation_dead_letters_total`、`janusgate_automation_dead_letter_stream_length` 和 `janusgate_automation_missing_run_refusals_total` 只加在这个进程的内存里。`os._exit(1)` 之后这些计数不会被抓取。API 的 `GET /metrics` 渲染的是 API 进程自己的 registry。`janusgate_automation_audit_key_release_failures_total` 在 API 的审计写入路径里递增，会出现在 API 的 `/metrics`。
+
+续约失败先取消在途作业且不 ack，并不立刻退出。只有 `AUTOMATION_SHUTDOWN_GRACE_SECONDS`（默认 45 秒）到点、handler 仍 pending 时，进程才 `os._exit(1)`。SIGTERM 和作业超时走同一条路径。退出日志是：
+
+```text
+abandoned automation handler still running after shutdown grace; exiting process reason=<renewal_failure|sigterm|job_timeout>
+```
+
+Compose 的 worker 服务是 `restart: unless-stopped`。Kubernetes Deployment 的 `restartPolicy` 是 `Always`。重启后不会立刻重取同一条消息：`XAUTOCLAIM` 要等最小空闲（默认 360 秒）。未 ack 的消息留在 PEL，所以退出码 1 不会马上打成崩溃循环。
+
+告警看重启次数，不要等 worker 的 `/metrics`。Kubernetes 用 `kube_pod_container_status_restarts_total`。Compose 用 `docker inspect` 的 `RestartCount`。同时匹配上面的退出日志。
+
+`terminationGracePeriodSeconds` 和 `stop_grace_period` 都是 60 秒，必须大于 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 加余量。余量至少包含退出前 1 秒的连接关闭。调高这个环境变量时，两处容器宽限一起调高。作业硬超时默认 300 秒，加上 45 秒宽限是 345 秒，必须严格小于取回最小空闲 360 秒。续约窗口默认 240 秒，加上循环片长 15 秒和宽限 45 秒是 300 秒，也必须严格小于 360 秒。
+
+不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。默认仍是 false。
+
 ## 首次启用前的 queued 行
 
 自动化 worker 的消费组用起始 id `$` 创建，不重放建组前已经在流里的消息。生产流里可能有几周前从未执行的改密和 playbook，起始 id 不能改成 `0`。组一旦建好，之后的新消息都会被消费。建组前留在库里、状态仍是 `queued` 的行用下面的语句收口。不随进程启动自动执行，也不是迁移。

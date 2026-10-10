@@ -198,17 +198,20 @@ tolerations: []
 affinity: {}
 
 # replicas is fixed at 1 in templates/worker-deployment.yaml.
-# Do not set worker.enabled=true in production until this change is
-# merged to dev. The process exits within 45s plus margin. A handler that
-# swallows cancellation is forced out with a non-zero status so the
-# orchestrator restarts it. The 60s stop grace covers that exit. Renewal
-# failure, job timeout, and SIGTERM share that exit when the task is still
-# pending after the grace. Each job has an overall deadline.
+# Do not set worker.enabled=true in production until on-site acceptance
+# passes. PR2 is merged as #65. The default stays false.
+# A handler that is still pending after AUTOMATION_SHUTDOWN_GRACE_SECONDS
+# (default 45) makes the process os._exit(1). Renewal failure, job timeout,
+# and SIGTERM cancel first; the process exits only if the task is still
+# pending after that grace. Compose restart is unless-stopped. This
+# Deployment uses restartPolicy Always.
 # terminationGracePeriodSeconds matches Compose stop_grace_period.
-# The worker cancels in-flight work and waits at most SHUTDOWN_GRACE_SECONDS
-# (45). Ansible is SIGKILLed immediately on that cancel, with no extra
-# terminate timeout. 60s is 45s plus one 15s loop interval so the kubelet
-# does not SIGKILL at the same moment that wait expires.
+# 60s must stay above AUTOMATION_SHUTDOWN_GRACE_SECONDS plus margin.
+# The close timeout after the grace is 1s (45 + 1 < 60). If that env var
+# is raised, raise this value and stop_grace_period too.
+# Job timeout defaults to 300s. Timeout + grace (345s) and the renew
+# window 240s + loop 15s + grace 45s (300s) must stay below claim
+# min-idle (360s). The worker process has no /metrics endpoint.
 worker:
   enabled: false
   image:

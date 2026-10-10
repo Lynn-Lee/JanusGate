@@ -62,12 +62,12 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 
 ## 生产 worker 装配
 
-对齐 `dev` `dc81f72ab` 的消费循环仍是部分实现；部署清单对齐 `dev` `0e70dad19`。代码里有独立入口 `python -m app.worker`：创建 Redis 消费组、`XAUTOCLAIM` 取回、超过 5 次或轮换主键冲突时进死信、`SIGTERM` 后 45 秒内停止，并按 `(message_id, status)` 挡住重复的 job 审计。本地 Vault 拒绝轮换。持有 Redis 单例锁时，这个进程会调用 `tick_due_jobs` / `run_due_rotations`。镜像 target `worker`、Compose profile `worker` 和 Helm `worker.enabled`（默认 false）已接上。宽限期是 60 秒。
+对齐 `dev` `dc81f72ab` 的消费循环仍是部分实现；部署清单对齐 `dev` `7c405ca53`。代码里有独立入口 `python -m app.worker`：创建 Redis 消费组、`XAUTOCLAIM` 取回、超过 5 次或轮换主键冲突时进死信、`SIGTERM` 后在 `AUTOMATION_SHUTDOWN_GRACE_SECONDS`（45 秒）内取消，并按 `(message_id, status)` 挡住重复的 job 审计。本地 Vault 拒绝轮换。持有 Redis 单例锁 `janusgate:automation:scheduler-lock`（`SET NX PX`）时，这个进程会调用 `tick_due_jobs` / `run_due_rotations`。镜像 target `worker`、Compose profile `worker` 和 Helm `worker.enabled`（默认 false）已接上。容器宽限期是 60 秒。worker 进程没有 `/metrics`。
 
-生产打开 worker 必须等这一变更合入 `dev` 之后。还没有做、也不要写成生产已落账的部分：
+不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。还没有做、也不要写成生产已落账的部分：
 
 - `automation_job_audit_keys` 按时间清理仍未做
-- 生产打开必须等本变更合入 `dev`。进程在 45 秒加余量内退出（吞取消的 handler 会被强制以非 0 退出，由编排器重启）。Helm / Compose 停机宽限 60 秒盖住这段退出。续约失败或作业超时后 handler 仍不结束时走同一条非 0 退出，不再派发新消息；宽限内结束的才继续循环。过了截止时间且 handler 已返回时按超时落库并 ack。现场未验收
+- 续约失败先取消且不 ack。handler 在 45 秒内结束时循环继续。宽限后仍 pending 才 `os._exit(1)`，日志是 `abandoned automation handler still running after shutdown grace; exiting process`。Compose 是 `restart: unless-stopped`，Kubernetes 是 `restartPolicy: Always`。重启后要等 360 秒最小空闲才取回同一条消息。容器宽限 60 秒必须大于 45 秒加 1 秒关闭余量。现场未验收
 - `app.main` 的 lifespan 仍然只在退出时释放数据库引擎，不启动 `AutomationWorker`
 - API 镜像的 `CMD` 仍是 `uvicorn app.main:app`。`worker` 阶段才是 `python -m app.worker`，而且默认 Compose 和 Helm 都不启动它
 

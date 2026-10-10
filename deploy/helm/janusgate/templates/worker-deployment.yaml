@@ -9,12 +9,11 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 spec:
-  # Fixed at 1. Do not scale. Do not enable this in production until
-  # this change is merged to dev. The process exits within 45s plus margin.
-  # A handler that swallows cancellation is forced out with a non-zero
-  # status so the orchestrator restarts it. The 60s stop grace covers that
-  # exit. Renewal failure, job timeout, and SIGTERM share that exit when
-  # the task is still pending, and each job has an overall deadline.
+  # Fixed at 1. Do not scale. Keep worker.enabled false in production
+  # until on-site acceptance passes. PR2 is merged as #65.
+  # A handler still pending after AUTOMATION_SHUTDOWN_GRACE_SECONDS (45)
+  # makes the process os._exit(1). Renewal failure cancels first and only
+  # exits if the handler is still pending after that grace.
   replicas: 1
   selector:
     matchLabels:
@@ -33,6 +32,11 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      # Deployment default is Always. Exit 1 relies on this restart.
+      # terminationGracePeriodSeconds (60) must stay above
+      # AUTOMATION_SHUTDOWN_GRACE_SECONDS (45) plus the 1s close timeout.
+      # Raise both together if the env var is raised.
+      restartPolicy: Always
       terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
