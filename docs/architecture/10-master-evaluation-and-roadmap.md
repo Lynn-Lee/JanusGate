@@ -186,7 +186,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 37. **backlog**：`fix/exc-text-security` 已合入。把 `auth.py`、`cas.py`、`saml.py`、`passkeys.py`、`oidc.py`、`oauth2.py` 里写死的 MFA 选择分支改成调用 `effective_mfa_method` 与 `mfa_method_after_security_key_clear`。还要单独定一下 OIDC/OAuth2 是否应该支持短信和邮件。在那之前，管理端用户列表的「当前方式」以密码登录链为准（安全密钥 > TOTP > 短信 > 邮件）。OIDC/OAuth2 登录只会走到安全密钥和 TOTP，不会回落到短信或邮件。
 
-38. ~~对外 HTTP `detail`/`message` 与安全密钥审计 `reason` 不再回显异常原文~~（本刀已收口，对齐 `dev` `0301e0566`，没有新迁移，唯一 head 仍是 `t76w1a2b3c4d5`）。2FA、改密、未捕获 `ValueError`、工作流、RBAC、治理、资产协议、RADIUS、通行密钥、SSH 证书、命令检索，以及 SSH/K8s 通道 detail，只返回白名单句子或异常类名。原文只经 `log_redacted_exception` 进服务端日志。脱敏新增 URL userinfo（`https://user:secret@host`）。OIDC 的「OIDC discovery 响应无效」「OIDC discovery 缺少 authorization_endpoint」「OIDC discovery 缺少 token_endpoint」「OIDC 端点必须是 HTTPS」「token 响应无效」「缺少邮箱」进入 `AUTH_PUBLIC_ERROR_CODES`。控制台固定提示和登录限流 401/429/503 正文不变。等值比较保留：`BACKUP_NOT_FOUND`、`PASSKEY_KEY_UNSUPPORTED`、`VAULT_SECRET_RESPONSE_INVALID`、账号推送的 deny 码，以及 `BUSYGROUP`。身份认证域仍是部分实现。
+38. ~~对外 HTTP `detail`/`message` 与安全密钥审计 `reason` 不再回显异常原文~~（本刀已收口，对齐 `dev` `0301e0566`，没有新迁移，唯一 head 仍是 `t76w1a2b3c4d5`）。2FA、改密、未捕获 `ValueError`、工作流、RBAC、治理、资产协议、RADIUS、通行密钥、SSH 证书、命令检索，以及 SSH/K8s 通道 detail，只返回白名单句子或异常类名。作业中心创建、变量和入队原来就作为 HTTP `detail` 返回的稳定码（`RUNAS_ACCOUNT_NOT_FOUND`、`AUTOMATION_JOB_PAYLOAD_CONTAINS_SECRET`、`ANSIBLE_PLAYBOOK_NOT_ALLOWED`、`ADHOC_*`、`JOB_*`、`UNSUPPORTED_AUTOMATION_JOB_TYPE`）显式列入 `JOB_CENTER_PUBLIC_ERROR_CODES`，正文保持原码；不改 `persisted_error_code.py`。原文只经 `log_redacted_exception` 进服务端日志。脱敏新增 URL userinfo（`https://user:secret@host`）。OIDC 的「OIDC discovery 响应无效」「OIDC discovery 缺少 authorization_endpoint」「OIDC discovery 缺少 token_endpoint」「OIDC 端点必须是 HTTPS」「token 响应无效」「缺少邮箱」进入 `AUTH_PUBLIC_ERROR_CODES`。控制台固定提示和登录限流 401/429/503 正文不变。等值比较保留：`BACKUP_NOT_FOUND`、`PASSKEY_KEY_UNSUPPORTED`、`VAULT_SECRET_RESPONSE_INVALID`、账号推送的 deny 码，以及 `BUSYGROUP`。身份认证域仍是部分实现。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
@@ -210,7 +210,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 工单 | JIT、资产授权多级、命令复核、登录申请、资产登录复核 | 人脸、ITSM |
 | 审计 | hash chain、分类日志、资产/账号操作写入、自助改密与自动轮换、playbook/adhoc 作业终态、文件传输、在线 PAM 会话；登录成功/失败、登出、强制下线写入活动日志；登录会话列表与 admin 强制下线（对齐 `dev` `4b06215cf` 的 #t78b）；活动日志按 `sequence_number` 降序分页，登录会话按签发时间倒序分页（基线 `dev` `e770f7043`）；worker 消费循环、在途续约、续约失败停作业、定时 tick、单例锁与 job 审计去重，以及默认关闭的 worker 镜像 / Compose / Helm（部分实现，消费循环对齐 `dev` `dc81f72ab`，部署清单对齐 `dev` `7c405ca53`，宽限期 60 秒；宽限后仍 pending 才 `os._exit(1)`，worker 没有 `/metrics`） | 集成应用日志；`automation_job_audit_keys` 清理未做；不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。部署清单对齐 `dev` `7c405ca53`。现场未验收（非阻塞，见第 4 节第 20 条）。登录限流审计已按窗口合并（第 4 节第 34 条，现场未验收）。旧 refresh 拉黑和登录以外的转发头仍见第 27 条。安全密钥作废其它会话后，登录会话要等 TTL 才从列表消失（第 30 条）。Redis 丢失后吊销键仍会消失，列表要等下次刷新才补登记（非阻塞，见第 4 节第 20、27 条） |
 | 通知 | WebHook、IM、短信、邮件、站内信 | 模板和投递报表 |
-| 作业中心 | Playbook、临时命令、周期、runas；失败 `error_code` 走白名单 | 真实目标机验收 |
+| 作业中心 | Playbook、临时命令、周期、runas；失败 `error_code` 走白名单。创建、变量和入队的 HTTP `detail` 保持稳定码（第 4 节第 38 条） | 真实目标机验收 |
 | 标签 | 资产标签 | 其他资源类型 |
 | 报表 | 汇总、SOC2（AWS KMS MAC 签章路径）、报表目录 | 自定义 SQL；真实 HMAC CMK 现场签章证据 |
 | 系统配置 | 环境变量、License、四项租户设置 | 更广配置项 |

@@ -68,7 +68,7 @@
 - `无法登录`
 - `显示名称不能为空`
 - 双因素设置、启用、关闭，以及本地改密返回 400 时，`detail` 与 `message` 只保留固定提示或异常类名。固定提示包括「当前密码错误」「TOTP 验证码错误」「当前账号未设置本地密码」「用户不存在」「LDAP 来源用户的密码由目录管理，不能在本地修改或重置」「密码出现在泄露密码库中，请更换」「不能使用最近用过的密码」，以及密码策略里的长度句（N 为 8–128）和「必须包含至少 1 个大写字母 / 小写字母 / 数字 / 特殊字符」。夹带其它片段时整句改成异常类名。
-- 未捕获的 `ValueError` 仍是 400，`code` 保持 `VALIDATION_ERROR`，`message` 与 `detail` 使用同一套白名单或类名。
+- 未捕获的 `ValueError` 仍是 400，`code` 保持 `VALIDATION_ERROR`，`message` 与 `detail` 使用同一套白名单或类名。作业中心创建、变量和入队原来就返回的稳定码（例如 `RUNAS_ACCOUNT_NOT_FOUND`、`AUTOMATION_JOB_PAYLOAD_CONTAINS_SECRET`、`ANSIBLE_PLAYBOOK_NOT_ALLOWED`、`ADHOC_MODULE_NOT_ALLOWED`）仍原样出现在 `detail` 里；码后面再拼其它文本时整段改成 `ValueError`。
 - 工作流、RBAC、治理设置、资产协议、RADIUS、通行密钥登记、SSH 证书签发和命令检索的 400/403/404/503 `detail` 同样只留白名单或类名。工单进行中仍是「有进行中的工单」，不支持的审批流类型仍是「不支持的审批流类型」。
 - 安全密钥 step-up、登记和登录失败的审计 metadata `reason` 使用同一规则。接口正文仍是「验证失败」等固定句。`JSONDecodeError` 记类名；不是 `ValueError` 的解码失败仍记 `PASSKEY_PAYLOAD_INVALID`。
 - SSH 与 K8s 通道把底层库异常放进 `SshChannelError` / `K8sChannelError` 的 detail 时只写异常类名。连接超时、复制被拒绝和 HTTP 状态句保持原句。会话响应仍优先读 `.code`。

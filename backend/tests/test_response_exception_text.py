@@ -32,7 +32,11 @@ from app.models.session_recording import SessionCommandEvent
 from app.protocols.validation import ProtocolValidationError
 from app.services.auth_public_error import AUTH_PUBLIC_ERROR_CODES, auth_public_error
 from app.services.command_search import CommandSearchBackendError, ElasticsearchCommandSearchBackend
-from app.services.http_public_error import client_public_error, logged_client_error
+from app.services.http_public_error import (
+    JOB_CENTER_PUBLIC_ERROR_CODES,
+    client_public_error,
+    logged_client_error,
+)
 from app.services.safe_exception import redact_sensitive_text
 from tests.test_auth_api_and_service import async_raise, user
 from tests.test_auth_exception_text import LeakError, _hidden
@@ -163,6 +167,26 @@ async def test_unhandled_value_error_keeps_validation_code(
     assert known_body["message"] == "SCOPE_TYPE_INVALID"
     assert known_body["detail"] == "SCOPE_TYPE_INVALID"
     _hidden(caplog.text)
+
+    for code in (
+        "RUNAS_ACCOUNT_NOT_FOUND",
+        "AUTOMATION_JOB_PAYLOAD_CONTAINS_SECRET",
+        "ANSIBLE_PLAYBOOK_NOT_ALLOWED",
+        "ADHOC_MODULE_NOT_ALLOWED",
+    ):
+        kept = await handler(_request(), ValueError(code))
+        kept_body = json.loads(kept.body)
+        assert kept_body["code"] == "VALIDATION_ERROR"
+        assert kept_body["detail"] == code
+        assert kept_body["message"] == code
+
+
+def test_job_center_codes_stay_exact_and_leaks_collapse() -> None:
+    for code in JOB_CENTER_PUBLIC_ERROR_CODES:
+        assert client_public_error(ValueError(code)) == code
+    leaked = ValueError(f"RUNAS_ACCOUNT_NOT_FOUND password={_PASSWORD}")
+    assert client_public_error(leaked) == "ValueError"
+    assert "password=" not in client_public_error(leaked)
 
 
 def test_auth_password_and_totp_responses_hide_exception_text(

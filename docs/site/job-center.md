@@ -23,6 +23,8 @@ Phase 6 #t77 作业中心在 #t52 JSON-only Automation Worker 之上提供 Playb
 
 权限：`automation:read` / `automation:write` 或 `admin`。租户由当前登录用户决定，不接受客户端传入 `tenant_id`。
 
+校验失败仍返回 400，`code` 为 `VALIDATION_ERROR`，`detail` 与 `message` 是稳定码（`RUNAS_ACCOUNT_NOT_FOUND`、`JOB_TARGETS_REQUIRED`、`JOB_VARIABLE_INVALID`、`ANSIBLE_PLAYBOOK_NOT_ALLOWED`、`ADHOC_MODULE_NOT_ALLOWED`、`AUTOMATION_JOB_PAYLOAD_CONTAINS_SECRET` 等）。这些码必须整段匹配；异常原文不会出现在响应里。
+
 ## 安全语义
 
 - 队列消息字段均为字符串，payload 只经 `json.dumps` 写入 `payload_json`。
