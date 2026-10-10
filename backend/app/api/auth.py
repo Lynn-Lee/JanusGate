@@ -19,6 +19,7 @@ from app.core.deps import (
     password_change_rejects_issued_token,
     session_revocation_rejects_issued_token,
 )
+from app.core.exceptions import LOGIN_RATE_LIMITED_RESPONSES
 from app.core.security import (
     bind_login_session,
     create_access_token,
@@ -110,7 +111,7 @@ email_mfa_sender: EmailMfaSender = HttpsEmailGatewaySender()
 sms_mfa_sender: SmsMfaSender = HttpsSmsGatewaySender()
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, responses=LOGIN_RATE_LIMITED_RESPONSES)
 async def login(
     data: LoginRequest,
     request: Request,
@@ -445,7 +446,7 @@ async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User 
     return users[0]
 
 
-@router.post("/login/2fa", response_model=TokenResponse)
+@router.post("/login/2fa", response_model=TokenResponse, responses=LOGIN_RATE_LIMITED_RESPONSES)
 async def login_2fa(
     data: Login2FARequest,
     request: Request,
@@ -736,14 +737,29 @@ def _require_users_directory(user: dict[str, Any]) -> None:
 
 
 
-@router.post("/login-requests")
+@router.post("/login-requests", responses=LOGIN_RATE_LIMITED_RESPONSES)
 async def create_login_request(
     data: LoginRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> dict[str, Any]:
     """登录页主动申请：凭账号密码开/复用 login_request 工单，不签发会话。"""
 
+    await guard_json_login(redis, request, method="password", username=data.username)
+    try:
+        return await _create_login_request_ticket(data, request, db)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            await record_username_failure_or_reject(redis, data.username)
+        raise
+
+
+async def _create_login_request_ticket(
+    data: LoginRequest,
+    request: Request,
+    db: AsyncSession,
+) -> dict[str, Any]:
     from app.api.workflows.service import build_workflow_service
     from app.workflows.login_review import (
         USER_MSG_LOGIN_PENDING,
