@@ -24,7 +24,7 @@
 - OIDC 和通用 OAuth2 配置只允许 `admin` 访问；Client Secret 只以密文保存，设置接口和页面不回显明文。
 - OAuth2 使用 authorization-code + PKCE；授权状态和登录 ticket 通过 Redis 一次性消费，回调只按当前租户的既有用户邮箱绑定，不自动创建用户。
 - LDAP 登录仅在显式启用 LDAPS 配置后作为本地密码认证失败时的 fallback，服务账号搜索和用户 bind 均有超时。
-- **升级说明（开关关闭路径）**：升级后 LDAP 登录只绑定本租户 `auth_type=ldap` 且 active 的用户，用户名或非空邮箱任一匹配。空邮箱不再参与匹配（避免目录无 `mail`、本地用户 email 也为空时撞上超管）。同名或同邮箱的本地用户（`auth_type=local`）不会再被目录账号接管；若该人本来就是目录人员，管理员须先把其 `auth_type` 改为 `ldap`（目前没有 API 或控制台入口，只能直接改数据库，例如 `UPDATE users SET auth_type = 'ldap' WHERE tenant_id = '<LDAP_TENANT_ID>' AND username = '<用户名>' AND auth_type = 'local';`；管理入口见路线图待办）。比较 `auth_type` 时忽略大小写和首尾半角空格（`LDAP`、` ldap ` 都按 `ldap` 处理），升级迁移会把已有值规范成去首尾半角空格的小写；建议仍写 `ldap`。不要把唯一的本地超管改成 `ldap`。`auth_type=ldap` 的用户也不能再用本地密码登录，即使库里还留着旧的 bcrypt hash。
+- **升级说明（开关关闭路径）**：升级后 LDAP 登录只绑定本租户 `auth_type=ldap` 且 active 的用户，用户名或非空邮箱任一匹配。空邮箱不再参与匹配（避免目录无 `mail`、本地用户 email 也为空时撞上超管）。同名或同邮箱的本地用户（`auth_type=local`）不会再被目录账号接管；若该人本来就是目录人员，管理员须先把其 `auth_type` 改为 `ldap`。系统设置「用户」只展示归一后的来源，不能在页面或 API 里修改。改库示例：`UPDATE users SET auth_type = 'ldap' WHERE tenant_id = '<LDAP_TENANT_ID>' AND username = '<用户名>' AND auth_type = 'local';`。比较 `auth_type` 时忽略大小写和首尾半角空格（`LDAP`、` ldap ` 都按 `ldap` 处理），升级迁移会把已有值规范成去首尾半角空格的小写；建议仍写 `ldap`。不要把唯一的本地超管改成 `ldap`。`auth_type=ldap` 的用户也不能再用本地密码登录，即使库里还留着旧的 bcrypt hash。
   - LDAP 关闭（`LDAP_ENABLED=false`）或目录不可用时，`auth_type=ldap` 的用户完全无法登录；建议始终保留至少一个 `auth_type=local` 的应急超管。
 - LDAP 首登自动开户由环境变量 `LDAP_AUTO_PROVISION` 控制，默认 `false`（行为不变：只绑定 `LDAP_TENANT_ID` 下已有 active 用户，目录里有但本地没有的人登录失败）。无设置页入口、无状态行，登录页不变。
 - Helm 用 `config.ldapAutoProvision`，Docker Compose 用同名环境变量开启。
@@ -39,11 +39,21 @@
   4. **MFA 按用户生效，没有租户级强制**：新用户默认未启用 MFA；该用户启用 TOTP/短信/邮件后，下次登录照常要求二次验证。LoginACL（reject / review）同样对新用户生效。
 - 审计写 `user.provisioned`（开户）和 `user.provision_denied`（冲突拒绝，`metadata.reason` 为 `username_conflict` / `user_disabled` / `email_conflict` / `username_invalid`）；审计不记录口令、DN、邮箱或目录原始属性。
 - 开关为 `false` 时，LDAP 密码校验通过但本地绑定被拒，写 `ldap.login_denied`（`metadata.reason` 为 `ambiguous_match`（匹配到多个账号）/ `no_local_ldap_user`（没有对应的本地账号），另记用户输入的用户名和租户）；登录接口仍返回与密码错误相同的 401。LDAP 密码错误不写这条审计（与本地密码、RADIUS 登录失败一致，都不写审计）。`ldap.login_denied` 只表示 LDAP 路径没有绑定到本地用户，登录随后仍可能经 RADIUS 成功，不含同邮箱歧义的情况（ambiguous 和开户冲突直接 401，不进 RADIUS），登录结果以会话或登录成功事件为准。
-- OAuth2/OIDC 登录完成后，已登记安全密钥则进入安全密钥二次验证，否则仍复用现有 TOTP challenge；未完成配置或回调校验失败时 fail-closed 返回登录错误。
+- OAuth2/OIDC 登录完成后，已登记安全密钥则进入安全密钥二次验证，否则仍只进入 TOTP challenge，不会回落到短信或邮件。未完成配置或回调校验失败时 fail-closed 返回登录错误。管理端用户列表里的「当前二次验证」按密码登录链计算（安全密钥 > TOTP > 短信 > 邮件），与 OIDC/OAuth2 这条更短的链不是同一条。
+
+### 用户列表与清除安全密钥
+
+系统设置里有「用户」，排在「用户组」前面。只有管理员能打开。列表按用户名排序，服务端分页，可搜索用户名、显示名或邮箱。列是用户名、显示名、邮箱、来源、状态、二次验证、操作。本地来源显示「本地」；LDAP 等外部来源是灰色标签。状态是「启用中」或「已停用」。显示名或邮箱为空时显示「—」。管理员自己那一行的用户名后有灰字「（你）」。
+
+二次验证只显示当前实际生效的一种，由 `GET /api/v1/admin/users/` 返回，页面不自己重算。优先级与密码登录相同：安全密钥 > TOTP > 短信 > 邮件。没有则显示「—」。安全密钥显示为「安全密钥 ×N」。
+
+丢失 UKey 时，用户联系管理员。管理员在系统设置「用户」里找到对方，点「清除安全密钥」。这个按钮只在对方至少有一把密钥、且不是管理员自己那一行时出现。自己的密钥去个人设置删除。确认框第一句是「将清除 <用户名> 的 N 把安全密钥。」第二句使用接口返回的清除后方式：有其它方式时写「清除后，该用户登录将改用 TOTP 验证。」（方式名换成实际会用的 TOTP、短信或邮件）；没有其它方式时写「清除后该用户将没有二次验证。」下面一行灰字是「请先确认对方身份。」确认按钮是「清除」。成功提示「已清除」，并刷新这一行的二次验证。本页没有任何重置密码的入口，也不写「密码由 LDAP 目录管理」。
+
+清除调用已有的 `POST /api/v1/admin/users/{user_id}/security-keys/clear`，请求体必须是 `{"confirm": true}`。清除不撤销该用户已有的登录会话和 refresh token。审计事件是 `security_key.admin_cleared`。列表查询不写审计。接口不返回、也不能导出公钥、口令哈希或 TOTP 秘钥。本切片不校验 attestation，因此不能证明插入的是指定硬件。PKCS#11 / 证书型 UKey 不做。清除前不再做一次技术因子，身份核对就是确认框里的那句灰字。
 
 ### 安全密钥（#t76-B）
 
-丢失 UKey 时，用户联系管理员。管理员在页面外核对身份后，调用 `POST /api/v1/admin/users/{user_id}/security-keys/clear`，请求体必须是 `{"confirm": true}`。确认文案（用户管理页落地前先记在这里）：「清除后，该用户登录将改用其他已配置的二次验证方式；没有其他方式时将不再要求二次验证。」清除后该用户用剩余的 TOTP、短信或邮件登录；都没有则只验证第一因子，然后在个人设置重新登记。清除不撤销该用户已有的登录会话和 refresh token。全程写审计。管理员不能从该接口清除自己的密钥，只能在个人设置删除，删最后一把使用同样的警告。接口不返回、也不能导出公钥。本切片不校验 attestation，因此不能证明插入的是指定硬件。PKCS#11 / 证书型 UKey 不做。用户管理页上的清除按钮不在本切片。
+登记、登录第二步和个人设置里的删除仍见 `security-key.md`。管理员替别人清除密钥走上面的用户列表，不再只靠直接调 API。
 
 ## 资产、账号与会话
 

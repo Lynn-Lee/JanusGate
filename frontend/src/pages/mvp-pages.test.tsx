@@ -305,6 +305,9 @@ function installFetch() {
     if (url.includes('/api/v1/notification-rules')) return Response.json({ items: [], total: 0 });
     if (url.includes('/api/v1/notification-subscriptions')) return Response.json({ items: [], total: 0 });
     if (url.includes('/api/v1/in-app-messages')) return Response.json({ items: [], total: 0 });
+    if (url.includes('/api/v1/admin/users/') && !url.includes('security-keys')) {
+      return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
+    }
     return Response.json(session);
   });
 }

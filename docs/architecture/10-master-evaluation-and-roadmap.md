@@ -9,6 +9,7 @@
 > #t78b 活动日志与登录会话对齐 `dev` `4b06215cf`。活动日志与登录会话分页补在 rebase 后的 `dev` `e770f7043` 上。
 > LDAP `auth_type` 规范化与 `ldap.login_denied` 对齐 `dev` `dc81f72ab`。
 > 登录限流实现基线是 `dev` `2abc0be2d`，本变更 rebase 到 `dev` `ca7d0fc81`。用户名失败默认 5 次/分钟，IP 全部尝试默认 30 次/分钟。现场 Redis 与可信代理未验收。
+> 管理端用户列表对齐 `dev` `0c1f1ad77`。只读，清除安全密钥走已有接口。当前二次验证由 `mfa_method.py` 按密码登录链计算；登录路径里的选择分支未改。
 > 作业与轮换 `error_code` 改为精确白名单，基线 `dev` `9f8689bd7`。不再用 `^[A-Z][A-Z0-9_]{0,119}$` 或 `isupper()`。
 > Automation worker 部署清单对齐 `dev` `7c405ca53`。`worker.enabled` 默认 false。不要在生产把它设为 true，直到现场验收通过。PR2 已作为 #65 合入。宽限后仍 pending 才 `os._exit(1)`。容器宽限 60 秒必须大于 45 秒加 1 秒关闭余量。worker 进程没有 `/metrics`。现场未验收。
 > 纳入目标的 19 个功能域都有可运行实现，没有一个达到等价。安全重构的 P0 是 19/20。
@@ -95,7 +96,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore。失败 `error_code` 走同一精确白名单：枚举或异常类名 | 更广风险类型。恢复失败已记 `restore_failed` |
 | #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
-| #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `cc10d9535`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件。本刀在 `dev` `dc81f72ab` 上叠加：开关关闭时按 `lower(trim(auth_type))` 绑定（大小写与首尾半角空格），`ambiguous_match` / `no_local_ldap_user` 写 `ldap.login_denied`（只记 username 与 tenant_id），对外仍是与口令错误逐字节一致的 401。开户路径按 `strip().lower()` 比较来源。迁移 `t76n1a2b3c4d5` 执行 `UPDATE users SET auth_type = lower(trim(auth_type))`，downgrade 为 no-op | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节）。`auth_type` 的制表符、换行等非半角空白与 Python `strip()` 不一致，会 fail-closed（见第 4 节） |
+| #t76 认证 | 代码已合入，现场未验收 | 对齐 `dev` `cc10d9535`。OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码，以及 FIDO2 安全密钥第二因子（ES256；有密钥时只走密钥，删光或管理员清除后回落）。登记成功后用 `users.sessions_revoked_at` 按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话；不改 `password_changed_at`。Redis 不可用或连接失败时当前会话也要重新登录，访问校验返回 401。保留记录不少于 refresh 的 7 天寿命。管理员清除不撤销。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。没有安全密钥时 TOTP 优先于短信，短信优先于邮件。本刀在 `dev` `dc81f72ab` 上叠加：开关关闭时按 `lower(trim(auth_type))` 绑定（大小写与首尾半角空格），`ambiguous_match` / `no_local_ldap_user` 写 `ldap.login_denied`（只记 username 与 tenant_id），对外仍是与口令错误逐字节一致的 401。开户路径按 `strip().lower()` 比较来源。迁移 `t76n1a2b3c4d5` 执行 `UPDATE users SET auth_type = lower(trim(auth_type))`，downgrade 为 no-op。管理端用户列表对齐 `dev` `0c1f1ad77`：`GET /api/v1/admin/users/` 与系统设置「用户」（只读；可清除他人安全密钥）。`mfa_method` 与 `mfa_method_after_security_key_clear` 由 `effective_mfa_method` / `mfa_method_after_security_key_clear` 计算，并与密码登录 `POST /api/v1/auth/login` 的选择锁在同一组测试里。登录路径尚未改为调用这两个函数 | 真实 LDAPS 目录现场验收、真实 FIDO2 硬件、真实 IdP 联调。PKCS#11 / 证书型 UKey 不做。人脸不做。资产网关会话没有按用户撤销（见第 4 节）。`auth_type` 的制表符、换行等非半角空白与 Python `strip()` 不一致，会 fail-closed（见第 4 节）。用户列表不提供新建、编辑、停用、改 `auth_type`、重置密码。OIDC/OAuth2 仍不会回落到短信或邮件（第 4 节第 36 条） |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据。playbook / adhoc 的 `error_code` 走同一精确白名单 | 真实目标机批量执行验收 |
 | #t78 审计与会话 | 代码已合入，现场未验收；worker 消费与部署清单为部分实现 | 对齐 `dev` `cd5039b6d` 的 #t78a：资产增删改、账号增改、发起轮换写入 `operate`（写入时保存 `resource_name`）；自助改密与 `credential.rotate` 成功/失败（`run_due_rotations` 和 `CredentialRotateWorkerHandler`）写入 `password_change`（保存账号名和资产名）；`ansible.playbook` / `job.adhoc` 终态各一条 `job`。三个标签按设计列展示，新到旧。审计失败不回滚业务。分类视图、会话共享、观察 WebSocket、端点路由、命令检索仍在。对齐 `dev` `dc81f72ab` 的 worker PR1：`python -m app.worker` 消费 Redis Streams，终态 job 审计按 `automation_job_audit_keys` 的 `(message_id, status)` 去重。对齐 `dev` `4b06215cf` 的 #t78b：8 个登录签发点经 `issue_login_tokens` 登记 Redis 登录会话并写 `auth.login.succeeded`；`/login` 401 与三种 `/login/2fa` 验证码失败写 `auth.login.failed`（不记密码、不区分用户不存在与密码错）；`POST /auth/logout` 与 admin `POST /audits/login-sessions/{sid}/revoke` 写 `jwt:revoked-sid`，access 与 refresh 一并失效；Redis 不可用时拒绝。刷新成功时沿用同一个 `sid`，把 `login-session` 键和租户索引的 TTL 顺延到新 refresh 的寿命；键已经不在，或不带 `sid` 的旧 refresh 第一次刷新，按用户和租户补登记。补登记或续期写失败时本次刷新不签发。活动日志与登录会话按 Design 定稿展示。活动日志按 `sequence_number` 降序、`limit`/`offset` 分页，第一页是最新记录；登录会话按签发时间倒序、同样分页。操作日志、文件传输、改密、作业和合规报表仍按 `sequence_number` 升序。改密日志自助改密的账号列显示「登录密码」。「在线会话」改名为「在线 PAM 会话」，接口未改。部署清单：Dockerfile target `worker`、Compose profile `worker`、Helm `worker.enabled` 默认 false、副本固定 1、宽限期 60 秒、Phase 3 worker smoke。runtime 阶段在升级 pip 的同一条 RUN 里删除 `pip/_vendor/bom.cdx.json`，worker 阶段再删除 pip | 集成应用日志。真实环境录像验收。**非阻塞、部分实现**：定时 `tick_due_jobs` / `run_due_rotations`、Redis 单例锁和 `XGROUP DELCONSUMER` 已在 `python -m app.worker` 里；`automation_job_audit_keys` 清理仍未做。宽限后仍 pending 才 `os._exit(1)`。容器宽限 60 秒必须大于 45 秒加 1 秒关闭余量。worker 没有 `/metrics`。不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。现场未验收。API 进程不启动 worker。登录限流已在代码落地（实现基线 `dev` `2abc0be2d`，rebase 到 `dev` `ca7d0fc81`，见第 4 节第 34 条）。#t78b 仍未做：refresh 轮换拉黑旧 refresh；登录限流、活动日志和登录会话以外的路径不读 `X-Forwarded-For`（见第 4 节第 27 条）。安全密钥作废后仍留在登录会话列表里，见第 4 节第 30 条。现场 Redis 与代理环境未验收 |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
@@ -114,7 +115,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 4. ~~登录申请和资产登录复核工单~~（已完成：`login_request` / `asset_login_review` TicketFlow；LoginAcl/LoginAssetAcl `review`；8h allow；登录页申请与资产连接拦截申请。嵌套/LDAP/审批绑组/LoginACL 绑组/人脸/ITSM 不做）
 5. ~~K8s 交互式 PTY 与 attach~~（代码已合入：`k8s_interactive` PTY/attach + 弹层「方式」；真集群现场证据不足时保持未验收）。
 6. ~~数据库 SCRAM、`caching_sha2_password`、SQL Server、Oracle~~（代码已合入：PG SCRAM-SHA-256 + MySQL `caching_sha2_password` + SQL Server TDS SQL Batch + Oracle TNS/Net 查询子集；假 server 证据）。§4 第 6 项 DB 深化代码侧收口。
-7. ~~LDAP 自动开户~~（代码已合入，现场未验收：`LDAP_AUTO_PROVISION` 默认关，假 LDAP 测试；blocker 为真实 LDAPS 目录）。FIDO2 安全密钥第二因子代码已合入，真实硬件未验收；PKCS#11 / 证书型 UKey 不做。真实 IdP 联调仍缺。#t76 待办：来源标签与隐藏重置密码随用户管理页一起做（API 已在 `/auth/me`、`/users/` 返回 `auth_type`）。管理员清除安全密钥的确认页也随用户管理页一起做，本切片只有清除 API。
+7. ~~LDAP 自动开户~~（代码已合入，现场未验收：`LDAP_AUTO_PROVISION` 默认关，假 LDAP 测试；blocker 为真实 LDAPS 目录）。FIDO2 安全密钥第二因子代码已合入，真实硬件未验收；PKCS#11 / 证书型 UKey 不做。真实 IdP 联调仍缺。用户列表已落地（对齐 `dev` `0c1f1ad77`）：系统设置「用户」展示归一后的来源标签，状态、安全密钥数量，以及按密码登录链算出的当前二次验证和清除后回落方式；可清除他人安全密钥；任何行都没有重置密码入口。仍不做新建、编辑、停用、改 `auth_type`、重置密码和用户详情。
 8. OpenTelemetry 与 Loki。
 9. 集成应用日志、自定义 SQL 报表、更多资源类型的标签。
 10. `backend/uv.lock` 自 9/2 起未同步（含 defusedxml、boto3、signxml、lxml 等未锁包；`uv lock --check` 不通过）。CI 以 `pip install -e ".[dev]"` 安装、不读该文件，待专刀刷新。细化：defusedxml 在 lock 里只作为 `py-serializable` 的传递依赖出现，不是直接依赖；`Dockerfile` 用 `pip install .`，同样不读 lock。
@@ -125,7 +126,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 12. CAS（`backend/app/services/cas_auth.py`）解析应改为 defusedxml `fromstring(text, forbid_dtd=True)`：当前只禁实体/外部引用，不带实体的 DOCTYPE 仅靠解析前的字符串预检拦住。
 13. `docs/site/openapi.json` 已按 `scripts/export-openapi-json.sh` 在本切片重导出（对齐 `dev` `3fc4abe56`），补上 `/api/v1/auth/security-keys/*` 以及用户组、登录申请、资产登录复核和图形回放等此前缺失的路径。CI 仍不比对该文件。
 14. LDAP 开户时本地用户名应取目录条目的 uid（或其它属性），而不是把用户输入做 NFKC 归一后写入。只有登录属性区分大小写、或过滤器写成 `(|(uid=)(mail=))` 这类 OR、目录返回的条目 uid 与输入不同时才会受影响；当前刀不做。
-15. `auth_type`（`local` / `ldap`）目前没有 API 或控制台管理入口，只能直接改数据库（SQL 示例见 `docs/site/admin.md` LDAP 升级说明）；等用户管理页一起定。
+15. `auth_type`（`local` / `ldap` 等）在管理端用户列表里只展示归一后的值，仍然没有修改入口，只能直接改数据库（SQL 示例见 `docs/site/admin.md` LDAP 升级说明）。编辑部分未做。
 16. `backend/app/services/passkey_auth.py` 约 128–129 行：`sign_count == 0` 无条件接受，并会把已保存的非 0 计数写回 0。这是既有行为。建议在已保存计数非 0 时拒绝 0。
 17. 并发删除最后一把安全密钥时，审计序号可能冲突并返回 500。在 PostgreSQL 上可能留下「标志为 true、密钥为 0」的状态，用户会被锁在登录外，直到管理员清除。建议对用户行 `SELECT ... FOR UPDATE`。下一小步处理。
 18. `sign_count` 列是 INTEGER，存不下大于 2^31-1 的 uint32。真实硬件几乎不会碰到。
@@ -180,6 +181,8 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 35. **backlog**（登录限流，本切片不改代码）：(1) 用户名、IP 和审计合并键的 `INCR` 与 `EXPIRE` 是两条独立命令，`EXPIRE` 失败会留下没有 TTL 的键，建议改成一条 Lua； (2) `RATE_LIMIT_LOGIN_PER_MINUTE` 或 `RATE_LIMIT_LOGIN_IP_PER_MINUTE` 设为 0 或负数时，启动不拒绝； (3) 用户名失败计数在口令校验之后才 `INCR`，同一用户名并发时，通过校验的次数最多可以到 IP 限额那么多次 bcrypt。
 
+36. **backlog**：等 `fix/exc-text-security` 合入后，把 `auth.py`、`cas.py`、`saml.py`、`passkeys.py`、`oidc.py`、`oauth2.py` 里写死的 MFA 选择分支改成调用 `effective_mfa_method` 与 `mfa_method_after_security_key_clear`。还要单独定一下 OIDC/OAuth2 是否应该支持短信和邮件。在那之前，管理端用户列表的「当前方式」以密码登录链为准（安全密钥 > TOTP > 短信 > 邮件）。OIDC/OAuth2 登录只会走到安全密钥和 TOTP，不会回落到短信或邮件。
+
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
 ## 5. 功能等价
@@ -188,8 +191,8 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 | 域 | 已有 | 缺口 |
 |----|------|------|
-| 身份认证 | 口令、TOTP、邮件/短信验证码、通行密钥、FIDO2 安全密钥第二因子、OIDC、LDAP（含首登自动开户，默认关；`auth_type` 按大小写与首尾半角空格归一，拒绝写 `ldap.login_denied`）、OAuth2、RADIUS、CAS、SAML2。8 个登录签发点登记 Redis 登录会话；`POST /auth/logout` 与管理员强制下线按 `sid` 吊销 access 和 refresh。登录限流：用户名失败默认 5 次/分钟，IP 全部尝试默认 30 次/分钟；登录申请与口令登录共用检查点（基线 `dev` `2abc0be2d`，现场 Redis 与可信代理未验收）。`TRUSTED_PROXY_CIDRS` 只作用于登录限流、活动日志和登录会话 | 真实 FIDO2 硬件验收、真实 IdP；LDAP 自动开户真实目录现场验收；`auth_type` 非半角空白 fail-closed（第 4 节）；旧 refresh 拉黑；登录限流、活动日志和登录会话以外的路径仍不读代理真实 IP（第 4 节第 27 条）；登录限流的 `INCR`/`EXPIRE`、零或负限额、并发 bcrypt 见第 4 节第 35 条 |
-| 用户与用户组 | 用户和偏好；用户组目录 CRUD/成员；鉴权边界从成员表解析 `group_ids`（忽略 JWT 伪造）；本地密码历史近 5 条 | 嵌套/LDAP 同步 |
+| 身份认证 | 口令、TOTP、邮件/短信验证码、通行密钥、FIDO2 安全密钥第二因子、OIDC、LDAP（含首登自动开户，默认关；`auth_type` 按大小写与首尾半角空格归一，拒绝写 `ldap.login_denied`）、OAuth2、RADIUS、CAS、SAML2。8 个登录签发点登记 Redis 登录会话；`POST /auth/logout` 与管理员强制下线按 `sid` 吊销 access 和 refresh。登录限流：用户名失败默认 5 次/分钟，IP 全部尝试默认 30 次/分钟；登录申请与口令登录共用检查点（基线 `dev` `2abc0be2d`，现场 Redis 与可信代理未验收）。`TRUSTED_PROXY_CIDRS` 只作用于登录限流、活动日志和登录会话。`effective_mfa_method` 与密码登录选择一致，登录路径尚未改为调用它 | 真实 FIDO2 硬件验收、真实 IdP；LDAP 自动开户真实目录现场验收；`auth_type` 非半角空白 fail-closed（第 4 节）；旧 refresh 拉黑；登录限流、活动日志和登录会话以外的路径仍不读代理真实 IP（第 4 节第 27 条）；登录限流的 `INCR`/`EXPIRE`、零或负限额、并发 bcrypt 见第 4 节第 35 条；登录路径改调公共 MFA 函数，以及 OIDC/OAuth2 是否支持短信和邮件，见第 4 节第 36 条 |
+| 用户与用户组 | 用户和偏好；用户组目录 CRUD/成员；鉴权边界从成员表解析 `group_ids`（忽略 JWT 伪造）；本地密码历史近 5 条。管理端用户列表（`GET /api/v1/admin/users/`，仅 admin，本租户，按用户名分页，可搜用户名、显示名、邮箱）与系统设置「用户」：展示来源、状态、安全密钥数量、当前二次验证和清除后回落方式；可清除他人安全密钥。对齐 `dev` `0c1f1ad77` | 嵌套/LDAP 同步。列表不提供新建、编辑、停用、改 `auth_type`、重置密码或用户详情（第 4 节第 7、15 条）。当前二次验证以密码登录链为准；OIDC/OAuth2 不会回落到短信或邮件（第 4 节第 36 条） |
 | RBAC | 角色、绑定、对象权限、菜单 | `admin` 通配符仍在 |
 | 组织 | 组织/团队/项目和租户过滤 | 组织切换 |
 | 资产 | 八类资产、协议、网域、标签、资产树 | 收藏 |
