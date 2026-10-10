@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import socket
+import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -507,6 +508,47 @@ async def test_shutdown_returns_when_handler_swallows_cancel(tmp_path: Path) -> 
     for item in leftover:
         item.cancel()
     await asyncio.gather(*leftover, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_shutdown_returns_when_handler_always_swallows_cancel(tmp_path: Path) -> None:
+    """每次都吞掉 CancelledError 时，serve() 仍在宽限内返回，并且不 ack。"""
+
+    redis = _FakeRedis()
+    redis.new_messages.append(_message("7b-0"))
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(**kwargs: object) -> None:
+        del kwargs
+        started.set()
+        while True:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                if release.is_set():
+                    raise
+                continue
+
+    worker = _worker(redis, handler, heartbeat=tmp_path / "beat")
+    task = asyncio.create_task(worker.serve())
+    await asyncio.wait_for(started.wait(), timeout=2)
+    started_at = time.monotonic()
+    worker.request_stop()
+    await asyncio.wait_for(task, timeout=1)
+    assert time.monotonic() - started_at < worker._shutdown_grace_seconds + 0.5
+    assert redis.acks == []
+    release.set()
+    leftover = [
+        item
+        for item in asyncio.all_tasks()
+        if item is not asyncio.current_task() and not item.done()
+    ]
+    for item in leftover:
+        item.cancel()
+    if leftover:
+        _done, pending = await asyncio.wait(leftover, timeout=1)
+        assert not pending
 
 
 @pytest.mark.asyncio
@@ -1206,17 +1248,35 @@ class _CursorRedis:
 
 
 def test_renew_safety_and_job_timeouts_stay_under_claim_idle() -> None:
-    from app.services.automation_worker import DEFAULT_JOB_TIMEOUT_SECONDS, RENEW_SAFETY_SECONDS
+    from app.services.automation_worker import (
+        DEFAULT_JOB_TIMEOUT_SECONDS,
+        MAX_LOOP_INTERVAL_SECONDS,
+        RENEW_SAFETY_SECONDS,
+        SHUTDOWN_GRACE_SECONDS,
+    )
 
-    assert RENEW_SAFETY_SECONDS == 300
+    assert RENEW_SAFETY_SECONDS == 240
+    assert Settings.model_fields["AUTOMATION_RENEW_SAFETY_SECONDS"].default == 240
     assert DEFAULT_JOB_TIMEOUT_SECONDS == 300
-    assert RENEW_SAFETY_SECONDS < CLAIM_MIN_IDLE_MS / 1000
-    assert DEFAULT_JOB_TIMEOUT_SECONDS < CLAIM_MIN_IDLE_MS / 1000
+    idle_seconds = CLAIM_MIN_IDLE_MS / 1000
+    assert idle_seconds > (
+        RENEW_SAFETY_SECONDS + MAX_LOOP_INTERVAL_SECONDS + SHUTDOWN_GRACE_SECONDS
+    )
+    assert idle_seconds > DEFAULT_JOB_TIMEOUT_SECONDS
     with pytest.raises(ValueError, match="AUTOMATION_RENEW_SAFETY_NOT_BELOW_CLAIM_IDLE"):
         AutomationWorker(
             redis=_FakeRedis(),
             handlers={},
             renew_safety_seconds=360,
+            claim_min_idle_ms=360_000,
+        )
+    with pytest.raises(ValueError, match="AUTOMATION_RENEW_WINDOW_PLUS_GRACE_REACHES_CLAIM_IDLE"):
+        AutomationWorker(
+            redis=_FakeRedis(),
+            handlers={},
+            renew_safety_seconds=300,
+            max_loop_interval_seconds=MAX_LOOP_INTERVAL_SECONDS,
+            shutdown_grace_seconds=SHUTDOWN_GRACE_SECONDS,
             claim_min_idle_ms=360_000,
         )
 
@@ -1315,6 +1375,73 @@ async def test_stuck_job_times_out_and_the_queue_continues(
     assert run is not None
     assert run.status == "failed"
     assert run.error_code == "AUTOMATION_SCAN_TIMED_OUT"
+    assert "janusgate_automation_job_timeouts_total 1\n" in metrics_registry.render()
+
+
+@pytest.mark.asyncio
+async def test_job_timeout_is_not_success_when_handler_swallows_cancel_and_returns(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    redis = _FakeRedis()
+    redis.new_messages.append(_message("13b-0", "asset.scan"))
+
+    async def handler(**kwargs: object) -> None:
+        del kwargs
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            return
+
+    worker = _worker(
+        redis,
+        handler,
+        heartbeat=tmp_path / "beat",
+        session_factory=session_factory,
+        job_timeout_seconds=0.15,
+    )
+    await _serve_one(worker, redis)
+    assert redis.acks == ["13b-0"]
+    async with session_factory() as session:
+        run = await session.get(AutomationJobRun, "13b-0")
+    assert run is not None
+    assert run.status == "failed"
+    assert run.error_code == "AUTOMATION_SCAN_TIMED_OUT"
+    assert "janusgate_automation_job_timeouts_total 1\n" in metrics_registry.render()
+
+
+@pytest.mark.asyncio
+async def test_backoff_slice_is_capped_by_renew_remaining(tmp_path: Path) -> None:
+    redis = _FakeRedis()
+    cancelled = asyncio.Event()
+
+    async def handler(**kwargs: object) -> None:
+        del kwargs
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    worker = AutomationWorker(
+        redis=redis,
+        handlers={"asset.scan": handler},
+        heartbeat_path=tmp_path / "beat",
+        max_loop_interval_seconds=5,
+        shutdown_grace_seconds=0.2,
+        renew_safety_seconds=0.3,
+        claim_min_idle_ms=CLAIM_MIN_IDLE_MS,
+    )
+    worker._inflight = asyncio.create_task(handler())
+    worker._inflight_message = ("jobs", "19-0", "asset.scan")
+    worker._last_renew_monotonic = time.monotonic() - 0.25
+    started = time.monotonic()
+    backoff = asyncio.create_task(worker._backoff(10))
+    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    worker.request_stop()
+    await asyncio.wait_for(backoff, timeout=1)
+    assert time.monotonic() - started < 1
+    assert redis.acks == []
 
 
 @pytest.mark.asyncio

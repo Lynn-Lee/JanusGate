@@ -141,8 +141,11 @@ CLAIM_MIN_IDLE_MS = int((DEFAULT_PLAYBOOK_TIMEOUT_SECONDS + CLAIM_IDLE_MARGIN_SE
 # 连接错误后退避：1 秒起、每次翻倍、不超过 30 秒。等待可被 SIGTERM 打断，不忙等。
 REDIS_BACKOFF_INITIAL_SECONDS = 1.0
 REDIS_BACKOFF_MAX_SECONDS = 30.0
-# 距上次续约成功超过这个窗口就取消在途作业。必须严格小于取回最小空闲（默认 360 秒）。
-RENEW_SAFETY_SECONDS = 300.0
+# 距上次续约成功超过这个窗口就取消在途作业。
+# 窗口 + 循环片长 + 停机宽限必须严格小于取回最小空闲，
+# 退避睡眠再按剩余窗口封顶后，也不会和 360 秒取回撞上。
+# 240 + 15 + 45 = 300 < 360。
+RENEW_SAFETY_SECONDS = 240.0
 # 每个作业类型的默认硬超时，包住整个 handler。同样必须严格小于取回最小空闲。
 DEFAULT_JOB_TIMEOUT_SECONDS = 300.0
 # 没有 pending、空闲超过这个时间的其它 consumer 在启动时删掉。
@@ -175,6 +178,15 @@ _JOB_TIMEOUT_CODE_ROWS: tuple[tuple[str, str], ...] = (
 JOB_TIMEOUT_CODES: dict[str, str] = dict(_JOB_TIMEOUT_CODE_ROWS)
 
 logger = logging.getLogger(__name__)
+
+
+def _drain_task_result(task: asyncio.Task[object]) -> None:
+    """取走已结束任务的异常，避免「Task exception was never retrieved」。"""
+
+    if task.cancelled():
+        return
+    with contextlib.suppress(Exception):
+        task.exception()
 
 
 class AutomationQueueUnavailableError(Exception):
@@ -400,8 +412,9 @@ class AutomationWorker:
         ``XREADGROUP`` / ``XAUTOCLAIM`` / ``XCLAIM`` 遇到 Redis 连接错误时不退出，
         按有上限的指数退避重连。退避等待可被 SIGTERM 打断，不忙等。
         SIGTERM 之后不再读、取回或续约，取消正在跑的作业，并在
-        ``shutdown_grace_seconds``（默认 45 秒）内返回。取消后未 ack 的消息留在
-        PEL，交给后续取回。心跳或就绪文件的父目录不存在时会创建；写失败则抛出，进程退出。
+        ``shutdown_grace_seconds``（默认 45 秒）内返回。handler 即使每次都吞掉
+        ``CancelledError``，到点也丢掉任务引用，不再 await，也不 ack。取消后未 ack
+        的消息留在 PEL，交给后续取回。心跳或就绪文件的父目录不存在时会创建；写失败则抛出，进程退出。
         续约失败（``XCLAIM JUSTID`` 返回空，或距上次成功超过安全窗口）时取消在途作业，
         不 ack，并计指标。持有 Redis 单例锁时才调用调度；锁丢了就停止调度。
         组就绪后删掉没有 pending、空闲过久的其它 consumer。
@@ -515,14 +528,18 @@ class AutomationWorker:
         if await self._refuse_missing_committed_run(message_id, fields):
             return
         job_type = str(fields.get("job_type", ""))
+        timeout = self._job_timeouts.get(job_type, DEFAULT_JOB_TIMEOUT_SECONDS)
+        dispatch_task = asyncio.create_task(self._dispatch(message_id, fields))
         try:
-            await asyncio.wait_for(
-                self._dispatch(message_id, fields),
-                timeout=self._job_timeouts.get(job_type, DEFAULT_JOB_TIMEOUT_SECONDS),
-            )
-        except TimeoutError:
+            finished_on_time = await self._await_dispatch_deadline(dispatch_task, timeout)
+        except asyncio.CancelledError:
+            await self._stop_dispatch(dispatch_task)
+            raise
+        if not finished_on_time:
             await self._finish_timed_out(stream_name, message_id, fields)
             return
+        try:
+            dispatch_task.result()
         except IntegrityError as exc:
             if fields.get("job_type") in ROTATION_JOB_TYPES:
                 await self._settle_and_dead_letter(
@@ -772,18 +789,54 @@ class AutomationWorker:
             self._last_renew_monotonic = None
 
     async def _cancel_inflight(self) -> None:
+        """取消在途作业。宽限到点后丢掉引用，不再 await，也不 ack。
+
+        ``asyncio.wait_for`` 在任务每次都吞掉 ``CancelledError`` 时不会超时返回。
+        这里用 ``asyncio.wait`` 的 timeout，到点就离开，让 ``serve()`` 能退出。
+        SIGTERM 和续约失败都走这条路径。
+        """
+
         inflight = self._inflight
-        if inflight is None:
-            self._inflight_message = None
-            self._last_renew_monotonic = None
-            return
-        if not inflight.done():
-            inflight.cancel()
-            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
-                await asyncio.wait_for(inflight, self._shutdown_grace_seconds)
         self._inflight = None
         self._inflight_message = None
         self._last_renew_monotonic = None
+        if inflight is None:
+            return
+        if inflight.done():
+            _drain_task_result(inflight)
+            return
+        inflight.cancel()
+        _done, pending = await asyncio.wait({inflight}, timeout=self._shutdown_grace_seconds)
+        if pending:
+            inflight.add_done_callback(_drain_task_result)
+            return
+        _drain_task_result(inflight)
+
+    async def _await_dispatch_deadline(self, dispatch_task: asyncio.Task[None], timeout: float) -> bool:
+        """截止前正常结束才返回 True。过了截止时间，包括吞掉取消后 return，都算超时。"""
+
+        deadline = time.monotonic() + timeout
+        _done, pending = await asyncio.wait({dispatch_task}, timeout=timeout)
+        if pending or time.monotonic() >= deadline:
+            await self._stop_dispatch(dispatch_task)
+            return False
+        return True
+
+    async def _stop_dispatch(self, dispatch_task: asyncio.Task[None]) -> None:
+        """取消作业任务。宽限内仍不结束就丢掉引用，不再 await。"""
+
+        if dispatch_task.done():
+            _drain_task_result(dispatch_task)
+            return
+        dispatch_task.cancel()
+        _done, pending = await asyncio.wait(
+            {dispatch_task},
+            timeout=self._shutdown_grace_seconds,
+        )
+        if pending:
+            dispatch_task.add_done_callback(_drain_task_result)
+            return
+        _drain_task_result(dispatch_task)
 
     def _touch_heartbeat(self) -> None:
         """存活心跳。进程还在就更新，包括 Redis 退避期间。"""
@@ -823,6 +876,14 @@ class AutomationWorker:
                 await self._abandon_inflight_renewal()
             self._touch_heartbeat()
             slice_seconds = min(remaining, self._max_loop_interval_seconds)
+            renew_left = self._renew_remaining()
+            if renew_left is not None:
+                slice_seconds = min(slice_seconds, max(0.0, renew_left))
+            if slice_seconds <= 0:
+                if self._renew_expired():
+                    await self._abandon_inflight_renewal()
+                    continue
+                break
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=slice_seconds)
             except TimeoutError:
@@ -854,6 +915,13 @@ class AutomationWorker:
         idle_seconds = self._claim_min_idle_ms / 1000
         if self._renew_safety_seconds >= idle_seconds:
             raise ValueError("AUTOMATION_RENEW_SAFETY_NOT_BELOW_CLAIM_IDLE")
+        window_with_grace = (
+            self._renew_safety_seconds
+            + self._max_loop_interval_seconds
+            + self._shutdown_grace_seconds
+        )
+        if window_with_grace >= idle_seconds:
+            raise ValueError("AUTOMATION_RENEW_WINDOW_PLUS_GRACE_REACHES_CLAIM_IDLE")
         for timeout in self._job_timeouts.values():
             if timeout >= idle_seconds:
                 raise ValueError("AUTOMATION_JOB_TIMEOUT_NOT_BELOW_CLAIM_IDLE")
@@ -976,6 +1044,7 @@ class AutomationWorker:
             fields,
             error_code=JOB_TIMEOUT_CODES[job_type],
         )
+        metrics_registry.record_automation_job_timeout()
         await self._redis.xack(stream_name, self._group_name, message_id)
 
     async def _record_dead_letter_length(self) -> None:

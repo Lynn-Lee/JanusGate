@@ -198,12 +198,11 @@ tolerations: []
 affinity: {}
 
 # replicas is fixed at 1 in templates/worker-deployment.yaml.
-# Do not set worker.enabled=true in production until PR2 (#61) is merged
-# and the fix that makes the 45s cancellation bound hold even when a
-# handler swallows cancellation has passed QA. Otherwise the process
-# hangs, is SIGKILLed at 60s, and the message is reclaimed at 360s, so
-# the job can run twice. PR2 must also cancel in-flight jobs without ack
-# when lease renewal fails, and enforce an overall job deadline.
+# Do not set worker.enabled=true in production until this change is
+# merged to dev. A handler that swallows cancellation still returns from
+# serve() within 45s and does not ack. The 60s stop grace covers that
+# wait. Renewal failure cancels in-flight jobs without ack. Each job has
+# an overall deadline.
 # terminationGracePeriodSeconds matches Compose stop_grace_period.
 # The worker cancels in-flight work and waits at most SHUTDOWN_GRACE_SECONDS
 # (45). Ansible is SIGKILLed immediately on that cancel, with no extra
