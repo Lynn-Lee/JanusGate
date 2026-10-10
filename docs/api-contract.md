@@ -2048,7 +2048,7 @@ metadata，不记录 token 或 secret 明文。
 | POST | `/api/v1/auth/security-keys/step-up/options`、`step-up/send`、`step-up` | 登记或删除前再验证当前第二因子。未启用 MFA 时登记可直接拿到一次性 step-up |
 | POST | `/api/v1/auth/security-keys/register/options`、`register` | ES256、cross-platform、residentKey 与 userVerification 均为 discouraged。重复密钥返回「这把安全密钥已登记」。登记成功后按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话。截止线是 `sessions_revoked_at`，不改 `password_changed_at`。当前会话的访问令牌、refresh，以及用该 refresh 换出的新访问令牌共用 `sid`。Redis 保留时间不少于 refresh 的 7 天寿命；连接失败时访问校验和 refresh 返回 401。审计 `security_key.sessions_revoked` 不含令牌 |
 | POST | `/api/v1/auth/security-keys/{key_id}/delete` | 删除自己的一把。删光后回落 TOTP、短信、邮件 |
-| POST | `/api/v1/auth/login`、`/login/2fa` | 限流检查在校验口令或验证码之前。口令 401 的响应体与「用户不存在」逐字节一致，仍是「用户名或密码错误」。三种验证码失败仍是「验证码错误」或「TOTP 验证码错误」。超限为 429，见下方「登录限流」。成功签发时登记登录会话。Redis 不可用时 503「暂时无法登录」，不签发、不校验口令。失败审计不回传给客户端 |
+| POST | `/api/v1/auth/login`、`/login/2fa`、`/login-requests` | 限流检查在校验口令或验证码之前。`/login-requests` 与 `/login` 共用用户名和 IP 限额，401 计入用户名失败；超限时不校验口令、不做 LDAP bind、不做 RADIUS。口令 401 的响应体与「用户不存在」逐字节一致，仍是「用户名或密码错误」。三种验证码失败仍是「验证码错误」或「TOTP 验证码错误」。超限为 429，见下方「登录限流」。成功签发时登记登录会话。`/login-requests` 不签发会话。Redis 不可用时 503「暂时无法登录」，不签发、不校验口令。失败审计不回传给客户端 |
 | POST | `/api/v1/auth/logout` | 吊销当前 `sid` 的 access 和 refresh，204。没有 `sid` 的旧令牌也是 204，且令牌继续有效直到过期。Redis 写入失败时 503「暂时无法登出」；访问校验已经因 Redis 不可用拒绝时先 401 |
 | POST | `/api/v1/auth/token/refresh` | 沿用原 `sid`。会话键还在时只顺延该键和租户索引的 TTL，不另记一行。键已经不在，或旧 refresh 没有 `sid`，按用户和租户补登记。Redis 不可用或续期写入失败时 401「refresh_token 无效或已过期」，不签发。`sid` 已吊销时同样 401 |
 | GET | `/api/v1/audits/activity-logs` | `audit:read` 或 `admin`。只列当前租户。按 `sequence_number` 降序，`limit`（默认 50，最大 200）和 `offset` 分页。操作日志、文件传输、改密、作业和合规报表仍升序 |
@@ -2071,9 +2071,9 @@ metadata，不记录 token 或 secret 明文。
 登录限流（基线 `dev` `2abc0be2d`）：
 
 - `RATE_LIMIT_LOGIN_PER_MINUTE` 默认 5。按用户名只计失败。用户名做 Unicode NFKC、去首尾空白、大小写折叠。用户不存在也计数。成功登录不加这一维。
-- `RATE_LIMIT_LOGIN_IP_PER_MINUTE` 默认 30。按 IP 计每一次尝试。覆盖 `POST /api/v1/auth/login`（本地、LDAP、RADIUS）、`POST /api/v1/auth/login/2fa`（TOTP、短信、邮件）、`POST /api/v1/auth/security-keys/login`、`POST /api/v1/auth/passkeys/login/options`、`POST /api/v1/auth/passkeys/login`，以及 OIDC、OAuth2、CAS 回调和 SAML `/acs`。通行密钥和 SSO 只有 IP 维。安全密钥 `/login/options` 不限流。
+- `RATE_LIMIT_LOGIN_IP_PER_MINUTE` 默认 30。按 IP 计每一次尝试。覆盖 `POST /api/v1/auth/login`（本地、LDAP、RADIUS）、`POST /api/v1/auth/login-requests`（与 `/login` 同一口令检查点）、`POST /api/v1/auth/login/2fa`（TOTP、短信、邮件）、`POST /api/v1/auth/security-keys/login`、`POST /api/v1/auth/passkeys/login/options`、`POST /api/v1/auth/passkeys/login`，以及 OIDC、OAuth2、CAS 回调和 SAML `/acs`。通行密钥和 SSO 只有 IP 维。安全密钥 `/login/options` 不限流。
 - 检查在口令、验证码、断言和换票之前。超限时密码正确也拒绝，并且不查询用户。
-- JSON 入口超限返回 429。`Retry-After` 固定为窗口长度 `60`，不是剩余秒数，也不随维度变化。正文 `code` 为 `LOGIN_RATE_LIMITED`，`message` 与 `detail` 都是「尝试过于频繁，请稍后再试」。无论用户是否存在、密码是否正确、哪一维超限，状态码、正文和 `Retry-After` 都一致。
+- JSON 入口超限返回 429。`Retry-After` 固定为窗口长度 `60`，不是剩余秒数，也不随维度变化。正文 `code` 为 `LOGIN_RATE_LIMITED`，`message` 与 `detail` 都是「尝试过于频繁，请稍后再试」。无论用户是否存在、密码是否正确、哪一维超限，状态码、正文和 `Retry-After` 都一致。这些路由的 OpenAPI `responses` 写了 429、`LOGIN_RATE_LIMITED` 和 `Retry-After`。
 - SSO 回调超限时不返回 429，跳回登录页，错误与其它 SSO 失败相同，为「无法登录」。
 - 每个限流键每个窗口只写一条活动日志 `auth.login.rate_limited`。同一窗口里其余被拒请求只增加 `janusgate_login_rate_limited_total`，指标不带用户名或 IP 标签。
 - Redis 不可用时拒绝登录，不返回 500。JSON 入口为 503，`detail` 为「暂时无法登录」。SSO 按登录失败跳转。
@@ -2083,7 +2083,7 @@ metadata，不记录 token 或 secret 明文。
 
 - TicketFlow `flow_type`：`login_request` | `asset_login_review`（另有既有 `asset_grant` | `command_review`）。同类型最多一个启用；只绑用户；1–3 级。
 - Login ACL / 资产登录 ACL 动作新增 `review`，可选 `reviewer_subject_ids`；连接方式 ACL 仍仅 `accept`/`reject`。判定只走 `PolicyDecisionService`。
-- `POST /api/v1/auth/login-requests`：登录页凭账号密码开/复用 `login_request` 工单，**不签发会话**。命中 review 登录返回 `LOGIN_REVIEW_REQUIRED`（文案「登录待复核」）。
+- `POST /api/v1/auth/login-requests`：登录页凭账号密码开/复用 `login_request` 工单，**不签发会话**。校验前与 `POST /api/v1/auth/login` 共用口令限流；超限为同样的 429，Redis 不可用为 503「暂时无法登录」。命中 review 登录返回 `LOGIN_REVIEW_REQUIRED`（文案「登录待复核」）。
 - 通过后签发 `login.allow`：默认 **8 小时**窗口内可多次登录（不因一次成功登录消费）；拒绝保持拦截；过期后再次命中可重开工单。
 - `POST /api/v1/workflows/asset-login-reviews`：资产连接拦截后开/复用 `asset_login_review`。命中 review 建连返回 `ASSET_LOGIN_REVIEW_REQUIRED`（「资产登录待复核」）。
 - 通过后签发 `asset_login.allow`：默认 8 小时，**一次成功建连即消费**，或 8h 先到失效。

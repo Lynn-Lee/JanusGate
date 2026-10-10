@@ -83,6 +83,25 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "登录被限流。code 为 LOGIN_RATE_LIMITED。Retry-After 固定为窗口长度 60 秒。",
+            "headers": {
+              "Retry-After": {
+                "description": "固定窗口长度，秒。值为 60，不是剩余秒数。",
+                "schema": {
+                  "type": "string",
+                  "const": "60"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginRateLimitedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -683,6 +702,25 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "登录被限流。code 为 LOGIN_RATE_LIMITED。Retry-After 固定为窗口长度 60 秒。",
+            "headers": {
+              "Retry-After": {
+                "description": "固定窗口长度，秒。值为 60，不是剩余秒数。",
+                "schema": {
+                  "type": "string",
+                  "const": "60"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginRateLimitedResponse"
                 }
               }
             }
@@ -1424,6 +1462,25 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "登录被限流。code 为 LOGIN_RATE_LIMITED。Retry-After 固定为窗口长度 60 秒。",
+            "headers": {
+              "Retry-After": {
+                "description": "固定窗口长度，秒。值为 60，不是剩余秒数。",
+                "schema": {
+                  "type": "string",
+                  "const": "60"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginRateLimitedResponse"
                 }
               }
             }
@@ -2898,6 +2955,25 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "登录被限流。code 为 LOGIN_RATE_LIMITED。Retry-After 固定为窗口长度 60 秒。",
+            "headers": {
+              "Retry-After": {
+                "description": "固定窗口长度，秒。值为 60，不是剩余秒数。",
+                "schema": {
+                  "type": "string",
+                  "const": "60"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginRateLimitedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2976,6 +3052,25 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "登录被限流。code 为 LOGIN_RATE_LIMITED。Retry-After 固定为窗口长度 60 秒。",
+            "headers": {
+              "Retry-After": {
+                "description": "固定窗口长度，秒。值为 60，不是剩余秒数。",
+                "schema": {
+                  "type": "string",
+                  "const": "60"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginRateLimitedResponse"
                 }
               }
             }
@@ -3728,6 +3823,25 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "登录被限流。code 为 LOGIN_RATE_LIMITED。Retry-After 固定为窗口长度 60 秒。",
+            "headers": {
+              "Retry-After": {
+                "description": "固定窗口长度，秒。值为 60，不是剩余秒数。",
+                "schema": {
+                  "type": "string",
+                  "const": "60"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginRateLimitedResponse"
                 }
               }
             }
@@ -29912,6 +30026,38 @@
           "allow_credentials"
         ],
         "title": "LoginOptionsResponse"
+      },
+      "LoginRateLimitedResponse": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "LOGIN_RATE_LIMITED",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "const": "尝试过于频繁，请稍后再试",
+            "title": "Message"
+          },
+          "detail": {
+            "type": "string",
+            "const": "尝试过于频繁，请稍后再试",
+            "title": "Detail"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "detail",
+          "request_id"
+        ],
+        "title": "LoginRateLimitedResponse",
+        "description": "JSON 登录入口超限时的正文。各入口逐字节一致。"
       },
       "LoginRequest": {
         "properties": {
