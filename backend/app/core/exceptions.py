@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -25,6 +25,29 @@ API_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "无权限访问"},
     status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "资源不存在"},
     422: {"model": ErrorResponse, "description": "请求体验证失败"},
+}
+
+
+class LoginRateLimitedResponse(BaseModel):
+    """JSON 登录入口超限时的正文。各入口逐字节一致。"""
+
+    code: Literal["LOGIN_RATE_LIMITED"]
+    message: Literal["尝试过于频繁，请稍后再试"]
+    detail: Literal["尝试过于频繁，请稍后再试"]
+    request_id: str
+
+
+LOGIN_RATE_LIMITED_RESPONSES: dict[int | str, dict[str, Any]] = {
+    status.HTTP_429_TOO_MANY_REQUESTS: {
+        "model": LoginRateLimitedResponse,
+        "description": "登录被限流。code 为 LOGIN_RATE_LIMITED。Retry-After 固定为窗口长度 60 秒。",
+        "headers": {
+            "Retry-After": {
+                "description": "固定窗口长度，秒。值为 60，不是剩余秒数。",
+                "schema": {"type": "string", "const": "60"},
+            }
+        },
+    }
 }
 
 _STATUS_CODE_TO_ERROR_CODE = {

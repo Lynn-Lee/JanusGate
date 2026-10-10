@@ -60,3 +60,5 @@ scripts/build-docs-site.sh dist/docs-site
 ```
 
 前端和外部集成应优先读取 `code` 做稳定分支，不要解析本地化 `message`。
+
+口令登录、登录申请、二次验证、安全密钥断言和通行密钥登录超限时返回 `429`。正文 `code` 为 `LOGIN_RATE_LIMITED`，并带 `Retry-After: 60`。机器可读定义在 `docs/site/openapi.json` 对应路由的 `responses`。

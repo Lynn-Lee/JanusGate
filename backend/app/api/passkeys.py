@@ -17,6 +17,7 @@ from app.api.security_keys import security_key_login_response
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
+from app.core.exceptions import LOGIN_RATE_LIMITED_RESPONSES
 from app.core.security import create_mfa_token
 from app.models.passkey import PasskeyCredential
 from app.models.user import User
@@ -145,7 +146,11 @@ async def register_passkey(
     return PasskeyItem(id=row.id, name=row.name)
 
 
-@router.post("/login/options", response_model=PasskeyOptionsResponse)
+@router.post(
+    "/login/options",
+    response_model=PasskeyOptionsResponse,
+    responses=LOGIN_RATE_LIMITED_RESPONSES,
+)
 async def login_options(
     data: PasskeyLoginOptionsRequest,
     request: Request,
@@ -164,7 +169,7 @@ async def login_options(
     return PasskeyOptionsResponse(challenge_id=challenge_id, challenge=b64url_encode(challenge), rp_id=settings.WEBAUTHN_RP_ID)
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, responses=LOGIN_RATE_LIMITED_RESPONSES)
 async def login_passkey(
     data: PasskeyLoginRequest,
     request: Request,

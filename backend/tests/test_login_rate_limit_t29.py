@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -711,6 +712,110 @@ def test_untrusted_peer_ignores_forwarded_for_on_the_login_audit(
         )
     assert first.status_code == 401
     _assert_rate_limited(second)
+
+
+def _directory_spies(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], list[str], list[str]]:
+    auth_calls: list[str] = []
+    ldap_calls: list[str] = []
+    radius_calls: list[str] = []
+
+    async def authenticate(_db: object, username: str, _password: str) -> None:
+        auth_calls.append(username)
+        return None
+
+    class _Ldap:
+        async def authenticate_async(self, username: str, password: str) -> None:
+            del password
+            ldap_calls.append(username)
+            return None
+
+    class _Radius:
+        async def authenticate(self, **kwargs: object) -> bool:
+            radius_calls.append(str(kwargs.get("username")))
+            return False
+
+    monkeypatch.setattr(AuthService, "authenticate", authenticate)
+    monkeypatch.setattr(settings, "LDAP_ENABLED", True)
+    monkeypatch.setattr(auth_api, "ldap_authenticator", _Ldap())
+    monkeypatch.setattr(auth_api, "radius_authenticator", _Radius())
+    return auth_calls, ldap_calls, radius_calls
+
+
+def test_login_request_is_blocked_with_the_same_429_and_skips_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    redis = MemoryRedis()
+    _install(redis)
+    monkeypatch.setattr(login_rate_limit_now(), lambda: 1_700_000_900.0)
+    auth_calls, ldap_calls, radius_calls = _directory_spies(monkeypatch)
+    body = {"username": "alice", "password": "correct-password"}
+    with TestClient(app) as client:
+        for _ in range(5):
+            assert _password(client, "alice").status_code == 401
+        blocked_login = client.post("/api/v1/auth/login", json=body)
+        before = (len(auth_calls), len(ldap_calls), len(radius_calls))
+        blocked_request = client.post("/api/v1/auth/login-requests", json=body)
+    _assert_rate_limited(blocked_login)
+    _assert_rate_limited(blocked_request)
+    assert _snapshot(blocked_login) == _snapshot(blocked_request)
+    assert blocked_login.content == blocked_request.content
+    assert (len(auth_calls), len(ldap_calls), len(radius_calls)) == before
+
+
+def test_login_request_failures_share_the_username_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(MemoryRedis())
+    monkeypatch.setattr(login_rate_limit_now(), lambda: 1_700_000_960.0)
+    auth_calls, ldap_calls, radius_calls = _directory_spies(monkeypatch)
+    body = {"username": "alice", "password": "wrong-password"}
+    with TestClient(app) as client:
+        for _ in range(5):
+            assert client.post("/api/v1/auth/login-requests", json=body).status_code == 401
+        before = (len(auth_calls), len(ldap_calls), len(radius_calls))
+        blocked_request = client.post("/api/v1/auth/login-requests", json=body)
+        blocked_login = _password(client, "alice", "correct-password")
+    _assert_rate_limited(blocked_request)
+    _assert_rate_limited(blocked_login)
+    assert _snapshot(blocked_request) == _snapshot(blocked_login)
+    assert (len(auth_calls), len(ldap_calls), len(radius_calls)) == before
+
+
+def test_login_request_rejects_when_redis_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(DownRedis())
+    auth_calls, ldap_calls, radius_calls = _directory_spies(monkeypatch)
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/auth/login-requests",
+            json={"username": "alice", "password": "correct-password"},
+        )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "暂时无法登录"
+    assert auth_calls == []
+    assert ldap_calls == []
+    assert radius_calls == []
+
+
+def test_openapi_documents_login_rate_limited_retry_after() -> None:
+    spec = app.openapi()
+    paths = (
+        "/api/v1/auth/login",
+        "/api/v1/auth/login/2fa",
+        "/api/v1/auth/login-requests",
+        "/api/v1/auth/passkeys/login",
+        "/api/v1/auth/passkeys/login/options",
+        "/api/v1/auth/security-keys/login",
+    )
+    for path in paths:
+        limited = spec["paths"][path]["post"]["responses"]["429"]
+        assert "Retry-After" in limited["headers"]
+        assert limited["headers"]["Retry-After"]["schema"]["const"] == "60"
+    rendered = json.dumps(spec, ensure_ascii=False)
+    assert "LOGIN_RATE_LIMITED" in rendered
+    schema = spec["components"]["schemas"]["LoginRateLimitedResponse"]
+    assert schema["properties"]["code"]["const"] == "LOGIN_RATE_LIMITED"
+    assert schema["properties"]["message"]["const"] == RATE_LIMIT_DETAIL
+    assert schema["properties"]["detail"]["const"] == RATE_LIMIT_DETAIL
 
 
 def test_username_counter_failure_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:

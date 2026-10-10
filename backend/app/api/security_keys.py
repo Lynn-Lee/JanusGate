@@ -41,6 +41,7 @@ from app.core.deps import (
     login_session_id,
     remember_current_login_session,
 )
+from app.core.exceptions import LOGIN_RATE_LIMITED_RESPONSES
 from app.core.security import decode_token
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
@@ -765,7 +766,7 @@ async def login_options(
     )
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, responses=LOGIN_RATE_LIMITED_RESPONSES)
 async def login_security_key(
     data: LoginAssertionRequest,
     request: Request,

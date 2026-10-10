@@ -179,7 +179,7 @@ export function LoginPage() {
                           subtitle: result.subtitle || (result.reused ? '已有待审申请' : '')
                         });
                       } catch (err) {
-                        setError(err instanceof Error ? err.message : '申请失败');
+                        setError(loginRateLimitMessage(err) ?? (err instanceof Error ? err.message : '申请失败'));
                       } finally {
                         setApplyLoading(false);
                       }

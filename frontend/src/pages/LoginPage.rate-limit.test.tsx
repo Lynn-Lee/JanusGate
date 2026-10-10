@@ -140,4 +140,40 @@ describe('LoginPage rate limit copy', () => {
     expect(screen.queryByText('无法登录')).not.toBeInTheDocument();
     expect(screen.queryByText(/倒计时/)).not.toBeInTheDocument();
   });
+
+  it('shows the fixed message when applying for login is rate limited', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const options = loginOptions(url);
+        if (options) return options;
+        if (url.endsWith('/api/v1/auth/login')) {
+          return Response.json(
+            {
+              code: 'LOGIN_REVIEW_REQUIRED',
+              message: '登录待复核',
+              detail: { code: 'LOGIN_REVIEW_REQUIRED', message: '登录待复核', can_apply: true },
+              request_id: ''
+            },
+            { status: 403 }
+          );
+        }
+        if (url.endsWith('/api/v1/auth/login-requests')) return rateLimited();
+        return Response.json({ detail: `Unhandled ${url}` }, { status: 404 });
+      })
+    );
+
+    renderLogin();
+    await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'alice');
+    await userEvent.type(screen.getByLabelText('密码'), 'password');
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+    const apply = await screen.findByRole('button', { name: '申请登录' });
+    await userEvent.click(apply);
+
+    expect(await screen.findByText(RATE_LIMIT_COPY)).toBeInTheDocument();
+    expect(screen.queryByText('请 60 秒后再试')).not.toBeInTheDocument();
+    expect(screen.queryByText(/倒计时/)).not.toBeInTheDocument();
+    expect(apply).toBeEnabled();
+  });
 });
