@@ -2051,7 +2051,8 @@ metadata，不记录 token 或 secret 明文。
 | POST | `/api/v1/auth/login`、`/login/2fa` | 口令 401 的响应体与「用户不存在」逐字节一致，仍是「用户名或密码错误」。三种验证码失败仍是「验证码错误」或「TOTP 验证码错误」。成功签发时登记登录会话。Redis 不可用时 503「暂时无法登录」，不签发。失败审计不回传给客户端 |
 | POST | `/api/v1/auth/logout` | 吊销当前 `sid` 的 access 和 refresh，204。没有 `sid` 的旧令牌也是 204，且令牌继续有效直到过期。Redis 写入失败时 503「暂时无法登出」；访问校验已经因 Redis 不可用拒绝时先 401 |
 | POST | `/api/v1/auth/token/refresh` | 沿用原 `sid`。会话键还在时只顺延该键和租户索引的 TTL，不另记一行。键已经不在，或旧 refresh 没有 `sid`，按用户和租户补登记。Redis 不可用或续期写入失败时 401「refresh_token 无效或已过期」，不签发。`sid` 已吊销时同样 401 |
-| GET | `/api/v1/audits/login-sessions` | `audit:read` 或 `admin`。只列当前租户、本次进程登记过的会话。`current` 标出调用者自己的 `sid`。Redis 不可用时 503「暂时无法访问登录会话」 |
+| GET | `/api/v1/audits/activity-logs` | `audit:read` 或 `admin`。只列当前租户。按 `sequence_number` 降序，`limit`（默认 50，最大 200）和 `offset` 分页。操作日志、文件传输、改密、作业和合规报表仍升序 |
+| GET | `/api/v1/audits/login-sessions` | `audit:read` 或 `admin`。只列当前租户、本次进程登记过的会话，按签发时间倒序，`limit`（默认 50，最大 200）和 `offset` 分页。`current` 标出调用者自己的 `sid`。Redis 不可用时 503「暂时无法访问登录会话」 |
 | POST | `/api/v1/audits/login-sessions/{sid}/revoke` | 仅 `admin`。其它租户或不存在为 404，不写吊销键。同租户 204，access 与 refresh 立即失效。可以踢自己的当前会话 |
 | POST | `/api/v1/auth/security-keys/login/options`、`login` | 只接受 `mfa_method=security_key` 的一次性 MFA 令牌。失败统一「无法登录」。不能用 `/auth/login/2fa` 代替。成功时同样登记登录会话 |
 | POST | `/api/v1/admin/users/{user_id}/security-keys/clear` | 管理员清除他人全部安全密钥。`confirm: true`。不能清除自己。不撤销会话或 refresh。响应只有清除数量和是否仍有其他 MFA |

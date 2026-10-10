@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { AUDIT_PAGE_SIZE } from './AuditsPage';
 import type { AuditEvent, LoginSession } from './types';
 
 const summary = {
@@ -104,6 +105,17 @@ const currentSession = session({
   current: true
 });
 
+function requestUrl(input: RequestInfo | URL): URL {
+  return new URL(String(input), 'http://localhost');
+}
+
+function pageQuery(url: URL): { limit: number; offset: number } {
+  return {
+    limit: Number(url.searchParams.get('limit') ?? AUDIT_PAGE_SIZE),
+    offset: Number(url.searchParams.get('offset') ?? 0)
+  };
+}
+
 function installFetch(options?: {
   admin?: boolean;
   activity?: AuditEvent[];
@@ -111,15 +123,18 @@ function installFetch(options?: {
   revokeStatus?: number;
 }) {
   const admin = options?.admin ?? true;
-  const activity = options?.activity ?? [loginFailed, revoked, loggedOut, loginOk, unmapped];
+  const activity = [...(options?.activity ?? [loginFailed, revoked, loggedOut, loginOk, unmapped])].sort(
+    (left, right) => right.sequence_number - left.sequence_number
+  );
   let sessions = options?.sessions ?? [otherSession, currentSession];
   const revokeStatus = options?.revokeStatus ?? 204;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = requestUrl(input);
+      const path = url.pathname;
       const method = init?.method ?? 'GET';
-      if (url.endsWith('/api/v1/auth/me')) {
+      if (path === '/api/v1/auth/me') {
         return Response.json({
           id: 1,
           username: 'admin',
@@ -130,29 +145,42 @@ function installFetch(options?: {
           permissions: admin ? ['admin', 'audit:read'] : ['audit:read']
         });
       }
-      if (url.endsWith('/api/v1/auth/logout')) return new Response(null, { status: 204 });
-      if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(summary);
-      if (url.endsWith('/api/v1/audits/events')) return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
-      if (url.endsWith('/api/v1/audits/activity-logs')) {
-        return Response.json({ items: activity, total: activity.length, limit: 50, offset: 0 });
+      if (path === '/api/v1/auth/logout') return new Response(null, { status: 204 });
+      if (path === '/api/v1/audits/reports/summary') return Response.json(summary);
+      if (path === '/api/v1/audits/events') return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
+      if (path === '/api/v1/audits/activity-logs') {
+        const { limit, offset } = pageQuery(url);
+        return Response.json({
+          items: activity.slice(offset, offset + limit),
+          total: activity.length,
+          limit,
+          offset
+        });
       }
-      if (url.endsWith('/api/v1/audits/login-sessions') && method === 'GET') {
-        return Response.json({ items: sessions, total: sessions.length, limit: 50, offset: 0 });
+      if (path === '/api/v1/audits/login-sessions' && method === 'GET') {
+        const { limit, offset } = pageQuery(url);
+        const ordered = [...sessions].sort((left, right) => right.issued_at.localeCompare(left.issued_at));
+        return Response.json({
+          items: ordered.slice(offset, offset + limit),
+          total: ordered.length,
+          limit,
+          offset
+        });
       }
-      if (url.includes('/api/v1/audits/login-sessions/') && url.endsWith('/revoke') && method === 'POST') {
+      if (path.startsWith('/api/v1/audits/login-sessions/') && path.endsWith('/revoke') && method === 'POST') {
         if (revokeStatus === 204) {
-          const sid = decodeURIComponent(url.split('/login-sessions/')[1]?.replace(/\/revoke$/, '') ?? '');
+          const sid = decodeURIComponent(path.split('/login-sessions/')[1]?.replace(/\/revoke$/, '') ?? '');
           sessions = sessions.filter((item) => item.sid !== sid);
           return new Response(null, { status: 204 });
         }
         return Response.json({ detail: 'nope' }, { status: revokeStatus });
       }
-      if (url.includes('/api/v1/auth/') && url.endsWith('/login-options')) {
+      if (path.startsWith('/api/v1/auth/') && path.endsWith('/login-options')) {
         return Response.json({ enabled: false, display_name: '' });
       }
-      if (url.endsWith('/api/v1/audits/online-sessions')) return Response.json({ items: [], total: 0 });
-      if (url.includes('/api/v1/session-recordings/graphical-replayable')) return Response.json({ items: {} });
-      if (url.endsWith('/api/v1/governance/reports')) return Response.json({ items: [], total: 0 });
+      if (path === '/api/v1/audits/online-sessions') return Response.json({ items: [], total: 0 });
+      if (path === '/api/v1/session-recordings/graphical-replayable') return Response.json({ items: {} });
+      if (path === '/api/v1/governance/reports') return Response.json({ items: [], total: 0 });
       return Response.json({ items: [], total: 0 });
     })
   );
@@ -269,5 +297,47 @@ describe('AuditsPage login activity and sessions', () => {
     if (!pane) throw new Error('missing login session pane');
     expect(within(pane).queryByRole('columnheader', { name: '操作' })).not.toBeInTheDocument();
     expect(within(pane).queryByRole('button', { name: '强制下线' })).not.toBeInTheDocument();
+  });
+
+  it('shows the newest activity and sessions on page one and does not repeat them', async () => {
+    const activity = Array.from({ length: AUDIT_PAGE_SIZE + 1 }, (_, index) => {
+      const sequence = index + 1;
+      return event({
+        id: `act-${sequence}`,
+        sequence_number: sequence,
+        actor_username: `actor-${sequence}`,
+        event_type: 'auth.login.succeeded',
+        action: 'auth.login.succeeded',
+        message: `login-${sequence}`
+      });
+    });
+    const sessions = Array.from({ length: AUDIT_PAGE_SIZE + 1 }, (_, index) => session({
+      sid: `sid-${index}`,
+      username: `sess-${index}`,
+      issued_at: new Date(Date.UTC(2026, 9, 9, 0, index)).toISOString()
+    }));
+    installFetch({ activity, sessions });
+    history.pushState(null, '', '/audits');
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole('tab', { name: '活动日志' }));
+    expect(await screen.findByText(`actor-${AUDIT_PAGE_SIZE + 1}`)).toBeInTheDocument();
+    expect(screen.queryByText('actor-1')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('listitem', { name: '下一页' }));
+    expect(await screen.findByText('actor-1')).toBeInTheDocument();
+    expect(screen.queryByText(`actor-${AUDIT_PAGE_SIZE + 1}`)).not.toBeInTheDocument();
+    expect(screen.queryByText('actor-2')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('tab', { name: '登录会话' }));
+    expect(await screen.findByText(`sess-${AUDIT_PAGE_SIZE}`)).toBeInTheDocument();
+    expect(screen.queryByText('sess-0')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('listitem', { name: '下一页' }));
+    expect(await screen.findByText('sess-0')).toBeInTheDocument();
+    expect(screen.queryByText(`sess-${AUDIT_PAGE_SIZE}`)).not.toBeInTheDocument();
+    expect(screen.queryByText('sess-1')).not.toBeInTheDocument();
+
+    const calls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]));
+    expect(calls.some((url) => url.includes('/api/v1/audits/activity-logs') && url.includes('offset=50'))).toBe(true);
+    expect(calls.some((url) => url.includes('/api/v1/audits/login-sessions') && url.includes('offset=50'))).toBe(true);
   });
 });

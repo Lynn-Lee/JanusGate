@@ -34,6 +34,7 @@ from app.services.auth import AuthService
 from app.services.login_sessions import (
     list_login_sessions,
     read_token_block_flags,
+    register_login_session,
     session_ttl_seconds,
 )
 from app.services.oauth2 import OAuth2Identity
@@ -738,6 +739,90 @@ def test_redis_down_rejects_login_and_does_not_allow_a_revoked_sid(
         assert client.get("/api/v1/auth/me", headers=_auth(token)).status_code == 401
         app.dependency_overrides[get_redis] = lambda: DownRedis()
         assert client.get("/api/v1/auth/me", headers=_auth(token)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_login_sessions_page_newest_first_without_gaps_or_other_tenants(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    _bind_db(session_factory)
+    redis = _install_redis()
+    await _add_user(session_factory, username="root", tenant_id="tenant-a", superuser=True)
+    await _add_user(session_factory, username="other", tenant_id="tenant-b", superuser=True)
+    base = datetime(2026, 10, 1, tzinfo=UTC)
+    root = SimpleNamespace(id=1, username="root", tenant_id="tenant-a")
+    foreign = SimpleNamespace(id=2, username="other", tenant_id="tenant-b")
+    for index in range(3):
+        await register_login_session(
+            redis,  # type: ignore[arg-type]
+            sid=f"old-{index}",
+            user=root,  # type: ignore[arg-type]
+            method="password",
+            ip="10.0.0.1",
+            user_agent="ua",
+            issued_at=base + timedelta(minutes=index),
+        )
+    await register_login_session(
+        redis,  # type: ignore[arg-type]
+        sid="foreign-sid",
+        user=foreign,  # type: ignore[arg-type]
+        method="password",
+        ip="10.9.9.9",
+        user_agent="ua",
+        issued_at=base + timedelta(days=1),
+    )
+    with TestClient(app) as client:
+        admin = _login(client, "root")
+        access = admin["access_token"]
+        login_sid = decode_token(access)["sid"]
+        first = client.get(
+            "/api/v1/audits/login-sessions",
+            params={"limit": 2, "offset": 0},
+            headers=_auth(access),
+        )
+        second = client.get(
+            "/api/v1/audits/login-sessions",
+            params={"limit": 2, "offset": 2},
+            headers=_auth(access),
+        )
+        empty = client.get(
+            "/api/v1/audits/login-sessions",
+            params={"limit": 2, "offset": 4},
+            headers=_auth(access),
+        )
+        assert first.status_code == 200, first.text
+        assert second.status_code == 200, second.text
+        page_one = first.json()["items"]
+        page_two = second.json()["items"]
+        assert first.json()["total"] == 4
+        assert second.json()["total"] == 4
+        assert empty.json()["items"] == []
+        assert [item["sid"] for item in page_one] == [login_sid, "old-2"]
+        assert [item["sid"] for item in page_two] == ["old-1", "old-0"]
+        issued = [item["issued_at"] for item in page_one + page_two]
+        assert issued == sorted(issued, reverse=True)
+        seen = [item["sid"] for item in page_one + page_two]
+        assert len(seen) == len(set(seen)) == 4
+        assert "foreign-sid" not in seen
+
+        other = _login(client, "other")
+        other_sid = decode_token(other["access_token"])["sid"]
+        listed = client.get(
+            "/api/v1/audits/login-sessions",
+            params={"limit": 2, "offset": 0},
+            headers=_auth(other["access_token"]),
+        )
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["total"] == 2
+        assert [item["sid"] for item in listed.json()["items"]] == [other_sid, "foreign-sid"]
+        rest = client.get(
+            "/api/v1/audits/login-sessions",
+            params={"limit": 2, "offset": 2},
+            headers=_auth(other["access_token"]),
+        )
+        assert rest.json()["items"] == []
 
 
 @pytest.mark.asyncio

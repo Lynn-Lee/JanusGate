@@ -402,6 +402,80 @@ async def test_activity_logs_include_auth_and_session_categories(audit_db) -> No
     assert {item["category"] for item in listed.json()["items"]} == {"auth", "session"}
 
 
+async def test_activity_logs_page_newest_first_without_gaps_or_other_tenants(audit_db) -> None:
+    from app.api.audits.schemas import AuditCategory, AuditEventCreate
+    from app.api.audits.service import audit_service
+
+    actor = _audit_user()
+    other = _audit_user(tenant_id="tenant-b")
+    for index in range(3):
+        await audit_service.create_event(
+            AuditEventCreate(
+                event_type="auth.login.succeeded",
+                category=AuditCategory.activity,
+                action="login",
+                resource_type="user",
+                resource_id=f"user-{index}",
+            ),
+            actor if index < 2 else other,
+        )
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="asset.update",
+            category=AuditCategory.operate,
+            action="update",
+            resource_type="asset",
+            resource_id="asset-old",
+        ),
+        actor,
+    )
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="auth.login.succeeded",
+            category=AuditCategory.activity,
+            action="login",
+            resource_type="user",
+            resource_id="user-last",
+        ),
+        actor,
+    )
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="asset.update",
+            category=AuditCategory.operate,
+            action="update",
+            resource_type="asset",
+            resource_id="asset-new",
+        ),
+        actor,
+    )
+
+    app.dependency_overrides[current_user] = lambda: actor
+    client = TestClient(app)
+    first = client.get("/api/v1/audits/activity-logs", params={"limit": 2, "offset": 0})
+    second = client.get("/api/v1/audits/activity-logs", params={"limit": 2, "offset": 2})
+    assert first.status_code == 200
+    assert second.status_code == 200
+    page_one = first.json()
+    page_two = second.json()
+    assert page_one["total"] == 3
+    assert page_two["total"] == 3
+    assert [item["resource_id"] for item in page_one["items"]] == ["user-last", "user-1"]
+    assert [item["sequence_number"] for item in page_one["items"]] == [4, 2]
+    assert [item["resource_id"] for item in page_two["items"]] == ["user-0"]
+    seen = [item["id"] for item in page_one["items"] + page_two["items"]]
+    assert len(seen) == len(set(seen)) == 3
+
+    operate = client.get("/api/v1/audits/operate-logs", params={"limit": 2, "offset": 0})
+    assert [item["resource_id"] for item in operate.json()["items"]] == ["asset-old", "asset-new"]
+
+    app.dependency_overrides[current_user] = lambda: other
+    foreign = client.get("/api/v1/audits/activity-logs", params={"limit": 2, "offset": 0})
+    assert foreign.status_code == 200
+    assert foreign.json()["total"] == 1
+    assert [item["resource_id"] for item in foreign.json()["items"]] == ["user-2"]
+
+
 async def test_password_change_helper_drops_secret_ids(audit_db) -> None:
     from app.api.audits.typed import record_password_change
 

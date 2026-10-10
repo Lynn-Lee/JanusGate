@@ -369,6 +369,7 @@ class AuditEventRepository:
         categories: list[str] | None = None,
         limit: int = 50,
         offset: int = 0,
+        newest_first: bool = False,
     ) -> tuple[list[AuditEvent], int]:
         conditions = [AuditEventModel.tenant_id == tenant_id]
         if event_type is not None:
@@ -377,7 +378,8 @@ class AuditEventRepository:
             conditions.append(AuditEventModel.severity == severity.value)
         if categories:
             conditions.append(AuditEventModel.category.in_(categories))
-        ordering = (AuditEventModel.sequence_number.asc(),)
+        sequence = AuditEventModel.sequence_number
+        ordering = (sequence.desc(),) if newest_first else (sequence.asc(),)
         total = len(
             (
                 await db.execute(select(AuditEventModel.id).where(*conditions))
@@ -550,6 +552,7 @@ class AuditService:
         limit: int,
         offset: int,
         categories: list[str] | None = None,
+        newest_first: bool = False,
     ) -> tuple[list[AuditEvent], int]:
         async with self._read_session_factory() as db:
             return await self._repository.list(
@@ -560,6 +563,7 @@ class AuditService:
                 categories=categories,
                 limit=limit,
                 offset=offset,
+                newest_first=newest_first,
             )
 
     async def report_summary(self, *, tenant_id: str) -> AuditReportSummary:
