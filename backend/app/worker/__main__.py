@@ -16,6 +16,7 @@ from app.core.redis import create_redis_client
 from app.services.automation_worker import (
     DEFAULT_HEARTBEAT_FILE,
     AutomationWorker,
+    container_writable_root,
     default_consumer_name,
 )
 from app.worker.assembly import build_automation_handlers
@@ -39,7 +40,7 @@ def ensure_worker_write_roots(*, heartbeat_file: Path, ansible_runtime_root: Pat
 
 
 def _is_under_tmp(path: Path) -> bool:
-    tmp = Path("/tmp").resolve()
+    tmp = container_writable_root().resolve()
     resolved = path.resolve()
     return resolved == tmp or resolved.is_relative_to(tmp)
 

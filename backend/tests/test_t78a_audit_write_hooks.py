@@ -708,12 +708,13 @@ def test_slice_does_not_touch_auth_or_add_migrations() -> None:
     assert "record_operate_after_commit" not in auth
     assert "record_job_terminal" not in auth
     versions = list((BACKEND_ROOT / "alembic/versions").glob("*.py"))
-    assert len(versions) == 39
+    assert len(versions) == 40
+    assert any("t20w1a2b3c4d5" in path.name for path in versions)
     routes = (BACKEND_ROOT / "app/api/audits/routes.py").read_text(encoding="utf-8")
     assert routes.count('"/operate-logs"') == 2
 
 
-def test_docs_record_hooks_and_missing_production_worker() -> None:
+def test_docs_record_hooks_and_partial_production_worker() -> None:
     audit_doc = (REPO_ROOT / "docs/site/audit-types.md").read_text(encoding="utf-8")
     roadmap = (REPO_ROOT / "docs/architecture/10-master-evaluation-and-roadmap.md").read_text(
         encoding="utf-8"
@@ -721,8 +722,12 @@ def test_docs_record_hooks_and_missing_production_worker() -> None:
     assert "asset.create" in audit_doc
     assert "credential.rotate" in audit_doc
     assert "job.adhoc" in audit_doc
-    assert "非阻塞 blocker" in audit_doc
+    assert "python -m app.worker" in audit_doc
+    assert "部分实现" in audit_doc
     assert "uvicorn app.main:app" in audit_doc
+    assert "tick_due_jobs" in audit_doc
     assert "cd5039b6d" in roadmap
-    assert "非阻塞 blocker" in roadmap
+    assert "dc81f72ab" in roadmap
+    assert "部分实现" in roadmap
     assert "AutomationWorker" in roadmap
+    assert "t20w1a2b3c4d5" in roadmap
