@@ -23,7 +23,7 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `deploy/monitoring/phase5-alertmanager.yaml`：Alertmanager 路由基线（phase5/janusgate-backend → `janusgate-incident`）
 - `deploy/helm/janusgate/values-ha.yaml`：Phase 5 #t53 HA overlay（`replicaCount: 2` + Redis token store；默认 `values.yaml` 仍为单副本）
 - Trivy high/critical vulnerability gate：对仓库文件系统执行高危/严重漏洞扫描
-- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR。CI 不使用 Docker Hub 匿名拉取：官方库镜像走 `public.ecr.aws/docker/library/<name>:<tag>@sha256:<index>`，digest 是多架构 index，并与 Docker Hub 同 tag 的 index 一致。`guacamole/guacd` 和 `moby/buildkit` 不在 ECR Public library，改用同一 index 的 `mirror.gcr.io`。更新某个 digest 时运行 `docker buildx imagetools inspect <mirror>/<image>:<tag>`，把输出里的 index `Digest` 写回该 tag 后面。Dependabot 的 docker 源不会同时改 Dockerfile、Compose、shell 和 Buildx `driver-opts`，所以这里不启用。
+- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR。用户部署默认仍从 Docker Hub 拉镜像。CI 才把 `BASE_REGISTRY` / `JANUSGATE_IMAGE_REGISTRY` 设为 `public.ecr.aws/docker/library`，把 `JANUSGATE_GUACD_REGISTRY` 设为 `mirror.gcr.io/guacamole`。Buildx 的 `moby/buildkit` 只在 CI 使用 `mirror.gcr.io`。更新 digest：`docker buildx imagetools inspect docker.io/library/<image>:<tag>`，把 index `Digest` 写回 tag 后面。
 - release tag SBOM：对已推送的 backend 镜像 digest 生成 SPDX JSON SBOM artifact
 - release tag Cosign signing：通过 GitHub OIDC 对 backend 镜像 digest 执行 keyless signing
 - `helm lint deploy/helm/janusgate`：Helm chart 基础校验
@@ -65,6 +65,20 @@ docker compose down
 ```bash
 docker compose down -v
 ```
+
+### 镜像仓库前缀
+
+默认是 Docker Hub。变量只改前缀，镜像名、tag 和 digest 不变。
+
+- `JANUSGATE_IMAGE_REGISTRY` 默认 `docker.io/library`（postgres、redis、python，以及构建参数 `BASE_REGISTRY`）。
+- `JANUSGATE_GUACD_REGISTRY` 默认 `docker.io/guacamole`（后面接 `/guacd`）。
+- Dockerfile 的 `BASE_REGISTRY` 默认 `docker.io/library`。Compose 用 `JANUSGATE_IMAGE_REGISTRY` 传入。未设置这些变量时 `docker compose config` 渲染 `docker.io`。
+
+CI 设置 `JANUSGATE_IMAGE_REGISTRY=public.ecr.aws/docker/library`、`JANUSGATE_GUACD_REGISTRY=mirror.gcr.io/guacamole`、`BASE_REGISTRY=public.ecr.aws/docker/library`。脚本在变量为空时仍回到 Docker Hub。
+
+中国大陆：把同一 index 镜像同步到自己的 ACR 命名空间后，设 `JANUSGATE_IMAGE_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。仓库是 `<namespace>/postgres` 这类路径，所以变量是前缀。digest 只有整份多架构 index 原样复制才一致（`docker buildx imagetools create`、`skopeo copy --all` 或 `crane copy`）。单架构 `docker pull` 再 tag、push 会改掉 index digest。
+
+离线且要保住 digest：`skopeo copy --all docker://docker.io/library/postgres:16-alpine@sha256:<digest> oci-archive:postgres.tar`，再到内网 `skopeo copy --all oci-archive:postgres.tar docker://<internal>/<namespace>/postgres:16-alpine`。`docker pull --platform` 加 `save`/`load` 只带一个平台，digest 对不上文件里的 `@sha256`。
 
 ## 3. Helm 部署
 

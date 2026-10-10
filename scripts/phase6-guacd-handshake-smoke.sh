@@ -58,8 +58,8 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$container_id")" != "true" ]; th
   exit 1
 fi
 
-# Multi-arch index. Bump: docker buildx imagetools inspect public.ecr.aws/docker/library/python:3.12-alpine
-python_image="public.ecr.aws/docker/library/python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4"
+# Default Docker Hub. CI sets JANUSGATE_IMAGE_REGISTRY. Digest is the multi-arch index.
+python_image="${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}/python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4"
 
 docker run --rm \
   --network "container:$container_id" \

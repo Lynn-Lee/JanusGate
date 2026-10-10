@@ -1,6 +1,8 @@
-# Multi-arch index, same digest as docker.io/library/python:3.12-slim-bookworm.
-# Bump: docker buildx imagetools inspect public.ecr.aws/docker/library/python:3.12-slim-bookworm
-FROM public.ecr.aws/docker/library/python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258 AS runtime
+# Default registry is Docker Hub. CI passes BASE_REGISTRY=public.ecr.aws/docker/library.
+# The digest is the multi-arch index and matches any byte-identical copy of this tag.
+# Bump: docker buildx imagetools inspect docker.io/library/python:3.12-slim-bookworm
+ARG BASE_REGISTRY=docker.io/library
+FROM ${BASE_REGISTRY}/python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

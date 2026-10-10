@@ -28,6 +28,18 @@
    docker compose down
    ```
 
+### 镜像仓库
+
+默认是 Docker Hub。只改前缀，镜像名、tag 和 `@sha256` 不变。
+
+- `JANUSGATE_IMAGE_REGISTRY` 默认 `docker.io/library`，用于 `postgres`、`redis`、`python`，并作为 Compose 的 `BASE_REGISTRY` 构建参数。
+- `JANUSGATE_GUACD_REGISTRY` 默认 `docker.io/guacamole`，后面接 `/guacd`。
+- `BASE_REGISTRY` 是 Dockerfile 参数，默认 `docker.io/library`。
+
+中国大陆可先把同一张 index 镜像同步到自己的 ACR 命名空间，再设 `JANUSGATE_IMAGE_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。仓库路径是 `<namespace>/postgres`、`<namespace>/redis`、`<namespace>/python`，变量只写到命名空间。guacd 设 `JANUSGATE_GUACD_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。digest 只有在整份多架构 index 原样复制时才一致：用 `docker buildx imagetools create`、`skopeo copy --all` 或 `crane copy`。`docker pull` 单架构再 tag、push 会换掉 index digest。
+
+离线机器保持 digest：在有网的机器上 `skopeo copy --all docker://docker.io/library/postgres:16-alpine@sha256:<digest> oci-archive:postgres.tar`，再 `skopeo copy --all oci-archive:postgres.tar docker://<internal>/<namespace>/postgres:16-alpine`。`docker pull --platform` 加 `docker save` / `docker load` 只带一个平台，digest 会变，不能再对上文件里的 `@sha256`。
+
 ## Helm 安装
 
 先创建 Secret：
