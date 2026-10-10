@@ -51,6 +51,7 @@ dev = [
     "bandit>=1.7.0",
     "pip-audit>=2.7.0",
     "types-defusedxml>=0.7.0",
+    "pglast>=7.0",
 ]
 
 [tool.ruff]
