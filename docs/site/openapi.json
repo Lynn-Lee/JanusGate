@@ -696,6 +696,7 @@
           "认证"
         ],
         "summary": "Refresh Token Endpoint",
+        "description": "沿用 sid 换新令牌，并把登录会话续到新 refresh 的寿命。Redis 写失败时不签发。",
         "operationId": "refresh_token_endpoint_api_v1_auth_token_refresh_post",
         "parameters": [
           {

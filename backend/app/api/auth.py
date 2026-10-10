@@ -66,6 +66,7 @@ from app.services.login_sessions import (
     record_login_failed,
     record_login_succeeded,
     record_logout,
+    refresh_login_session,
     register_login_session,
     revoke_login_sid,
 )
@@ -489,9 +490,11 @@ async def login_2fa(
 @router.post("/token/refresh", response_model=TokenResponse)
 async def refresh_token_endpoint(
     refresh_token: str,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
+    """沿用 sid 换新令牌，并把登录会话续到新 refresh 的寿命。Redis 写失败时不签发。"""
     try:
         payload = decode_token(refresh_token)
     except Exception:
@@ -533,6 +536,17 @@ async def refresh_token_endpoint(
     if current_session:
         token_data["sid"] = current_session
     token_data = bind_login_session(token_data)
+    sid = str(token_data["sid"])
+    try:
+        await refresh_login_session(
+            redis,
+            sid=sid,
+            user=user,
+            ip=client_ip(request),
+            user_agent=client_user_agent(request),
+        )
+    except LoginSessionUnavailableError:
+        raise HTTPException(status_code=401, detail="refresh_token 无效或已过期") from None
     return TokenResponse(
         access_token=create_access_token(token_data),
         refresh_token=create_refresh_token(token_data),
