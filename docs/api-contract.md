@@ -2008,7 +2008,7 @@ metadata，不记录 token 或 secret 明文。
 - `worm_storage_status`：当前为 `recorded`，表示本次导出已写入配置的 WORM 归档记录。
 - `worm_record_id`：本次归档记录 ID。
 - `worm_sequence_number`：WORM 归档序号，默认内存归档单调递增；`external-http` 模式使用外部归档服务返回的序号。
-- `worm_content_hash`：基于租户、模板、事件 ID 和 hash chain 等无敏感报表摘要计算的稳定 SHA-256。
+- `worm_content_hash`：基于租户、模板、事件 ID 和 hash chain 等无敏感报表摘要计算的稳定 SHA-256。`download_filename` 含导出时刻的秒，不参与这个哈希，所以同一批事件连续导出两次哈希相同。
 
 安全语义：
 

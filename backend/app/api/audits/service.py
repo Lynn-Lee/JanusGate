@@ -686,10 +686,17 @@ def _sign_compliance_report_with_secret(*, report: AuditComplianceReport, secret
 
 
 def calculate_compliance_report_content_hash(report: AuditComplianceReport) -> str:
+    """同一批事件的内容哈希保持稳定。
+
+    ``download_filename`` 含导出时刻的秒，和 ``generated_at`` 一样不参与哈希。
+    否则连续导出跨过一秒时，WORM 内容哈希会变。
+    """
+
     canonical = report.model_dump(
         mode="json",
         exclude={
             "generated_at",
+            "download_filename",
             "report_signature",
             "report_signature_algorithm",
             "report_signature_key_id",
