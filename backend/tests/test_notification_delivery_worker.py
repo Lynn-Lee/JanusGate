@@ -150,7 +150,8 @@ async def test_notification_delivery_worker_retries_then_dead_letters(
     assert delivery.status == "dead_letter"
     assert delivery.attempts == 3
     assert delivery.next_attempt_at.replace(tzinfo=UTC) == now + timedelta(minutes=5)
-    assert delivery.last_error == "webhook sink rejected delivery"
+    assert delivery.last_error == "RuntimeError"
+    assert "webhook sink rejected delivery" not in (delivery.last_error or "")
 
 
 @pytest.mark.asyncio
@@ -227,6 +228,7 @@ async def test_http_webhook_notification_sender_fails_closed_without_payload_lea
             )
 
     message = str(exc_info.value)
-    assert message == "webhook delivery failed with status 503"
+    assert message == "WEBHOOK_DELIVERY_HTTP_FAILED"
+    assert "503" not in message
     assert "password" not in message
     assert "secret" not in message

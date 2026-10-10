@@ -133,7 +133,7 @@ class S3CompatibleObjectStorageClient(S3ObjectClient):
                     type(exc).__name__,
                 )
                 raise GraphicalRecordingError(
-                    f"GRAPHICAL_OBJECT_STORAGE_{operation}_UNREACHABLE"
+                    _object_storage_code(operation, "UNREACHABLE")
                 ) from exc
         finally:
             if owns_client:
@@ -146,9 +146,7 @@ class S3CompatibleObjectStorageClient(S3ObjectClient):
                 self._endpoint,
                 self._bucket,
             )
-            raise GraphicalRecordingError(
-                f"GRAPHICAL_OBJECT_STORAGE_{operation}_AUTH_FAILED"
-            )
+            raise GraphicalRecordingError(_object_storage_code(operation, "AUTH_FAILED"))
         if response.status_code >= 300:
             logger.error(
                 "graphical object storage %s failed status=%s endpoint=%s bucket=%s",
@@ -157,7 +155,7 @@ class S3CompatibleObjectStorageClient(S3ObjectClient):
                 self._endpoint,
                 self._bucket,
             )
-            raise GraphicalRecordingError(f"GRAPHICAL_OBJECT_STORAGE_{operation}_FAILED")
+            raise GraphicalRecordingError(_object_storage_code(operation, "FAILED"))
         return response
 
 
@@ -283,3 +281,17 @@ def _manifest_from_json(payload: Mapping[str, object]) -> GraphicalRecordingMani
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise GraphicalRecordingError("GRAPHICAL_RECORDING_MANIFEST_INVALID") from exc
+
+
+def _object_storage_code(operation: str, kind: str) -> str:
+    """把 GET/PUT 和失败类别收成精确错误码，不用前缀拼接。"""
+
+    codes = {
+        ("GET", "UNREACHABLE"): "GRAPHICAL_OBJECT_STORAGE_GET_UNREACHABLE",
+        ("PUT", "UNREACHABLE"): "GRAPHICAL_OBJECT_STORAGE_PUT_UNREACHABLE",
+        ("GET", "AUTH_FAILED"): "GRAPHICAL_OBJECT_STORAGE_GET_AUTH_FAILED",
+        ("PUT", "AUTH_FAILED"): "GRAPHICAL_OBJECT_STORAGE_PUT_AUTH_FAILED",
+        ("GET", "FAILED"): "GRAPHICAL_OBJECT_STORAGE_GET_FAILED",
+        ("PUT", "FAILED"): "GRAPHICAL_OBJECT_STORAGE_PUT_FAILED",
+    }
+    return codes[(operation, kind)]

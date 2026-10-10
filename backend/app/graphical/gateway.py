@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from app.graphical.failure_reason import (
+    GRAPHICAL_LOG_ALLOWLIST,
+    graphical_failure_reason,
+)
 from app.graphical.lease import GRAPHICAL_PROTOCOLS, GraphicalSessionLeaseService
 from app.graphical.security import (
     GraphicalSecurityError,
     apply_graphical_connect_parameters,
 )
+from app.services.safe_exception import log_redacted_exception
+
+logger = logging.getLogger(__name__)
 
 _MAX_INSTRUCTION_BYTES = 64 * 1024
 
@@ -194,19 +202,31 @@ class GraphicalGatewayService:
         except GraphicalGatewayError as exc:
             if session is not None:
                 await self._adapter.close(session)
+            log_redacted_exception(
+                logger,
+                "graphical gateway open failed",
+                exc,
+                allowlist=GRAPHICAL_LOG_ALLOWLIST,
+            )
             await self._lease_service.fail(
                 lease.id,
                 tenant_id=tenant_id,
-                reason_code=exc.code,
+                reason_code=graphical_failure_reason(exc),
             )
             raise
         except Exception as exc:
             if session is not None:
                 await self._adapter.close(session)
+            log_redacted_exception(
+                logger,
+                "graphical gateway open failed",
+                exc,
+                allowlist=GRAPHICAL_LOG_ALLOWLIST,
+            )
             await self._lease_service.fail(
                 lease.id,
                 tenant_id=tenant_id,
-                reason_code="GRAPHICAL_GATEWAY_FAILED",
+                reason_code=graphical_failure_reason(exc),
             )
             raise GraphicalGatewayError("GRAPHICAL_GATEWAY_FAILED") from exc
 

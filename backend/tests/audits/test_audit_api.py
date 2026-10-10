@@ -116,7 +116,8 @@ async def test_siem_delivery_failure_does_not_block_audit_event_creation(audit_d
     assert response.status_code == 201
     body = response.json()
     assert body["siem_delivery_status"] == "failed"
-    assert body["siem_delivery_error"]
+    assert body["siem_delivery_error"] == "SIEM_DELIVERY_FAILED"
+    assert "SIEM delivery rejected" not in response.text
     assert body["siem_delivery_attempts"] == 1
     assert body["siem_next_retry_at"]
 

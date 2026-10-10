@@ -8,7 +8,7 @@
 - 签发时创建 `SessionModel`，并写入审计事件 `session.graphical.issued`。关闭与失败分别写入 `session.graphical.closed` 和 `session.graphical.failed`（失败文案「无法连接」）。审计不含 ticket/口令。
 - WebSocket `/api/v1/sessions/graphical/{lease_id}/ws` 代理图形流。浏览器带来的 connect 参数会被服务端解析出的参数替换。
 - RDP 强制 NLA（`security=nla`）与 TLS 校验（`ignore-cert=false`）；明文或不校验证书 fail-closed。
-- 本地/S3 录像在 finalize 之后才可播放。pending / abort 半成品不可播。
+- 本地/S3 录像在 finalize 之后才可播放。pending / abort 半成品不可播。租约和录像的 `failure_reason` 只保存白名单错误码或异常类名；其它文本改成 `GRAPHICAL_GATEWAY_FAILED`。WebSocket 失败时客户端仍看到固定文案「无法连接」。
 - 控制台内 Guacamole 图形重放：会话/审计列表行「重放」（仅可重放录像显示）。顶栏显示资产·用户·开始时间·协议；底栏播放/暂停、可拖进度、时间、倍速 1x/2x/4x；有审核标记才画刻度。空态「没有可重放的会话」/「暂无可重放内容」；错误「无法重放」。跨租户当不存在（404），不写「没权限」。
 - 相关 API：`GET /api/v1/session-recordings/{id}/graphical-playback`、`graphical-manifest`、`graphical-content`；`GET /api/v1/session-recordings/graphical-replayable`；`GET /api/v1/sessions/{session_id}/graphical-recording`。
 - S3 兼容存储适配器已用 S3Mock 与 MinIO smoke 脚本验证 PUT/GET/hash；认证失败与不可达 fail-closed。

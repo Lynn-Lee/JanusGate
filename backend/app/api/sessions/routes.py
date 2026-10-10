@@ -46,6 +46,11 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal, get_db, get_read_db
 from app.core.deps import current_user
 from app.core.redis import create_redis_client
+from app.graphical.failure_reason import (
+    GRAPHICAL_LOG_ALLOWLIST,
+    graphical_failure_reason,
+    is_allowlisted_failure_reason,
+)
 from app.graphical.gateway import GraphicalGatewayError
 from app.graphical.lease import (
     GRAPHICAL_PROTOCOLS,
@@ -526,6 +531,13 @@ async def graphical_websocket(
                 )
                 await _sync_graphical_terminal(lease_service, lease, status="failed")
     except Exception as exc:
+        reason = graphical_failure_reason(exc)
+        log_redacted_exception(
+            logger,
+            "graphical gateway session failed",
+            exc,
+            allowlist=GRAPHICAL_LOG_ALLOWLIST,
+        )
         if lease is not None:
             if (
                 recording_id is not None
@@ -537,12 +549,12 @@ async def graphical_websocket(
                     recording_id,
                     tenant_id=lease.tenant_id,
                     handle=recording_handle,
-                    reason=getattr(exc, "code", "GRAPHICAL_GATEWAY_FAILED"),
+                    reason=reason,
                 )
             await lease_service.fail(
                 lease_id,
                 tenant_id=lease.tenant_id,
-                reason_code=getattr(exc, "code", "GRAPHICAL_GATEWAY_FAILED"),
+                reason_code=reason,
             )
             await _sync_graphical_terminal(lease_service, lease, status="failed")
         if websocket.client_state.name != "DISCONNECTED":
@@ -551,8 +563,7 @@ async def graphical_websocket(
                 is_graphical_connect_denied,
             )
 
-            code = getattr(exc, "code", "GRAPHICAL_GATEWAY_FAILED")
-            if is_graphical_connect_denied(str(code)):
+            if is_graphical_connect_denied(reason) or not is_allowlisted_failure_reason(reason):
                 with suppress(Exception):
                     await websocket.send_text(GRAPHICAL_CONNECT_DENIED_COPY)
             await websocket.close(code=1011)

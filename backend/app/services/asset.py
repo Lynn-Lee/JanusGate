@@ -1,6 +1,7 @@
 """资产服务：CRUD + 连接测试。"""
 import asyncio
 import ipaddress
+import logging
 import socket
 from typing import Any
 
@@ -8,6 +9,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
+from app.services.stored_public_error import stored_public_error
+
+logger = logging.getLogger(__name__)
+
+# 来源：本文件对私网地址抛出的 ValueError 原文，精确匹配，不是前缀。
+ASSET_CONNECTIVITY_ERROR_CODES: frozenset[str] = frozenset(
+    {"SSRF protection: private/internal IP blocked"}
+)
 
 
 def _is_private_ip(address: str) -> bool:
@@ -104,6 +113,13 @@ class AssetService:
     async def test_connection(
         address: str, port: int, timeout: float = 5.0
     ) -> dict[str, Any]:
+        """探测地址是否可连通。
+
+        私网地址返回白名单中的固定文本。其它失败只返回白名单错误码或异常类名。
+        套接字原文、口令和 URL 只进脱敏日志。这个结果没有独立数据列，由
+        ``POST /api/v1/assets/test-connection`` 原样返回。
+        """
+
         if _is_private_ip(address):
             return {"reachable": False, "error": "SSRF protection: private/internal IP blocked"}
         try:
@@ -111,7 +127,13 @@ class AssetService:
             sock = await asyncio.to_thread(_connect_to_any_target, targets, timeout)
             sock.close()
             return {"reachable": True, "error": ""}
-        except ValueError as e:
-            return {"reachable": False, "error": str(e)}
-        except Exception as e:
-            return {"reachable": False, "error": str(e)}
+        except Exception as exc:
+            return {
+                "reachable": False,
+                "error": stored_public_error(
+                    exc,
+                    allowlist=ASSET_CONNECTIVITY_ERROR_CODES,
+                    logger=logger,
+                    message="asset connectivity probe failed",
+                ),
+            }
