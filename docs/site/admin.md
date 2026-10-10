@@ -10,6 +10,15 @@
 - 管理接口要求当前用户具备对应权限或 `admin`。
 - 普通用户不能审批自己的 JIT 申请，也不能读取他人的申请、grant、会话或审计详情。
 
+### 登录限流
+
+- `RATE_LIMIT_LOGIN_PER_MINUTE`：同一用户名每分钟最多失败次数，默认 `5`。只统计校验失败。用户名先做 Unicode NFKC、去首尾空白、大小写折叠；用户不存在也计数。成功登录不加这一维。
+- `RATE_LIMIT_LOGIN_IP_PER_MINUTE`：同一 IP 每分钟全部登录尝试，默认 `30`。口令、二次验证、安全密钥断言、通行密钥和 SSO 回调都计入。
+- 超限返回 `429`，`Retry-After` 固定为 `60`。登录页只显示「尝试过于频繁，请稍后再试」，不读 `Retry-After`，没有倒计时，也不禁用登录按钮。
+- `TRUSTED_PROXY_CIDRS`：逗号分隔的受信代理 CIDR，默认空。空时登录限流、活动日志和登录会话都用连接对端地址，忽略 `X-Forwarded-For`。填了之后，只有对端落在这些网段内，才从 `X-Forwarded-For` 自右向左取第一个不属于受信网段的地址。非法 CIDR 会导致进程启动失败。
+- 反向代理后面如果这项仍是空的，所有人共用代理 IP，IP 限额会误伤其他人。生产环境必须配置 `TRUSTED_PROXY_CIDRS`。
+- 会话连接和会话共享的 IP 仍用连接对端，不读这项。Helm 对应 `config.rateLimitLoginPerMinute`、`config.rateLimitLoginIpPerMinute`、`config.trustedProxyCidrs`。
+
 ### 认证源
 
 - OIDC 和通用 OAuth2 配置只允许 `admin` 访问；Client Secret 只以密文保存，设置接口和页面不回显明文。

@@ -48,6 +48,8 @@ config:
   sessionConnectionTokenRedisKeyPrefix: "janusgate:session:connection-token:"
   corsOrigins: '["https://janusgate.example.com"]'
   rateLimitLoginPerMinute: "5"
+  rateLimitLoginIpPerMinute: "30"
+  trustedProxyCidrs: ""
   rateLimitGlobalPerMinute: "120"
   graphicalGatewayTimeoutSeconds: "10"
   graphicalRecordingRoot: "/tmp/janusgate-recordings"

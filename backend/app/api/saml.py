@@ -29,6 +29,7 @@ from app.models.saml import SamlProvider
 from app.models.user import User
 from app.schemas.auth import TokenResponse
 from app.schemas.cas import CasExchangeRequest, CasLoginOptionResponse
+from app.services.login_rate_limit import login_attempt_blocked
 from app.services.oidc import frontend_base_url, safe_next_url
 from app.services.saml_auth import (
     build_redirect_url,
@@ -199,6 +200,8 @@ async def acs(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> RedirectResponse:
+    if await login_attempt_blocked(redis, request, method="saml"):
+        return _fail_redirect()
     raw_state = await _consume(redis, f"{STATE_PREFIX}{relay_state}")
     if not raw_state:
         return _fail_redirect()

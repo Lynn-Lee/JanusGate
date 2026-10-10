@@ -47,6 +47,13 @@ from app.models.user import User
 from app.schemas.auth import TokenResponse
 from app.services.auth import AuthService
 from app.services.email_mfa import consume_email_code
+from app.services.login_rate_limit import (
+    LoginRateLimitUnavailableError,
+    guard_json_login,
+    mfa_attempt_username,
+    note_username_failure,
+    raise_for_login_rate_limit,
+)
 from app.services.mfa_method import (
     SECURITY_KEY,
     mfa_token_for,
@@ -765,9 +772,12 @@ async def login_security_key(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
+    attempted = mfa_attempt_username(data.two_fa_token)
+    await guard_json_login(redis, request, method="security_key", username=attempted)
     payload = _read_mfa_payload(data.two_fa_token)
     jti = str(payload["jti"])
     if await redis.get(f"mfa:challenge:consumed:{jti}"):
+        await _count_security_key_failure(redis, attempted)
         raise HTTPException(status_code=401, detail=LOGIN_FAIL)
     user_id = int(payload["sub"])
     result = await db.execute(select(User).where(User.id == user_id))
@@ -782,6 +792,7 @@ async def login_security_key(
             metadata={"reason": "USER_UNAVAILABLE"},
             severity=AuditSeverity.medium,
         )
+        await _count_security_key_failure(redis, attempted)
         raise HTTPException(status_code=401, detail=LOGIN_FAIL)
     try:
         credential = await _verify_owned_assertion(
@@ -806,9 +817,11 @@ async def login_security_key(
             metadata={"reason": reason},
             severity=AuditSeverity.medium,
         )
+        await _count_security_key_failure(redis, attempted or str(account.username))
         raise HTTPException(status_code=401, detail=LOGIN_FAIL) from None
     consumed = await redis.set(f"mfa:challenge:consumed:{jti}", "1", ex=CHALLENGE_TTL_SECONDS, nx=True)
     if not consumed:
+        await _count_security_key_failure(redis, attempted or str(account.username))
         raise HTTPException(status_code=401, detail=LOGIN_FAIL)
     await db.commit()
     review = await _enforce_login_acl(db, account, request)
@@ -866,6 +879,15 @@ async def admin_clear_security_keys(
         severity=AuditSeverity.medium,
     )
     return AdminClearResponse(cleared=len(rows), other_mfa_remaining=remaining_other)
+
+
+async def _count_security_key_failure(redis: Redis, username: str | None) -> None:
+    if not username:
+        return
+    try:
+        await note_username_failure(redis, username)
+    except LoginRateLimitUnavailableError as exc:
+        raise_for_login_rate_limit(exc)
 
 
 def security_key_login_response(account: User) -> TokenResponse | None:

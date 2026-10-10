@@ -31,6 +31,7 @@ class PrometheusMetricsRegistry:
         self._audit_write_failures = 0
         self._automation_dead_letters = 0
         self._automation_audit_key_release_failures = 0
+        self._login_rate_limited = 0
 
     def record_audit_write_failure(self) -> None:
         """业务已经提交、审计写入失败时加一。指标不带租户或资源标签。"""
@@ -46,6 +47,11 @@ class PrometheusMetricsRegistry:
         """删除 ``automation_job_audit_keys`` 去重键失败时加一。不带审计正文。"""
 
         self._automation_audit_key_release_failures += 1
+
+    def record_login_rate_limited(self) -> None:
+        """一次登录尝试因限流被拒绝时加一。不带用户名、IP 或维度。"""
+
+        self._login_rate_limited += 1
 
     def record_http_request(
         self,
@@ -112,6 +118,9 @@ class PrometheusMetricsRegistry:
                 "# TYPE janusgate_automation_audit_key_release_failures_total counter",
                 "janusgate_automation_audit_key_release_failures_total "
                 f"{self._automation_audit_key_release_failures}",
+                "# HELP janusgate_login_rate_limited_total Login attempts rejected by the login rate limit.",
+                "# TYPE janusgate_login_rate_limited_total counter",
+                f"janusgate_login_rate_limited_total {self._login_rate_limited}",
             ]
         )
         return "\n".join(lines) + "\n"
@@ -121,6 +130,7 @@ class PrometheusMetricsRegistry:
         self._audit_write_failures = 0
         self._automation_dead_letters = 0
         self._automation_audit_key_release_failures = 0
+        self._login_rate_limited = 0
 
 
 metrics_registry = PrometheusMetricsRegistry()

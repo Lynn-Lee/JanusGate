@@ -118,6 +118,7 @@ async def test_email_mfa_delivery_failure_drops_code_and_hides_it(
     install_db(FakeDB(ScalarResult(account)))
     redis = MemoryRedis()
     use_memory_redis(monkeypatch, redis)
+    install_redis(redis)  # type: ignore[arg-type]
     monkeypatch.setattr(auth_api, "email_mfa_sender", RecordingSender(fail=True))
     monkeypatch.setattr(auth_api.AuthService, "authenticate", _accept(account))
 
@@ -126,7 +127,7 @@ async def test_email_mfa_delivery_failure_drops_code_and_hides_it(
 
     assert response.status_code == 503
     assert response.json()["detail"] == "暂时无法发送验证码"
-    assert redis.values == {}
+    assert not any(key.startswith("mfa:email:") for key in redis.values)
     assert "EMAIL_MFA" not in response.text
 
 

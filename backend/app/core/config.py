@@ -133,6 +133,9 @@ class Settings(BaseSettings):
 
     # ── Rate Limiting ──
     RATE_LIMIT_LOGIN_PER_MINUTE: int = 5
+    RATE_LIMIT_LOGIN_IP_PER_MINUTE: int = 30
+    # 逗号分隔的 CIDR。空字符串表示不信任 X-Forwarded-For，沿用连接对端地址。
+    TRUSTED_PROXY_CIDRS: str = ""
     RATE_LIMIT_GLOBAL_PER_MINUTE: int = 120
 
     # ── Assets ──
@@ -232,6 +235,9 @@ class Settings(BaseSettings):
                 raise ValueError("LDAP_BASE_DN must be set when LDAP_ENABLED=true")
             if "{username}" not in self.LDAP_USER_FILTER:
                 raise ValueError("LDAP_USER_FILTER must contain {username}")
+        from app.services.client_address import parse_trusted_proxy_cidrs
+
+        parse_trusted_proxy_cidrs(self.TRUSTED_PROXY_CIDRS)
         return self
 
     @property

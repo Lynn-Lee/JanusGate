@@ -340,4 +340,63 @@ describe('AuditsPage login activity and sessions', () => {
     expect(calls.some((url) => url.includes('/api/v1/audits/activity-logs') && url.includes('offset=50'))).toBe(true);
     expect(calls.some((url) => url.includes('/api/v1/audits/login-sessions') && url.includes('offset=50'))).toBe(true);
   });
+
+  it('renders a rate-limited password row and an SSO row without a username', async () => {
+    installFetch({
+      activity: [
+        event({
+          id: 'act-rl-password',
+          sequence_number: 8,
+          actor_id: 'anonymous',
+          actor_username: 'alice',
+          event_type: 'auth.login.rate_limited',
+          action: 'auth.login.rate_limited',
+          message: '登录被限流',
+          metadata: {
+            dimension: 'username',
+            method: 'password',
+            attempted_username: 'alice',
+            ip: '203.0.113.9',
+            rejected_count: 1,
+            status: 'rate_limited'
+          }
+        }),
+        event({
+          id: 'act-rl-sso',
+          sequence_number: 7,
+          actor_id: 'anonymous',
+          actor_username: '',
+          event_type: 'auth.login.rate_limited',
+          action: 'auth.login.rate_limited',
+          message: '登录被限流',
+          metadata: {
+            dimension: 'ip',
+            method: 'oidc',
+            attempted_username: '',
+            ip: '203.0.113.8',
+            rejected_count: 1,
+            status: 'rate_limited'
+          }
+        })
+      ]
+    });
+    history.pushState(null, '', '/audits');
+    render(<App />);
+    await userEvent.click(await screen.findByRole('tab', { name: '活动日志' }));
+
+    const table = (await screen.findByRole('columnheader', { name: '事件' })).closest('table');
+    if (!table) throw new Error('missing activity table');
+    const rows = within(table).getAllByRole('row').map((row) => row.textContent ?? '');
+    const passwordRow = rows.find((row) => row.includes('203.0.113.9'));
+    const ssoRow = rows.find((row) => row.includes('203.0.113.8'));
+    expect(passwordRow).toContain('alice');
+    expect(passwordRow).toContain('（尝试）');
+    expect(passwordRow).toContain('登录');
+    expect(passwordRow).toContain('密码');
+    expect(passwordRow).toContain('被限流');
+    expect(ssoRow).toContain('OIDC');
+    expect(ssoRow).toContain('被限流');
+    expect(ssoRow).toContain('—');
+    expect(ssoRow).not.toContain('（尝试）');
+  });
 });

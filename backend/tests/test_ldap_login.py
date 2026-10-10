@@ -103,6 +103,7 @@ async def test_ldap_login_does_not_auto_create_unknown_user(
     monkeypatch.setattr(settings, "LDAP_ENABLED", True)
     monkeypatch.setattr(settings, "LDAP_TENANT_ID", "tenant-a")
     monkeypatch.setattr(auth_api, "ldap_authenticator", fake)
+    app.dependency_overrides[get_redis] = lambda: MemoryRedis()
 
     with TestClient(app) as client:
         response = client.post(

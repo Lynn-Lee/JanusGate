@@ -21,6 +21,7 @@ from app.core.security import create_mfa_token
 from app.models.passkey import PasskeyCredential
 from app.models.user import User
 from app.schemas.auth import TokenResponse
+from app.services.login_rate_limit import guard_json_login
 from app.services.passkey_auth import (
     b64url_decode,
     b64url_encode,
@@ -145,9 +146,14 @@ async def register_passkey(
 
 
 @router.post("/login/options", response_model=PasskeyOptionsResponse)
-async def login_options(data: PasskeyLoginOptionsRequest, redis: Redis = Depends(get_redis)) -> PasskeyOptionsResponse:
+async def login_options(
+    data: PasskeyLoginOptionsRequest,
+    request: Request,
+    redis: Redis = Depends(get_redis),
+) -> PasskeyOptionsResponse:
     """无论用户是否存在都签发挑战，避免用响应区分账号。"""
 
+    await guard_json_login(redis, request, method="passkey", username=None)
     challenge = secrets.token_bytes(32)
     challenge_id = secrets.token_urlsafe(24)
     await redis.set(
@@ -165,6 +171,7 @@ async def login_passkey(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
+    await guard_json_login(redis, request, method="passkey", username=None)
     raw = await _consume(redis, f"passkey:login:{data.challenge_id}")
     if not raw:
         raise HTTPException(status_code=401, detail=PASSKEY_FAIL)
