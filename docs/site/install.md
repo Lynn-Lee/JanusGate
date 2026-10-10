@@ -36,9 +36,18 @@
 - `JANUSGATE_GUACD_REGISTRY` 默认 `docker.io/guacamole`，后面接 `/guacd`。
 - `BASE_REGISTRY` 是 Dockerfile 参数，默认 `docker.io/library`。
 
-中国大陆可先把同一张 index 镜像同步到自己的 ACR 命名空间，再设 `JANUSGATE_IMAGE_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。仓库路径是 `<namespace>/postgres`、`<namespace>/redis`、`<namespace>/python`，变量只写到命名空间。guacd 设 `JANUSGATE_GUACD_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。digest 只有在整份多架构 index 原样复制时才一致：用 `docker buildx imagetools create`、`skopeo copy --all` 或 `crane copy`。`docker pull` 单架构再 tag、push 会换掉 index digest。
+中国大陆可先把同一张 index 镜像同步到自己的 ACR 命名空间，再设 `JANUSGATE_IMAGE_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。仓库路径是 `<namespace>/postgres`、`<namespace>/redis`、`<namespace>/python`，变量只写到命名空间。guacd 设 `JANUSGATE_GUACD_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。digest 只有在整份多架构 index 原样复制时才一致：用 `docker buildx imagetools create`、`skopeo copy --all --preserve-digests` 或 `crane copy`。`docker pull` 单架构再 tag、push 会换掉 index digest。
 
-离线机器保持 digest：在有网的机器上 `skopeo copy --all docker://docker.io/library/postgres:16-alpine@sha256:<digest> oci-archive:postgres.tar`，再 `skopeo copy --all oci-archive:postgres.tar docker://<internal>/<namespace>/postgres:16-alpine`。`docker pull --platform` 加 `docker save` / `docker load` 只带一个平台，digest 会变，不能再对上文件里的 `@sha256`。
+离线复制加上 `--preserve-digests`，digest 被改掉时命令会失败。四张镜像的 index digest：
+
+- `python:3.12-slim-bookworm`（构建基础镜像）`sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258`
+- `postgres:16-alpine` `sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea`
+- `redis:7-alpine` `sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499`
+- `guacamole/guacd:1.6.0`（图形网关）`sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f`
+
+有网机器：`skopeo copy --all --preserve-digests docker://docker.io/library/postgres@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea oci-archive:postgres.tar`。内网仓库：`skopeo copy --all --preserve-digests oci-archive:postgres.tar docker://<internal>/<namespace>/postgres:16-alpine`。skopeo 的源引用写成 `镜像名@sha256`。tag 写在推送目标上。python 和 redis 同样处理。guacd 源是 `docker://docker.io/guacamole/guacd@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f`。
+
+单机、没有内网仓库时，不要用 `docker load` 充当镜像源。经典 Docker 镜像库在 load 之后没有 RepoDigest，Compose 的 `@sha256` 会再去拉取并失败。用 skopeo/oci-archive 导入 `registry:2` 并在本机运行，再用 skopeo 推入上面四张镜像，然后设 `JANUSGATE_IMAGE_REGISTRY=localhost:5000/library`、`JANUSGATE_GUACD_REGISTRY=localhost:5000/guacamole`。也可以改用 containerd image store。`docker pull --platform` 加 `docker save` / `docker load` 只带一个平台，digest 会变。
 
 ## Helm 安装
 
