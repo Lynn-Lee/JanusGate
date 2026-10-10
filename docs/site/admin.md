@@ -23,8 +23,46 @@
 
 - OIDC 和通用 OAuth2 配置只允许 `admin` 访问；Client Secret 只以密文保存，设置接口和页面不回显明文。
 - OAuth2 使用 authorization-code + PKCE；授权状态和登录 ticket 通过 Redis 一次性消费，回调只按当前租户的既有用户邮箱绑定，不自动创建用户。
+- OIDC、OAuth2、SAML 和 CAS 的设置接口校验失败时，只返回下面这些原文或异常类名。start 和回调失败仍跳回登录页，错误仍是「无法登录」。口令、PEM、token、断言和伪造码只进脱敏后的服务端日志。
+
+- `CAS_AUTH_FAILED`
+- `CAS_CONFIGURATION_INCOMPLETE`
+- `CAS_RESPONSE_INVALID`
+- `CAS_SERVER_MUST_BE_HTTPS`
+- `CAS_SERVICE_MISSING`
+- `CAS_TICKET_INVALID`
+- `CAS_VALIDATE_FAILED`
+- `Client ID 不能为空`
+- `Client Secret 不能为空`
+- `Issuer URL 不能为空`
+- `Issuer 必须是 HTTPS`
+- `OAUTH2_AUTHORIZATION_ARGUMENT_MISSING`
+- `OAUTH2_CLIENT_CREDENTIALS_REQUIRED`
+- `OAUTH2_EMAIL_MISSING`
+- `OAUTH2_ENDPOINT_MUST_BE_HTTPS`
+- `OAUTH2_TOKEN_ARGUMENT_MISSING`
+- `OAUTH2_TOKEN_EXCHANGE_FAILED`
+- `OAUTH2_TOKEN_RESPONSE_INVALID`
+- `OAUTH2_USERINFO_FAILED`
+- `OAUTH2_USERINFO_RESPONSE_INVALID`
+- `OAuth2 配置不完整`
+- `SAML_ASSERTION_EXPIRED`
+- `SAML_AUDIENCE_INVALID`
+- `SAML_CERTIFICATE_INVALID`
+- `SAML_CONDITIONS_INVALID`
+- `SAML_CONFIGURATION_INCOMPLETE`
+- `SAML_EXTERNAL_REFERENCE`
+- `SAML_NAME_ID_INVALID`
+- `SAML_RECIPIENT_INVALID`
+- `SAML_RESPONSE_INVALID`
+- `SAML_RESPONSE_MISMATCH`
+- `SAML_SIGNATURE_INVALID`
+- `SAML_SSO_MUST_BE_HTTPS`
+- `SAML_STATUS_FAILED`
+- `无法登录`
+- `显示名称不能为空`
 - LDAP 登录仅在显式启用 LDAPS 配置后作为本地密码认证失败时的 fallback，服务账号搜索和用户 bind 均有超时。
-- **升级说明（开关关闭路径）**：升级后 LDAP 登录只绑定本租户 `auth_type=ldap` 且 active 的用户，用户名或非空邮箱任一匹配。空邮箱不再参与匹配（避免目录无 `mail`、本地用户 email 也为空时撞上超管）。同名或同邮箱的本地用户（`auth_type=local`）不会再被目录账号接管；若该人本来就是目录人员，管理员须先把其 `auth_type` 改为 `ldap`（目前没有 API 或控制台入口，只能直接改数据库，例如 `UPDATE users SET auth_type = 'ldap' WHERE tenant_id = '<LDAP_TENANT_ID>' AND username = '<用户名>' AND auth_type = 'local';`；管理入口见路线图待办）。比较 `auth_type` 时忽略大小写和首尾半角空格（`LDAP`、` ldap ` 都按 `ldap` 处理），升级迁移会把已有值规范成去首尾半角空格的小写；建议仍写 `ldap`。不要把唯一的本地超管改成 `ldap`。`auth_type=ldap` 的用户也不能再用本地密码登录，即使库里还留着旧的 bcrypt hash。
+- **升级说明（开关关闭路径）**：升级后 LDAP 登录只绑定本租户 `auth_type=ldap` 且 active 的用户，用户名或非空邮箱任一匹配。空邮箱不再参与匹配（避免目录无 `mail`、本地用户 email 也为空时撞上超管）。同名或同邮箱的本地用户（`auth_type=local`）不会再被目录账号接管；若该人本来就是目录人员，管理员须先把其 `auth_type` 改为 `ldap`（目前没有 API 或控制台入口，只能直接改数据库，例如 `UPDATE users SET auth_type = 'ldap' WHERE tenant_id = '<LDAP_TENANT_ID>' AND username = '<用户名>' AND auth_type = 'local';`；管理入口见路线图待办）。比较 `auth_type` 时忽略大小写，并去掉首尾的空格、制表符、回车和换行（`LDAP`、前后带空格的 `ldap`，以及带制表符、换行或回车的 `ldap` 都按 `ldap` 处理）。不换行空格和垂直制表符仍保留。升级迁移 `t76n1a2b3c4d5` 先去掉首尾半角空格并转小写，`t76w1a2b3c4d5` 再去掉首尾制表符、回车和换行；建议仍写 `ldap`。不要把唯一的本地超管改成 `ldap`。`auth_type=ldap` 的用户也不能再用本地密码登录，即使库里还留着旧的 bcrypt hash。
   - LDAP 关闭（`LDAP_ENABLED=false`）或目录不可用时，`auth_type=ldap` 的用户完全无法登录；建议始终保留至少一个 `auth_type=local` 的应急超管。
 - LDAP 首登自动开户由环境变量 `LDAP_AUTO_PROVISION` 控制，默认 `false`（行为不变：只绑定 `LDAP_TENANT_ID` 下已有 active 用户，目录里有但本地没有的人登录失败）。无设置页入口、无状态行，登录页不变。
 - Helm 用 `config.ldapAutoProvision`，Docker Compose 用同名环境变量开启。
@@ -43,7 +81,7 @@
 
 ### 安全密钥（#t76-B）
 
-丢失 UKey 时，用户联系管理员。管理员在页面外核对身份后，调用 `POST /api/v1/admin/users/{user_id}/security-keys/clear`，请求体必须是 `{"confirm": true}`。确认文案（用户管理页落地前先记在这里）：「清除后，该用户登录将改用其他已配置的二次验证方式；没有其他方式时将不再要求二次验证。」清除后该用户用剩余的 TOTP、短信或邮件登录；都没有则只验证第一因子，然后在个人设置重新登记。清除不撤销该用户已有的登录会话和 refresh token。全程写审计。管理员不能从该接口清除自己的密钥，只能在个人设置删除，删最后一把使用同样的警告。接口不返回、也不能导出公钥。本切片不校验 attestation，因此不能证明插入的是指定硬件。PKCS#11 / 证书型 UKey 不做。用户管理页上的清除按钮不在本切片。
+丢失 UKey 时，用户联系管理员。管理员在页面外核对身份后，调用 `POST /api/v1/admin/users/{user_id}/security-keys/clear`，请求体必须是 `{"confirm": true}`。确认文案（用户管理页落地前先记在这里）：「清除后，该用户登录将改用其他已配置的二次验证方式；没有其他方式时将不再要求二次验证。」清除后该用户用剩余的 TOTP、短信或邮件登录；都没有则只验证第一因子，然后在个人设置重新登记。清除不撤销该用户已有的登录会话和 refresh token。全程写审计。管理员不能从该接口清除自己的密钥，只能在个人设置删除，删最后一把使用同样的警告。个人设置删除会对用户行 `SELECT ... FOR UPDATE`，避免两把密钥同时被删掉后标志仍为启用。接口不返回、也不能导出公钥。本切片不校验 attestation，因此不能证明插入的是指定硬件。PKCS#11 / 证书型 UKey 不做。用户管理页上的清除按钮不在本切片。
 
 ## 资产、账号与会话
 
@@ -261,6 +299,179 @@
 );
   ```
 
+- 会话 `failure_reason` 以及连接失败响应、对应审计的 `reason_code` 只保存白名单错误码或异常类名。`JIT_GRANT_NOT_ACTIVE` 只接受 `active`、`used`、`expired`、`revoked`。图形租约和录像的失败原因不在这条规则里。本修复之前的历史行仍可能含有原始异常文本。下面的语句不是迁移，执行前备份并把时间换成实际上线时刻。它幂等：白名单中的值（含作业错误码里已经允许的精确码）不会被改写；已经写成 `LEGACY_SESSION_FAILURE` 的行再次执行仍是同一个值。不改 `audit_events`。
+
+  ```sql
+  UPDATE sessions
+  SET failure_reason = 'LEGACY_SESSION_FAILURE'
+  WHERE failure_reason <> ''
+    AND created_at < TIMESTAMPTZ '2026-10-10 00:00:00+00'
+    AND failure_reason NOT IN (
+      'ACCOUNT_BACKUP_FAILED',
+      'ACCOUNT_BACKUP_RESTORE_FAILED',
+      'ACCOUNT_CHECK_FAILED',
+      'ACCOUNT_GATEWAY_VERIFY_FAILED',
+      'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
+      'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
+      'ACCOUNT_GATHER_FAILED',
+      'ACCOUNT_INACTIVE',
+      'ACCOUNT_NOT_FOUND',
+      'ACCOUNT_NOT_ZONE_GATEWAY',
+      'ACCOUNT_PROTOCOL_MISSING',
+      'ACCOUNT_PUSH_FAILED',
+      'ACCOUNT_PUSH_KEY_ONLY',
+      'ACCOUNT_PUSH_SSH_ONLY',
+      'ACCOUNT_REMOVE_FAILED',
+      'ACCOUNT_REMOVE_SSH_ONLY',
+      'ACCOUNT_SECRET_REFERENCE_MISSING',
+      'ACCOUNT_USERNAME_MISSING',
+      'ACCOUNT_VERIFY_FAILED',
+      'ACCOUNT_VERIFY_SSH_ONLY',
+      'ADHOC_ARGS_NOT_ALLOWED',
+      'ADHOC_ARGS_REQUIRED',
+      'ADHOC_ARGS_TOO_LONG',
+      'ADHOC_MODULE_NOT_ALLOWED',
+      'ANSIBLE_ADHOC_FAILED',
+      'ANSIBLE_ADHOC_TIMED_OUT',
+      'ANSIBLE_PLAYBOOK_FAILED',
+      'ANSIBLE_PLAYBOOK_NOT_ALLOWED',
+      'ANSIBLE_PLAYBOOK_TIMED_OUT',
+      'APPROVAL_CONSTRAINT_MISMATCH',
+      'APPROVAL_EXPIRED',
+      'APPROVAL_GRANT_REQUIRED',
+      'APPROVAL_REQUIRED',
+      'ASSET_INACTIVE',
+      'ASSET_PERMISSION_DENIED',
+      'AUTOMATION_BACKUP_TIMED_OUT',
+      'AUTOMATION_CHANGE_SECRET_TIMED_OUT',
+      'AUTOMATION_CHECK_TIMED_OUT',
+      'AUTOMATION_DELIVERY_EXHAUSTED',
+      'AUTOMATION_GATEWAY_VERIFY_TIMED_OUT',
+      'AUTOMATION_GATHER_TIMED_OUT',
+      'AUTOMATION_POISON_PRIMARY_KEY',
+      'AUTOMATION_PUSH_TIMED_OUT',
+      'AUTOMATION_REMOVE_TIMED_OUT',
+      'AUTOMATION_ROTATION_TIMED_OUT',
+      'AUTOMATION_SCAN_TIMED_OUT',
+      'AUTOMATION_VERIFY_TIMED_OUT',
+      'BACKUP_KEY_UNAVAILABLE',
+      'BACKUP_NOT_FOUND',
+      'CONNECTION_TOKEN_ACCOUNT_MISMATCH',
+      'CONNECTION_TOKEN_ACTION_MISMATCH',
+      'CONNECTION_TOKEN_ASSET_MISMATCH',
+      'CONNECTION_TOKEN_COLLISION',
+      'CONNECTION_TOKEN_CONNECTOR_MISSING',
+      'CONNECTION_TOKEN_EXPIRED',
+      'CONNECTION_TOKEN_JIT_GRANT_MISMATCH',
+      'CONNECTION_TOKEN_NOT_FOUND',
+      'CONNECTION_TOKEN_PROTOCOL_MISMATCH',
+      'CONNECTION_TOKEN_STORE_NOT_CONFIGURED',
+      'CONNECTION_TOKEN_SUBJECT_MISMATCH',
+      'CONNECTION_TOKEN_TENANT_MISMATCH',
+      'CONNECTOR_NOT_TRUSTED',
+      'CONNECTOR_PROTOCOL_UNSUPPORTED',
+      'CONNECTOR_ROTATION_FAILED',
+      'CONNECTOR_TARGET_UNRESOLVED',
+      'CONNECT_METHOD_ACL_REJECTED',
+      'ENDPOINT_ROUTE_UNAVAILABLE',
+      'GATEWAY_VERIFY_PROBE_FAILED',
+      'HOST_KEY_CHANGED',
+      'HOST_KEY_REJECTED',
+      'HOST_KEY_UNAPPROVED',
+      'JIT_GRANT_ACCOUNT_MISMATCH',
+      'JIT_GRANT_ACTION_MISMATCH',
+      'JIT_GRANT_ASSET_MISMATCH',
+      'JIT_GRANT_CLIENT_NOT_CONFIGURED',
+      'JIT_GRANT_EXPIRED',
+      'JIT_GRANT_NOT_ACTIVE:active',
+      'JIT_GRANT_NOT_ACTIVE:expired',
+      'JIT_GRANT_NOT_ACTIVE:revoked',
+      'JIT_GRANT_NOT_ACTIVE:used',
+      'JIT_GRANT_NOT_FOUND',
+      'JIT_GRANT_PROTOCOL_MISMATCH',
+      'JIT_GRANT_RESERVATION_CONFLICT',
+      'JIT_GRANT_SUBJECT_MISMATCH',
+      'JIT_GRANT_USAGE_EXHAUSTED',
+      'K8S_COMMAND_DENIED',
+      'K8S_CONNECT_FAILED',
+      'K8S_CONNECT_TIMEOUT',
+      'K8S_CONTAINER_FORBIDDEN',
+      'K8S_CREDENTIAL_MISSING',
+      'K8S_EXEC_REJECTED',
+      'K8S_HTTPS_CA_REQUIRED',
+      'K8S_INSECURE_TRANSPORT',
+      'K8S_NAMESPACE_FORBIDDEN',
+      'K8S_NAMESPACE_MISSING',
+      'K8S_NAMESPACE_OVERREACH',
+      'K8S_POD_REQUIRED',
+      'K8S_TARGET_INCOMPLETE',
+      'K8S_TLS_CA_INVALID',
+      'K8S_TLS_CA_MISSING',
+      'K8S_TLS_HANDSHAKE_FAILED',
+      'K8S_TOKEN_REQUEST_FAILED',
+      'KMS_AWS_SDK_UNAVAILABLE',
+      'KMS_UNWRAP_DENIED',
+      'KMS_UNWRAP_RESPONSE_INVALID',
+      'KMS_WRAP_FAILED',
+      'KMS_WRAP_RESPONSE_INVALID',
+      'LOCAL_VAULT_ROTATION_REFUSED',
+      'LOGIN_ACL_REJECTED',
+      'LOGIN_ACL_REVIEW_REQUIRED',
+      'LOGIN_ASSET_ACL_REJECTED',
+      'LOGIN_ASSET_ACL_REVIEW_REQUIRED',
+      'MFA_REQUIRED',
+      'MISSING_ACTION',
+      'NO_MATCHING_POLICY',
+      'POLICY_CLIENT_NOT_CONFIGURED',
+      'POLICY_DENY',
+      'POLICY_EVALUATE_FAILED',
+      'SECRET_DATA_KEY_INVALID',
+      'SECRET_DATA_KEY_MISSING',
+      'SECRET_DECRYPT_FAILED',
+      'SECRET_NOT_FOUND',
+      'SECRET_REVOKED',
+      'SECRET_UNWRAP_APPROVAL_IDENTITY_REQUIRED',
+      'SECRET_UNWRAP_APPROVAL_REQUIRED',
+      'SECRET_UNWRAP_APPROVAL_SCOPE_MISMATCH',
+      'SESSION_NOT_CLOSABLE',
+      'SESSION_NOT_FOUND',
+      'SESSION_OWNER_MISMATCH',
+      'SSH_ACCOUNT_GATHER_EXECUTOR_NOT_CONFIGURED',
+      'SSH_ACCOUNT_REMOVE_EXECUTOR_NOT_CONFIGURED',
+      'SSH_ALGORITHM_NEGOTIATION_FAILED',
+      'SSH_AUTH_FAILED',
+      'SSH_CLOSE_FAILED',
+      'SSH_COMMAND_FAILED',
+      'SSH_COMMAND_TIMEOUT',
+      'SSH_CONNECT_FAILED',
+      'SSH_CONNECT_TIMEOUT',
+      'SSH_CREDENTIAL_MISSING',
+      'SSH_HOST_KEY_REJECTED',
+      'SSH_HOST_KEY_SCAN_FAILED',
+      'SSH_HOST_KEY_SCAN_TIMEOUT',
+      'SSH_INTERACTIVE_IO_FAILED',
+      'SSH_INTERACTIVE_OPEN_FAILED',
+      'SSH_INTERACTIVE_READ_TIMEOUT',
+      'SSH_PRIVATE_KEY_INVALID',
+      'SSH_PUBLIC_KEY_DERIVE_FAILED',
+      'SSH_PUBLIC_KEY_INVALID',
+      'SSH_PUSH_FAILED',
+      'SSH_SFTP_DOWNLOAD_FAILED',
+      'SSH_SFTP_OPEN_FAILED',
+      'SSH_SFTP_TIMEOUT',
+      'SSH_SFTP_UPLOAD_FAILED',
+      'SSH_TRUSTED_HOST_KEY_MISSING',
+      'SSH_VERIFY_PROBE_FAILED',
+      'TENANT_MISMATCH',
+      'UNKNOWN_RESOURCE',
+      'UNKNOWN_SUBJECT',
+      'UNSUPPORTED_KMS_WRAPPED_KEY',
+      'VAULT_SECRET_ID_INVALID',
+      'VAULT_SECRET_RESPONSE_INVALID',
+      'VAULT_SECRET_UNAVAILABLE',
+      'ZONE_GATEWAY_UNAVAILABLE'
+    )
+  ```
 - 会话页面展示当前用户可见会话，并支持读取指定录制 ID 的命令时间线。
 - 会话录制命令摘要会脱敏 token、password、secret、credential 等赋值文本。
 

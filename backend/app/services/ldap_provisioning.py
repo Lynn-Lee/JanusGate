@@ -8,7 +8,7 @@
   同一值，``ａｌｉｃｅ`` 与 ``alice`` 视为同一人，不会绕过停用或冒充本地用户另建账号；
   只放行 ASCII 也避开了 Python ``lower()`` 与数据库 ``lower()``（C collation）对非 ASCII 的差异。
 - 同名用户（按归一后的用户名比对）已存在：
-  仅当它是本租户、``auth_type=ldap`` 且 active 时复用；非 LDAP 来源、其它租户或已停用
+  仅当它是本租户、``auth_type`` 归一后为 ``ldap`` 且 active 时复用。归一去掉首尾空格、制表符、回车和换行再小写。非 LDAP 来源、其它租户或已停用
   一律拒绝（不复活、不接管、不修改既有用户）。
 - LDAP 返回的 email 已被本租户其他用户占用 → 拒绝；无 ``mail`` 时 email 留空，不自造。
 - 新用户：``LDAP_TENANT_ID`` 下 active、``auth_type=ldap``、无本地 ``password_hash``；
@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.models.user import User
+from app.services.auth_type_norm import normalize_auth_type
 from app.services.ldap_auth import ExternalIdentity
 
 LDAP_AUTH_TYPE = "ldap"
@@ -73,7 +74,7 @@ async def resolve_or_provision_ldap_user(
         existing = rows[0]
         if (
             len(rows) > 1
-            or (existing.auth_type or "").strip().lower() != LDAP_AUTH_TYPE
+            or normalize_auth_type(existing.auth_type) != LDAP_AUTH_TYPE
             or existing.tenant_id != tenant_id
         ):
             await _audit_denied(username, tenant_id, "username_conflict")

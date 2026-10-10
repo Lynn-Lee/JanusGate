@@ -162,7 +162,7 @@ Helm `worker.enabled` 默认 `false`，不渲染 worker Deployment，也没有 S
 
 启用顺序：
 
-1. `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5` 的 `automation_job_audit_keys`，接在 `t76bs1a2b3c4d5` 之后）。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5`（`auth_type` 规范化）；库已经在 head 时再指定这个祖先修订会报错。
+1. `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5` 的 `automation_job_audit_keys`，接在 `t76bs1a2b3c4d5` 之后）。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5` 和当前 head `t76w1a2b3c4d5`（`auth_type` 规范化，后者再去掉首尾制表符、回车和换行）；库已经在 head 时再指定这个祖先修订会报错。
 2. 按 `docs/site/runbooks.md`「首次启用前的 queued 行」里的截止时间 SQL，先 SELECT 再 UPDATE，收口仍是 `queued` 的旧行。不要在进程启动时自动改这些行。
 3. 最后才把 `worker.enabled` 设为 true。生产在现场验收通过前停在第 2 步。PR2 已作为 #65 合入。
 

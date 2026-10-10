@@ -712,7 +712,7 @@ async def delete_security_key(
     redis: Redis = Depends(get_redis),
     user: dict[str, Any] = Depends(current_user),
 ) -> None:
-    account = await _load_current_user(db, user)
+    account = await _load_current_user(db, user, for_update=True)
     await _peek_step_up(redis, data.step_up_token, user_id=account.id, purpose="delete")
     result = await db.execute(
         select(SecurityKeyCredential).where(

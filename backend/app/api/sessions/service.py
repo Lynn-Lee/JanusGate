@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import uuid
 from collections.abc import Awaitable, Callable
@@ -23,8 +24,22 @@ from app.models.session import SessionModel
 from app.policy.decision import PolicyDecisionService
 from app.policy.schemas import ApprovalState, PolicyDecisionRequest, ResourceRef, SubjectRef
 from app.services.endpoint_router import SqlAlchemyEndpointRouter
+from app.services.safe_exception import log_redacted_exception
+from app.services.session_public_error import SESSION_LOG_ALLOWLIST, session_public_error
 
+logger = logging.getLogger(__name__)
 EMPTY_ID = ""
+
+
+def _public_session_failure(exc: BaseException, message: str) -> str:
+    """落库和审计只用白名单码或类名，原文进脱敏日志。
+
+    调用方仍然把原始异常抛回去，测试和上层分流继续看原来的 ``str(exc)``。
+    读不到异常文本时回落到类名，不把读取失败再抛出去。
+    """
+
+    log_redacted_exception(logger, message, exc, allowlist=SESSION_LOG_ALLOWLIST)
+    return session_public_error(exc)
 
 
 class PolicyDeniedError(PermissionError):
@@ -771,7 +786,7 @@ class SessionGatewayService:
                 )
                 session.workflow_request_id = grant_binding.workflow_request_id
         except Exception as exc:
-            reason_code = str(exc)
+            reason_code = _public_session_failure(exc, "session jit validation failed")
             self._transition(session, SessionStatus.FAILED)
             session.failure_reason = reason_code
             await self.session_store.save(session)
@@ -868,7 +883,7 @@ class SessionGatewayService:
                 )
             return session
         except Exception as exc:
-            reason_code = str(exc)
+            reason_code = _public_session_failure(exc, "session connect failed")
             self._transition(session, SessionStatus.FAILED)
             session.failure_reason = reason_code
             await self.session_store.save(session)
@@ -935,7 +950,9 @@ class SessionGatewayService:
             await self.connector_scheduler.release(session.connector_session_id)
         except Exception as exc:  # noqa: BLE001 - 释放失败降级为审计事件，不得阻断关闭
             await self._publish(
-                "session.connector_release_failed", session, reason_code=str(exc)
+                "session.connector_release_failed",
+                session,
+                reason_code=_public_session_failure(exc, "session connector release failed"),
             )
 
     def _validate_token(self, token: ConnectionToken, session: SessionRecord, now: datetime) -> None:

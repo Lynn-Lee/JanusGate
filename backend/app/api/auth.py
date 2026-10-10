@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from redis.asyncio import Redis
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -47,6 +47,7 @@ from app.schemas.auth import (
     UserMeResponse,
 )
 from app.services.auth import AuthService
+from app.services.auth_type_norm import normalized_auth_type
 from app.services.email_mfa import (
     EmailMfaSender,
     HttpsEmailGatewaySender,
@@ -353,8 +354,13 @@ async def disable_email_mfa(
     return {"status": "ok"}
 
 
-async def _load_current_user(db: AsyncSession, user: dict[str, Any]) -> User:
-    result = await db.execute(select(User).where(User.id == int(user["id"])))
+async def _load_current_user(
+    db: AsyncSession, user: dict[str, Any], *, for_update: bool = False
+) -> User:
+    statement = select(User).where(User.id == int(user["id"]))
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
     account = result.scalar_one_or_none()
     if account is None or not account.is_active:
         raise HTTPException(status_code=404, detail="用户不存在")
@@ -413,7 +419,7 @@ async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User 
     """开户开关关闭时：只绑定 LDAP 租户内 active 且 ``auth_type=ldap`` 的已有用户。
 
     用户名或非空 email 任一匹配即可；空值不参与匹配（避免空 email 撞上本地用户）。
-    ``auth_type`` 用 SQL ``lower(trim(...))`` 比较，只忽略大小写和首尾半角空格。
+    ``auth_type`` 与 Python 侧用同一组首尾空白：空格、制表符、回车、换行，再小写。
     匹配到多行视为歧义，按登录失败拒绝（401，与口令错误一致），不回落 RADIUS。
     两类拒绝都写 ``ldap.login_denied`` 审计（只记归一用户名、租户、原因码）。
     """
@@ -432,7 +438,7 @@ async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User 
             select(User)
             .where(User.tenant_id == tenant_id)
             .where(User.is_active.is_(True))
-            .where(func.lower(func.trim(User.auth_type)) == LDAP_AUTH_TYPE)
+            .where(normalized_auth_type(User.auth_type) == LDAP_AUTH_TYPE)
             .where(or_(*matchers))
             .limit(2)
         )
@@ -687,6 +693,7 @@ async def change_password(
         action="password.change",
         status="completed",
         message="登录密码已修改",
+        metadata={"account_username": str(user.get("username") or "")},
     )
     return {"status": "ok", "msg": "密码已修改"}
 
