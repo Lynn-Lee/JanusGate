@@ -117,10 +117,12 @@ async def test_recording_coordinator_marks_failed_after_abort(
         protocol="vnc",
     )
 
-    await coordinator.abort(recording_id, tenant_id="tenant-a", handle=handle, reason="gateway_failed")
+    await coordinator.abort(
+        recording_id, tenant_id="tenant-a", handle=handle, reason="GRAPHICAL_GATEWAY_TIMEOUT"
+    )
 
     async with session_factory() as session:
         recording = await session.get(SessionRecording, recording_id)
     assert recording is not None
     assert recording.status == "failed"
-    assert recording.failure_reason == "gateway_failed"
+    assert recording.failure_reason == "GRAPHICAL_GATEWAY_TIMEOUT"

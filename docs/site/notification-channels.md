@@ -23,7 +23,7 @@
 
 创建渠道时，机器人 token 从 URL query（钉钉 `access_token`、企微 `key` 等）或 path（飞书/Lark 末段、Slack `/services/` 之后）剥离，经 AES-256-GCM 写入 `credential_encrypted`。响应与列表只返回不含凭据的公开 URL，以及 `credential_configured` 布尔值，不返回密文、明文或 digest。
 
-投递时 worker 仅在内存中重建目标 URL 或附加 Bearer，不把凭据写入响应、审计或 `last_error`。
+投递时 worker 仅在内存中重建目标 URL 或附加 Bearer，不把凭据写入响应、审计或 `last_error`。`last_error` 只保存 `WEBHOOK_DELIVERY_HTTP_FAILED`、`WEBHOOK_DELIVERY_TRANSPORT_FAILED` 或异常类名；下游正文、HTTP 状态码和 URL userinfo 不落库。`GET /api/v1/notification-deliveries/` 返回这个字段。历史值清洗见[管理员手册](admin.md)和[操作 Runbook](runbooks.md)，不加迁移。
 
 ## 规则、订阅与站内信
 

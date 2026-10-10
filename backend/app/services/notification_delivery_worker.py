@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,25 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.webhook import NotificationDelivery, NotificationRule, WebhookEndpoint
+from app.services.stored_public_error import stored_public_error
+
+logger = logging.getLogger(__name__)
+
+# 来源：本文件 HttpWebhookNotificationSender 实际抛出的稳定码。
+NOTIFICATION_PUBLIC_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "WEBHOOK_DELIVERY_HTTP_FAILED",
+        "WEBHOOK_DELIVERY_TRANSPORT_FAILED",
+    }
+)
+
+
+class WebhookDeliveryError(RuntimeError):
+    """Webhook 投递失败。``code`` 只保留稳定错误码，不带下游正文或 URL。"""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
 
 
 @dataclass(frozen=True)
@@ -68,10 +88,10 @@ class HttpWebhookNotificationSender(NotificationDeliverySender):
                 },
             )
         except httpx.HTTPError as exc:
-            raise RuntimeError("webhook delivery transport failed") from exc
+            raise WebhookDeliveryError("WEBHOOK_DELIVERY_TRANSPORT_FAILED") from exc
 
         if response.status_code < 200 or response.status_code >= 300:
-            raise RuntimeError(f"webhook delivery failed with status {response.status_code}")
+            raise WebhookDeliveryError("WEBHOOK_DELIVERY_HTTP_FAILED")
 
 
 class NotificationDeliveryWorker:
@@ -106,7 +126,12 @@ class NotificationDeliveryWorker:
                     )
                 except Exception as exc:
                     delivery.attempts += 1
-                    delivery.last_error = str(exc)
+                    delivery.last_error = stored_public_error(
+                        exc,
+                        allowlist=NOTIFICATION_PUBLIC_ERROR_CODES,
+                        logger=logger,
+                        message="notification delivery failed",
+                    )
                     delivery.next_attempt_at = effective_now + self._retry_delay
                     if delivery.attempts >= self._max_attempts:
                         delivery.status = "dead_letter"

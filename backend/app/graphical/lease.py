@@ -13,6 +13,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.graphical.failure_reason import coerce_graphical_failure_reason
 from app.models.graphical import GraphicalSessionLease
 
 GRAPHICAL_PROTOCOLS = frozenset({"rdp", "vnc"})
@@ -214,10 +215,13 @@ class GraphicalSessionLeaseService:
     async def fail(
         self, lease_id: str, *, tenant_id: str, reason_code: str
     ) -> GraphicalSessionLease:
-        """将非终态租约置为 failed，并保存不含敏感值的错误码。"""
+        """将非终态租约置为 failed，并只保存白名单码或异常类名。
 
-        if not reason_code or len(reason_code) > 120:
-            raise GraphicalLeaseError("GRAPHICAL_FAILURE_REASON_INVALID")
+        空串、超长文本和异常原文会改成 ``GRAPHICAL_GATEWAY_FAILED``，不把原文写入
+        ``failure_reason``，也不因原因非法而留下未失败的租约。
+        """
+
+        stored = coerce_graphical_failure_reason(reason_code)
         async with self._session_factory.begin() as session:
             lease = await self._load_scoped(session, lease_id, tenant_id, lock=True)
             if lease.status in {
@@ -227,7 +231,7 @@ class GraphicalSessionLeaseService:
             }:
                 return lease
             lease.status = GraphicalLeaseStatus.FAILED.value
-            lease.failure_reason = reason_code
+            lease.failure_reason = stored
             lease.closed_at = self._now()
         return lease
 
