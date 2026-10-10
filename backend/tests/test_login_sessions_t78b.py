@@ -8,6 +8,7 @@ from collections.abc import AsyncGenerator
 from types import SimpleNamespace
 from typing import Any
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from redis.exceptions import RedisError
@@ -30,7 +31,11 @@ from app.main import app
 from app.models.passkey import PasskeyCredential
 from app.models.user import User
 from app.services.auth import AuthService
-from app.services.login_sessions import list_login_sessions, read_token_block_flags
+from app.services.login_sessions import (
+    list_login_sessions,
+    read_token_block_flags,
+    session_ttl_seconds,
+)
 from app.services.oauth2 import OAuth2Identity
 from app.services.passkey_auth import b64url_encode
 from tests.memory_redis import MemoryRedis
@@ -479,9 +484,13 @@ async def test_refresh_reuses_sid_and_does_not_duplicate_the_session(
         issued = _login(client, "root")
         sid = decode_token(issued["access_token"])["sid"]
         assert decode_token(issued["refresh_token"])["sid"] == sid
+        session_key = f"login-session:{sid}"
+        index_key = "login-session-index:tenant-a"
         session_writes = [
             key for key in redis.values if key.startswith("login-session:") and "index" not in key
         ]
+        redis.ttls[session_key] = 1
+        redis.ttls[index_key] = 1
         refreshed = client.post(
             "/api/v1/auth/token/refresh",
             params={"refresh_token": issued["refresh_token"]},
@@ -493,6 +502,8 @@ async def test_refresh_reuses_sid_and_does_not_duplicate_the_session(
             key for key in redis.values if key.startswith("login-session:") and "index" not in key
         ]
         assert later == session_writes
+        assert redis.ttls[session_key] == session_ttl_seconds()
+        assert redis.ttls[index_key] == session_ttl_seconds()
         listed = client.get(
             "/api/v1/audits/login-sessions",
             headers=_auth(refreshed.json()["access_token"]),
@@ -500,6 +511,93 @@ async def test_refresh_reuses_sid_and_does_not_duplicate_the_session(
         assert listed.json()["total"] == 1
         assert listed.json()["items"][0]["sid"] == sid
         assert listed.json()["items"][0]["current"] is True
+
+
+@pytest.mark.asyncio
+async def test_refresh_after_session_key_expiry_lets_admin_revoke_access_and_refresh(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _bind_db(session_factory)
+    redis = _install_redis()
+    await _add_user(session_factory, username="root", tenant_id="tenant-a", superuser=True)
+    with TestClient(app) as client:
+        issued = _login(client, "root")
+        sid = decode_token(issued["access_token"])["sid"]
+        redis.values.pop(f"login-session:{sid}")
+        refreshed = client.post(
+            "/api/v1/auth/token/refresh",
+            params={"refresh_token": issued["refresh_token"]},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        access = refreshed.json()["access_token"]
+        renewed = refreshed.json()["refresh_token"]
+        assert decode_token(access)["sid"] == sid
+        listed = client.get("/api/v1/audits/login-sessions", headers=_auth(access))
+        assert listed.status_code == 200, listed.text
+        assert any(item["sid"] == sid for item in listed.json()["items"])
+        revoked = client.post(
+            f"/api/v1/audits/login-sessions/{sid}/revoke",
+            headers=_auth(access),
+        )
+        assert revoked.status_code == 204, revoked.text
+        assert client.get("/api/v1/auth/me", headers=_auth(issued["access_token"])).status_code == 401
+        assert client.get("/api/v1/auth/me", headers=_auth(access)).status_code == 401
+        assert (
+            client.post(
+                "/api/v1/auth/token/refresh",
+                params={"refresh_token": issued["refresh_token"]},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/api/v1/auth/token/refresh",
+                params={"refresh_token": renewed},
+            ).status_code
+            == 401
+        )
+
+
+@pytest.mark.asyncio
+async def test_legacy_refresh_without_sid_appears_in_the_list_and_can_be_revoked(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _bind_db(session_factory)
+    _install_redis()
+    await _add_user(session_factory, username="root", tenant_id="tenant-a", superuser=True)
+    with TestClient(app) as client:
+        issued = _login(client, "root")
+        original_sid = decode_token(issued["access_token"])["sid"]
+        legacy_claims = decode_token(issued["refresh_token"])
+        legacy_claims.pop("sid")
+        legacy = jwt.encode(legacy_claims, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+        refreshed = client.post(
+            "/api/v1/auth/token/refresh",
+            params={"refresh_token": legacy},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        access = refreshed.json()["access_token"]
+        renewed = refreshed.json()["refresh_token"]
+        sid = decode_token(access)["sid"]
+        assert sid
+        assert sid != original_sid
+        assert decode_token(renewed)["sid"] == sid
+        listed = client.get("/api/v1/audits/login-sessions", headers=_auth(access))
+        assert listed.status_code == 200, listed.text
+        assert any(item["sid"] == sid for item in listed.json()["items"])
+        revoked = client.post(
+            f"/api/v1/audits/login-sessions/{sid}/revoke",
+            headers=_auth(issued["access_token"]),
+        )
+        assert revoked.status_code == 204, revoked.text
+        assert client.get("/api/v1/auth/me", headers=_auth(access)).status_code == 401
+        assert (
+            client.post(
+                "/api/v1/auth/token/refresh",
+                params={"refresh_token": renewed},
+            ).status_code
+            == 401
+        )
 
 
 def test_login_failure_audits_hide_secrets_and_match_responses(

@@ -1,7 +1,8 @@
 """登录会话：Redis 登记、按 sid 吊销、活动日志。
 
 不建表。会话键 ``login-session:{sid}``，租户索引 ``login-session-index:{tenant}``，
-吊销键 ``jwt:revoked-sid:{sid}``。TTL 与 refresh 寿命相同。
+吊销键 ``jwt:revoked-sid:{sid}``。TTL 与 refresh 寿命相同。刷新成功时把会话键和
+租户索引顺延到新 refresh 的寿命；键已经不在时按用户和租户补登记。
 
 集群模式下会话键和黑名单键不在同一个 slot，列表和吊销检查都按 key 分开 GET，
 不用 MGET。单机模式把黑名单和 sid 吊销合并成一次 pipeline。
@@ -120,6 +121,69 @@ async def register_login_session(
     try:
         await _set_ex(redis, session_key(sid), json.dumps(payload), ttl)
         await _index_add(redis, tenant_id, sid, ttl)
+    except _REDIS_DOWN as exc:
+        raise LoginSessionUnavailableError from exc
+
+
+def _payload_dict(raw: Any) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(_text(raw))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload
+
+
+async def _extend_key(redis: Redis, key: str, raw: Any, ttl: int) -> bool:
+    """把已有键的 TTL 顺延到 ``ttl``。键在写入前消失时返回 False。"""
+
+    expire = getattr(redis, "expire", None)
+    if expire is not None:
+        return bool(await expire(key, ttl))
+    await _set_ex(redis, key, _text(raw), ttl)
+    return True
+
+
+async def refresh_login_session(
+    redis: Redis,
+    *,
+    sid: str,
+    user: User,
+    ip: str,
+    user_agent: str,
+) -> None:
+    """刷新成功后让这个 sid 继续覆盖新 refresh 的寿命。
+
+    会话键还在时只顺延会话键和租户索引的 TTL，不改登记内容，也不另记一行。
+    键不在，或内容不是会话记录时，按用户和租户补登记。Redis 失败抛出
+    ``LoginSessionUnavailableError``，调用方不得签发新令牌。
+    """
+
+    ttl = session_ttl_seconds()
+    key = session_key(sid)
+    try:
+        raw = await redis.get(key)
+        payload = _payload_dict(raw) if raw is not None else None
+        if payload is not None:
+            extended = await _extend_key(redis, key, raw, ttl)
+            if extended:
+                tenant_id = str(
+                    payload.get("tenant_id") or getattr(user, "tenant_id", None) or "default"
+                )
+                await _index_add(redis, tenant_id, sid, ttl)
+                return
+        await register_login_session(
+            redis,
+            sid=sid,
+            user=user,
+            method="",
+            ip=ip,
+            user_agent=user_agent,
+            issued_at=datetime.now(UTC),
+        )
+    except LoginSessionUnavailableError:
+        raise
     except _REDIS_DOWN as exc:
         raise LoginSessionUnavailableError from exc
 
