@@ -58,7 +58,9 @@ if [ ! -f .env ]; then
 fi
 
 retry docker compose pull postgres redis
-base_registry="${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}"
+# CI sets JANUSGATE_BASE_REGISTRY from the pre-pull step output. Local runs
+# stay on Docker Hub unless JANUSGATE_IMAGE_REGISTRY is set.
+base_registry="${JANUSGATE_BASE_REGISTRY:-${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}}"
 retry docker pull "${base_registry}/python:3.12-slim-bookworm@${python_digest}"
 
 docker compose up --build -d backend

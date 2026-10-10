@@ -1,4 +1,4 @@
-# Default registry is Docker Hub. CI passes BASE_REGISTRY=public.ecr.aws/docker/library.
+# Default registry is Docker Hub. CI passes BASE_REGISTRY from the pre-pull step output.
 # The digest is the multi-arch index and matches any byte-identical copy of this tag.
 # Bump: docker buildx imagetools inspect docker.io/library/python:3.12-slim-bookworm
 ARG BASE_REGISTRY=docker.io/library
@@ -56,13 +56,19 @@ RUN apt-get update \
 
 COPY requirements-worker.txt /tmp/requirements-worker.txt
 
-# Drop pip after the install. Its vendored copies fail the image gate, and the worker does not call pip.
+# Drop pip after the install. pip 25 and pip 26 vendor msgpack 1.1.2,
+# setuptools 70.3.0, and urllib3 2.7.0, and the image gate flags those copies.
+# The worker does not call pip.
 RUN python -m pip install --no-cache-dir -r /tmp/requirements-worker.txt \
+    && find /usr/local /root /home/appuser -depth \
+        \( -path '*/site-packages/pip' \
+        -o -path '*/site-packages/pip-*.dist-info' \
+        -o -path '*/ensurepip' \
+        -o -path '*/pip/_vendor' \
+        -o -name 'pip' -o -name 'pip3' -o -name 'pip3.*' \) \
+        -exec rm -rf {} + \
     && rm -rf /root/.cache /tmp/requirements-worker.txt \
-        /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.* \
-        /usr/local/lib/python3.12/site-packages/pip \
-        /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
-        /usr/local/lib/python3.12/ensurepip
+    && python -c 'import pathlib,sys; root=pathlib.Path("/usr/local/lib/python3.12"); hits=[str(p) for p in root.rglob("vendor.txt")]; sys.exit("pip vendor still present: "+", ".join(hits) if hits else 0)'
 
 USER appuser
 
