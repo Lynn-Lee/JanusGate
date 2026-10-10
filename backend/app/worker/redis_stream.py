@@ -126,6 +126,45 @@ class RedisStreamAdapter:
         )
         return _claim_ids(raw)
 
+    async def xlen(self, name: str) -> int:
+        return int(await self._redis.xlen(name))
+
+    async def xinfo_consumers(self, name: str, groupname: str) -> list[dict[str, str | int]]:
+        raw = await self._redis.xinfo_consumers(name, groupname)
+        rows: list[dict[str, str | int]] = []
+        if not isinstance(raw, list):
+            return rows
+        for item in raw:
+            if not isinstance(item, Mapping):
+                continue
+            rows.append(
+                {
+                    "name": str(item.get("name", "")),
+                    "pending": int(item.get("pending") or 0),
+                    "idle": int(item.get("idle") or 0),
+                }
+            )
+        return rows
+
+    async def xgroup_delconsumer(self, name: str, groupname: str, consumername: str) -> int:
+        deleted = await self._redis.xgroup_delconsumer(name, groupname, consumername)
+        return int(deleted)
+
+    async def try_scheduler_lock(self, key: str, owner: str, ttl_ms: int) -> bool:
+        """``SET NX PX`` 抢锁；已经是自己的锁就用 Lua 续期。值对不上说明别的副本持有。"""
+
+        acquired = await self._redis.set(key, owner, nx=True, px=ttl_ms)
+        if acquired:
+            return True
+        renewed = await self._redis.eval(_RENEW_SCHEDULER_LOCK, 1, key, owner, str(ttl_ms))
+        return int(renewed) == 1
+
+
+_RENEW_SCHEDULER_LOCK = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+)
+
 
 def _string_map(fields: Mapping[str, str]) -> dict[FieldT, EncodableT]:
     """复制成 redis 存根接受的字段映射。``dict`` 的值类型不变，不能直接传窄类型。"""

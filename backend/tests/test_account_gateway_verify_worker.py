@@ -210,3 +210,54 @@ async def test_gateway_verify_enqueue_rejects_secret_payload() -> None:
             requested_by="user-1",
             payload={"account_id": 1, "password": "nope"},
         )
+
+
+@pytest.mark.asyncio
+async def test_gateway_verify_enqueue_failure_restores_previous_status(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from app.api.accounts import _commit_status_then_enqueue
+    from app.services.automation_worker import AutomationQueueUnavailableError
+
+    async with session_factory() as session:
+        session.add(Platform(id=1, name="Linux", category="host", protocols='["ssh"]'))
+        session.add(
+            Asset(
+                id=1,
+                name="gw",
+                address="203.0.113.10",
+                platform_id=1,
+                tenant_id="tenant-a",
+                port=22,
+            )
+        )
+        session.add(
+            Account(
+                id=1,
+                tenant_id="tenant-a",
+                asset_id=1,
+                username="jump",
+                protocol="ssh",
+                secret_id="sec",
+                gateway_verify_status="failed",
+            )
+        )
+        await session.commit()
+        account = await session.get(Account, 1)
+        assert account is not None
+
+        async def _down() -> str:
+            raise AutomationQueueUnavailableError()
+
+        with pytest.raises(AutomationQueueUnavailableError):
+            await _commit_status_then_enqueue(
+                session,
+                account,
+                status_attr="gateway_verify_status",
+                verifying_value="verifying",
+                enqueue=_down,
+            )
+    async with session_factory() as session:
+        account = await session.get(Account, 1)
+    assert account is not None
+    assert account.gateway_verify_status == "failed"

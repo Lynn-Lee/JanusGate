@@ -145,6 +145,53 @@ class Settings(BaseSettings):
     ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS: float = 300.0
     ANSIBLE_PLAYBOOK_MEMORY_LIMIT_MB: int = 0
     ANSIBLE_PLAYBOOK_CPU_LIMIT_SECONDS: int = 0
+    # 作业级硬超时必须严格小于取回最小空闲（playbook 超时 + 60 秒，默认 360 秒）。
+    # 未单独设置的类型用 AUTOMATION_JOB_TIMEOUT_SECONDS。
+    AUTOMATION_JOB_TIMEOUT_SECONDS: float = 300.0
+    AUTOMATION_TIMEOUT_ASSET_SCAN_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_CREDENTIAL_ROTATE_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ACCOUNT_CHANGE_SECRET_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_PLAYBOOK_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ADHOC_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ACCOUNT_VERIFY_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ACCOUNT_PUSH_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ACCOUNT_CHECK_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ACCOUNT_REMOVE_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ACCOUNT_GATHER_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ACCOUNT_GATEWAY_VERIFY_SECONDS: float | None = None
+    AUTOMATION_TIMEOUT_ACCOUNT_BACKUP_SECONDS: float | None = None
+    # 距上次续约成功的安全窗口，必须严格小于取回最小空闲。
+    AUTOMATION_RENEW_SAFETY_SECONDS: float = 300.0
+    AUTOMATION_SCHEDULER_LOCK_TTL_MS: int = 30_000
+    AUTOMATION_CONSUMER_IDLE_CLEANUP_MS: int = 3_600_000
+    # account.push 的 SFTP 读写和 SSH run_command 的 asyncssh 操作超时。
+    SSH_OPERATION_TIMEOUT_SECONDS: float = 30.0
+    # 只加在 worker 自己的连接上，不加在 API 引擎上。
+    WORKER_STATEMENT_TIMEOUT_MS: int = 30_000
+    WORKER_LOCK_TIMEOUT_MS: int = 5_000
+
+    def automation_job_timeouts(self) -> dict[str, float]:
+        """每个作业类型的硬超时（秒）。单独配置优先于共享默认值。"""
+
+        default = self.AUTOMATION_JOB_TIMEOUT_SECONDS
+        overrides = {
+            "asset.scan": self.AUTOMATION_TIMEOUT_ASSET_SCAN_SECONDS,
+            "credential.rotate": self.AUTOMATION_TIMEOUT_CREDENTIAL_ROTATE_SECONDS,
+            "account.change_secret": self.AUTOMATION_TIMEOUT_ACCOUNT_CHANGE_SECRET_SECONDS,
+            "ansible.playbook": self.AUTOMATION_TIMEOUT_PLAYBOOK_SECONDS,
+            "job.adhoc": self.AUTOMATION_TIMEOUT_ADHOC_SECONDS,
+            "account.verify": self.AUTOMATION_TIMEOUT_ACCOUNT_VERIFY_SECONDS,
+            "account.push": self.AUTOMATION_TIMEOUT_ACCOUNT_PUSH_SECONDS,
+            "account.check": self.AUTOMATION_TIMEOUT_ACCOUNT_CHECK_SECONDS,
+            "account.remove": self.AUTOMATION_TIMEOUT_ACCOUNT_REMOVE_SECONDS,
+            "account.gather": self.AUTOMATION_TIMEOUT_ACCOUNT_GATHER_SECONDS,
+            "account.verify_gateway": self.AUTOMATION_TIMEOUT_ACCOUNT_GATEWAY_VERIFY_SECONDS,
+            "account.backup": self.AUTOMATION_TIMEOUT_ACCOUNT_BACKUP_SECONDS,
+        }
+        resolved: dict[str, float] = {}
+        for job_type, value in overrides.items():
+            resolved[job_type] = default if value is None else value
+        return resolved
 
     @model_validator(mode="after")
     def enforce_secrets(self) -> "Settings":

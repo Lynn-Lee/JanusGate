@@ -313,3 +313,75 @@ async def test_account_push_enqueue_allows_account_id_only() -> None:
     assert redis.calls[0][1]["job_type"] == "account.push"
     assert "secret" not in redis.calls[0][1]["payload_json"]
     assert "password" not in redis.calls[0][1]["payload_json"]
+
+
+@pytest.mark.asyncio
+async def test_sftp_cancel_aborts_before_operation_timeout() -> None:
+    """取消不得等 CLOSE 把卡住的 READ 走完，也不得等满操作超时。"""
+
+    import asyncio
+    import time
+
+    import asyncssh
+
+    from app.connectors.ssh_channel import SshChannel, SshCredential, SshTarget
+    from app.services.account_push import _await_sftp, _read_text_if_exists
+
+    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    authorized = asyncssh.import_authorized_keys(client_key.export_public_key().decode())
+    reading = asyncio.Event()
+
+    class _HangSFTP(asyncssh.SFTPServer):
+        def open(self, path: bytes, pflags: int, attrs: object) -> object:
+            del path, pflags, attrs
+            return object()
+
+        def fstat(self, file_obj: object) -> asyncssh.SFTPAttrs:
+            del file_obj
+            return asyncssh.SFTPAttrs(size=64)
+
+        async def read(self, file_obj: object, offset: int, size: int) -> bytes:
+            del file_obj, offset, size
+            reading.set()
+            await asyncio.sleep(120)
+            return b"x"
+
+        def close(self, file_obj: object) -> None:
+            del file_obj
+
+    acceptor = await asyncssh.listen(
+        "127.0.0.1",
+        0,
+        server_host_keys=[host_key],
+        authorized_client_keys=authorized,
+        sftp_factory=_HangSFTP,
+    )
+    channel = await SshChannel.open(
+        SshTarget(
+            host="127.0.0.1",
+            port=acceptor.get_port(),
+            username="janus",
+            trusted_host_key=host_key.export_public_key().decode().strip(),
+        ),
+        SshCredential(private_key=client_key.export_private_key()),
+    )
+    try:
+        sftp = await channel.start_sftp()
+        task = asyncio.create_task(
+            _await_sftp(
+                _read_text_if_exists(sftp, ".ssh/authorized_keys"),
+                timeout=30,
+                channel=channel,
+            )
+        )
+        await asyncio.wait_for(reading.wait(), timeout=5)
+        started = time.perf_counter()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert time.perf_counter() - started < 1
+    finally:
+        channel.abort()
+        acceptor.close()
+        await acceptor.wait_closed()

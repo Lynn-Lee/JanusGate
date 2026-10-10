@@ -264,6 +264,38 @@ async def enqueue_job(
     return execution
 
 
+async def tick_due_jobs_all_tenants(
+    *,
+    session: AsyncSession,
+    queue: AutomationJobQueue,
+    requested_by: str,
+    now: datetime | None = None,
+) -> list[JobExecution]:
+    """所有租户里到期的周期作业各调一次 ``tick_due_jobs``。"""
+
+    current = now or datetime.now(UTC)
+    result = await session.execute(
+        select(Job.tenant_id)
+        .where(Job.enabled.is_(True))
+        .where(Job.interval_seconds.is_not(None))
+        .where(Job.next_run_at.is_not(None))
+        .where(Job.next_run_at <= current)
+        .distinct()
+    )
+    executions: list[JobExecution] = []
+    for tenant_id in result.scalars().all():
+        executions.extend(
+            await tick_due_jobs(
+                session=session,
+                queue=queue,
+                tenant_id=tenant_id,
+                requested_by=requested_by,
+                now=current,
+            )
+        )
+    return executions
+
+
 async def tick_due_jobs(
     *,
     session: AsyncSession,

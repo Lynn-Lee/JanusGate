@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -25,6 +26,7 @@ from typing import Any, Protocol
 import asyncssh
 
 from app.connectors.command_policy import CommandPolicyGuard, default_command_policy_guard
+from app.core.config import settings
 from app.policy.schemas import ResourceRef, SubjectRef
 
 PROTOCOL = "ssh"
@@ -340,6 +342,7 @@ class SshChannel:
         sink: CommandEventSink,
         *,
         sequence: int,
+        timeout: float | None = None,
     ) -> CommandEvent:
         """执行单条命令并向命令事件管线投递事件。
 
@@ -358,8 +361,18 @@ class SshChannel:
                 decision.user_message or decision.reason_code,
                 audit_event_id=decision.audit_event_id,
             )
+        limit = settings.SSH_OPERATION_TIMEOUT_SECONDS if timeout is None else timeout
         try:
-            result = await self._connection.run(command, check=False)
+            result = await asyncio.wait_for(
+                self._connection.run(command, check=False),
+                timeout=limit,
+            )
+        except TimeoutError as exc:
+            self.abort()
+            raise SshChannelError("SSH_COMMAND_TIMEOUT", "command timed out") from exc
+        except asyncio.CancelledError:
+            self.abort()
+            raise
         except asyncssh.Error as exc:
             raise SshChannelError("SSH_COMMAND_FAILED", str(exc)) from exc
         exit_code = result.exit_status if isinstance(result.exit_status, int) else None
@@ -429,6 +442,13 @@ class SshChannel:
             return await self._connection.start_sftp_client()
         except asyncssh.Error as exc:
             raise SshChannelError("SSH_SFTP_OPEN_FAILED", str(exc)) from exc
+
+    def abort(self) -> None:
+        """立刻断开，让取消和操作超时不用等远端命令自己退出。"""
+
+        self._connection.abort()
+        if self._tunnel is not None:
+            self._tunnel.abort()
 
     async def close(self) -> None:
         """关闭连接（及可选网关隧道）并等待其完全释放。"""
