@@ -77,7 +77,9 @@ async def _run(heartbeat: Path, ready: Path) -> None:
             session_factory=database.session_factory,
             claim_min_idle_ms=claim_min_idle_ms(settings.ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS),
             renew_safety_seconds=settings.AUTOMATION_RENEW_SAFETY_SECONDS,
+            shutdown_grace_seconds=settings.AUTOMATION_SHUTDOWN_GRACE_SECONDS,
             job_timeouts=settings.automation_job_timeouts(),
+            resource_closers=(redis.aclose, database.close),
             scheduler_lock_ttl_ms=settings.AUTOMATION_SCHEDULER_LOCK_TTL_MS,
             consumer_idle_cleanup_ms=settings.AUTOMATION_CONSUMER_IDLE_CLEANUP_MS,
             scheduler=AutomationDueScheduler(

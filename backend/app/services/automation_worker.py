@@ -13,7 +13,7 @@ import os
 import signal
 import socket
 import time
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
@@ -146,8 +146,26 @@ REDIS_BACKOFF_MAX_SECONDS = 30.0
 # 退避睡眠再按剩余窗口封顶后，也不会和 360 秒取回撞上。
 # 240 + 15 + 45 = 300 < 360。
 RENEW_SAFETY_SECONDS = 240.0
-# 每个作业类型的默认硬超时，包住整个 handler。同样必须严格小于取回最小空闲。
+# 每个作业类型的默认硬超时，包住整个 handler。
+# 超时本身，以及超时加停机宽限，都必须严格小于取回最小空闲。
+# 默认 300 + 45 = 345 < 360。350 + 45 = 395 会在启动时拒绝。
 DEFAULT_JOB_TIMEOUT_SECONDS = 300.0
+# 宽限后 handler 仍在跑：记日志、尽力关掉连接，再以这个退出码结束进程。
+ABANDONED_HANDLER_EXIT_CODE = 1
+
+
+class AbandonedHandlerExit(BaseException):
+    """宽限后仍 pending。生产路径在这之前已经 ``os._exit``。
+
+    测试用的 ``process_exit`` 可以抛出这个异常，避免 ``SystemExit`` 从任务里
+    直接打穿事件循环。它不是 ``Exception``，消费循环的 ``except Exception`` 接不住。
+    """
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        super().__init__(code)
+# 退出前 aclose 的短超时。算在 45 秒宽限之外，仍小于编排器的 60 秒停机宽限。
+ABANDON_CLOSE_TIMEOUT_SECONDS = 1.0
 # 没有 pending、空闲超过这个时间的其它 consumer 在启动时删掉。
 CONSUMER_IDLE_CLEANUP_MS = 3_600_000
 SCHEDULER_LOCK_TTL_MS = 30_000
@@ -324,6 +342,9 @@ class AutomationWorker:
         scheduler: DueScheduler | None = None,
         scheduler_lock_ttl_ms: int = SCHEDULER_LOCK_TTL_MS,
         consumer_idle_cleanup_ms: int = CONSUMER_IDLE_CLEANUP_MS,
+        process_exit: Callable[[int], None] = os._exit,
+        resource_closers: tuple[Callable[[], Awaitable[object]], ...] = (),
+        close_timeout_seconds: float = ABANDON_CLOSE_TIMEOUT_SECONDS,
     ) -> None:
         self._redis = redis
         self._handlers = handlers
@@ -345,6 +366,11 @@ class AutomationWorker:
         self._scheduler = scheduler
         self._scheduler_lock_ttl_ms = scheduler_lock_ttl_ms
         self._consumer_idle_cleanup_ms = consumer_idle_cleanup_ms
+        self._process_exit = process_exit
+        self._resource_closers = resource_closers
+        self._close_timeout_seconds = close_timeout_seconds
+        self._abandoned = False
+        self._cancel_reason = "job_timeout"
         self._job_timeouts = dict.fromkeys(ALLOWED_JOB_TYPES, job_timeout_seconds)
         if job_timeouts is not None:
             self._job_timeouts.update(job_timeouts)
@@ -412,11 +438,13 @@ class AutomationWorker:
         ``XREADGROUP`` / ``XAUTOCLAIM`` / ``XCLAIM`` 遇到 Redis 连接错误时不退出，
         按有上限的指数退避重连。退避等待可被 SIGTERM 打断，不忙等。
         SIGTERM 之后不再读、取回或续约，取消正在跑的作业，并在
-        ``shutdown_grace_seconds``（默认 45 秒）内返回。handler 即使每次都吞掉
-        ``CancelledError``，到点也丢掉任务引用，不再 await，也不 ack。取消后未 ack
-        的消息留在 PEL，交给后续取回。心跳或就绪文件的父目录不存在时会创建；写失败则抛出，进程退出。
+        ``shutdown_grace_seconds``（默认 45 秒）内结束。handler 在宽限内返回时，
+        ``serve()`` 正常返回，进程以 0 退出。宽限后任务仍 pending 时，不把任务交回
+        ``asyncio.run``：记日志、尽力 ``aclose``，再以非 0 退出，由编排器重启。
+        续约失败和作业超时在宽限后仍 pending 时走同一条退出路径，循环不再拉新消息。
+        取消后未 ack 的消息留在 PEL。心跳或就绪文件的父目录不存在时会创建；写失败则抛出，进程退出。
         续约失败（``XCLAIM JUSTID`` 返回空，或距上次成功超过安全窗口）时取消在途作业，
-        不 ack，并计指标。持有 Redis 单例锁时才调用调度；锁丢了就停止调度。
+        不 ack，并计指标。handler 在宽限内结束时循环可以继续。持有 Redis 单例锁时才调用调度；锁丢了就停止调度。
         组就绪后删掉没有 pending、空闲过久的其它 consumer。
         """
 
@@ -426,7 +454,7 @@ class AutomationWorker:
             while True:
                 self._touch_heartbeat()
                 if self._stop.is_set():
-                    await self._cancel_inflight()
+                    await self._cancel_inflight(reason="sigterm")
                     return
                 if self._renew_expired():
                     await self._abandon_inflight_renewal()
@@ -471,7 +499,7 @@ class AutomationWorker:
                         type(exc).__name__,
                     )
                     if await self._backoff(delay):
-                        await self._cancel_inflight()
+                        await self._cancel_inflight(reason="sigterm")
                         return
                     continue
                 attempt = 0
@@ -533,7 +561,9 @@ class AutomationWorker:
         try:
             finished_on_time = await self._await_dispatch_deadline(dispatch_task, timeout)
         except asyncio.CancelledError:
-            await self._stop_dispatch(dispatch_task)
+            await self._stop_dispatch(dispatch_task, reason=self._cancel_reason)
+            if self._abandoned:
+                raise AbandonedHandlerExit(ABANDONED_HANDLER_EXIT_CODE) from None
             raise
         if not finished_on_time:
             await self._finish_timed_out(stream_name, message_id, fields)
@@ -788,11 +818,12 @@ class AutomationWorker:
             self._inflight_message = None
             self._last_renew_monotonic = None
 
-    async def _cancel_inflight(self) -> None:
-        """取消在途作业。宽限到点后丢掉引用，不再 await，也不 ack。
+    async def _cancel_inflight(self, *, reason: str) -> None:
+        """取消在途作业。宽限后仍 pending 则退出进程，不再把任务交回事件循环。
 
         ``asyncio.wait_for`` 在任务每次都吞掉 ``CancelledError`` 时不会超时返回。
-        这里用 ``asyncio.wait`` 的 timeout，到点就离开，让 ``serve()`` 能退出。
+        这里用 ``asyncio.wait`` 的 timeout。到点任务还在，就记日志、尽力关掉连接，
+        再以非 0 退出。handler 在宽限内结束时，调用方可以继续循环。
         SIGTERM 和续约失败都走这条路径。
         """
 
@@ -803,12 +834,18 @@ class AutomationWorker:
         if inflight is None:
             return
         if inflight.done():
+            if self._abandoned:
+                raise AbandonedHandlerExit(ABANDONED_HANDLER_EXIT_CODE)
             _drain_task_result(inflight)
             return
+        self._cancel_reason = reason
         inflight.cancel()
         _done, pending = await asyncio.wait({inflight}, timeout=self._shutdown_grace_seconds)
+        if self._abandoned:
+            _drain_task_result(inflight)
+            raise AbandonedHandlerExit(ABANDONED_HANDLER_EXIT_CODE)
         if pending:
-            inflight.add_done_callback(_drain_task_result)
+            await self._exit_abandoned(reason=reason)
             return
         _drain_task_result(inflight)
 
@@ -818,12 +855,12 @@ class AutomationWorker:
         deadline = time.monotonic() + timeout
         _done, pending = await asyncio.wait({dispatch_task}, timeout=timeout)
         if pending or time.monotonic() >= deadline:
-            await self._stop_dispatch(dispatch_task)
+            await self._stop_dispatch(dispatch_task, reason="job_timeout")
             return False
         return True
 
-    async def _stop_dispatch(self, dispatch_task: asyncio.Task[None]) -> None:
-        """取消作业任务。宽限内仍不结束就丢掉引用，不再 await。"""
+    async def _stop_dispatch(self, dispatch_task: asyncio.Task[None], *, reason: str) -> None:
+        """取消作业任务。宽限后仍 pending 则退出进程。"""
 
         if dispatch_task.done():
             _drain_task_result(dispatch_task)
@@ -834,9 +871,50 @@ class AutomationWorker:
             timeout=self._shutdown_grace_seconds,
         )
         if pending:
-            dispatch_task.add_done_callback(_drain_task_result)
+            await self._exit_abandoned(reason=reason)
             return
         _drain_task_result(dispatch_task)
+
+    async def _exit_abandoned(self, *, reason: str) -> None:
+        """宽限后 handler 还在跑。不要把这个任务交回 ``asyncio.run``。
+
+        先写日志并计指标，再尽力关掉 Redis 和数据库，然后以非 0 退出。
+        ``os._exit`` 不会回到 ``Runner.close`` 的 ``gather``。
+        """
+
+        if self._abandoned:
+            raise AbandonedHandlerExit(ABANDONED_HANDLER_EXIT_CODE)
+        self._abandoned = True
+        logger.error(
+            "abandoned automation handler still running after shutdown grace; "
+            "exiting process reason=%s",
+            reason,
+        )
+        metrics_registry.record_automation_abandoned_handler_exit()
+        await self._close_resources()
+        self._process_exit(ABANDONED_HANDLER_EXIT_CODE)
+        raise AbandonedHandlerExit(ABANDONED_HANDLER_EXIT_CODE)
+
+    async def _close_resources(self) -> None:
+        if not self._resource_closers:
+            return
+
+        async def _run(closer: Callable[[], Awaitable[object]]) -> None:
+            try:
+                await closer()
+            except Exception as exc:
+                logger.error(
+                    "resource close failed before abandoned-handler exit (%s)",
+                    type(exc).__name__,
+                )
+
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*(_run(closer) for closer in self._resource_closers)),
+                timeout=self._close_timeout_seconds,
+            )
+        except TimeoutError:
+            logger.error("resource close timed out before abandoned-handler exit")
 
     def _touch_heartbeat(self) -> None:
         """存活心跳。进程还在就更新，包括 Redis 退避期间。"""
@@ -925,6 +1003,8 @@ class AutomationWorker:
         for timeout in self._job_timeouts.values():
             if timeout >= idle_seconds:
                 raise ValueError("AUTOMATION_JOB_TIMEOUT_NOT_BELOW_CLAIM_IDLE")
+            if timeout + self._shutdown_grace_seconds >= idle_seconds:
+                raise ValueError("AUTOMATION_JOB_TIMEOUT_PLUS_GRACE_REACHES_CLAIM_IDLE")
 
     def _renew_expired(self) -> bool:
         started = self._last_renew_monotonic
@@ -954,7 +1034,7 @@ class AutomationWorker:
             message_id,
             job_type,
         )
-        await self._cancel_inflight()
+        await self._cancel_inflight(reason="renewal_failure")
 
     async def _maybe_schedule(self) -> None:
         """持锁才调度。锁丢了立刻停。在途作业期间只续锁，不并行跑到期轮换。"""

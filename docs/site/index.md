@@ -19,7 +19,7 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 - [资产树与 AssetPermission](asset-tree-authorization.md)：#t64 的节点树、资产挂载、用户/用户组授权、账号/协议/动作/有效期/来源工单选择器，以及会话授权 explain 链路。
 - [RBAC 角色与权限](rbac.md)：#t63 的 Role / RoleBinding / 对象级 Permission、system+org 双 scope、内置角色、菜单权限与登录 token 签发接入。
 - [资产类型与协议](asset-types-protocols.md)：#t66 的声明式协议目录、Platform 协议约束、8 种资产类型与 19+1 协议种子。
-- [审计类型](audit-types.md)：#t78 的操作/活动/文件传输/改密/作业/登录会话/在线 PAM 会话。资产与账号操作、自助改密和自动轮换、playbook/adhoc 终态已落账。登录成功/失败、登出和强制下线写入活动日志，活动日志和登录会话都按时间倒序分页，登录会话可按 `sid` 吊销。`python -m app.worker` 能消费这些作业；部署清单默认关闭。生产打开必须等本变更合入 `dev`。handler 吞掉取消时 `serve()` 在 45 秒内返回，不 ack。Helm / Compose 停机宽限 60 秒盖住这段等待。现场未验收。
+- [审计类型](audit-types.md)：#t78 的操作/活动/文件传输/改密/作业/登录会话/在线 PAM 会话。资产与账号操作、自助改密和自动轮换、playbook/adhoc 终态已落账。登录成功/失败、登出和强制下线写入活动日志，活动日志和登录会话都按时间倒序分页，登录会话可按 `sid` 吊销。`python -m app.worker` 能消费这些作业；部署清单默认关闭。生产打开必须等本变更合入 `dev`。进程在 45 秒加余量内退出（吞取消的 handler 会被强制以非 0 退出，由编排器重启）。Helm / Compose 停机宽限 60 秒盖住这段退出。现场未验收。
 - [作业中心](job-center.md)：#t77 的 Playbook / AdHoc / 变量 / 周期任务与执行身份策略，复用 JSON-only 队列。
 - [通知渠道](notification-channels.md)：#t75 在 #t47 投递队列上扩展钉钉 / 飞书 / Lark / 企微 / Slack / SMS / 邮件 / 站内信，以及系统消息订阅与凭据剥离。
 - [平台治理](platform-governance.md)：#t79 的资源标签、动态系统配置、用户偏好、泄露密码库、报表目录与本地密码历史。
