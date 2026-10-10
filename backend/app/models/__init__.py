@@ -15,6 +15,7 @@ from app.models.acl import (
 )
 from app.models.admin import LicenseConfigurationModel
 from app.models.asset import Asset, Platform
+from app.models.asset_favorite import AssetFavorite
 from app.models.asset_tree import AssetPermissionModel, NodeModel
 from app.models.audit import AuditEventModel
 from app.models.automation import AutomationJobAuditKey, AutomationJobRun
@@ -69,6 +70,7 @@ from app.models.zone import Zone, ZoneGateway
 __all__ = [
     "ApiKey",
     "Asset",
+    "AssetFavorite",
     "AssetHostKeyModel",
     "AssetPermissionModel",
     "ApprovalPolicyModel",

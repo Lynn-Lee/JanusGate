@@ -124,6 +124,7 @@ def test_asset_crud_api_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(assets_api, "ensure_builtin_protocols", async_value([]))
     monkeypatch.setattr(assets_api, "validate_asset_protocol_binding", async_value(None))
     monkeypatch.setattr(assets_api, "_visible_assets", async_value([asset(id=1)]))
+    monkeypatch.setattr(assets_api, "list_favorite_asset_ids", async_value(set()))
     monkeypatch.setattr(AssetService, "create_asset", async_call(lambda _db, data: asset(id=2, **data)))
     monkeypatch.setattr(
         AssetService,

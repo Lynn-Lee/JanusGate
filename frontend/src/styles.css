@@ -254,3 +254,19 @@ body,
 .jg-replay-meta {
   min-width: 0;
 }
+
+.asset-favorite-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.ant-btn .asset-favorite-star--empty {
+  color: #8c8c8c;
+}
+
+.ant-btn .asset-favorite-star--filled {
+  color: #d97706;
+}
