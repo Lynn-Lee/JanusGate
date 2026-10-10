@@ -83,9 +83,9 @@ fi
 if ! docker compose run --rm --no-deps \
   -v "${PWD}/backend/alembic:/app/alembic:ro" \
   -v "${PWD}/backend/alembic.ini:/app/alembic.ini:ro" \
-  backend alembic upgrade t20w1a2b3c4d5
+  backend alembic upgrade head
 then
-  fail "Phase 3 worker smoke failed: alembic upgrade t20w1a2b3c4d5"
+  fail "Phase 3 worker smoke failed: alembic upgrade head"
 fi
 
 # Enqueue creates the group with id $ before XADD. A raw XADD before the group

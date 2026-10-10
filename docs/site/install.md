@@ -164,9 +164,9 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 
 镜像 target 是 `worker`，在 runtime 上安装 `ansible-core==2.21.5` 和 `openssh-client`。API 镜像仍是 target `runtime`，`CMD` 是 `uvicorn app.main:app`。`BASE_REGISTRY` 默认 `docker.io/library`。runtime 阶段在升级 pip 的同一条 RUN 里删除 `pip/_vendor/bom.cdx.json`，worker 阶段装完依赖后再删除整个 pip。Trivy 会读取历史层里的这份 SBOM，后一层删除 pip 盖不住它。Helm `worker.enabled` 默认 **false**，不渲染 Deployment，也没有 Service。副本固定为 1。Compose 服务在 profile `worker` 下，默认 `docker compose up` 不启动。
 
-**不要在生产把 `worker.enabled` 设为 true，直到 PR2 合入。** PR2 必须在租约续约失败时取消在途作业且不 ack，并强制作业总截止时间。现在续约失败只记日志。
+**不要在生产把 `worker.enabled` 设为 true，直到 PR2（#61）合入，并且「handler 吞掉取消时，45 秒取消上限仍然成立」的修复通过 QA。** 否则进程会挂住，在 60 秒被 SIGKILL，消息在 360 秒被取回，同一条作业可能跑两次。PR2 必须在租约续约失败时取消在途作业且不 ack，并强制作业总截止时间。现在续约失败只记日志。
 
-启用顺序：先 `alembic upgrade t20w1a2b3c4d5`，再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在 PR2 之前不要做最后一步。
+启用顺序：先 `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5`），再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在上述两个条件满足前不要做最后一步。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5`（`auth_type` 规范化）；库已经在 head 时再指定这个祖先修订会报错。
 
 宽限期是 60 秒，理由见上一节。只读根文件系统，`/tmp` 是 emptyDir（Compose 用 `tmpfs`）。环境变量是 `ANSIBLE_RUNTIME_ROOT`、`WORKER_HEARTBEAT_FILE`、`WORKER_READY_FILE`。死信计数是 `janusgate_automation_dead_letters_total`。去重键删除失败计数是 `janusgate_automation_audit_key_release_failures_total`。详见 `deploy/README.md`。
 

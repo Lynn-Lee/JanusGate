@@ -9,9 +9,12 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 spec:
-  # Fixed at 1. Do not scale, and do not enable this in production, until PR2
-  # cancels in-flight jobs on lease-renewal failure without acking and enforces
-  # an overall job deadline.
+  # Fixed at 1. Do not scale. Do not enable this in production until PR2
+  # (#61) is merged and the fix that makes the 45s cancellation bound hold
+  # even when a handler swallows cancellation has passed QA. Otherwise the
+  # process hangs, is SIGKILLed at 60s, and the message is reclaimed at
+  # 360s, so the job can run twice. PR2 must also cancel in-flight jobs
+  # without ack when lease renewal fails, and enforce an overall deadline.
   replicas: 1
   selector:
     matchLabels:

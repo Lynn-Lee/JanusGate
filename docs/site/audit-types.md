@@ -62,7 +62,7 @@ Phase 6 #t78 把 JumpServer 的分类审计接到 JanusGate 已有的 **#t61 app
 还没有做、也不要写成生产已落账的部分：
 
 - 周期 `tick_due_jobs` / `run_due_rotations` 和跨副本单例锁不在这个进程里
-- **不要在生产把 `worker.enabled` 设为 true，直到 PR2 合入。** PR2 必须在租约续约失败时取消在途作业且不 ack，并强制作业总截止时间
+- **不要在生产把 `worker.enabled` 设为 true，直到 PR2（#61）合入，并且「handler 吞掉取消时，45 秒取消上限仍然成立」的修复通过 QA。** 否则进程会挂住，在 60 秒被 SIGKILL，消息在 360 秒被取回，同一条作业可能跑两次。PR2 必须在租约续约失败时取消在途作业且不 ack，并强制作业总截止时间
 - `app.main` 的 lifespan 仍然只在退出时释放数据库引擎，不启动 `AutomationWorker`
 - API 镜像的 `CMD` 仍是 `uvicorn app.main:app`。`worker` 阶段才是 `python -m app.worker`，而且默认 Compose 和 Helm 都不启动它
 
