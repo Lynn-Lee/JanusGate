@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from redis.asyncio import Redis
-from sqlalchemy import ColumnElement, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -45,7 +45,11 @@ from app.services.email_mfa import (
     issue_email_code,
 )
 from app.services.ldap_auth import ExternalIdentity, LdapAuthenticator
-from app.services.ldap_provisioning import LDAP_AUTH_TYPE, resolve_or_provision_ldap_user
+from app.services.ldap_provisioning import (
+    LDAP_AUTH_TYPE,
+    audit_ldap_login_denied,
+    resolve_or_provision_ldap_user,
+)
 from app.services.radius_auth import RadiusAuthenticator
 from app.services.sms_mfa import (
     HttpsSmsGatewaySender,
@@ -344,9 +348,12 @@ async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User 
     """开户开关关闭时：只绑定 LDAP 租户内 active 且 ``auth_type=ldap`` 的已有用户。
 
     用户名或非空 email 任一匹配即可；空值不参与匹配（避免空 email 撞上本地用户）。
+    ``auth_type`` 比较忽略大小写与首尾空格（与 ``AuthService`` 一致）。
     匹配到多行视为歧义，按登录失败拒绝（401，与口令错误一致），不回落 RADIUS。
+    两类拒绝都写 ``ldap.login_denied`` 审计（只记归一用户名、租户、原因码）。
     """
 
+    tenant_id = settings.LDAP_TENANT_ID
     username = identity.username.strip()
     email = identity.email.strip()
     matchers: list[ColumnElement[bool]] = []
@@ -354,20 +361,24 @@ async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User 
         matchers.append(User.username == username)
     if email:
         matchers.append(User.email == email)
-    if not matchers:
-        return None
-    result = await db.execute(
-        select(User)
-        .where(User.tenant_id == settings.LDAP_TENANT_ID)
-        .where(User.is_active.is_(True))
-        .where(User.auth_type == LDAP_AUTH_TYPE)
-        .where(or_(*matchers))
-        .limit(2)
-    )
-    users = list(result.scalars().all())
+    users: list[User] = []
+    if matchers:
+        result = await db.execute(
+            select(User)
+            .where(User.tenant_id == tenant_id)
+            .where(User.is_active.is_(True))
+            .where(func.lower(func.trim(User.auth_type)) == LDAP_AUTH_TYPE)
+            .where(or_(*matchers))
+            .limit(2)
+        )
+        users = list(result.scalars().all())
     if len(users) > 1:
+        await audit_ldap_login_denied(username, tenant_id, "ambiguous_match")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
-    return users[0] if users else None
+    if not users:
+        await audit_ldap_login_denied(username, tenant_id, "no_local_ldap_user")
+        return None
+    return users[0]
 
 
 @router.post("/login/2fa", response_model=TokenResponse)

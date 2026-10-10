@@ -1334,7 +1334,7 @@ describe('#t76-A zero-permission user empty state', () => {
     });
     history.pushState(null, '', '/assets');
     render(<App />);
-    expect(await screen.findByText('没有可连接的资产。')).toBeInTheDocument();
+    expect(await screen.findByText('没有可连接的资产')).toBeInTheDocument();
     expect(screen.getByText('请联系管理员授权')).toBeInTheDocument();
   });
 });

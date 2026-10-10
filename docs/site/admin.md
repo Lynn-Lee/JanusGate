@@ -15,7 +15,7 @@
 - OIDC 和通用 OAuth2 配置只允许 `admin` 访问；Client Secret 只以密文保存，设置接口和页面不回显明文。
 - OAuth2 使用 authorization-code + PKCE；授权状态和登录 ticket 通过 Redis 一次性消费，回调只按当前租户的既有用户邮箱绑定，不自动创建用户。
 - LDAP 登录仅在显式启用 LDAPS 配置后作为本地密码认证失败时的 fallback，服务账号搜索和用户 bind 均有超时。
-- **升级说明（开关关闭路径）**：升级后 LDAP 登录只绑定本租户 `auth_type=ldap` 且 active 的用户，用户名或非空邮箱任一匹配。空邮箱不再参与匹配（避免目录无 `mail`、本地用户 email 也为空时撞上超管）。同名或同邮箱的本地用户（`auth_type=local`）不会再被目录账号接管；若该人本来就是目录人员，管理员须先把其 `auth_type` 改为 `ldap`（目前没有 API 或控制台入口，只能直接改数据库，例如 `UPDATE users SET auth_type = 'ldap' WHERE tenant_id = '<LDAP_TENANT_ID>' AND username = '<用户名>' AND auth_type = 'local';`；管理入口见路线图待办）。值必须是小写的 `ldap`，不能带空格，否则该用户既不能走本地密码也匹配不到 LDAP。不要把唯一的本地超管改成 `ldap`。`auth_type=ldap` 的用户也不能再用本地密码登录，即使库里还留着旧的 bcrypt hash。
+- **升级说明（开关关闭路径）**：升级后 LDAP 登录只绑定本租户 `auth_type=ldap` 且 active 的用户，用户名或非空邮箱任一匹配。空邮箱不再参与匹配（避免目录无 `mail`、本地用户 email 也为空时撞上超管）。同名或同邮箱的本地用户（`auth_type=local`）不会再被目录账号接管；若该人本来就是目录人员，管理员须先把其 `auth_type` 改为 `ldap`（目前没有 API 或控制台入口，只能直接改数据库，例如 `UPDATE users SET auth_type = 'ldap' WHERE tenant_id = '<LDAP_TENANT_ID>' AND username = '<用户名>' AND auth_type = 'local';`；管理入口见路线图待办）。比较 `auth_type` 时忽略大小写和首尾空格（`LDAP`、` ldap ` 都按 `ldap` 处理），升级迁移会把已有值规范成去空格的小写；建议仍写 `ldap`。不要把唯一的本地超管改成 `ldap`。`auth_type=ldap` 的用户也不能再用本地密码登录，即使库里还留着旧的 bcrypt hash。
   - LDAP 关闭（`LDAP_ENABLED=false`）或目录不可用时，`auth_type=ldap` 的用户完全无法登录；建议始终保留至少一个 `auth_type=local` 的应急超管。
 - LDAP 首登自动开户由环境变量 `LDAP_AUTO_PROVISION` 控制，默认 `false`（行为不变：只绑定 `LDAP_TENANT_ID` 下已有 active 用户，目录里有但本地没有的人登录失败）。无设置页入口、无状态行，登录页不变。
 - Helm 用 `config.ldapAutoProvision`，Docker Compose 用同名环境变量开启。
@@ -26,9 +26,10 @@
 - 开关为 `true` 时的四条确认行为：
   1. **严格模式，不接管本地同名用户**：只复用来源为 LDAP 的同名用户（用户名大小写不敏感）。管理员预建的同名本地用户不会被 LDAP 接管，该用户的 LDAP 登录被拒绝；要交给 LDAP 管理，管理员须先把该用户的 `auth_type` 改为 `ldap`。同名 LDAP 用户已停用或在其他租户、目录邮箱已被本租户其他用户占用、用户名不符合上面的字符/长度规则，同样拒绝。以上一律返回「用户名或密码错误」，且不修改既有用户。
   2. **冲突不回落 RADIUS**：LDAP 认证成功但开户冲突时直接登录失败，不再尝试 RADIUS。
-  3. **只有内置「普通用户」角色基线**：开户本身不绑定任何角色、用户组或资产授权；登录链对所有非超管用户照常补内置「普通用户」角色（`assets:read`、`sessions:connect`，不含 `admin`），这只是调用接口的能力，不包含任何资产授权。资产页显示「没有可连接的资产。请联系管理员授权」，由管理员按需授权。
+  3. **只有内置「普通用户」角色基线**：开户本身不绑定任何角色、用户组或资产授权；登录链对所有非超管用户照常补内置「普通用户」角色（`assets:read`、`sessions:connect`，不含 `admin`），这只是调用接口的能力，不包含任何资产授权。资产页显示「没有可连接的资产」和「请联系管理员授权」，由管理员按需授权。
   4. **MFA 按用户生效，没有租户级强制**：新用户默认未启用 MFA；该用户启用 TOTP/短信/邮件后，下次登录照常要求二次验证。LoginACL（reject / review）同样对新用户生效。
 - 审计写 `user.provisioned`（开户）和 `user.provision_denied`（冲突拒绝，`metadata.reason` 为 `username_conflict` / `user_disabled` / `email_conflict` / `username_invalid`）；审计不记录口令、DN、邮箱或目录原始属性。
+- 开关为 `false` 时，LDAP 密码校验通过但本地绑定被拒，写 `ldap.login_denied`（`metadata.reason` 为 `ambiguous_match`（匹配到多个账号）/ `no_local_ldap_user`（没有对应的本地账号），另记用户输入的用户名和租户）；登录接口仍返回与密码错误相同的 401。LDAP 密码错误不写这条审计（与本地密码、RADIUS 登录失败一致，都不写审计）。
 - OAuth2/OIDC 登录完成后复用现有 TOTP challenge；未完成配置或回调校验失败时 fail-closed 返回登录错误。
 
 ## 资产、账号与会话

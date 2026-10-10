@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -35,6 +35,8 @@ from app.services.ldap_auth import ExternalIdentity
 LDAP_AUTH_TYPE = "ldap"
 PROVISIONED_EVENT = "user.provisioned"
 PROVISION_DENIED_EVENT = "user.provision_denied"
+LOGIN_DENIED_EVENT = "ldap.login_denied"
+LdapLoginDeniedReason = Literal["ambiguous_match", "no_local_ldap_user"]
 
 # 与 users 表列宽一致（username 30 / display_name 50 / email 100）。
 _USERNAME_MAX = 30
@@ -69,7 +71,11 @@ async def resolve_or_provision_ldap_user(
     )
     if rows:
         existing = rows[0]
-        if len(rows) > 1 or existing.auth_type != LDAP_AUTH_TYPE or existing.tenant_id != tenant_id:
+        if (
+            len(rows) > 1
+            or (existing.auth_type or "").strip().lower() != LDAP_AUTH_TYPE
+            or existing.tenant_id != tenant_id
+        ):
             await _audit_denied(username, tenant_id, "username_conflict")
             return None
         if not existing.is_active:
@@ -137,6 +143,26 @@ async def _audit_denied(username: str, tenant_id: str, reason: str) -> None:
             severity=AuditSeverity.medium,
             message="LDAP 首登开户被拒绝",
             metadata={"source": LDAP_AUTH_TYPE, "reason": reason, "tenant_id": tenant_id},
+        ),
+        {"id": "anonymous", "username": username[:120], "tenant_id": tenant_id},
+    )
+
+
+async def audit_ldap_login_denied(
+    username: str, tenant_id: str, reason: LdapLoginDeniedReason
+) -> None:
+    """开关关闭时 LDAP bind 成功但本地绑定被拒：只记归一用户名、租户与原因码。"""
+
+    await _record(
+        AuditEventCreate(
+            event_type=LOGIN_DENIED_EVENT,
+            category=AuditCategory.auth,
+            action="ldap.login",
+            resource_type="user",
+            resource_id=username[:120] or "unknown",
+            severity=AuditSeverity.medium,
+            message="LDAP 登录未能绑定本地用户",
+            metadata={"reason": reason, "username": username[:120], "tenant_id": tenant_id},
         ),
         {"id": "anonymous", "username": username[:120], "tenant_id": tenant_id},
     )

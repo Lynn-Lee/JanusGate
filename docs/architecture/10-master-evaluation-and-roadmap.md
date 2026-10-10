@@ -89,7 +89,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t73 账号作业 | 完成 | verify、push、check、change_secret、remove、gather、verify_gateway、backup、restore | 更广风险类型。恢复失败已记 `restore_failed` |
 | #t74 工单 | 完成 | `asset_grant`、`command_review`、`login_request`、`asset_login_review`。每流 1–3 级；登录 allow 8h 可多次登；资产登录 allow 一次建连或 8h | 人脸、ITSM、审批绑组 |
 | #t75 通知渠道 | 完成 | 钉钉、飞书、Lark、企微、Slack、短信网关、邮件网关、站内信 | 消息模板和投递报表 |
-| #t76 认证 | 代码已合入，现场未验收 | OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。TOTP 优先于短信，短信优先于邮件 | 真实 LDAPS 目录现场验收、UKey、真实 IdP 联调。人脸不做 |
+| #t76 认证 | 代码已合入，现场未验收 | OIDC、LDAP、OAuth2、RADIUS、CAS、SAML2、通行密钥、邮件验证码、短信验证码。LDAP 首登自动开户（`LDAP_AUTO_PROVISION`，默认关；零权限、冲突拒绝、审计 `user.provisioned`；假 LDAP 测试），其余认证源只绑定已有用户。TOTP 优先于短信，短信优先于邮件。LDAP 接管热修已合入（b7c5ee248） | 真实 LDAPS 目录现场验收、UKey、真实 IdP 联调。人脸不做 |
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据 | 真实目标机批量执行验收 |
 | #t78 审计与会话 | 代码已合入，现场未验收 | 操作、活动、文件传输、改密、作业、在线会话。会话共享和观察 WebSocket。端点路由。数据库或 Elasticsearch/OpenSearch 检索 | 集成应用日志。真实环境录像验收 |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
@@ -120,6 +120,9 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 13. `docs/site/openapi.json`（`scripts/export-openapi-json.sh` 导出）已过期，缺约 9 个较新的端点；CI 不比对该文件，待专刀重新生成并加比对。
 14. LDAP 开户时本地用户名应取目录条目的 uid（或其它属性），而不是把用户输入做 NFKC 归一后写入。只有登录属性区分大小写、或过滤器写成 `(|(uid=)(mail=))` 这类 OR、目录返回的条目 uid 与输入不同时才会受影响；当前刀不做。
 15. `auth_type`（`local` / `ldap`）目前没有 API 或控制台管理入口，只能直接改数据库（SQL 示例见 `docs/site/admin.md` LDAP 升级说明）；等用户管理页一起定。
+16. `auth_type=ldap` 的用户如果有 RADIUS 账号，仍能走 RADIUS 登录（`backend/app/api/auth.py` `_authenticate_radius_user` 不看 `auth_type`）。这是既有行为，需要另外的 RADIUS 凭据才能利用；等 RADIUS 策略整体重看时再定。
+17. `LDAP_AUTO_PROVISION` 关闭时按 email 匹配本地用户区分大小写（`User.email == email`）。这是既有行为，会 fail-closed：目录 `mail` 与本地 email 大小写不同时，合法用户按邮箱匹配不到、登录失败。
+18. 登录审计没有限流或合并机制：`ldap.login_denied` 每次 bind 成功但本地绑定被拒都写一条（`user.provision_denied` 同样），同一账号反复尝试会逐条进入审计链与 SIEM。需要时另起一刀统一设计登录审计的限流/合并。
 
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
