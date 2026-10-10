@@ -29,7 +29,7 @@
   3. **只有内置「普通用户」角色基线**：开户本身不绑定任何角色、用户组或资产授权；登录链对所有非超管用户照常补内置「普通用户」角色（`assets:read`、`sessions:connect`，不含 `admin`），这只是调用接口的能力，不包含任何资产授权。资产页显示「没有可连接的资产」和「请联系管理员授权」，由管理员按需授权。
   4. **MFA 按用户生效，没有租户级强制**：新用户默认未启用 MFA；该用户启用 TOTP/短信/邮件后，下次登录照常要求二次验证。LoginACL（reject / review）同样对新用户生效。
 - 审计写 `user.provisioned`（开户）和 `user.provision_denied`（冲突拒绝，`metadata.reason` 为 `username_conflict` / `user_disabled` / `email_conflict` / `username_invalid`）；审计不记录口令、DN、邮箱或目录原始属性。
-- 开关为 `false` 时，LDAP 密码校验通过但本地绑定被拒，写 `ldap.login_denied`（`metadata.reason` 为 `ambiguous_match`（匹配到多个账号）/ `no_local_ldap_user`（没有对应的本地账号），另记用户输入的用户名和租户）；登录接口仍返回与密码错误相同的 401。LDAP 密码错误不写这条审计（与本地密码、RADIUS 登录失败一致，都不写审计）。`ldap.login_denied` 只表示 LDAP 路径没有绑定到本地用户，登录随后仍可能经 RADIUS 成功，登录结果以会话或登录成功事件为准。
+- 开关为 `false` 时，LDAP 密码校验通过但本地绑定被拒，写 `ldap.login_denied`（`metadata.reason` 为 `ambiguous_match`（匹配到多个账号）/ `no_local_ldap_user`（没有对应的本地账号），另记用户输入的用户名和租户）；登录接口仍返回与密码错误相同的 401。LDAP 密码错误不写这条审计（与本地密码、RADIUS 登录失败一致，都不写审计）。`ldap.login_denied` 只表示 LDAP 路径没有绑定到本地用户，登录随后仍可能经 RADIUS 成功，不含同邮箱歧义的情况（ambiguous 和开户冲突直接 401，不进 RADIUS），登录结果以会话或登录成功事件为准。
 - OAuth2/OIDC 登录完成后，已登记安全密钥则进入安全密钥二次验证，否则仍复用现有 TOTP challenge；未完成配置或回调校验失败时 fail-closed 返回登录错误。
 
 ### 安全密钥（#t76-B）
