@@ -23,7 +23,7 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `deploy/monitoring/phase5-alertmanager.yaml`：Alertmanager 路由基线（phase5/janusgate-backend → `janusgate-incident`）
 - `deploy/helm/janusgate/values-ha.yaml`：Phase 5 #t53 HA overlay（`replicaCount: 2` + Redis token store；默认 `values.yaml` 仍为单副本）
 - Trivy high/critical vulnerability gate：对仓库文件系统执行高危/严重漏洞扫描
-- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR。用户部署默认仍从 Docker Hub 拉镜像。CI 才把 `BASE_REGISTRY` / `JANUSGATE_IMAGE_REGISTRY` 设为 `public.ecr.aws/docker/library`，把 `JANUSGATE_GUACD_REGISTRY` 设为 `mirror.gcr.io/guacamole`。CI 的 `COMPOSE_FILE` 额外加载 `docker-compose.ci.yml`，只把 postgres 和 redis 指到 `mirror.gcr.io/library`（digest 不变），并在 `compose up` 前按 mirror → ECR Public → Docker Hub 预拉取，每个仓库最多 3 次、间隔 5/10/20 秒。Buildx 的 `moby/buildkit` 只在 CI 使用 `mirror.gcr.io`。更新 digest：`docker buildx imagetools inspect docker.io/library/<image>:<tag>`，把 index `Digest` 写回 tag 后面。
+- Docker Buildx：构建 backend 镜像；仅 `v*` tag 会推送到 GHCR。用户部署默认仍从 Docker Hub 拉镜像。CI 才把 `BASE_REGISTRY` / `JANUSGATE_IMAGE_REGISTRY` 设为 `public.ecr.aws/docker/library`，把 `JANUSGATE_GUACD_REGISTRY` 设为 `mirror.gcr.io/guacamole`。CI 的 `COMPOSE_FILE` 额外加载 `docker-compose.ci.yml`，只把 postgres 和 redis 指到 `mirror.gcr.io/library`（digest 不变），并在 `compose up` 前按 mirror → ECR Public → Docker Hub 预拉取。每个仓库最多 3 次：失败后等 5 秒再试，再失败后等 10 秒，然后换下一个仓库。Buildx 的 `moby/buildkit` 只在 CI 使用 `mirror.gcr.io`。更新 digest：`docker buildx imagetools inspect docker.io/library/<image>:<tag>`，把 index `Digest` 写回 tag 后面。
 - release tag SBOM：对已推送的 backend 镜像 digest 生成 SPDX JSON SBOM artifact
 - release tag Cosign signing：通过 GitHub OIDC 对 backend 镜像 digest 执行 keyless signing
 - `helm lint deploy/helm/janusgate`：Helm chart 基础校验
