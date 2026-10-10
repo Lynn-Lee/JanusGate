@@ -13,6 +13,7 @@
 > 作业与轮换 `error_code` 改为精确白名单，基线 `dev` `9f8689bd7`。不再用 `^[A-Z][A-Z0-9_]{0,119}$` 或 `isupper()`。
 > Automation worker 部署清单对齐 `dev` `7c405ca53`。`worker.enabled` 默认 false。不要在生产把它设为 true，直到现场验收通过。PR2 已作为 #65 合入。宽限后仍 pending 才 `os._exit(1)`。容器宽限 60 秒必须大于 45 秒加 1 秒关闭余量。worker 进程没有 `/metrics`。现场未验收。
 > 纳入目标的 19 个功能域都有可运行实现，没有一个达到等价。安全重构的 P0 是 19/20。
+> 资产收藏对齐 `dev` `07cc2ab07`（原基线 `0301e0566`，rebase 到已合入 #75 的 tip）。迁移 `t80f1a2b3c4d5` 接在 `t76w1a2b3c4d5` 后，唯一 head 改为 `t80f1a2b3c4d5`。见第 4 节第 39 条。
 
 ## 1. 代码规模
 
@@ -34,7 +35,7 @@
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
 | Phase 4 | 代码已落地 | 多租户、账号轮换（失败 `error_code` 只记白名单枚举或异常类名）、SSH CA、连接器心跳、命令录制、WebHook、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
 | Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA/`values-ha` 多副本路径、合规导出（含 AWS KMS MAC 签章路径）、压测脚本+证据 `field_acceptance`、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查+upgrade/rollback 演练脚本、License、文档站 | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、准生产发布/破坏性迁移演练；合规云签章现场 CMK |
-| Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入；#t78a 审计写入钩子代码已合入；#t78b 活动日志与可吊销登录会话代码已合入；automation worker 消费循环与部署清单部分实现 | #t60–#t79 见第 3 节。对外 HTTP `detail`/`message` 与安全密钥审计 `reason` 不再回显异常原文（第 4 节第 38 条） | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；生产 automation worker 部分实现（消费循环、在途续约、续约失败停作业、作业级超时、定时 tick、单例锁、DELCONSUMER、默认关闭的 Compose/Helm 已在代码中；去重键清理未做。宽限后仍 pending 才 `os._exit(1)`，Compose `unless-stopped`、Kubernetes `restartPolicy: Always` 重启，重启后等 360 秒最小空闲才取回。容器宽限 60 秒。worker 没有 `/metrics`。不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。现场未验收，见第 4 节）；#t78b 登录限流代码已合入（实现基线 `dev` `2abc0be2d`，本变更 rebase 到 `dev` `ca7d0fc81`，登录申请与口令登录共用检查点，见第 4 节第 34 条，现场 Redis 与可信代理未验收）；旧 refresh 拉黑，以及登录限流、活动日志、登录会话以外的代理真实 IP 未做；安全密钥作废后的登录会话残留见第 4 节第 30 条；以及第 4 节其余缺口 |
+| Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入；#t78a 审计写入钩子代码已合入；#t78b 活动日志与可吊销登录会话代码已合入；automation worker 消费循环与部署清单部分实现；资产收藏已合入 | #t60–#t79 见第 3 节。对外 HTTP `detail`/`message` 与安全密钥审计 `reason` 不再回显异常原文（第 4 节第 38 条）。资产收藏见第 3.4 节、第 4 节第 39 条与第 5 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；生产 automation worker 部分实现（消费循环、在途续约、续约失败停作业、作业级超时、定时 tick、单例锁、DELCONSUMER、默认关闭的 Compose/Helm 已在代码中；去重键清理未做。宽限后仍 pending 才 `os._exit(1)`，Compose `unless-stopped`、Kubernetes `restartPolicy: Always` 重启，重启后等 360 秒最小空闲才取回。容器宽限 60 秒。worker 没有 `/metrics`。不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。现场未验收，见第 4 节）；#t78b 登录限流代码已合入（实现基线 `dev` `2abc0be2d`，本变更 rebase 到 `dev` `ca7d0fc81`，登录申请与口令登录共用检查点，见第 4 节第 34 条，现场 Redis 与可信代理未验收）；旧 refresh 拉黑，以及登录限流、活动日志、登录会话以外的代理真实 IP 未做；安全密钥作废后的登录会话残留见第 4 节第 30 条；以及第 4 节其余缺口 |
 
 ## 3. 任务状态
 
@@ -100,6 +101,8 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | #t77 作业中心 | 完成 | Playbook、变量、临时命令、周期 tick、runas。队列不带凭据。playbook / adhoc 的 `error_code` 走同一精确白名单 | 真实目标机批量执行验收 |
 | #t78 审计与会话 | 代码已合入，现场未验收；worker 消费与部署清单为部分实现 | 对齐 `dev` `cd5039b6d` 的 #t78a：资产增删改、账号增改、发起轮换写入 `operate`（写入时保存 `resource_name`）；自助改密与 `credential.rotate` 成功/失败（`run_due_rotations` 和 `CredentialRotateWorkerHandler`）写入 `password_change`（保存账号名和资产名）；`ansible.playbook` / `job.adhoc` 终态各一条 `job`。三个标签按设计列展示，新到旧。审计失败不回滚业务。分类视图、会话共享、观察 WebSocket、端点路由、命令检索仍在。对齐 `dev` `dc81f72ab` 的 worker PR1：`python -m app.worker` 消费 Redis Streams，终态 job 审计按 `automation_job_audit_keys` 的 `(message_id, status)` 去重。对齐 `dev` `4b06215cf` 的 #t78b：8 个登录签发点经 `issue_login_tokens` 登记 Redis 登录会话并写 `auth.login.succeeded`；`/login` 401 与三种 `/login/2fa` 验证码失败写 `auth.login.failed`（不记密码、不区分用户不存在与密码错）；`POST /auth/logout` 与 admin `POST /audits/login-sessions/{sid}/revoke` 写 `jwt:revoked-sid`，access 与 refresh 一并失效；Redis 不可用时拒绝。刷新成功时沿用同一个 `sid`，把 `login-session` 键和租户索引的 TTL 顺延到新 refresh 的寿命；键已经不在，或不带 `sid` 的旧 refresh 第一次刷新，按用户和租户补登记。补登记或续期写失败时本次刷新不签发。活动日志与登录会话按 Design 定稿展示。活动日志按 `sequence_number` 降序、`limit`/`offset` 分页，第一页是最新记录；登录会话按签发时间倒序、同样分页。操作日志、文件传输、改密、作业和合规报表仍按 `sequence_number` 升序。改密日志自助改密的账号列显示「登录密码」。本刀对齐 `dev` `0c1f1ad77`：自助改密成功审计的 metadata 增加 `account_username`（登录用户名），控制台仍显示「登录密码」，不读这个字段。「在线会话」改名为「在线 PAM 会话」，接口未改。部署清单：Dockerfile target `worker`、Compose profile `worker`、Helm `worker.enabled` 默认 false、副本固定 1、宽限期 60 秒、Phase 3 worker smoke。runtime 阶段在升级 pip 的同一条 RUN 里删除 `pip/_vendor/bom.cdx.json`，worker 阶段再删除 pip | 集成应用日志。真实环境录像验收。**非阻塞、部分实现**：定时 `tick_due_jobs` / `run_due_rotations`、Redis 单例锁和 `XGROUP DELCONSUMER` 已在 `python -m app.worker` 里；`automation_job_audit_keys` 清理仍未做。宽限后仍 pending 才 `os._exit(1)`。容器宽限 60 秒必须大于 45 秒加 1 秒关闭余量。worker 没有 `/metrics`。不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。现场未验收。API 进程不启动 worker。登录限流已在代码落地（实现基线 `dev` `2abc0be2d`，rebase 到 `dev` `ca7d0fc81`，见第 4 节第 34 条）。#t78b 仍未做：refresh 轮换拉黑旧 refresh；登录限流、活动日志和登录会话以外的路径不读 `X-Forwarded-For`（见第 4 节第 27 条）。安全密钥作废后仍留在登录会话列表里，见第 4 节第 30 条。现场 Redis 与代理环境未验收 |
 | #t79 平台治理 | 完成 | 资产标签、四项租户设置、用户偏好、泄露密码 SHA-256、报表目录、本地密码历史（近 5 条 bcrypt） | 其他资源标签、自定义 SQL |
+
+资产收藏已合入，对齐 `dev` `07cc2ab07`（原实现对齐 `dev` `0301e0566`，本变更 rebase 到已合入 #75 的 `07cc2ab07`）。表 `asset_favorites`（迁移 `t80f1a2b3c4d5`，接在 `t76w1a2b3c4d5` 后，唯一 head 改为 `t80f1a2b3c4d5`；用户与资产唯一；资产删除级联）。`PUT` / `DELETE /api/v1/assets/{id}/favorite` 幂等。列表 `favorite=true`，每一项带 `is_favorite`。只能收藏当前仍有 connect 授权的资产；授权收回后查询时过滤，不后台清理。跨租户 404。收藏不创建 AssetPermission，也不能打开会话。控制台只在 `/assets`「连接」视图放星标和「只看收藏」（`?favorite=1`）。不做排序、分组、备注、其它对象的收藏和最近使用。见第 4 节第 39 条。
 
 审批 DSL 的条件是：`context_equals`、`context_in`、`context_number_gt`、`context_number_gte`、`context_number_lt`、`context_number_lte`、`context_number_between`、`context_number_not_between`、`context_not_equals`、`context_not_in`、`context_exists`、`context_contains`、`context_not_contains`、`context_starts_with`、`context_ends_with`、`context_matches_regex`、`context_ip_in_cidr`、`context_time_between`、`context_time_not_between`，以及 `all` / `any`。
 
@@ -188,6 +191,8 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 38. ~~对外 HTTP `detail`/`message` 与安全密钥审计 `reason` 不再回显异常原文~~（本刀已收口，对齐 `dev` `0301e0566`，没有新迁移，唯一 head 仍是 `t76w1a2b3c4d5`）。2FA、改密、未捕获 `ValueError`、工作流、RBAC、治理、资产协议、RADIUS、通行密钥、SSH 证书、命令检索，以及 SSH/K8s 通道 detail，只返回白名单句子或异常类名。作业中心创建、变量和入队原来就作为 HTTP `detail` 返回的稳定码（`RUNAS_ACCOUNT_NOT_FOUND`、`AUTOMATION_JOB_PAYLOAD_CONTAINS_SECRET`、`ANSIBLE_PLAYBOOK_NOT_ALLOWED`、`ADHOC_*`、`JOB_*`、`UNSUPPORTED_AUTOMATION_JOB_TYPE`）显式列入 `JOB_CENTER_PUBLIC_ERROR_CODES`，正文保持原码；不改 `persisted_error_code.py`。原文只经 `log_redacted_exception` 进服务端日志。脱敏新增 URL userinfo（`https://user:secret@host`）。OIDC 的「OIDC discovery 响应无效」「OIDC discovery 缺少 authorization_endpoint」「OIDC discovery 缺少 token_endpoint」「OIDC 端点必须是 HTTPS」「token 响应无效」「缺少邮箱」进入 `AUTH_PUBLIC_ERROR_CODES`。控制台固定提示和登录限流 401/429/503 正文不变。等值比较保留：`BACKUP_NOT_FOUND`、`PASSKEY_KEY_UNSUPPORTED`、`VAULT_SECRET_RESPONSE_INVALID`、账号推送的 deny 码，以及 `BUSYGROUP`。身份认证域仍是部分实现。
 
+39. ~~资产收藏~~（本刀已合入，对齐 `dev` `07cc2ab07`；原实现对齐 `dev` `0301e0566`，rebase 到已合入 #75 的 `07cc2ab07`。迁移 `t80f1a2b3c4d5` 接在 `t76w1a2b3c4d5` 后，唯一 head 改为 `t80f1a2b3c4d5`）。表 `asset_favorites`，用户与资产唯一，资产删除级联。`PUT` / `DELETE /api/v1/assets/{id}/favorite` 幂等。列表 `favorite=true`，每一项带 `is_favorite`。只能收藏当前仍有 connect 授权的资产；授权收回后查询时过滤，不后台清理。跨租户 404。收藏不创建 AssetPermission，也不能打开会话。控制台只在 `/assets`「连接」视图放星标和「只看收藏」（`?favorite=1`）。不做排序、分组、备注、其它对象的收藏和最近使用。
+
 明确不做：Applet、RemoteApp、VirtualApp、xpack、人脸核验、GPT 的 AI 代理。
 
 ## 5. 功能等价
@@ -200,7 +205,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 | 用户与用户组 | 用户和偏好；用户组目录 CRUD/成员；鉴权边界从成员表解析 `group_ids`（忽略 JWT 伪造）；本地密码历史近 5 条。管理端用户列表（`GET /api/v1/admin/users/`，仅 admin，本租户，按用户名分页，可搜用户名、显示名、邮箱）与系统设置「用户」：展示来源（与登录同一组首尾空白，不换行空格保留）、状态、安全密钥数量、当前二次验证和清除后回落方式；可清除他人安全密钥。对齐 `dev` `f735b66e4` | 嵌套/LDAP 同步。列表不提供新建、编辑、停用、改 `auth_type`、重置密码或用户详情（第 4 节第 7、15 条）。当前二次验证以密码登录链为准；OIDC/OAuth2 不会回落到短信或邮件（第 4 节第 37 条） |
 | RBAC | 角色、绑定、对象权限、菜单 | `admin` 通配符仍在 |
 | 组织 | 组织/团队/项目和租户过滤 | 组织切换 |
-| 资产 | 八类资产、协议、网域、标签、资产树 | 收藏 |
+| 资产 | 八类资产、协议、网域、标签、资产树、收藏（连接视图星标与「只看收藏」；`asset_favorites` / `t80f1a2b3c4d5`，接在 `t76w1a2b3c4d5` 后，唯一 head 改为 `t80f1a2b3c4d5`；授权收回后查询过滤，不后台清理；收藏不授予访问权；对齐 `dev` `07cc2ab07`，见第 4 节第 39 条） | — |
 | 资产授权 | 节点继承和 AssetPermission；用户组主体；停用/移出立刻失效 | — |
 | ACL | 命令、脱敏、三类 overlay（含登录/资产登录 review）、命令复核 | 默认最小密码长度 8 |
 | 账号 | 八类作业、网关校验、备份和恢复；轮换与账号作业失败 `error_code` 只落白名单枚举或异常类名；AWS KMS CMK adapter 已合入 | 更广风险类型、真实 AWS CMK 现场证据 |

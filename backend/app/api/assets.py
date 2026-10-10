@@ -25,6 +25,7 @@ from app.protocols.repository import ensure_builtin_protocols, sync_platform_pro
 from app.protocols.validation import ProtocolValidationError, validate_asset_protocol_binding
 from app.schemas.asset import (
     AssetCreate,
+    AssetFavoriteState,
     AssetResponse,
     AssetUpdate,
     K8sPodListResponse,
@@ -33,6 +34,7 @@ from app.schemas.asset import (
     PlatformResponse,
 )
 from app.services.asset import AssetService
+from app.services.asset_favorite import delete_favorite, list_favorite_asset_ids, put_favorite
 from app.services.http_public_error import logged_client_error
 from app.tenancy.scope import actor_scope_from_user
 
@@ -44,16 +46,25 @@ logger = logging.getLogger(__name__)
 async def list_assets(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    favorite: bool = Query(False),
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(require_permission("assets:read")),
 ) -> list[AssetResponse]:
-    """使用面：只返回当前有效 connect 的资产。admin 不绕过。"""
+    """使用面：只返回当前有效 connect 的资产。admin 不绕过。favorite=true 再按当前用户的收藏收窄。授权被收回的资产不会出现，即使收藏行还在。"""
 
     visible = await _visible_assets(db, user)
+    favorite_ids = await list_favorite_asset_ids(db, user)
+    if favorite:
+        visible = [asset for asset in visible if asset.id in favorite_ids]
     sliced = visible[skip : skip + limit]
     protocol_map = await _connect_protocols_by_asset(db, user, sliced)
     return [
-        _asset_response(asset, connect_protocols=protocol_map.get(asset.id, [])) for asset in sliced
+        _asset_response(
+            asset,
+            connect_protocols=protocol_map.get(asset.id, []),
+            is_favorite=asset.id in favorite_ids,
+        )
+        for asset in sliced
     ]
 
 
@@ -150,6 +161,32 @@ async def delete_asset(
     return {"status": "ok"}
 
 
+@router.put("/{asset_id}/favorite", response_model=AssetFavoriteState)
+async def favorite_asset(
+    asset_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(require_permission("assets:read")),
+) -> AssetFavoriteState:
+    """收藏已授权资产。重复调用不新增行，也不创建 AssetPermission。"""
+
+    await _require_visible_asset(db, user, asset_id)
+    await put_favorite(db, user, asset_id)
+    return AssetFavoriteState(is_favorite=True)
+
+
+@router.delete("/{asset_id}/favorite", response_model=AssetFavoriteState)
+async def unfavorite_asset(
+    asset_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(require_permission("assets:read")),
+) -> AssetFavoriteState:
+    """取消收藏。尚未收藏时同样成功。无授权或跨租户返回 404。"""
+
+    await _require_visible_asset(db, user, asset_id)
+    await delete_favorite(db, user, asset_id)
+    return AssetFavoriteState(is_favorite=False)
+
+
 @router.post("/test-connection")
 async def test_connection(
     asset_id: int | None = None,
@@ -207,7 +244,12 @@ def _platform_response(platform: Platform) -> PlatformResponse:
     )
 
 
-def _asset_response(asset: Asset, *, connect_protocols: list[str] | None = None) -> AssetResponse:
+def _asset_response(
+    asset: Asset,
+    *,
+    connect_protocols: list[str] | None = None,
+    is_favorite: bool = False,
+) -> AssetResponse:
     return AssetResponse(
         id=asset.id,
         name=asset.name,
@@ -223,6 +265,7 @@ def _asset_response(asset: Asset, *, connect_protocols: list[str] | None = None)
         has_server_ca=bool((getattr(asset, "server_ca", "") or "").strip()),
         connect_protocols=list(connect_protocols or []),
         zone_id=getattr(asset, "zone_id", None),
+        is_favorite=is_favorite,
     )
 
 
@@ -273,12 +316,22 @@ async def get_asset(
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(require_permission("assets:read")),
 ) -> AssetResponse:
+    asset = await _require_visible_asset(db, user, asset_id)
+    protocol_map = await _connect_protocols_by_asset(db, user, [asset])
+    favorite_ids = await list_favorite_asset_ids(db, user)
+    return _asset_response(
+        asset,
+        connect_protocols=protocol_map.get(asset.id, []),
+        is_favorite=asset.id in favorite_ids,
+    )
+
+
+async def _require_visible_asset(db: AsyncSession, user: dict[str, Any], asset_id: int) -> Asset:
     visible = await _visible_assets(db, user)
     asset = next((item for item in visible if item.id == asset_id), None)
     if asset is None:
-        raise HTTPException(404, "资产不存在")
-    protocol_map = await _connect_protocols_by_asset(db, user, [asset])
-    return _asset_response(asset, connect_protocols=protocol_map.get(asset.id, []))
+        raise HTTPException(status_code=404, detail="资产不存在")
+    return asset
 
 
 async def _visible_assets(db: AsyncSession, user: dict[str, Any]) -> list[Asset]:

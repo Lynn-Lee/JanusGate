@@ -107,7 +107,7 @@
 
 ## 资产、账号与会话
 
-- 资产页面用于查看平台、资产和 JIT 申请入口。
+- 资产页面用于查看平台、资产和 JIT 申请入口。`/assets` 的「连接」视图在每一行最左边放星标：未收藏是灰色空心，已收藏是琥珀色实心。点星标只切换收藏，不发起连接。「管理」视图没有星标。工具栏开关「只看收藏」把状态写进 `?favorite=1`。没有可连接资产时仍显示「没有可连接的资产」；有可连接资产但没有收藏时显示「还没有收藏的资产」和「在资产行点星标即可收藏」。收藏不授予连接权，授权收回后该资产从收藏列表消失。
 - 账号托管页面只展示 Vault `secret_id` 引用，不展示凭据明文。
 - 凭据轮换、账号作业（push / verify / backup / gather / remove / gateway verify）以及 playbook、adhoc 失败时，`credential_rotations.error_code` 和 `automation_job_runs.error_code` 只保存白名单中的精确错误码；不在白名单里的异常只保存异常类名，并截断到 120，与 `varchar(120)` 一致。不用正则，也不用 `isupper()`。全大写口令、带前缀的伪造码（例如 `ACCOUNT_SUP3RS3CRET`）、私钥片段和自定义 `__str__` 都不会原样落库。同一次 `credential.rotate` / `account.change_secret` 写入两列时使用同一个值。`GET /api/v1/automation/jobs/runs` 返回作业运行上的这个字段。本修复之前的历史行仍可能含有原始异常文本。可选清理示例见[操作 Runbook](runbooks.md) 的「错误码历史值」；不随版本做数据库迁移。下面的语句只改不在白名单里的值，`CONNECTOR_ROTATION_FAILED` 这类枚举会保留。语句幂等：白名单值不会被改写；已经写成 `LEGACY_ROTATION_ERROR` 的行再次执行仍是同一个值。
 

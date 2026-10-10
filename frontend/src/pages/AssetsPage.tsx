@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { StarFilled, StarOutlined } from '@ant-design/icons';
 import {
   Alert,
   Button,
@@ -12,6 +13,7 @@ import {
   Segmented,
   Select,
   Space,
+  Switch,
   Table,
   Tabs,
   Tag,
@@ -20,7 +22,7 @@ import {
   Typography
 } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorState, LoadingState } from '../components/StatusView';
 import { UserSelect } from '../components/UserSelect';
@@ -172,14 +174,64 @@ export function AssetsPage() {
 
 function AssetConnectPanel() {
   const { api } = useAuth();
+  const message = useApiMessage();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const onlyFavorites = searchParams.get('favorite') === '1';
   const assets = useApiData(() => api.get<Asset[]>('/api/v1/assets/'), []);
+  const favorites = useApiData(
+    () => (onlyFavorites ? api.get<Asset[]>('/api/v1/assets/?favorite=true') : Promise.resolve([] as Asset[])),
+    [onlyFavorites]
+  );
   const platforms = useApiData(() => api.get<Platform[]>('/api/v1/assets/platforms'), []);
   const platformMap = new Map((platforms.data ?? []).map((item) => [item.id, item]));
-  const rows = (assets.data ?? []).filter((asset) => {
-    const protocols = connectProtocolsForAsset(asset, platformMap.get(asset.platform_id));
-    return protocols.length > 0;
-  });
+  const [pendingFavorites, setPendingFavorites] = useState<Record<number, boolean>>({});
+  const withProtocols = (items: Asset[]) =>
+    items.filter((asset) => connectProtocolsForAsset(asset, platformMap.get(asset.platform_id)).length > 0);
+  const isFavorite = (asset: Asset) =>
+    Object.prototype.hasOwnProperty.call(pendingFavorites, asset.id)
+      ? pendingFavorites[asset.id]
+      : Boolean(asset.is_favorite);
+  const catalogRows = withProtocols(assets.data ?? []);
+  const rows = onlyFavorites
+    ? withProtocols(favorites.data ?? []).filter((asset) => isFavorite(asset))
+    : catalogRows;
+  const waitingForFavorites = onlyFavorites && catalogRows.length > 0 && favorites.loading;
+  const showNoConnectable = !assets.loading && !assets.error && catalogRows.length === 0;
+  const showFavoriteEmpty =
+    onlyFavorites &&
+    !showNoConnectable &&
+    !waitingForFavorites &&
+    !favorites.error &&
+    rows.length === 0;
+
+  const setOnlyFavorites = (checked: boolean) => {
+    const next = new URLSearchParams(searchParams);
+    if (checked) {
+      next.set('favorite', '1');
+    } else {
+      next.delete('favorite');
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const toggleFavorite = async (asset: Asset) => {
+    const previous = isFavorite(asset);
+    setPendingFavorites((current) => ({ ...current, [asset.id]: !previous }));
+    try {
+      if (previous) {
+        await api.delete(`/api/v1/assets/${asset.id}/favorite`);
+      } else {
+        await api.put(`/api/v1/assets/${asset.id}/favorite`);
+      }
+      assets.reload();
+      favorites.reload();
+    } catch {
+      setPendingFavorites((current) => ({ ...current, [asset.id]: previous }));
+      message.error('操作失败');
+    }
+  };
+
   const [connectError, setConnectError] = useState('');
   const [assetLoginReview, setAssetLoginReview] = useState<{
     assetId: string;
@@ -271,8 +323,15 @@ function AssetConnectPanel() {
 
   return (
     <Card>
-      {assets.loading ? <LoadingState /> : null}
+      <div className="asset-favorite-toolbar">
+        <span>只看收藏</span>
+        <Switch aria-label="只看收藏" checked={onlyFavorites} onChange={setOnlyFavorites} />
+      </div>
+      {assets.loading || waitingForFavorites ? <LoadingState /> : null}
       {assets.error ? <ErrorState message={assets.error} onRetry={assets.reload} /> : null}
+      {!assets.error && onlyFavorites && favorites.error ? (
+        <ErrorState message={favorites.error} onRetry={favorites.reload} />
+      ) : null}
       {connectError ? (
         <Alert
           type={assetLoginReview ? 'warning' : 'error'}
@@ -311,7 +370,7 @@ function AssetConnectPanel() {
           }
         />
       ) : null}
-      {!assets.loading && !assets.error && rows.length === 0 ? (
+      {showNoConnectable ? (
         <Empty
           description={
             <Space direction="vertical" size={0}>
@@ -321,12 +380,68 @@ function AssetConnectPanel() {
           }
         />
       ) : null}
-      {!assets.loading && !assets.error && rows.length > 0 ? (
+      {showFavoriteEmpty ? (
+        <Empty
+          description={
+            <Space direction="vertical" size={0}>
+              <span>还没有收藏的资产</span>
+              <Typography.Text type="secondary">在资产行点星标即可收藏</Typography.Text>
+            </Space>
+          }
+        />
+      ) : null}
+      {!assets.loading && !waitingForFavorites && !assets.error && !favorites.error && rows.length > 0 ? (
         <Table
           rowKey="id"
           dataSource={rows}
           pagination={{ pageSize: 10 }}
+          onRow={() => ({
+            onClick: (event) => {
+              const target = event.target as HTMLElement | null;
+              if (target?.closest('[data-asset-favorite="true"]')) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            }
+          })}
           columns={[
+            {
+              title: '',
+              key: 'favorite',
+              width: 48,
+              render: (_: unknown, record: Asset) => {
+                const favorited = isFavorite(record);
+                const label = favorited ? '取消收藏' : '收藏';
+                return (
+                  <Tooltip title={label}>
+                    <Button
+                      type="text"
+                      htmlType="button"
+                      aria-label={label}
+                      data-asset-favorite="true"
+                      icon={
+                        favorited ? (
+                          <StarFilled
+                            className="asset-favorite-star asset-favorite-star--filled"
+                            style={{ color: '#d97706' }}
+                          />
+                        ) : (
+                          <StarOutlined
+                            className="asset-favorite-star asset-favorite-star--empty"
+                            style={{ color: '#8c8c8c' }}
+                          />
+                        )
+                      }
+                      onClick={(event: MouseEvent<HTMLElement>) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void toggleFavorite(record);
+                      }}
+                    />
+                  </Tooltip>
+                );
+              }
+            },
             { title: '资产名称', dataIndex: 'name' },
             { title: '地址', dataIndex: 'address' },
             {
