@@ -18,7 +18,7 @@
   - 全栈开发（Qwen4-Max，model key `qmodel_latest`）：每个任务启动独立开发会话编写代码、补测试与 docs/site 同步，完成后汇报。
   - 审核与测试（MiniMax-M4，model key `mmodel_latest`）：开发完成后启动独立审核会话，只读审查 diff、运行相关测试与门禁，输出 PASS/FAIL 结论与证据（文件:行号、命令与结果）；不修改代码。
 - 单任务闭环：PM 取下一个 todo → 更新为 doing → 启动 Qwen4-Max 开发会话（`callbackMode: supervise`）→ 完成后启动 MiniMax-M4 审核测试会话（`callbackMode: supervise`）→ FAIL 则把结论转回同一 Qwen4-Max 会话修复并复审，直到 PASS → PM 更新台账与任务书 → 下一任务。
-- 当前进行中任务：无（CI-1 开发已按 MiniMax-M4 PASS 审核结论交付并完成 P2-1 加固，改动已落地在工作区待提交 dev）。
+- 当前进行中任务：无（CI-1 开发已按 MiniMax-M4 PASS 审核结论交付并完成 P2-1 加固，改动已提交 dev `1139f3f79`）。
 - 本机“允许多层委派”已开启，主会话可直接创建开发与审核会话。
 - 当前主会话：10 `bd22fe02-7e0e-5ff9-a096-ac1642c09fdf`（由主会话 09 在完成 E-4b/E-4c/E-5a/E-5b/E-5c 共 5 个任务后按轮换规则创建，接手 E-5d 起）。
 - 不自动执行 git commit/push，除非负责人或用户明确授权。
@@ -257,4 +257,4 @@ E-6 主题「许可定案、License/README 统一、交付状态看板」映射�
 
 | 编号 | 任务 | 状态 | 证据/备注 |
 |---|---|---|---|
-| CI-1 | 修复公网 CI 三类失败（脚本执行位、react-router HIGH CVE 升级、前端 coverage 超时用例） | done | Qwen4-Max 开发会话 `865f8454-1950-567d-a7bf-d898b48320cd`；MiniMax-M4 审核会话 `7c4b67f1-fcfb-55c8-a402-2b46fa394978` 复核 **PASS**（无 P1；2 项非阻断 P2 + 4 项 P3，其中 P2-1 两个临界整页用例已由开发补 20s 超时后复测：普通 Vitest 284/284、coverage 门禁 284/284 exit 0、typecheck/lint/build 通过，后端 110 passed + ruff）；改动：两脚本 `git update-index --chmod=+x` 暂存 100755（本机 core.fileMode=false，全仓 27 个 .sh 均 100755）、`mvp-pages.test.tsx` 4 例 + `AdminUserPanels.test.tsx` 3 例 + `SettingsPage.sections.test.tsx` 2 例加 20s 外层超时（断言/等待语义不变）、`react-router-dom` ^7.18.5 → lock 7.18.8（修 CVE-2026-139995/139996，仅 3 包+root license 元数据）；待提交 dev |
+| CI-1 | 修复公网 CI 三类失败（脚本执行位、react-router HIGH CVE 升级、前端 coverage 超时用例） | done | Qwen4-Max 开发会话 `865f8454-1950-567d-a7bf-d898b48320cd`；MiniMax-M4 审核会话 `7c4b67f1-fcfb-55c8-a402-2b46fa394978` 复核 **PASS**（无 P1；2 项非阻断 P2 + 4 项 P3，其中 P2-1 两个临界整页用例已由开发补 20s 超时后复测：普通 Vitest 284/284、coverage 门禁 284/284 exit 0、typecheck/lint/build 通过，后端 110 passed + ruff）；改动：两脚本 `git update-index --chmod=+x` 暂存 100755（本机 core.fileMode=false，全仓 27 个 .sh 均 100755）、`mvp-pages.test.tsx` 4 例 + `AdminUserPanels.test.tsx` 3 例 + `SettingsPage.sections.test.tsx` 2 例加 20s 外层超时（断言/等待语义不变）、`react-router-dom` ^7.18.5 → lock 7.18.8（修 CVE-2026-139995/139996，仅 3 包+root license 元数据）；已提交 dev `1139f3f79` |
