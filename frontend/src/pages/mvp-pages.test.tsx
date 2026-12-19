@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 
-const user = { id: 1, username: 'admin', display_name: '管理员', email: 'admin@example.com', is_superuser: true, totp_enabled: false };
+const user = { id: 1, username: 'admin', display_name: '管理员', email: 'admin@example.com', is_superuser: true, totp_enabled: false, menu_permissions: ['dashboard', 'assets', 'accounts', 'sessions', 'audits', 'workflows', 'tenancy', 'rbac', 'settings'] };
 const asset = { id: 1, name: '生产 SSH 主机', address: '10.0.0.10', platform_id: 1, port: 22, username: 'root', is_active: true, description: '核心主机', created_at: '2026-07-01T00:00:00Z' };
 const platform = { id: 1, name: 'Linux', category: 'host', protocols: '["ssh"]', is_active: true };
 const request = { id: 'req-1', tenant_id: 'default', requester_id: '1', requester_username: 'admin', asset_id: '1', account_id: 'root', protocol: 'ssh', action: 'session.connect', reason: '排障', requested_ttl_seconds: 1800, status: 'pending', created_at: '2026-07-01T00:00:00Z', submitted_at: null, decided_at: null, expires_at: null, revoked_at: null, decision_reason: '', approver_id: '', approver_username: '', grant_id: '', metadata: {} };
@@ -144,6 +144,9 @@ function installFetch() {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
+    if (url.endsWith('/api/v1/auth/token/refresh')) {
+      return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
+    }
     if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
     if (url.endsWith('/api/v1/assets/') && method === 'GET') return Response.json([asset]);
     if (url.endsWith('/api/v1/assets/platforms')) return Response.json([platform]);
@@ -314,7 +317,6 @@ function installFetch() {
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem('janusgate-access-token', 'token-1');
   vi.restoreAllMocks();
   vi.stubGlobal('fetch', installFetch());
 });
@@ -344,7 +346,8 @@ describe('MVP pages', () => {
           display_name: '普通用户',
           email: 'bob@example.com',
           is_superuser: false,
-          totp_enabled: false
+          totp_enabled: false,
+          menu_permissions: ['dashboard', 'assets', 'sessions']
         });
       }
       return fetchMock(input, init);
@@ -365,9 +368,9 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: 'Workflow/JIT 申请审批' })).toBeInTheDocument();
-    expect(screen.getByText('Active grants')).toBeInTheDocument();
-    expect(screen.getByText('req-1')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '创建会话' }));
+    expect(await screen.findByText('Active grants')).toBeInTheDocument();
+    expect(await screen.findByText('req-1')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: '创建会话' }));
     expect(await screen.findByRole('heading', { name: '会话列表' })).toBeInTheDocument();
     expect(await screen.findByText('session-1')).toBeInTheDocument();
   });
@@ -504,7 +507,7 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '审计日志' })).toBeInTheDocument();
-    await userEvent.click(screen.getByText('查看脱敏 metadata'));
+    await userEvent.click(await screen.findByText('查看脱敏 metadata'));
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText(/visible/)).toBeInTheDocument();
     expect(within(drawer).getByText(/\*\*\*\*\*\*/)).toBeInTheDocument();
@@ -520,7 +523,7 @@ describe('MVP pages', () => {
     expect(await screen.findByRole('heading', { name: '审计日志' })).toBeInTheDocument();
     expect(await screen.findByText('报表总事件')).toBeInTheDocument();
     expect(await screen.findByText('报表中心')).toBeInTheDocument();
-    expect(screen.getByText('审计汇总')).toBeInTheDocument();
+    expect(await screen.findByText('审计汇总')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('高危事件')).toBeInTheDocument();
     expect(screen.getByText('SIEM failed')).toBeInTheDocument();
@@ -544,7 +547,7 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '审计日志' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '下载 SOC2 报表' }));
+    await userEvent.click(await screen.findByRole('button', { name: '下载 SOC2 报表' }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -573,7 +576,7 @@ describe('MVP pages', () => {
     expect(screen.getByText('JWT Bearer 访问令牌')).toBeInTheDocument();
     expect(screen.getByText('PostgreSQL / SQLAlchemy async')).toBeInTheDocument();
     expect(await screen.findByText('License / Edition 边界')).toBeInTheDocument();
-    expect(screen.getByText('configured: enterprise')).toBeInTheDocument();
+    expect(await screen.findByText('configured: enterprise')).toBeInTheDocument();
     expect(screen.getByText('effective: community')).toBeInTheDocument();
     expect(screen.getByText('invalid')).toBeInTheDocument();
     expect(screen.getByText('audit_reports')).toBeInTheDocument();
@@ -597,8 +600,8 @@ describe('MVP pages', () => {
     expect(await screen.findByText('网域')).toBeInTheDocument();
     expect(await screen.findByText('还没有网域')).toBeInTheDocument();
     expect(await screen.findByText('登录 ACL')).toBeInTheDocument();
-    expect(screen.getByText('资产登录 ACL')).toBeInTheDocument();
-    expect(screen.getByText('连接方式 ACL')).toBeInTheDocument();
+    expect(await screen.findByText('资产登录 ACL')).toBeInTheDocument();
+    expect(await screen.findByText('连接方式 ACL')).toBeInTheDocument();
     expect(screen.getByText('只限制从网页或客户端登录，用 API Key 访问不受影响。')).toBeInTheDocument();
     expect(await screen.findByText('用户偏好')).toBeInTheDocument();
     expect(await screen.findByText('资源标签')).toBeInTheDocument();
@@ -620,7 +623,8 @@ describe('MVP pages', () => {
           email: 'bob@example.com',
           is_superuser: false,
           totp_enabled: false,
-          permissions: []
+          permissions: [],
+          menu_permissions: ['dashboard', 'assets', 'sessions', 'settings']
         });
       }
       return fetchMock(input, init);
@@ -656,7 +660,8 @@ describe('MVP pages', () => {
           email: 'acl@example.com',
           is_superuser: false,
           totp_enabled: false,
-          permissions: ['acl:read']
+          permissions: ['acl:read'],
+          menu_permissions: ['dashboard', 'assets', 'sessions', 'settings']
         });
       }
       return fetchMock(input, init);
@@ -670,8 +675,8 @@ describe('MVP pages', () => {
     expect(await screen.findByText('还没有网域')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '创建网域' })).not.toBeInTheDocument();
     expect(await screen.findByText('登录 ACL')).toBeInTheDocument();
-    expect(screen.getByText('资产登录 ACL')).toBeInTheDocument();
-    expect(screen.getByText('连接方式 ACL')).toBeInTheDocument();
+    expect(await screen.findByText('资产登录 ACL')).toBeInTheDocument();
+    expect(await screen.findByText('连接方式 ACL')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新增' })).not.toBeInTheDocument();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
   });
@@ -683,7 +688,7 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '保存 License 配置' }));
+    await userEvent.click(await screen.findByRole('button', { name: '保存 License 配置' }));
     await userEvent.type(screen.getByLabelText('License key'), 'signed.enterprise.license');
     await userEvent.type(screen.getByLabelText('Signing secret'), 'super-secret-signing-key');
     await userEvent.click(screen.getByRole('button', { name: '激活 License' }));
@@ -716,7 +721,7 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '保存 License 配置' }));
+    await userEvent.click(await screen.findByRole('button', { name: '保存 License 配置' }));
     await userEvent.click(screen.getByLabelText('License verifier'));
     await userEvent.click(await screen.findByText('external-http'));
     await userEvent.type(screen.getByLabelText('License key'), 'opaque-commercial-license');
@@ -745,9 +750,9 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '多租户组织结构' })).toBeInTheDocument();
-    expect(screen.getByText('Tenant A Ops')).toBeInTheDocument();
-    expect(screen.getByText('Ops Team')).toBeInTheDocument();
-    expect(screen.getByText('Production Project')).toBeInTheDocument();
+    expect(await screen.findByText('Tenant A Ops')).toBeInTheDocument();
+    expect(await screen.findByText('Ops Team')).toBeInTheDocument();
+    expect(await screen.findByText('Production Project')).toBeInTheDocument();
   });
 
   it('shows account custody and schedules credential rotation without exposing secrets', async () => {
@@ -757,8 +762,10 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '账号托管与凭据轮换' })).toBeInTheDocument();
-    expect(screen.getByText('deploy')).toBeInTheDocument();
-    expect(screen.getByText('sec_tenant_a_deploy')).toBeInTheDocument();
+    expect(await screen.findByText('deploy')).toBeInTheDocument();
+    // 备份表也展示同一 secret_id；把断言限定在账号行，避免跨表重复匹配。
+    const custodyRow = (await screen.findByText('deploy')).closest('tr') as HTMLElement;
+    expect(within(custodyRow).getByText('sec_tenant_a_deploy')).toBeInTheDocument();
     expect(await screen.findByText('quarterly rotation')).toBeInTheDocument();
     expect(screen.queryByText('plaintext-password')).not.toBeInTheDocument();
 
@@ -781,7 +788,7 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '账号托管与凭据轮换' })).toBeInTheDocument();
-    const deployRow = screen.getByText('deploy').closest('tr');
+    const deployRow = (await screen.findByText('deploy')).closest('tr');
     expect(deployRow).not.toBeNull();
     expect(within(deployRow as HTMLElement).getByRole('button', { name: '推送' })).toBeInTheDocument();
 
@@ -809,8 +816,8 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '账号托管与凭据轮换' })).toBeInTheDocument();
-    const deployRow = screen.getByText('deploy').closest('tr');
-    const k8sRow = screen.getByText('deploy-sa').closest('tr');
+    const deployRow = (await screen.findByText('deploy')).closest('tr');
+    const k8sRow = (await screen.findByText('deploy-sa')).closest('tr');
     expect(deployRow).not.toBeNull();
     expect(k8sRow).not.toBeNull();
     expect(within(deployRow as HTMLElement).getByRole('button', { name: '网关校验 deploy' })).toBeInTheDocument();
@@ -847,12 +854,12 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '账号托管与凭据轮换' })).toBeInTheDocument();
-    expect(screen.getByText('deploy-sa')).toBeInTheDocument();
+    expect(await screen.findByText('deploy-sa')).toBeInTheDocument();
     // list has no TokenRequest columns
     expect(screen.queryByText('开启短期令牌')).not.toBeInTheDocument();
     expect(screen.queryByText('令牌有效期（秒）')).not.toBeInTheDocument();
 
-    const k8sRow = screen.getByText('deploy-sa').closest('tr');
+    const k8sRow = (await screen.findByText('deploy-sa')).closest('tr');
     expect(k8sRow).not.toBeNull();
     await userEvent.click(within(k8sRow as HTMLElement).getByRole('radio'));
     await userEvent.click(screen.getByRole('button', { name: '编辑账号' }));
@@ -881,9 +888,9 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: 'SSH CA 与临时证书' })).toBeInTheDocument();
-    expect(screen.getByText('Tenant A SSH CA')).toBeInTheDocument();
-    expect(screen.getByText('serial-5')).toBeInTheDocument();
-    expect(screen.getByText('1 trusted assets')).toBeInTheDocument();
+    expect(await screen.findByText('Tenant A SSH CA')).toBeInTheDocument();
+    expect(await screen.findByText('serial-5')).toBeInTheDocument();
+    expect(await screen.findByText('1 trusted assets')).toBeInTheDocument();
     expect(screen.queryByText('private_key_secret_id')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: '撤销证书 serial-5' }));
@@ -1262,9 +1269,9 @@ describe('#t69 host key overlay and connect list', () => {
     history.pushState(null, '', '/workflow');
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Workflow/JIT 申请审批' })).toBeInTheDocument();
-    expect(screen.getByText('命令')).toBeInTheDocument();
+    expect(await screen.findByText('命令')).toBeInTheDocument();
     expect(screen.getByText('申请人')).toBeInTheDocument();
-    expect(screen.getByText(/rm -rf \/very\/long\/path/)).toBeInTheDocument();
+    expect(await screen.findByText(/rm -rf \/very\/long\/path/)).toBeInTheDocument();
   });
 
   it('surfaces 无法连接 and never 没有权限 when host key is unapproved', async () => {
@@ -1292,7 +1299,8 @@ describe('#t69 host key overlay and connect list', () => {
     history.pushState(null, '', '/workflow');
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: '创建会话' }));
-    expect(await screen.findByText('无法连接')).toBeInTheDocument();
+    // E-3b：错误同时进 toast 与全局 aria-live 播报区，存在性用 findAllByText（与本文件既有用法一致）。
+    expect((await screen.findAllByText('无法连接')).length).toBeGreaterThan(0);
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
   });
 

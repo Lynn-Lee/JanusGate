@@ -13,6 +13,7 @@ from app.core.deps import current_user
 from app.core.security import hash_password, password_policy_violations
 from app.main import app
 from app.models.asset import Asset, Platform
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.auth import AuthService
 from app.services.leak_passwords import (
     BUILTIN_LEAK_SHA256,
@@ -61,7 +62,7 @@ def install_user(
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

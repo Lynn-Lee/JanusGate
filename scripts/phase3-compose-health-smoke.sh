@@ -22,7 +22,7 @@ trap cleanup EXIT
 fail() {
   printf '%s\n' "$1" >&2
   docker compose ps || true
-  docker compose logs --no-color backend worker || true
+  docker compose logs --no-color backend worker migrate || true
   exit 1
 }
 
@@ -79,12 +79,10 @@ if [ "$backend_healthy" != "1" ]; then
   fail "Phase 3 Compose health smoke failed: ${health_url}"
 fi
 
-# Alembic scripts are not copied into the API image. Mount them for this run.
-if ! docker compose run --rm --no-deps \
-  -v "${PWD}/backend/alembic:/app/alembic:ro" \
-  -v "${PWD}/backend/alembic.ini:/app/alembic.ini:ro" \
-  backend alembic upgrade head
-then
+# Alembic ships in the runtime image and the migrate service already ran
+# `alembic upgrade head` before backend started. Re-run without mounts as a
+# no-op check that the image itself can execute migrations.
+if ! docker compose run --rm --no-deps backend alembic upgrade head; then
   fail "Phase 3 worker smoke failed: alembic upgrade head"
 fi
 

@@ -42,6 +42,7 @@ from app.core.deps import current_user
 from app.models.session import SessionModel
 from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.user import User
+from app.rbac.permissions import has_permission
 from app.services.session_observation import session_observation_broker
 
 router = APIRouter(prefix="/session-sharing", tags=["会话共享"])
@@ -55,14 +56,14 @@ def _tenant_id(user: dict[str, Any]) -> str:
     return str(user.get("tenant_id") or "default")
 
 
-def _is_admin(user: dict[str, Any]) -> bool:
-    return "admin" in user.get("permissions", [])
+def _can_manage_any_session(user: dict[str, Any]) -> bool:
+    return has_permission(user.get("permissions", []), "sessions:manage")
 
 
 def _can_manage_session(user: dict[str, Any], session: SessionModel) -> bool:
     permissions = {str(item) for item in user.get("permissions", [])}
     return (
-        _is_admin(user)
+        _can_manage_any_session(user)
         or "sessions:share" in permissions
         or session.subject_id == _actor_id(user)
     )

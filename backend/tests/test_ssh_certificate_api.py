@@ -22,6 +22,7 @@ from app.main import app
 from app.models.account import Account
 from app.models.asset import Asset, Platform
 from app.models.ssh_ca import SshCertificateAuthority
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 CA_KEY = ed25519.Ed25519PrivateKey.generate()
 CLIENT_KEY = ed25519.Ed25519PrivateKey.generate()
@@ -40,7 +41,7 @@ class StaticSecretProvider:
     def __init__(self, secrets: dict[str, str]) -> None:
         self._secrets = secrets
 
-    def unwrap(self, secret_id: str) -> str:
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
         secret = self._secrets.get(secret_id)
         if secret is None:
             raise ValueError("SECRET_NOT_FOUND")
@@ -95,7 +96,7 @@ def install_user(
         "organization_id": organization_id,
         "team_id": team_id,
         "project_id": project_id,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

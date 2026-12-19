@@ -1,11 +1,14 @@
 from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from app.api.audits.schemas import AuditComplianceReport, AuditEvent
+from app.api.audits.schemas import AuditComplianceReport, AuditEvent, AuditEventCreate
 from app.api.audits.service import (
     AuditEventRepository,
     ComplianceReportArchiveRecord,
+    SiemDeliveryError,
     audit_service,
     build_compliance_report_archive_store,
     build_compliance_report_signer,
@@ -14,6 +17,8 @@ from app.api.audits.service import (
 from app.core.config import Settings
 from app.core.deps import current_user
 from app.main import app
+from app.models.audit import AuditEventModel
+from app.services.audit_siem_delivery_worker import AuditSiemDeliveryWorker
 
 
 def _audit_user() -> dict:
@@ -68,130 +73,144 @@ async def test_create_audit_event_persists_and_masks_sensitive_fields(audit_db):
     app.dependency_overrides[current_user] = _audit_user
     client = TestClient(app)
 
-    response = client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "command.executed",
-            "action": "run_command",
-            "resource_type": "asset",
-            "resource_id": "asset-1",
-            "session_id": "session-1",
-            "severity": "medium",
-            "message": "operator ran command",
-            "metadata": {"command": "cat /etc/passwd", "password": "secret-token"},
-        },
+    event = await audit_service.create_event(
+        AuditEventCreate(
+            event_type="command.executed",
+            action="run_command",
+            resource_type="asset",
+            resource_id="asset-1",
+            session_id="session-1",
+            severity="medium",
+            message="operator ran command",
+            metadata={"command": "cat /etc/passwd", "password": "secret-token"},
+        ),
+        _audit_user(),
     )
 
-    assert response.status_code == 201
-    body = response.json()
-    assert body["id"]
-    assert body["tenant_id"] == "tenant-a"
-    assert body["actor_id"] == "user-1"
-    assert body["metadata"]["command"] == "cat /etc/passwd"
-    assert body["metadata"]["password"] == "***REDACTED***"
+    assert event.id
+    assert event.tenant_id == "tenant-a"
+    assert event.actor_id == "user-1"
+    assert event.metadata["command"] == "cat /etc/passwd"
+    assert event.metadata["password"] == "***REDACTED***"
 
     list_response = client.get("/api/v1/audits/events?event_type=command.executed")
     assert list_response.status_code == 200
     items = list_response.json()["items"]
-    assert any(item["id"] == body["id"] for item in items)
+    assert any(item["id"] == event.id for item in items)
 
 
 async def test_siem_delivery_failure_does_not_block_audit_event_creation(audit_db):
+    class FailingSiemClient:
+        async def deliver(self, event: AuditEvent) -> None:
+            raise SiemDeliveryError("SIEM_DELIVERY_FAILED")
+
+    original_siem_client = audit_service._siem_client
+    audit_service._siem_client = FailingSiemClient()
     app.dependency_overrides[current_user] = _audit_user
     client = TestClient(app)
 
-    response = client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "session.started",
-            "action": "start_session",
-            "resource_type": "asset",
-            "resource_id": "asset-2",
-            "severity": "low",
-            "message": "session started",
-            "metadata": {"force_siem_failure": True},
-        },
-    )
+    try:
+        event = await audit_service.create_event(
+            AuditEventCreate(
+                event_type="session.started",
+                action="start_session",
+                resource_type="asset",
+                resource_id="asset-2",
+                severity="low",
+                message="session started",
+            ),
+            _audit_user(),
+        )
+        # C-3：创建不被投递阻塞（锁内无外呼）；失败发生在 outbox worker。
+        assert event.siem_delivery_status.value == "pending"
+        worker = AuditSiemDeliveryWorker(
+            session_factory=audit_service._session_factory,
+            siem_client=audit_service._siem_client,
+        )
+        result = await worker.run_due_once()
+        assert result.failed == 1
+    finally:
+        audit_service._siem_client = original_siem_client
 
-    assert response.status_code == 201
-    body = response.json()
-    assert body["siem_delivery_status"] == "failed"
-    assert body["siem_delivery_error"] == "SIEM_DELIVERY_FAILED"
-    assert "SIEM delivery rejected" not in response.text
-    assert body["siem_delivery_attempts"] == 1
-    assert body["siem_next_retry_at"]
+    async with audit_db() as db:
+        model = await db.get(AuditEventModel, event.id)
+    assert model is not None
+    assert model.siem_delivery_status == "failed"
+    assert model.siem_delivery_error == "SIEM_DELIVERY_FAILED"
+    assert model.siem_delivery_attempts == 1
+    assert model.siem_next_retry_at is not None
+
+    listed = client.get("/api/v1/audits/events?event_type=session.started")
+    assert listed.status_code == 200
+    item = next(i for i in listed.json()["items"] if i["id"] == event.id)
+    assert item["siem_delivery_status"] == "failed"
+    assert item["siem_delivery_error"] == "SIEM_DELIVERY_FAILED"
+    assert "SIEM delivery rejected" not in listed.text
 
 
-async def test_write_permission_required_for_audit_event_creation(audit_db):
-    app.dependency_overrides[current_user] = _read_only_user
-    client = TestClient(app)
+async def test_generic_audit_event_write_route_is_removed(audit_db):
+    # B-6：通用审计写入口已删除，任何权限都不能经 API 注入审计事件。
+    payload = {
+        "event_type": "command.executed",
+        "action": "run_command",
+        "resource_type": "asset",
+        "resource_id": "asset-1",
+    }
+    for user_factory in (_read_only_user, _audit_user):
+        app.dependency_overrides[current_user] = user_factory
+        client = TestClient(app)
+        response = client.post("/api/v1/audits/events", json=payload)
+        assert response.status_code in (404, 405)
 
-    response = client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "command.executed",
-            "action": "run_command",
-            "resource_type": "asset",
-            "resource_id": "asset-1",
-        },
-    )
-
-    assert response.status_code == 403
+    app.dependency_overrides[current_user] = _audit_user
+    listed = TestClient(app).get("/api/v1/audits/events")
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 0
 
 
 async def test_audit_events_are_append_only_with_hash_chain_and_supported_categories(audit_db):
-    app.dependency_overrides[current_user] = _audit_user
-    client = TestClient(app)
+    first = await audit_service.create_event(
+        AuditEventCreate(
+            event_type="vault.secret.read",
+            category="vault",
+            action="read_secret",
+            resource_type="credential",
+            resource_id="cred-1",
+            metadata={"nested": {"access_token": "plain-token"}},
+        ),
+        _audit_user(),
+    )
+    second = await audit_service.create_event(
+        AuditEventCreate(
+            event_type="workflow.approved",
+            category="workflow",
+            action="approve_jit",
+            resource_type="workflow_request",
+            resource_id="wf-1",
+        ),
+        _audit_user(),
+    )
 
-    first = client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "vault.secret.read",
-            "category": "vault",
-            "action": "read_secret",
-            "resource_type": "credential",
-            "resource_id": "cred-1",
-            "metadata": {"nested": {"access_token": "plain-token"}},
-        },
-    ).json()
-    second = client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "workflow.approved",
-            "category": "workflow",
-            "action": "approve_jit",
-            "resource_type": "workflow_request",
-            "resource_id": "wf-1",
-        },
-    ).json()
-
-    assert first["category"] == "vault"
-    assert first["sequence_number"] == 1
-    assert first["previous_event_hash"] is None
-    assert first["event_hash"]
-    assert first["metadata"]["nested"]["access_token"] == "***REDACTED***"
-    assert second["category"] == "workflow"
-    assert second["sequence_number"] == 2
-    assert second["previous_event_hash"] == first["event_hash"]
-    assert second["event_hash"] != first["event_hash"]
+    assert first.category.value == "vault"
+    assert first.sequence_number == 1
+    assert first.previous_event_hash is None
+    assert first.event_hash
+    assert first.metadata["nested"]["access_token"] == "***REDACTED***"
+    assert second.category.value == "workflow"
+    assert second.sequence_number == 2
+    assert second.previous_event_hash == first.event_hash
+    assert second.event_hash != first.event_hash
 
 
 async def test_unknown_audit_category_is_rejected(audit_db):
-    app.dependency_overrides[current_user] = _audit_user
-    client = TestClient(app)
-
-    response = client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "unknown.event",
-            "category": "unknown",
-            "action": "do_unknown",
-            "resource_type": "asset",
-            "resource_id": "asset-1",
-        },
-    )
-
-    assert response.status_code == 422
+    with pytest.raises(ValidationError):
+        AuditEventCreate(
+            event_type="unknown.event",
+            category="unknown",
+            action="do_unknown",
+            resource_type="asset",
+            resource_id="asset-1",
+        )
 
 
 async def test_sensitive_metadata_redaction_covers_headers_credentials_and_siem_payload(audit_db):
@@ -207,15 +226,14 @@ async def test_sensitive_metadata_redaction_covers_headers_credentials_and_siem_
     client = TestClient(app)
 
     try:
-        response = client.post(
-            "/api/v1/audits/events",
-            json={
-                "event_type": "connector.auth.failed",
-                "category": "connector",
-                "action": "authenticate",
-                "resource_type": "connector",
-                "resource_id": "connector-1",
-                "metadata": {
+        event = await audit_service.create_event(
+            AuditEventCreate(
+                event_type="connector.auth.failed",
+                category="connector",
+                action="authenticate",
+                resource_type="connector",
+                resource_id="connector-1",
+                metadata={
                     "authorization": "Bearer plain-token",
                     "cookie": "sessionid=plain-cookie",
                     "credential": "plain-credential",
@@ -225,13 +243,19 @@ async def test_sensitive_metadata_redaction_covers_headers_credentials_and_siem_
                         "X-Request-ID": "req-123",
                     },
                 },
-            },
+            ),
+            _audit_user(),
         )
+        # C-3：投递由 outbox worker 异步完成，捕获客户端在 worker 轮收到事件。
+        worker = AuditSiemDeliveryWorker(
+            session_factory=audit_service._session_factory,
+            siem_client=audit_service._siem_client,
+        )
+        await worker.run_due_once()
     finally:
         audit_service._siem_client = original_siem_client
 
-    assert response.status_code == 201
-    body = response.json()
+    body = event.model_dump(mode="json")
     assert body["metadata"]["authorization"] == "***REDACTED***"
     assert body["metadata"]["cookie"] == "***REDACTED***"
     assert body["metadata"]["credential"] == "***REDACTED***"
@@ -255,48 +279,43 @@ async def test_audit_report_summary_counts_current_tenant_without_metadata_leak(
     app.dependency_overrides[current_user] = _audit_user
     client = TestClient(app)
 
-    client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "session.started",
-            "category": "session",
-            "action": "start_session",
-            "resource_type": "asset",
-            "resource_id": "asset-1",
-            "severity": "high",
-            "metadata": {"token": "raw-session-token"},
-        },
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="session.started",
+            category="session",
+            action="start_session",
+            resource_type="asset",
+            resource_id="asset-1",
+            severity="high",
+            metadata={"token": "raw-session-token"},
+        ),
+        _audit_user(),
     )
-    client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "connector.auth.failed",
-            "category": "connector",
-            "action": "authenticate",
-            "resource_type": "connector",
-            "resource_id": "connector-1",
-            "severity": "critical",
-            "metadata": {"force_siem_failure": True, "password": "raw-password"},
-        },
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="connector.auth.failed",
+            category="connector",
+            action="authenticate",
+            resource_type="connector",
+            resource_id="connector-1",
+            severity="critical",
+            # B-6：force_siem_failure 不再是投递触发键，只是普通 metadata。
+            metadata={"force_siem_failure": True, "password": "raw-password"},
+        ),
+        _audit_user(),
     )
-
-    app.dependency_overrides[current_user] = lambda: {
-        **_audit_user(),
-        "tenant_id": "tenant-b",
-    }
-    client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "session.started",
-            "category": "session",
-            "action": "start_session",
-            "resource_type": "asset",
-            "resource_id": "asset-2",
-            "severity": "low",
-        },
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="session.started",
+            category="session",
+            action="start_session",
+            resource_type="asset",
+            resource_id="asset-2",
+            severity="low",
+        ),
+        {**_audit_user(), "tenant_id": "tenant-b"},
     )
 
-    app.dependency_overrides[current_user] = _audit_user
     response = client.get("/api/v1/audits/reports/summary")
 
     assert response.status_code == 200
@@ -307,7 +326,7 @@ async def test_audit_report_summary_counts_current_tenant_without_metadata_leak(
         "high_or_critical_total": 2,
         "by_severity": {"high": 1, "critical": 1},
         "by_category": {"session": 1, "connector": 1},
-        "by_siem_delivery_status": {"delivered": 1, "failed": 1},
+        "by_siem_delivery_status": {"not_configured": 2},
     }
     assert "raw-session-token" not in str(body)
     assert "raw-password" not in str(body)
@@ -319,48 +338,42 @@ async def test_compliance_report_export_returns_signed_tenant_scoped_event_hashe
     app.dependency_overrides[current_user] = _audit_user
     client = TestClient(app)
 
-    first = client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "session.started",
-            "category": "session",
-            "action": "start_session",
-            "resource_type": "asset",
-            "resource_id": "asset-1",
-            "severity": "high",
-            "message": "operator session started",
-            "metadata": {"token": "raw-session-token"},
-        },
-    ).json()
-    second = client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "workflow.approved",
-            "category": "workflow",
-            "action": "approve_jit",
-            "resource_type": "workflow_request",
-            "resource_id": "wf-1",
-            "severity": "medium",
-            "metadata": {"password": "raw-password"},
-        },
-    ).json()
-
-    app.dependency_overrides[current_user] = lambda: {
-        **_audit_user(),
-        "tenant_id": "tenant-b",
-    }
-    client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "session.started",
-            "category": "session",
-            "action": "start_session",
-            "resource_type": "asset",
-            "resource_id": "asset-2",
-        },
+    first = await audit_service.create_event(
+        AuditEventCreate(
+            event_type="session.started",
+            category="session",
+            action="start_session",
+            resource_type="asset",
+            resource_id="asset-1",
+            severity="high",
+            message="operator session started",
+            metadata={"token": "raw-session-token"},
+        ),
+        _audit_user(),
+    )
+    second = await audit_service.create_event(
+        AuditEventCreate(
+            event_type="workflow.approved",
+            category="workflow",
+            action="approve_jit",
+            resource_type="workflow_request",
+            resource_id="wf-1",
+            severity="medium",
+            metadata={"password": "raw-password"},
+        ),
+        _audit_user(),
+    )
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="session.started",
+            category="session",
+            action="start_session",
+            resource_type="asset",
+            resource_id="asset-2",
+        ),
+        {**_audit_user(), "tenant_id": "tenant-b"},
     )
 
-    app.dependency_overrides[current_user] = _audit_user
     response = client.get("/api/v1/audits/reports/compliance?template=soc2-access")
 
     assert response.status_code == 200
@@ -368,13 +381,13 @@ async def test_compliance_report_export_returns_signed_tenant_scoped_event_hashe
     assert body["tenant_id"] == "tenant-a"
     assert body["template"] == "soc2-access"
     assert body["total"] == 2
-    assert body["event_ids"] == [first["id"], second["id"]]
-    assert body["hash_chain_start"] == first["event_hash"]
-    assert body["hash_chain_end"] == second["event_hash"]
+    assert body["event_ids"] == [first.id, second.id]
+    assert body["hash_chain_start"] == first.event_hash
+    assert body["hash_chain_end"] == second.event_hash
     assert body["report_signature"]
     assert body["generated_at"]
-    assert body["period_start"] == first["created_at"]
-    assert body["period_end"] == second["created_at"]
+    assert body["period_start"] == first.created_at.isoformat().replace("+00:00", "Z")
+    assert body["period_end"] == second.created_at.isoformat().replace("+00:00", "Z")
     assert "metadata" not in body
     assert "message" not in body
     assert "resource_id" not in body
@@ -429,17 +442,17 @@ async def test_compliance_report_export_records_append_only_worm_archive_metadat
     app.dependency_overrides[current_user] = _audit_user
     client = TestClient(app)
 
-    client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "session.started",
-            "category": "session",
-            "action": "start_session",
-            "resource_type": "asset",
-            "resource_id": "asset-1",
-            "severity": "high",
-            "metadata": {"token": "raw-session-token"},
-        },
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="session.started",
+            category="session",
+            action="start_session",
+            resource_type="asset",
+            resource_id="asset-1",
+            severity="high",
+            metadata={"token": "raw-session-token"},
+        ),
+        _audit_user(),
     )
 
     first = client.get("/api/v1/audits/reports/compliance?template=soc2-access").json()
@@ -466,17 +479,17 @@ async def test_compliance_report_export_includes_formal_file_metadata(audit_db):
     app.dependency_overrides[current_user] = _audit_user
     client = TestClient(app)
 
-    client.post(
-        "/api/v1/audits/events",
-        json={
-            "event_type": "session.started",
-            "category": "session",
-            "action": "start_session",
-            "resource_type": "asset",
-            "resource_id": "asset-1",
-            "severity": "high",
-            "metadata": {"token": "raw-session-token"},
-        },
+    await audit_service.create_event(
+        AuditEventCreate(
+            event_type="session.started",
+            category="session",
+            action="start_session",
+            resource_type="asset",
+            resource_id="asset-1",
+            severity="high",
+            metadata={"token": "raw-session-token"},
+        ),
+        _audit_user(),
     )
 
     body = client.get("/api/v1/audits/reports/compliance?template=soc2-access").json()
@@ -607,15 +620,20 @@ def test_compliance_report_external_hmac_signer_fails_closed_without_secret():
 
 
 def test_compliance_report_external_worm_archive_store_fails_closed_without_https_url():
-    settings = Settings(
+    # C-5：非 HTTPS URL 在 Settings 启动校验即 fail-closed，不再懒到构造归档存储。
+    with pytest.raises(ValidationError, match="COMPLIANCE_REPORT_WORM_ARCHIVE_URL"):
+        Settings(
+            SECRET_KEY="local-signing-secret-with-enough-length",
+            COMPLIANCE_REPORT_WORM_ARCHIVE_PROVIDER="external-http",
+            COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN="worm-token",
+        )
+    # 归档存储构造校验保留：绕过启动校验直接传非 HTTPS URL 仍 fail-closed。
+    config = Settings(
         SECRET_KEY="local-signing-secret-with-enough-length",
         COMPLIANCE_REPORT_WORM_ARCHIVE_PROVIDER="external-http",
+        COMPLIANCE_REPORT_WORM_ARCHIVE_URL="https://worm.example.internal/archive",
         COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN="worm-token",
     )
-
-    try:
-        build_compliance_report_archive_store(settings)
-    except ValueError as exc:
-        assert "COMPLIANCE_REPORT_WORM_ARCHIVE_URL" in str(exc)
-    else:
-        raise AssertionError("external WORM archive without HTTPS URL must fail closed")
+    config.COMPLIANCE_REPORT_WORM_ARCHIVE_URL = "http://worm.example.internal/archive"
+    with pytest.raises(ValueError, match="COMPLIANCE_REPORT_WORM_ARCHIVE_URL"):
+        build_compliance_report_archive_store(config)

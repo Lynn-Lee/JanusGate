@@ -7,7 +7,7 @@ import logging
 import secrets
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -17,7 +17,7 @@ from app.api.auth import issue_login_tokens
 from app.api.security_keys import security_key_login_response
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user, get_redis
+from app.core.deps import current_login_user, get_redis
 from app.core.exceptions import LOGIN_RATE_LIMITED_RESPONSES
 from app.core.security import create_mfa_token
 from app.models.passkey import PasskeyCredential
@@ -78,7 +78,7 @@ class PasskeyListResponse(BaseModel):
 @router.get("/", response_model=PasskeyListResponse)
 async def list_passkeys(
     db: AsyncSession = Depends(get_read_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> PasskeyListResponse:
     result = await db.execute(
         select(PasskeyCredential)
@@ -92,7 +92,7 @@ async def list_passkeys(
 @router.post("/register/options", response_model=PasskeyOptionsResponse)
 async def register_options(
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> PasskeyOptionsResponse:
     challenge = secrets.token_bytes(32)
     challenge_id = secrets.token_urlsafe(24)
@@ -111,7 +111,7 @@ async def register_passkey(
     data: PasskeyRegisterRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> PasskeyItem:
     raw = await _consume(redis, f"passkey:register:{data.challenge_id}")
     if not raw:
@@ -184,6 +184,7 @@ async def login_options(
 async def login_passkey(
     data: PasskeyLoginRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
@@ -238,7 +239,7 @@ async def login_passkey(
                 {"sub": str(account.id), "username": account.username, "mfa_method": method}
             ),
         )
-    return await issue_login_tokens(db, account, request, "passkey", redis)
+    return await issue_login_tokens(db, account, request, "passkey", redis, response=response)
 
 
 async def _consume(redis: Redis, key: str) -> str | None:

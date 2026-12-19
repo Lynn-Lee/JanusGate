@@ -150,6 +150,21 @@ class RedisStreamAdapter:
         deleted = await self._redis.xgroup_delconsumer(name, groupname, consumername)
         return int(deleted)
 
+    async def xgroup_delconsumer_if_idle(
+        self, name: str, groupname: str, consumername: str, min_idle_ms: int
+    ) -> int:
+        """原子检查 + 删除（C-8 第 32 条）：Lua 内确认该 consumer 无 pending 才删。
+
+        消除「XINFO 检查 pending=0」与「XGROUP DELCONSUMER」之间被分到新消息的 RTT 竞态。
+        idle 阈值由调用方预筛；这里只在脚本内原子复核 pending 计数为 0。返回删除的
+        pending 数（无 pending 时为 0）；仍有 pending 时不删，返回 0。
+        """
+
+        deleted = await self._redis.eval(
+            _DELCONSUMER_IF_NO_PENDING, 2, name, groupname, consumername, str(min_idle_ms)
+        )
+        return int(deleted)
+
     async def try_scheduler_lock(self, key: str, owner: str, ttl_ms: int) -> bool:
         """``SET NX PX`` 抢锁；已经是自己的锁就用 Lua 续期。值对不上说明别的副本持有。"""
 
@@ -163,6 +178,27 @@ class RedisStreamAdapter:
 _RENEW_SCHEDULER_LOCK = (
     "if redis.call('get', KEYS[1]) == ARGV[1] then "
     "return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+)
+
+
+# 原子检查 + 删除 consumer：脚本内读 XINFO CONSUMERS，仅当目标 consumer 的 pending==0
+# 且 idle>=min_idle 时才 XGROUP DELCONSUMER。检查与删除在同一脚本内完成，消除 RTT 竞态。
+# KEYS[1]=stream KEYS[2]=group ARGV[1]=consumer ARGV[2]=min_idle_ms。
+_DELCONSUMER_IF_NO_PENDING = (
+    "local consumers = redis.call('XINFO', 'CONSUMERS', KEYS[1], KEYS[2]) "
+    "for i = 1, #consumers do "
+    "local c = consumers[i] local name, pending, idle "
+    "for j = 1, #c, 2 do "
+    "if c[j] == 'name' then name = c[j + 1] "
+    "elseif c[j] == 'pending' then pending = tonumber(c[j + 1]) "
+    "elseif c[j] == 'idle' then idle = tonumber(c[j + 1]) end "
+    "end "
+    "if name == ARGV[1] then "
+    "if (pending or 0) ~= 0 or (idle or 0) < tonumber(ARGV[2]) then return 0 end "
+    "return redis.call('XGROUP', 'DELCONSUMER', KEYS[1], KEYS[2], ARGV[1]) "
+    "end "
+    "end "
+    "return 0"
 )
 
 

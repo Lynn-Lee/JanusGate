@@ -35,7 +35,7 @@ class AccountGatherTarget:
 
 
 class SecretUnwrapper(Protocol):
-    def unwrap(self, secret_id: str) -> Awaitable[str] | str: ...
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> Awaitable[str] | str: ...
 
 
 class HostKeyApprovalLookup(Protocol):
@@ -150,7 +150,7 @@ class AccountGatherWorkerHandler:
             )
             if not trusted:
                 raise ValueError("HOST_KEY_UNAPPROVED")
-            bootstrap_secret = await _unwrap(self._secrets, bootstrap.secret_id)
+            bootstrap_secret = await _unwrap(self._secrets, bootstrap.secret_id, tenant_id=tenant_id)
             discovered = await self._gatherer.gather(
                 target=target,
                 bootstrap_secret_plaintext=bootstrap_secret,
@@ -276,8 +276,8 @@ async def _record_run(
         run.playbook_name = summary
 
 
-async def _unwrap(secrets: SecretUnwrapper, secret_id: str) -> str:
-    value = secrets.unwrap(secret_id)
+async def _unwrap(secrets: SecretUnwrapper, secret_id: str, *, tenant_id: str) -> str:
+    value = secrets.unwrap(secret_id, tenant_id=tenant_id)
     if isinstance(value, str):
         return value
     return await value

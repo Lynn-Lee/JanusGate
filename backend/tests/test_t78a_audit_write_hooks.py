@@ -20,6 +20,7 @@ from app.models.account import Account, CredentialRotation
 from app.models.asset import Asset, Platform
 from app.models.audit import AuditEventModel
 from app.observability.metrics import metrics_registry
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.ansible_adhoc import AnsibleAdhocRun, AnsibleAdhocWorkerHandler
 from app.services.ansible_playbook import (
     AnsiblePlaybookRun,
@@ -81,7 +82,9 @@ def install_user(*, tenant_id: str) -> None:
         "id": "user-1",
         "username": "alice",
         "tenant_id": tenant_id,
-        "permissions": ["assets:read", "assets:write", "admin", "audit:read"],
+        "permissions": list(expand_legacy_admin_permissions(
+            ["assets:read", "assets:write", "admin", "audit:read"]
+        )),
     }
 
 
@@ -634,16 +637,19 @@ async def test_business_commit_failure_writes_no_operate_audit(
     app.dependency_overrides[get_db] = override_db
     install_user(tenant_id="tenant-a")
     client = TestClient(app)
-    with pytest.raises(RuntimeError, match="business commit failed"):
-        client.post(
-            "/api/v1/accounts/",
-            json={
-                "asset_id": 1,
-                "username": "deploy",
-                "protocol": "ssh",
-                "secret_id": ACCOUNT_SECRET,
-            },
-        )
+    # C-7：未处理异常由安全头中间件兜底为统一 500，不再外抛；业务失败不留审计。
+    response = client.post(
+        "/api/v1/accounts/",
+        json={
+            "asset_id": 1,
+            "username": "deploy",
+            "protocol": "ssh",
+            "secret_id": ACCOUNT_SECRET,
+        },
+    )
+    assert response.status_code == 500
+    assert response.json()["code"] == "INTERNAL_ERROR"
+    assert "business commit failed" not in response.text
     async with session_factory() as session:
         rows = list((await session.execute(select(Account))).scalars().all())
     assert rows == []
@@ -710,14 +716,32 @@ def test_slice_does_not_touch_auth_or_add_migrations() -> None:
     versions = list((BACKEND_ROOT / "alembic/versions").glob("*.py"))
     # dev 在 t20w1a2b3c4d5 合入后是 40。t76n1a2b3c4d5 接在 t20w 之后为 41。
     # auth 空白收口增加 t76w1a2b3c4d5，接在 t76n 之后，为 42。
-    # 资产收藏增加 t80f1a2b3c4d5，接在 t76w 之后，现为 43。
-    assert len(versions) == 43
+    # 资产收藏增加 t80f1a2b3c4d5，接在 t76w 之后，为 43。
+    # B-3 权限版本增加 b3v1a2b3c4d5，接在 t80f 之后，为 44。
+    # B-7 secret_records 租户列增加 b7v1a2b3c4d5，接在 b3v1 之后，为 45。
+    # C-3 审计链算法列与锚定表增加 c3v1a2b3c4d5，接在 b7v1 之后，为 46。
+    # C-6 连接器 enrollment token 表增加 c6v1a2b3c4d5，接在 c3v1 之后，为 47。
+    # E-5a 通知模板表与投递报表复合索引增加 e5a1a2b3c4d5，接在 c6v1 之后，为 48。
+    # E-5b 自定义 SQL 报表 report_definitions.sql_text 增加 e5b1a2b3c4d5，接在 e5a1 之后，为 49。
+    # E-5d 组织切换 users.active_organization_id 增加 e5d1a2b3c4d5，接在 e5b1 之后，现为 50。
+    assert len(versions) == 50
     assert any("t20w1a2b3c4d5" in path.name for path in versions)
     assert any("t76n1a2b3c4d5" in path.name for path in versions)
     assert any("t76w1a2b3c4d5" in path.name for path in versions)
     assert any("t80f1a2b3c4d5" in path.name for path in versions)
+    assert any("b3v1a2b3c4d5" in path.name for path in versions)
+    assert any("b7v1a2b3c4d5" in path.name for path in versions)
+    assert any("c3v1a2b3c4d5" in path.name for path in versions)
+    assert any("c6v1a2b3c4d5" in path.name for path in versions)
+    assert any("e5a1a2b3c4d5" in path.name for path in versions)
+    assert any("e5b1a2b3c4d5" in path.name for path in versions)
+    assert any("e5d1a2b3c4d5" in path.name for path in versions)
     routes = (BACKEND_ROOT / "app/api/audits/routes.py").read_text(encoding="utf-8")
-    assert routes.count('"/operate-logs"') == 2
+    # B-6：通用审计写 POST 入口已删除，operate-logs 只剩 GET 列表一处。
+    assert routes.count('"/operate-logs"') == 1
+    assert '@router.post("/operate-logs"' not in routes
+    assert '@router.post("/activity-logs"' not in routes
+    assert '@router.post("/events"' not in routes
 
 
 def test_docs_record_hooks_and_partial_production_worker() -> None:

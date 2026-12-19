@@ -36,7 +36,7 @@ from app.schemas.asset import (
 from app.services.asset import AssetService
 from app.services.asset_favorite import delete_favorite, list_favorite_asset_ids, put_favorite
 from app.services.http_public_error import logged_client_error
-from app.tenancy.scope import actor_scope_from_user
+from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/assets", tags=["资产管理"])
 logger = logging.getLogger(__name__)
@@ -193,10 +193,15 @@ async def test_connection(
     address: str | None = None,
     port: int = 22,
     db: AsyncSession = Depends(get_db),
-    _user: dict[str, Any] = Depends(require_permission("assets:test")),
+    user: dict[str, Any] = Depends(require_permission("assets:test")),
 ) -> dict[str, Any]:
+    """连通性测试。asset_id 只在调用者租户作用域内解析；跨租户/不存在/停用统一 404，不发起探测。"""
+
     if asset_id is not None:
-        asset = await AssetService.get_asset(db, asset_id)
+        result = await db.execute(
+            scoped_select(Asset, actor_scope_from_user(user)).where(Asset.id == asset_id)
+        )
+        asset = result.scalar_one_or_none()
         if not asset or not asset.is_active:
             raise HTTPException(404, "资产不存在")
         return await AssetService.test_connection(asset.address, asset.port)

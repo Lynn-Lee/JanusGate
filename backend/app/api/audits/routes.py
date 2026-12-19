@@ -1,4 +1,9 @@
-"""审计事件 API 路由。"""
+"""审计事件 API 路由。
+
+B-6 起审计事件只由服务端内部钩子/内部服务写入（``AuditService.create_event``、
+``record_typed_event`` 等），本路由不再暴露通用审计事件写入口；仅保留读取列表、
+报表与登录会话强制下线。
+"""
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -10,8 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.audits.schemas import (
     AuditCategory,
     AuditComplianceReport,
-    AuditEvent,
-    AuditEventCreate,
     AuditEventList,
     AuditReportSummary,
     AuditSeverity,
@@ -19,14 +22,14 @@ from app.api.audits.schemas import (
     LoginSessionList,
     OnlineSession,
     OnlineSessionList,
-    TypedAuditLogCreate,
 )
 from app.api.audits.service import audit_service
-from app.api.audits.typed import TYPED_LIST_CATEGORIES, actor_for_audit, record_typed_event
+from app.api.audits.typed import TYPED_LIST_CATEGORIES, actor_for_audit
 from app.api.sessions.service import SessionStatus
 from app.core.database import get_read_db
 from app.core.deps import current_user, get_redis
 from app.models.session import SessionModel
+from app.rbac.permissions import require_permission_or_403
 from app.services.login_sessions import (
     LoginSessionUnavailableError,
     list_login_sessions,
@@ -47,8 +50,7 @@ _ONLINE_SESSION_STATUSES = (
 
 
 def _require_admin(user: dict[str, Any]) -> None:
-    if "admin" not in user.get("permissions", []):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+    require_permission_or_403(user, "sessions:revoke")
 
 
 def _session_store_unavailable() -> HTTPException:
@@ -56,17 +58,7 @@ def _session_store_unavailable() -> HTTPException:
 
 
 def require_audit_permission(permission: str, user: dict[str, Any]) -> None:
-    if permission not in user.get("permissions", []) and "admin" not in user.get("permissions", []):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"缺少权限: {permission}")
-
-
-@router.post("/events", response_model=AuditEvent, status_code=status.HTTP_201_CREATED)
-async def create_audit_event(
-    payload: AuditEventCreate,
-    user: Annotated[dict[str, Any], Depends(current_user)],
-) -> AuditEvent:
-    require_audit_permission("audit:write", user)
-    return await audit_service.create_event(payload, user)
+    require_permission_or_403(user, permission)
 
 
 @router.get("/events", response_model=AuditEventList)
@@ -88,28 +80,6 @@ async def list_audit_events(
         offset=offset,
     )
     return AuditEventList(items=items, total=total, limit=limit, offset=offset)
-
-
-@router.post("/operate-logs", response_model=AuditEvent, status_code=status.HTTP_201_CREATED)
-async def create_operate_log(
-    payload: TypedAuditLogCreate,
-    user: Annotated[dict[str, Any], Depends(current_user)],
-) -> AuditEvent:
-    require_audit_permission("audit:write", user)
-    return await record_typed_event(
-        category=AuditCategory.operate, payload=payload, actor=user
-    )
-
-
-@router.post("/activity-logs", response_model=AuditEvent, status_code=status.HTTP_201_CREATED)
-async def create_activity_log(
-    payload: TypedAuditLogCreate,
-    user: Annotated[dict[str, Any], Depends(current_user)],
-) -> AuditEvent:
-    require_audit_permission("audit:write", user)
-    return await record_typed_event(
-        category=AuditCategory.activity, payload=payload, actor=user
-    )
 
 
 @router.get("/operate-logs", response_model=AuditEventList)

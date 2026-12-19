@@ -20,7 +20,15 @@
    ```bash
    docker compose up --build -d
    curl -fsS http://localhost:8000/health
+   curl -fsS http://localhost:8000/health/ready
+   curl -fsS http://localhost:8080/
    ```
+
+   `up` 会先运行一次性 `migrate` 服务：与 backend 同一 runtime 镜像执行 `alembic upgrade head`，迁移成功退出（exit 0）后 backend 才启动；启用 `worker` profile 时 worker 同样等待迁移完成。迁移失败时 backend 不会启动，用 `docker compose logs migrate` 查看原因。镜像已内置 `alembic.ini` 与 `alembic/`，也可手动执行 `docker compose run --rm --no-deps backend alembic upgrade head`。
+
+   `frontend` 服务在 backend 就绪（`/health/ready` 通过）后启动，浏览器访问 `http://localhost:8080` 即控制台。宿主端口可用 `FRONTEND_PORT` 覆盖（默认 8080），见「前端控制台（nginx）」。backend/frontend 端口默认只绑定 `127.0.0.1`（`JANUSGATE_BIND_ADDRESS` 可覆盖），远程访问需显式放开并配 TLS/反向代理，见「访问入口」。
+
+   首次启动成功后系统没有任何内置账号，先按「创建初始管理员」创建首个管理员再登录控制台。
 
 4. 停止：
 
@@ -32,15 +40,17 @@
 
 默认是 Docker Hub。只改前缀，镜像名、tag 和 `@sha256` 不变。
 
-- `JANUSGATE_IMAGE_REGISTRY` 默认 `docker.io/library`，用于 `postgres`、`redis`、`python`，并作为 Compose 的 `BASE_REGISTRY` 构建参数。
+- `JANUSGATE_IMAGE_REGISTRY` 默认 `docker.io/library`，用于 `postgres`、`redis`、`python`、`node`、`nginx`，并作为 Compose 的 `BASE_REGISTRY` 构建参数（backend 与 frontend 共用）。
 - `JANUSGATE_GUACD_REGISTRY` 默认 `docker.io/guacamole`，后面接 `/guacd`。
 - `BASE_REGISTRY` 是 Dockerfile 参数，默认 `docker.io/library`。
 
-中国大陆可先把同一张 index 镜像同步到自己的 ACR 命名空间，再设 `JANUSGATE_IMAGE_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。仓库路径是 `<namespace>/postgres`、`<namespace>/redis`、`<namespace>/python`，变量只写到命名空间。guacd 设 `JANUSGATE_GUACD_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。digest 只有在整份多架构 index 原样复制时才一致：用 `docker buildx imagetools create`、`skopeo copy --all --preserve-digests` 或 `crane copy`。`docker pull` 单架构再 tag、push 会换掉 index digest。
+中国大陆可先把同一张 index 镜像同步到自己的 ACR 命名空间，再设 `JANUSGATE_IMAGE_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。仓库路径是 `<namespace>/postgres`、`<namespace>/redis`、`<namespace>/python`、`<namespace>/node`、`<namespace>/nginx`，变量只写到命名空间。guacd 设 `JANUSGATE_GUACD_REGISTRY=registry.cn-hangzhou.aliyuncs.com/<namespace>`。digest 只有在整份多架构 index 原样复制时才一致：用 `docker buildx imagetools create`、`skopeo copy --all --preserve-digests` 或 `crane copy`。`docker pull` 单架构再 tag、push 会换掉 index digest。
 
-离线复制加上 `--preserve-digests`，digest 被改掉时命令会失败。四张镜像的 index digest：
+离线复制加上 `--preserve-digests`，digest 被改掉时命令会失败。六张镜像的 index digest：
 
 - `python:3.12-slim-bookworm`（构建基础镜像）`sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258`
+- `node:24-alpine`（前端构建阶段）`sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f`
+- `nginx:1.28-alpine`（前端运行阶段）`sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236`
 - `postgres:16-alpine` `sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea`
 - `redis:7-alpine` `sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499`
 - `guacamole/guacd:1.6.0`（图形网关）`sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f`
@@ -59,10 +69,12 @@ docker run -d --restart=always -p 127.0.0.1:5000:5000 --name registry registry:2
 skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:postgres.tar docker://localhost:5000/library/postgres:16-alpine
 skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:redis.tar docker://localhost:5000/library/redis:7-alpine
 skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:python.tar docker://localhost:5000/library/python:3.12-slim-bookworm
+skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:node.tar docker://localhost:5000/library/node:24-alpine
+skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:nginx.tar docker://localhost:5000/library/nginx:1.28-alpine
 skopeo copy --all --preserve-digests --dest-tls-verify=false oci-archive:guacd.tar docker://localhost:5000/guacamole/guacd:1.6.0
 ```
 
-也可以改用 containerd image store。`docker pull --platform` 加 `docker save` / `docker load` 只带一个平台，这四张应用镜像的 digest 会变。
+也可以改用 containerd image store。`docker pull --platform` 加 `docker save` / `docker load` 只带一个平台，这六张应用镜像的 digest 会变。
 
 ## Helm 安装
 
@@ -79,7 +91,7 @@ kubectl create secret generic janusgate-backend-secret \
   --from-literal=REFRESH_TOKEN_EXPIRE_DAYS="7"
 ```
 
-安装或升级：
+安装或升级时，chart 会先以 `pre-install,pre-upgrade` hook Job（`<release>-migrate`）执行 `alembic upgrade head`，使用与 backend 相同的镜像、ConfigMap 与 Secret 环境；迁移成功后才创建或更新 Deployment。ConfigMap 与 chart 生成的 Secret 也是更早权重的 hook，保证首次安装时 Job 能读到环境。迁移 Job 失败会阻断本次安装/升级，用 `kubectl logs job/<release>-migrate -n janusgate` 查看原因。
 
 ```bash
 helm upgrade --install janusgate deploy/helm/janusgate \
@@ -96,7 +108,128 @@ helm upgrade --install janusgate deploy/helm/janusgate \
 kubectl rollout status deployment/janusgate -n janusgate
 kubectl port-forward svc/janusgate 8000:8000 -n janusgate
 curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8000/health/ready
 ```
+
+默认 `frontend.enabled=true`，chart 同时部署 `janusgate-frontend` Deployment/Service（nginx SPA 控制台）。**注意：默认镜像 `ghcr.io/lynn-lee/janusgate-frontend:0.1.0` 尚未发布，CI 也还没有前端镜像构建 job**；直接安装会拉取失败（ImagePullBackOff）。启用前先本地构建并推送到自有仓库（`docker build -t <registry>/janusgate-frontend:<tag> frontend`），再用 `--set frontend.image.repository=... --set frontend.image.tag=...` 指向它；或临时 `--set frontend.enabled=false` 只部署 backend。验证与访问见「前端控制台（nginx）」。
+
+## 就绪与存活检查
+
+- `GET /health` 是轻量 liveness：进程能响应即返回 200，不查外部依赖。Dockerfile `HEALTHCHECK` 与 Helm `livenessProbe` 用它。
+- `GET /health/ready` 是 readiness：并发探测数据库（`SELECT 1`）与 Redis（`PING`），单项超时上限 2 秒。两项都通过返回 200；任一失败或超时返回 503，正文只含 `checks.database` / `checks.redis` 的 `ok`/`error` 状态，不回显异常原文。
+- Compose backend 的 `healthcheck` 与 Helm `readinessProbe` 指向 `/health/ready`：数据库或 Redis 不可用时 Pod/容器不就绪，但不会被 liveness 重启。
+- worker 没有 HTTP 探针，仍用 `WORKER_HEARTBEAT_FILE`（存活）与 `WORKER_READY_FILE`（就绪）文件探针，见「自动化 worker」。Helm 分别为 liveness（心跳 60s）与 readiness（就绪 45s）exec 探针；Compose 的 worker `healthcheck` 同时检查两个文件（心跳 60s 内且就绪 45s 内才 healthy），Redis 未连上/消费组未就绪时标记 unhealthy 但不重启。
+- frontend 探针：Compose `healthcheck` 与 Helm liveness/readiness 都请求 `/`（返回 index.html，200）。
+- 数据库备份与恢复演练（`pg_dump`/`pg_restore`、必须与库同保护的密钥、恢复后验证清单）见[运维手册「备份与恢复演练（E-2b）」](runbooks.md)。
+
+## 创建初始管理员
+
+系统不内置默认账号。首次部署（迁移完成、`/health/ready` 返回 200）后，在 backend 容器内执行 bootstrap CLI 创建首个系统管理员：
+
+```bash
+# 先无回显读入口令，避免明文留在 shell 历史
+read -rs ADMIN_PASSWORD
+
+# Docker Compose：口令经标准输入传入
+printf '%s\n' "$ADMIN_PASSWORD" | docker compose exec -T backend \
+  python -m app.cli create-admin --username admin --email admin@example.com
+
+# 或用环境变量传口令：先 read -rs 再 export，
+# docker compose exec -e 只传变量名，值从当前 shell 环境读取
+read -rs JANUSGATE_ADMIN_PASSWORD
+export JANUSGATE_ADMIN_PASSWORD
+docker compose exec -T -e JANUSGATE_ADMIN_PASSWORD backend \
+  python -m app.cli create-admin --username admin
+unset JANUSGATE_ADMIN_PASSWORD
+
+# Helm / Kubernetes（复用上面 read -rs 读入的 ADMIN_PASSWORD）
+printf '%s\n' "$ADMIN_PASSWORD" | kubectl exec -i -n janusgate deploy/janusgate -- \
+  python -m app.cli create-admin --username admin
+```
+
+口令来源按优先级：`--password` → 环境变量 `JANUSGATE_ADMIN_PASSWORD` → 标准输入。交互终端下标准输入走无回显提示；管道读一行。**不要用 `--password`，也不要把口令明文内联赋值在命令前的环境变量里**：明文都会留在 shell 历史（`--password` 还会出现在进程列表），用上面的 `read -rs` 方式读入。`--tenant-id` 默认 `default`；租户行与四个内置角色按现有约定 get-or-create / 幂等补齐。
+
+口令策略与 API 完全一致：复杂度（大小写、数字、特殊字符、全局最小 8 位）+ 租户 `password_min_length` overlay + 泄露密码库（`weak_password_check_enabled` 开启时）。校验失败输出明确原因并以退出码 1 拒绝创建。
+
+创建的用户 `is_superuser=true`、`auth_type=local`，并幂等绑定内置 `system_admin` 角色（与登录路径同一绑定函数），登录即拥有全部管理权限与菜单。
+
+幂等语义：同名用户已是本租户、本地来源、激活的系统管理员时，重复执行输出「已存在」、退出码 0，**不覆盖密码、不改任何状态**（此时可不提供口令）。同名但属于其它租户、非本地账号、非管理员或已停用时清晰失败（退出码 1），不接管、不复活、不修改既有用户。
+
+脱敏：命令输出、日志与审计都不含明文口令、`password_hash` 或令牌。创建成功写一条 `admin.bootstrapped` 审计（只记用户名、租户、用户 id）；审计写入失败只记异常类名，不影响创建结果。数据库连接等意外失败只输出异常类名，不回显可能含连接串的异常原文。
+
+退出码：0＝创建成功或已存在；1＝校验/冲突/连接失败；2＝参数错误；130＝交互中断（Ctrl-C / `KeyboardInterrupt`）。
+
+脚本/CI 以本人身份调用 API 时，可在浏览器登录后创建 API Key（`X-API-Key` 请求头）。API Key 不能管理登录凭据（创建/吊销 key、2FA、安全密钥、改密等自服务路由仅接受 JWT 登录会话），用法与能力边界见[管理员手册「API Key」](admin.md)与[API 文档「API Key 鉴权」](api.md)。
+
+## 前端控制台（nginx）
+
+前端是 Vite + React SPA，部署产物为多阶段镜像：`node:24-alpine` 阶段 `npm ci` + `npm run build`（`tsc -b && vite build`，产物在 `dist/`），运行阶段为 `nginx:1.28-alpine`，静态文件放在 `/usr/share/nginx/html`。构建上下文由 `frontend/.dockerignore` 排除 `node_modules`、`dist`、`tsconfig.tsbuildinfo`。
+
+### 访问入口
+
+- **Compose**：`frontend` 服务依赖 backend `service_healthy` 后启动，宿主端口 `${FRONTEND_PORT:-8080}` 映射容器 8080。浏览器访问 `http://localhost:8080`。backend 的 8000 端口供 API 直连与探针；控制台入口是 frontend。**E-2b（Q-06）起两个端口默认只发布到回环地址**：`${JANUSGATE_BIND_ADDRESS:-127.0.0.1}:8000:8000` 与 `${JANUSGATE_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-8080}:8080`，仅本机可访问。远程访问必须显式设置 `JANUSGATE_BIND_ADDRESS`（`0.0.0.0` 或指定网卡地址），并前置 TLS/反向代理与防火墙/安全组限制来源；不要把明文 HTTP 直接暴露到公网。`.env.example` 默认 `JANUSGATE_BIND_ADDRESS=127.0.0.1`。
+- **Helm**：`frontend.enabled` 默认 `true`，渲染 `<release>-frontend` Deployment + Service（ClusterIP 80 → 容器 8080）。本地访问：
+
+  ```bash
+  kubectl rollout status deployment/janusgate-frontend -n janusgate
+  kubectl port-forward svc/janusgate-frontend 8080:80 -n janusgate
+  # 浏览器打开 http://localhost:8080
+  ```
+
+  启用 ingress 时默认路由：`/api`（Prefix）→ backend Service，`/`（Prefix）→ frontend Service。每条 `ingress.hosts[].paths[]` 可用 `service: backend|frontend` 指定目标（缺省 backend，兼容旧 values）；`frontend.enabled=false` 时仍指向 frontend 的路径会渲染失败并提示改回 backend。也可以把全部路径指到 frontend，由 nginx 转发 `/api/`。
+
+### nginx 反向代理与 SPA
+
+配置模板是 `frontend/nginx.conf.template`，容器启动时用 `envsubst` 只替换 `BACKEND_HOST` / `BACKEND_PORT` 两个变量，渲染到 `/tmp/nginx.conf` 后启动：
+
+- Compose 注入 `BACKEND_HOST=backend`、`BACKEND_PORT=8000`；Helm 默认注入本 release 的 backend Service 名与 `service.port`，可用 `frontend.backendHost` / `frontend.backendPort` 覆盖（API 在 chart 外部时）。
+- `location /api/` 反代到 backend，保留 `Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`；`Upgrade`/`Connection` 头支持 WebSocket（会话观察 `/api/v1/session-sharing/joins/<id>/ws`），读写超时 3600s 以维持长连接。
+- `/health` 与 `/health/ready` 也由 nginx 精确反代到 backend（设置页「当前版本 / 健康状态」卡片同源调用 `GET /health`，不在 `/api` 前缀下）；ingress 把 `/` 指到 frontend 时这两个路径同样经 nginx 转发，无需单独路由。
+- nginx 在启动时解析一次 upstream 域名并缓存结果：Compose 重建 backend 容器导致 IP 变化后，如出现 502 请 `docker compose restart frontend`（Helm 中 backend Service 的 ClusterIP 稳定，不受 Pod 重建影响）。
+- SPA history fallback：`try_files $uri /index.html`。不尝试 `$uri/` 目录匹配：dist 里真实存在的 `/assets` 目录会把 SPA 路由 `/assets` 301 重定向进静态 location；`/assets/` 下未命中的路径同样回退 index.html（内部重定向到 `location = /index.html`，带 no-cache）。
+- 缓存：`/assets/` 下带内容 hash 的产物 `Cache-Control: public, max-age=31536000, immutable`；`index.html` `no-cache`，保证发版后入口即时更新。
+- gzip 开启（css/js/json/svg/text），`server_tokens off`，`client_max_body_size 16m`。
+- 前端 API 客户端默认同源相对路径（`VITE_API_BASE_URL` 缺省为空），经 nginx 代理后无跨域问题，不需要也不应在生产构建里硬编码 `localhost`。若确需跨源直连 API，要同时放宽 CSP `connect-src` 并配置后端 CORS。
+
+### 认证会话的部署要求（C-7）
+
+- 浏览器 refresh token 走 HttpOnly cookie（SameSite=Strict、Path=/api/v1/auth、生产 Secure）：前端与 API 必须**同站**部署（经 nginx/Ingress 同域代理，默认即如此）；跨站部署 cookie 不生效，刷新页签无法恢复会话。
+- 生产必须 HTTPS：`APP_ENV=production` 时 cookie 加 Secure，后端并下发 `Strict-Transport-Security`。开发/测试 http 下 cookie 无 Secure。
+- 跨源直连 API（`VITE_API_BASE_URL`）时目标源须在 `CORS_ORIGINS` 白名单且允许 credentials；localhost 不同端口属同站可用，不同站点不支持 cookie 会话。详见[认证安全](auth-security.md)。
+
+### 安全头与 CSP 取舍
+
+`frontend/security-headers.conf` 对所有响应附加：`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`X-Frame-Options: DENY`，以及保守 CSP：
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:;
+object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+```
+
+取舍说明：antd v5 运行时注入内联 `<style>`，`style-src` 必须保留 `'unsafe-inline'`；脚本全部是 Vite 外置 bundle，`script-src` 不需要 `'unsafe-inline'`。`connect-src` 放行 `ws: wss:` 以兼容会话观察 WebSocket；收紧为仅 `'self'` 前需确认目标浏览器对 CSP3 同源 WebSocket 的匹配行为。CSP 与后端 CORS 不冲突（同源代理下不触发 CORS）。
+
+C-7 起后端也统一下发安全响应头（`backend/app/core/security_headers.py`）：API/health/错误响应带 nosniff、DENY、Referrer-Policy 与保守 CSP（`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`）；`APP_ENV=production` 时加 `Strict-Transport-Security: max-age=31536000; includeSubDomains`（TLS 在 ingress/负载均衡终结，HSTS 经 API 响应对整个主机生效）；`/api/v1/auth` 响应加 `Cache-Control: no-store`。开发态 `/docs`、`/redoc`、`/openapi.json` 豁免 CSP，生产这些路由关闭。
+
+### 容器安全与 TLS
+
+- nginx 以官方镜像内置 `nginx` 用户（uid 101）非 root 运行；pid 与各类 temp 路径都在 `/tmp`，配合只读根文件系统（Compose `read_only: true` + `tmpfs /tmp`；Helm `readOnlyRootFilesystem: true` + `/tmp` emptyDir、`runAsNonRoot`、drop ALL capabilities）。
+- 探针：Compose healthcheck 与 Helm liveness/readiness 都请求 `/`（返回 index.html，200）。
+- nginx 只监听 HTTP 8080，不做 TLS 终结。生产 TLS 建议放在 ingress / 负载均衡层（Helm `ingress.tls` 配置证书），并向 nginx 传递 `X-Forwarded-Proto`；backend 侧按 `trustedProxyCidrs` 信任代理网段。
+
+### Helm frontend values 摘要
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `frontend.enabled` | `true` | 渲染 frontend Deployment/Service |
+| `frontend.image.repository` / `tag` | `ghcr.io/lynn-lee/janusgate-frontend` / `0.1.0` | 镜像**尚未发布**（CI 暂无前端镜像 job），需本地构建推送后覆盖，见「Helm 安装」 |
+| `frontend.replicas` | `1` | 无状态静态服务，可按需调大 |
+| `frontend.service.type` / `port` | `ClusterIP` / `80` | Service 暴露端口 |
+| `frontend.container.port` | `8080` | nginx 监听端口 |
+| `frontend.backendHost` / `backendPort` | 空（取本 release backend Service 与 `service.port`） | nginx upstream 覆盖 |
+| `frontend.resources` | 50m/64Mi → 200m/128Mi | 请求/限额 |
+
+本地构建镜像：`docker build -t janusgate-frontend:local frontend`（Compose 默认即此 tag）。离线/内网仓库同步 `node:24-alpine` 与 `nginx:1.28-alpine` 的方式见「镜像仓库」。
 
 
 ## Vault / 合规云 KMS（#t50 / #t54）
@@ -132,6 +265,40 @@ COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN=...   # 仅 Secret 注入
 
 现场 blocker：无 AWS CMK 权限时无法出具真实 wrap/unwrap 与云签章证据；非 dev Vault HTTPS 仍需目标集群。可用 `scripts/phase4-aws-kms-field-smoke.py` 探测环境并打印 redact 后的配置摘要。
 
+## 合规报表生产护栏（C-5）
+
+`APP_ENV=production` 时启动校验 fail-fast（报错只含配置项名与稳定说明，不回显密钥/令牌）：
+
+| 配置项 | 生产要求 | 不满足时 |
+| --- | --- | --- |
+| `COMPLIANCE_REPORT_SIGNER_PROVIDER` | 必须 `aws-kms`；`local-hmac`/`external-hmac` 仅开发/测试边界，**不算**云 KMS 签章 | 启动失败 |
+| `COMPLIANCE_REPORT_AWS_KMS_KEY_ID` / `COMPLIANCE_REPORT_AWS_KMS_REGION` | 必填（可回落 `KMS_KEY_ID`/`KMS_AWS_REGION`）；MAC 算法非空（HMAC 规格 CMK）；`COMPLIANCE_REPORT_AWS_KMS_ENDPOINT_URL` 可选、设置时必须 `https://` | 启动失败 |
+| `COMPLIANCE_REPORT_WORM_ARCHIVE_PROVIDER` | 必须 `external-http`；`memory` 不构成 WORM 保护 | 启动失败 |
+| `COMPLIANCE_REPORT_WORM_ARCHIVE_URL` | 必须 `https://` 开头 | 启动失败 |
+| `COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN` | 非空（仅 Secret 注入） | 启动失败 |
+| `COMPLIANCE_REPORT_WORM_ARCHIVE_TIMEOUT_SECONDS` | `> 0` | 启动失败 |
+
+开发/测试（`APP_ENV=development`）维持 `local-hmac` + `memory` 默认，本地开发与既有测试不受影响。Helm pre-install/pre-upgrade migrate Job 读取同一份 Settings：必填运维值未补齐时迁移 Job 同样 fail-fast，这是预期行为，先补值再安装/升级。
+
+**Compose 生产部署必须显式设置 `APP_ENV=production`**：`docker-compose.yml` 经 `env_file: .env` 注入配置、不内置 `APP_ENV` 默认值；`.env.example` 是本地开发示例（`APP_ENV=development`）。生产若照抄示例或未显式设置 `APP_ENV=production`，应用按开发环境启动，生产护栏不生效，静默保留开发默认 `local-hmac` + `memory` WORM（S-07 原缺口）。生产 `.env` 必须同时配齐上表 aws-kms 与 external-http 必填项；Helm 形态不受此影响（chart 默认 `config.appEnv: production`）。
+
+Helm values（非敏感进 ConfigMap，敏感只进 Secret）：
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `config.complianceReportSignerProvider` | `aws-kms` | 生产安全默认；生产改其它值启动失败 |
+| `config.complianceReportExternalSigningKeyId` | 空 | external-hmac key_id（仅开发/测试边界） |
+| `config.complianceReportAwsKmsKeyId` / `config.complianceReportAwsKmsRegion` | 空 | **生产必填运维值**（或回落 `config.kmsKeyId`/KMS region）；未填启动失败 |
+| `config.complianceReportAwsKmsEndpointUrl` | 空 | 可选 KMS endpoint，设置时必须 HTTPS |
+| `config.complianceReportAwsKmsMacAlgorithm` | `HMAC_SHA_256` | 须为 HMAC 规格 |
+| `config.complianceReportWormArchiveProvider` | `external-http` | 生产安全默认；生产改 `memory` 启动失败 |
+| `config.complianceReportWormArchiveUrl` | 空 | **生产必填运维值**，`https://` 开头 |
+| `config.complianceReportWormArchiveTimeoutSeconds` | `"5"` | 必须为正 |
+| `secret.complianceReportWormArchiveToken` | 空 | **生产必填**，只进 Secret；`existingSecret` 提供 `COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN` 键 |
+| `secret.complianceReportExternalHmacSecret` | 空 | 仅开发/测试边界，只进 Secret；`existingSecret` 提供 `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` 键 |
+
+真实远端 SIEM HTTP/syslog/Kafka 投递端点不在 C-5 范围（后续独立任务）；C-5 已把 outbox worker 改为「短事务 claim → 事务外投递 → 短事务更新」，外部投递期间不持有数据库行锁，见 [runbooks](runbooks.md)「合规报表生产护栏（C-5）」。
+
 ## 自动化 worker
 
 API 进程不拉起自动化作业。单独的进程入口是 `python -m app.worker`（`backend/app/worker/__main__.py`）。
@@ -156,7 +323,7 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 - 同一条消息投递超过 5 次，或 `credential.rotate` / `account.change_secret` 撞上 `automation_job_runs.message_id` 主键时：先把 run 写成 `failed` 并写入白名单错误码（`AUTOMATION_DELIVERY_EXHAUSTED` 或 `AUTOMATION_POISON_PRIMARY_KEY`），再 `XADD` 死信流 `janusgate:automation:jobs:dead`（近似 `MAXLEN` 10000），最后 ack。死信只存 `original_message_id`、`job_type`、`reason`（白名单码）、`times_delivered` 和 `run_id`（有 run 时，值是 `automation_job_runs.message_id`）。不存 `payload_json`。重放从库里的 run 取。计数指标是 `janusgate_automation_dead_letters_total`。近似裁剪不返回删了几条，另外用 gauge `janusgate_automation_dead_letter_stream_length` 记录死信流当前长度。
 - 带 `job_id` 的作业中心消息要求库里已经提交了对应的 `job_executions` 行。XADD 成功但提交失败时，worker ack 这条消息、计数 `janusgate_automation_missing_run_refusals_total`，不执行、不重试。直接入队、载荷里没有 `job_id` 的 playbook 仍由 handler 自己建 run。
 - `account.verify` 和 `account.verify_gateway` 会先把状态写成 `verifying` 并提交。入队返回 503 时把状态改回提交前的值，客户端仍然收到 503。
-- 收到 `SIGTERM` 后不再拉新消息，取消正在跑的作业。合作式 handler 在 `SHUTDOWN_GRACE_SECONDS`（45 秒）内结束时，进程以退出码 0 返回。宽限到点任务仍 pending 时，先写日志，计入 `janusgate_automation_abandoned_handler_exits_total`，再尽力 `aclose`（短超时），然后 `os._exit` 非 0，不把丢掉的任务交回 `asyncio.run`。续约失败和作业超时在宽限后仍 pending 时走同一条退出，由编排器重启；宽限内结束的，循环可以继续。取消后还没 ack 的消息留在 PEL。ansible 子进程在取消时直接 `SIGKILL`，没有额外的 terminate 超时。XCLAIM 续约在停止后不再做，进程也不等待 360 秒的取回空闲。Helm `terminationGracePeriodSeconds` 和 Compose `stop_grace_period` 都是 **60 秒**，必须大于 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 加余量。余量至少包含退出前 1 秒的 `aclose`。45 + 1 < 60，所以保持 60 秒。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时必须同时调高这两处。退出码是 1，日志是 `abandoned automation handler still running after shutdown grace; exiting process reason=%s`。Compose 的 worker 服务是 `restart: unless-stopped`。Kubernetes `restartPolicy` 是 `Always`。重启后 `XAUTOCLAIM` 要等最小空闲（默认 360 秒）才取回同一条未 ack 消息，不会立刻打成崩溃循环。worker 进程没有 `/metrics`，这些 `janusgate_automation_*` 计数留在进程内存里，退出后抓不到。API 的 `GET /metrics` 只渲染 API 进程。异常退出看重启次数和这行日志。存活探针看 `WORKER_HEARTBEAT_FILE` 的 mtime，超过 60 秒失败。就绪探针看 `WORKER_READY_FILE`，文件存在且 mtime 小于 45 秒才通过。
+- 收到 `SIGTERM` 后不再拉新消息，取消正在跑的作业。合作式 handler 在 `SHUTDOWN_GRACE_SECONDS`（45 秒）内结束时，进程以退出码 0 返回。宽限到点任务仍 pending 时，先写日志，计入 `janusgate_automation_abandoned_handler_exits_total`，再尽力 `aclose`（短超时），然后 `os._exit` 非 0，不把丢掉的任务交回 `asyncio.run`。续约失败和作业超时在宽限后仍 pending 时走同一条退出，由编排器重启；宽限内结束的，循环可以继续。取消后还没 ack 的消息留在 PEL。ansible 子进程在取消时直接 `SIGKILL`，没有额外的 terminate 超时。XCLAIM 续约在停止后不再做，进程也不等待 360 秒的取回空闲。Helm `terminationGracePeriodSeconds` 和 Compose `stop_grace_period` 都是 **60 秒**，必须大于 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 加余量。余量至少包含退出前 1 秒的 `aclose`。45 + 1 < 60，所以保持 60 秒。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时必须同时调高这两处。退出码是 1，日志是 `abandoned automation handler still running after shutdown grace; exiting process reason=%s`。Compose 的 worker 服务是 `restart: unless-stopped`。Kubernetes `restartPolicy` 是 `Always`。重启后 `XAUTOCLAIM` 要等最小空闲（默认 360 秒）才取回同一条未 ack 消息，不会立刻打成崩溃循环。worker 进程的 `/metrics` 默认关闭（`WORKER_METRICS_PORT=0`，C-8），这些 `janusgate_automation_*` 计数留在进程内存里，默认关闭或退出后抓不到；显式配置 `WORKER_METRICS_PORT`（1..65535）后在 `WORKER_METRICS_HOST`（默认 127.0.0.1）提供 `GET/HEAD /metrics`，可在运行期抓取本进程计数（现场抓取未验收）。API 的 `GET /metrics` 只渲染 API 进程。异常退出看重启次数和这行日志。存活探针看 `WORKER_HEARTBEAT_FILE` 的 mtime，超过 60 秒失败。就绪探针看 `WORKER_READY_FILE`，文件存在且 mtime 小于 45 秒才通过。
 - 取消耗时（`scripts/measure_automation_cancel_latency.py`，每种触发 2 次取最大，墙钟）。触发点：`SIGTERM` 是发出信号的时刻；续约失败是 `XCLAIM JUSTID` 返回空的时刻；作业超时是截止时刻。作业停下是阻塞操作返回的时刻，进程退出是子进程 `wait` 返回的时刻。测量里循环上限是 0.05 秒，所以续约行是取消传播，不含生产环境里空 `XCLAIM` 最多 15 秒的发现等待。安全窗口在截止点醒来，不再加这 15 秒。
 
 | 作业 | SIGTERM 停下 | SIGTERM 退出 | 续约失败停下 | 续约失败退出 | 作业超时停下 | 作业超时退出 |
@@ -166,7 +333,7 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 | SFTP 读 | 0.64 ms | 164.23 ms | 0.40 ms | 163.79 ms | 1.10 ms | 165.00 ms |
 | 卡在 DB advisory lock | 7.91 ms | 164.28 ms | 6.57 ms | 163.70 ms | 7.35 ms | 165.56 ms |
 
-上表只适用于合作式取消（阻塞操作收到取消后返回）。合作式取消的实测上界：作业停下 **7.91 ms**，进程退出 **215.86 ms**。handler 吞掉 `CancelledError` 并继续跑时，不以这张表为准：取消发出后最多再等 **45 秒**（`SHUTDOWN_GRACE_SECONDS`），然后进程 `os._exit(1)`，日志是 `abandoned automation handler still running after shutdown grace; exiting process reason=%s`，由编排器重启，不 ack。重启后要等 360 秒最小空闲才取回同一条消息。Helm `terminationGracePeriodSeconds` 与 Compose `stop_grace_period` 都是 **60 秒**，必须大于这 45 秒加 1 秒关闭余量。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时一起调高容器宽限。worker 进程没有 `/metrics`。存活探针 60 秒，就绪探针 45 秒。`SSH_OPERATION_TIMEOUT_SECONDS`（30 秒）和 `WORKER_LOCK_TIMEOUT_MS`（5 秒）是操作自己的上限；这次测量里 SFTP `abort` 和 asyncpg 取消都在上表的毫秒级返回，没有走到这两个上限。
+上表只适用于合作式取消（阻塞操作收到取消后返回）。合作式取消的实测上界：作业停下 **7.91 ms**，进程退出 **215.86 ms**。handler 吞掉 `CancelledError` 并继续跑时，不以这张表为准：取消发出后最多再等 **45 秒**（`SHUTDOWN_GRACE_SECONDS`），然后进程 `os._exit(1)`，日志是 `abandoned automation handler still running after shutdown grace; exiting process reason=%s`，由编排器重启，不 ack。重启后要等 360 秒最小空闲才取回同一条消息。Helm `terminationGracePeriodSeconds` 与 Compose `stop_grace_period` 都是 **60 秒**，必须大于这 45 秒加 1 秒关闭余量。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时一起调高容器宽限。worker 进程的 `/metrics` 默认关闭（`WORKER_METRICS_PORT=0`，C-8）；显式配置 `WORKER_METRICS_PORT`（1..65535）后在 `WORKER_METRICS_HOST`（默认 127.0.0.1）提供 `GET/HEAD /metrics`，渲染本进程 Prometheus 计数；现场抓取未验收。存活探针 60 秒，就绪探针 45 秒。`SSH_OPERATION_TIMEOUT_SECONDS`（30 秒）和 `WORKER_LOCK_TIMEOUT_MS`（5 秒）是操作自己的上限；这次测量里 SFTP `abort` 和 asyncpg 取消都在上表的毫秒级返回，没有走到这两个上限。
 
 首次启用：消费组用 `$` 创建，不会重放建组前已经在流里的消息。启用前库里仍是 `queued` 的作业运行和作业执行，按操作 Runbook 的 SQL 收口。先 SELECT 预览，再 UPDATE。截止时间用 worker 首次启用时刻，或 `now() - interval '1 hour'`。不要在启动时自动改这些行。`credential_rotations.status = scheduled` 不在这条 SQL 里。
 
@@ -176,15 +343,132 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 - 启动并在消费组就绪后，对没有 pending、空闲达到 `AUTOMATION_CONSUMER_IDLE_CLEANUP_MS`（默认 1 小时）的其它 consumer 执行 `XGROUP DELCONSUMER`。不删自己，也不删仍有 pending 的 consumer。
 - **不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。** PR2 已作为 #65 合入 `dev`（`7c405ca53`）。默认仍是 false。宽限期保持 60 秒。
 
+### 通知投递循环
+
+同一 worker 进程还运行通知投递定时循环（`app/worker/notifications.py`），消费 `notification_deliveries` 队列（WebHook / 官方 IM / HTTPS 网关 / 站内信）。它与自动化消费循环并行，不占用消费循环的心跳 slice，探针语义不变。
+
+- 开关 `NOTIFICATION_DELIVERY_ENABLED` 默认 **true**，但只在 worker 进程里生效。Helm 经 `config.notificationDeliveryEnabled` 暴露（默认 true）；`worker.enabled=false` 时整个 worker 不渲染，投递队列保持 pending、不外呼。Compose 在 `worker` profile 下同理。
+- 只有持有 Redis 单例锁 `janusgate:notification-delivery:scheduler-lock`（与自动化调度锁 `janusgate:automation:scheduler-lock` 分开）的副本投递，多副本安全。
+- 调优环境变量：`NOTIFICATION_DELIVERY_INTERVAL_SECONDS`（默认 30）、`NOTIFICATION_DELIVERY_BATCH_SIZE`（20）、`NOTIFICATION_DELIVERY_TIMEOUT_SECONDS`（5）、`NOTIFICATION_DELIVERY_MAX_ATTEMPTS`（3）、`NOTIFICATION_DELIVERY_RETRY_DELAY_SECONDS`（300）、`NOTIFICATION_DELIVERY_LOCK_TTL_MS`（120000）。启动校验强制锁 TTL 大于 batch × timeout × 1000，避免批处理中途锁过期。
+- 投递是 at-least-once：发出后、提交前进程退出时同一 `delivery_id` 重启后重投，接收方按 `delivery_id` 去重。失败重试 3 次、间隔 300 秒后转 `dead_letter`；单轮异常只记异常类名，不终止循环。SIGTERM 时循环随消费循环停止，未提交投递保持 pending。
+- 启用顺序与自动化 worker 一致：先迁移、收口 queued 行，再启用 worker。生产在现场验收通过前不要启用 worker，因此通知投递也不会在生产外呼。详见[通知渠道](notification-channels.md)。
+
+### 数据保留清理循环（E-2a）
+
+同一 worker 进程还运行三表数据保留清理循环（`app/worker/retention_cleanup.py`，基线 Q-07），与消费循环并行、不占用其心跳 slice，随 worker 优雅停机。沿用 C-8 审计键清理模式：周期运行、单批上限、**首轮等待一个间隔不在启动时扫表**、多副本幂等（条件删除）不加单例锁、单轮异常只记异常类名并计专用指标且不终止循环。**无新迁移**。
+
+- 清理表与默认窗口：`connector_enrollment_tokens`（已用/已过期，`COALESCE(used_at, expires_at)` 超窗，默认 7 天 `CONNECTOR_ENROLLMENT_TOKEN_RETENTION_SECONDS=604800`）、`graphical_session_leases`（仅终态 closed/failed/expired 且关闭/过期超窗，默认 30 天 `GRAPHICAL_SESSION_LEASE_RETENTION_SECONDS=2592000`）、`automation_job_runs`（仅终态 completed/failed 且 `updated_at` 超窗，默认 90 天 `AUTOMATION_JOB_RUN_RETENTION_SECONDS=7776000`）。**绝不删非终态**（issued/connecting/active 租约、running/queued 作业）。
+- 每表保留秒 `0`=禁用该表清理；共享 `RETENTION_CLEANUP_INTERVAL_SECONDS=3600`（须 >0）、`RETENTION_CLEANUP_BATCH_SIZE=500`（须 >=1），保留秒须 >=0，启动校验失败只报配置项名。
+- 注入路径：Helm `config.retentionCleanupIntervalSeconds`/`retentionCleanupBatchSize`/`connectorEnrollmentTokenRetentionSeconds`/`graphicalSessionLeaseRetentionSeconds`/`automationJobRunRetentionSeconds`（ConfigMap，非敏感）；Compose backend/worker 共享 `environment` 锚点（worker 进程消费）；`.env.example` 同名变量。`worker.enabled=false` 时整个 worker 不渲染，清理不运行。
+- 指标 `janusgate_retention_cleanup_deleted_total`/`janusgate_retention_cleanup_failures_total`（固定低基数 `table` 标签）只在 worker 进程 registry，`WORKER_METRICS_PORT>0` 时经 `GET /metrics` 抓取（默认关闭，现场抓取未验收）。
+- **`audit_events`/`audit_chain_anchors` 不自动删除**（删行破坏 hash chain 与锚定校验）；审计保留靠外部归档/WORM。`sessions`/`session_recordings`/`session_command_events`/`account_backups` 等合规/证据表不默认自动清理。表清单、核对 SQL、容量/索引/归档指引与审计链删除前置（`verify-audit-chain`+备份+工单）见[操作 Runbook](runbooks.md)「数据保留与容量（E-2a）」。
+
+### 结构化日志与追踪（E-2c）
+
+app 与 worker 启动时配置根日志（`app/observability/logging.py`，基线 Q-06）。`LOG_FORMAT=text`（默认，行为兼容）或 `json`（每行固定字段 JSON：timestamp/level/logger/message/service/environment，活跃 span 时带 trace_id/span_id）；`LOG_LEVEL` 启动校验（DEBUG/INFO/WARNING/ERROR/CRITICAL）。不记录请求体/查询串/Authorization/Cookie/令牌/密钥。uvicorn/uvicorn.error/uvicorn.access 接入根日志（json 时访问/启动日志同样 JSON），访问日志请求行查询串（`?token=`/`share_token=`/`ticket=` 等凭据）经 filter 剥离；lifespan 前的启动横幅与导入期 warning 走 stderr（纯文本），Promtail 丢弃 stderr。
+
+OpenTelemetry 追踪（`app/observability/tracing.py`）**默认关闭**：`OTEL_EXPORTER_OTLP_ENDPOINT` 留空=不创建 exporter/provider、不外发。启用时填 OTLP HTTP collector 基地址（导出路径自动追加 `/v1/traces`）；`OTEL_SERVICE_NAME=janusgate`（非空）、`OTEL_TRACES_SAMPLER_RATIO=1.0`（0..1）、`OTEL_TRACES_EXPORT_TIMEOUT_SECONDS=10`（>0）启动校验，报错只含配置项名；生产设置 endpoint 时必须 https://。span 保留路由模板/方法/状态码/scheme/host/port 与客户端地址（net.peer.ip/port）/Host（http.server_name）等低敏属性，查询串/用户输入/请求响应头在 span 结束前统一脱敏，异常事件只留异常类名；`/health`、`/health/ready`、`/metrics` 排除；导出失败不影响业务请求，停机优雅 flush。OTel 四依赖精确 pin（镜像 `pip install .` 不读 uv.lock，pin 防版本漂移）。worker 本期只有结构化日志、不接 span。注入路径：Helm `config.logFormat`/`otelServiceName`/`otelExporterOtlpEndpoint`/`otelTracesSamplerRatio`/`otelTracesExportTimeoutSeconds`（ConfigMap，非敏感；未来 collector 认证 token 只放 Secret）、Compose 共享 environment 锚点、`.env.example` 同名变量。Loki/Promtail 样例在 `deploy/monitoring/loki.yaml`/`promtail.yaml`。字段表、启用步骤、标签/保留/脱敏约定与现场未验收项见[可观测性](observability.md)。
+
 ### 部署
 
 镜像 target 是 `worker`，在 runtime 上安装 `ansible-core==2.21.5` 和 `openssh-client`。API 镜像仍是 target `runtime`，`CMD` 是 `uvicorn app.main:app`。`BASE_REGISTRY` 默认 `docker.io/library`。runtime 阶段在升级 pip 的同一条 RUN 里删除 `pip/_vendor/bom.cdx.json`，worker 阶段装完依赖后再删除整个 pip。Trivy 会读取历史层里的这份 SBOM，后一层删除 pip 盖不住它。Helm `worker.enabled` 默认 **false**，不渲染 Deployment，也没有 Service。副本固定为 1。Compose 服务在 profile `worker` 下，默认 `docker compose up` 不启动。
 
 续约失败先取消且不 ack。handler 在 45 秒内结束时循环继续。宽限后仍 pending 才 `os._exit(1)`，由 Compose `restart: unless-stopped` 或 Kubernetes `restartPolicy: Always` 重启。停机宽限 60 秒必须大于 45 秒加 1 秒关闭余量。调高 `AUTOMATION_SHUTDOWN_GRACE_SECONDS` 时一起调高容器宽限。宽限内结束的作业超时仍按超时落库并 ack。重启后要等 360 秒最小空闲才取回同一条消息。
 
-启用顺序：先 `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5`），再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在现场验收通过前不要做最后一步。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5` 和当前 head `t76w1a2b3c4d5`（`auth_type` 规范化，后者再去掉首尾制表符、回车和换行）；库已经在 head 时再指定这个祖先修订会报错。
+启用顺序：迁移已自动执行——Compose 的 `migrate` 服务与 Helm 的 `pre-install,pre-upgrade` Job 都会先 `alembic upgrade head`（升到 head，其中包含 `t20w1a2b3c4d5`），再按操作 Runbook「首次启用前的 queued 行」的截止时间 SQL 收口旧的 `queued` 行，然后才启用 worker。生产在现场验收通过前不要做最后一步。只升到 `t20w1a2b3c4d5` 会漏掉后面的 `t76n1a2b3c4d5` 和当前 head `t76w1a2b3c4d5`（`auth_type` 规范化，后者再去掉首尾制表符、回车和换行）；库已经在 head 时再指定这个祖先修订会报错。
 
-容器宽限期是 60 秒，理由见上一节。只读根文件系统，`/tmp` 是 emptyDir（Compose 用 `tmpfs`）。环境变量是 `ANSIBLE_RUNTIME_ROOT`、`WORKER_HEARTBEAT_FILE`、`WORKER_READY_FILE`。worker 进程没有 `/metrics`。`janusgate_automation_dead_letters_total` 只在 worker 内存里。`janusgate_automation_audit_key_release_failures_total` 由 API 审计路径写入，出现在 API 的 `/metrics`。详见 `deploy/README.md` 和操作 Runbook「Worker 退出与重启」。
+容器宽限期是 60 秒，理由见上一节。只读根文件系统，`/tmp` 是 emptyDir（Compose 用 `tmpfs`）。环境变量是 `ANSIBLE_RUNTIME_ROOT`、`WORKER_HEARTBEAT_FILE`、`WORKER_READY_FILE`。worker 进程的 `/metrics` 默认关闭（`WORKER_METRICS_PORT=0`，C-8）；显式配置 `WORKER_METRICS_PORT`（1..65535）后在 `WORKER_METRICS_HOST`（默认 127.0.0.1）提供 `GET/HEAD /metrics`，渲染本进程 Prometheus 计数；现场抓取未验收。`janusgate_automation_dead_letters_total` 只在 worker 内存里。`janusgate_automation_audit_key_release_failures_total` 由 API 审计路径写入，出现在 API 的 `/metrics`。详见 `deploy/README.md` 和操作 Runbook「Worker 退出与重启」。
+
+## 本地开发与依赖锁定（C-1）
+
+后端用 [uv](https://docs.astral.sh/uv/) 管理虚拟环境与依赖，锁文件是 `backend/uv.lock`。CI 与本地都按锁文件安装，避免工具链版本漂移（基线 Q-01：本地 mypy 2.4.0 报 19 errors，而 CI 当时用未锁的 `pip install -e ".[dev]"` 装到不同版本）。
+
+```bash
+cd backend
+# 按锁文件精确重建 .venv（含 dev 工具）；--frozen 禁止隐式重解析
+uv sync --frozen --extra dev
+# 校验锁文件与 pyproject 是否一致（CI 同款门禁）
+uv lock --check
+```
+
+- **dev 工具精确 pin**：`pyproject.toml` 的 `[project.optional-dependencies].dev` 把 mypy、ruff、pytest 家族、bandit、pip-audit、types-defusedxml 等钉到本地验证过的版本（如 `mypy==2.4.0`、`ruff==0.15.20`）。运行依赖保留 `>=` 区间声明，由 `uv.lock` 锁定具体版本。
+- **全部直接依赖入锁**：defusedxml、boto3、signxml、lxml、pglast 等都在 `uv.lock` 中。`pglast` 是 dev 依赖，供 `tests/test_cleanup_sql_parse.py` 用 libpg_query 解析清洗 SQL；`uv sync --frozen --extra dev` 后该 4 条用例可收集运行。
+- **CI locked 安装**：`.github/workflows/ci.yml` 的 backend-quality job 用 `astral-sh/setup-uv` 装 uv，先 `uv lock --check` 门禁，再 `uv sync --frozen --extra dev`，随后把 `.venv/bin` 加入 PATH 跑 ruff/mypy/pytest/bandit/pip-audit。系统依赖 `libldap2-dev libsasl2-dev` 保留（python-ldap 编译需要）。
+- **升级依赖**：改 `pyproject.toml` 的 pin/区间 → `uv lock` 刷新 → 本地跑全量门禁（ruff/mypy/pytest/bandit/pip-audit）通过 → 同一变更提交 `pyproject.toml` 与 `uv.lock`。不要只改其一，否则 `uv lock --check` 会失败。
+- **安全升级与 pip-audit 门禁**：CI 跑 `pip-audit --skip-editable`（backend 锁定环境）与 `pip-audit -r requirements-worker.txt`（worker 镜像依赖），均须 0 known vulnerabilities。`uv lock` 不带 `--upgrade` 是增量解析，会保留旧锁陈旧版本；修漏洞用 `uv lock --upgrade-package <pkg>` 定向升级（或 `uv lock --upgrade` 全量升级后回归全量门禁），再 `uv sync --frozen --extra dev` 重跑 pip-audit 确认 exit 0。worker 镜像依赖 pin 在 `backend/requirements-worker.txt`（msgpack/setuptools/urllib3），漏洞修复同步升该文件 pin。
+- **mypy 口径**：`mypy app` 在 strict 配置下 0 errors。SQLAlchemy 2.0.51 的 `Select` 泛型参数是元组（`Select[tuple[T]]`），`scoped_select` 与多实体查询按此注解。
+
+## 真实 PG/Redis 集成测试（C-2）
+
+基线 Q-02：测试曾重度依赖 FakeDB/FakeRedis/sqlite，CI 无真实 PG/Redis，迁移只在 sqlite 验证。C-2 起 CI 的 backend-quality job 带真实 **PostgreSQL 16** 与 **Redis 7** service，并落地真库迁移门禁与真实并发/集成用例。
+
+- **CI service**：`postgres:16-alpine` 与 `redis:7-alpine`，镜像 digest 与 `docker-compose.yml`/`docker-compose.ci.yml` 钉扎的一致；PG 凭据 `janusgate/janusgate`、库 `janusgate`、端口 `5432:5432`（`pg_isready` 健康检查），Redis 端口 `6379:6379`（`redis-cli ping` 健康检查）。
+- **真库迁移门禁**：`scripts/check-migrations.sh` 设置 `JANUSGATE_PG_MIGRATION_URL`（**仅接受 `postgresql+asyncpg://`** 异步驱动连接串，其它形式清晰报错失败）时，对真实 PG 执行 `upgrade head → alembic check → downgrade base`，并用 `pg_indexes`/`information_schema` 校验 PostgreSQL 专有对象（GIN 表达式索引 `ix_session_command_events_search_vector`、`secret_records.tenant_id` 及其索引）真实建/删，同时断言模型 metadata 仍含该 GIN 索引（防模型侧删除被静默跳过）。未设置该变量时保持原有临时 sqlite 行为。该库会被升级再回滚，**请指向专用测试库，不要指向生产库**。
+- **真实并发/集成用例**：`backend/tests/test_real_services_integration.py` 连接真实 PG/Redis，覆盖 refresh 并发重用只放行一次并吊销令牌族（B-1）、2FA 票据正确码并发只签发一次/错误码不消费（B-5）、权限版本并发同事务递增不丢更新（B-3）、`secret_records` 同租户读写与跨租户拒绝（B-7）、真实 PG 迁移后关键对象存在，以及 P2-1 回归（产品路径建用户后立即 login/me/refresh 可用、改密后旧令牌跨秒仍被吊销）。配套 `tests/test_cutoff_second_granularity.py` 以确定性单元锁定截止线整秒对齐语义。
+- **截止线整秒对齐（P2-1 产品修复）**：JWT `iat` 取整秒而真实 PG `now()` 带微秒，曾导致建用户/改密后同一秒内登录被口令截止线误拒（/me、refresh 401）。`app/core/deps.py` 的口令/会话截止线比较已把截止线对齐到整秒（覆盖含微秒存量行，跨秒拒绝语义不削弱）；详见任务书第 48 条。
+- **环境变量与 skip/强制语义**：
+  - `JANUSGATE_REAL_PG_URL`、`JANUSGATE_REAL_REDIS_URL`：真实服务连接串。Redis **必须用非 0 号逻辑库**（如 `redis://localhost:6379/15`），用例会在该库上 `FLUSHDB` 做隔离，指向 0 号库会直接失败以免误清生产数据。
+  - 未设置或服务不可达：默认优雅 **skip**（本地无服务不阻断）。
+  - `JANUSGATE_REQUIRE_REAL_SERVICES=1`（CI 强制开关）：服务不可用直接 **fail**，真实用例不允许以 skip 通过。CI 的 pytest 步骤已设该开关与上述连接串。
+- **本地用 Docker 跑真库用例**：
+
+```bash
+# 起临时 PG16 + Redis7（端口避开已占用；这里用 5433/6380）
+docker run -d --name janusgate-pg -e POSTGRES_USER=janusgate -e POSTGRES_PASSWORD=janusgate \
+  -e POSTGRES_DB=janusgate -p 127.0.0.1:5433:5432 postgres:16-alpine
+docker run -d --name janusgate-redis -p 127.0.0.1:6380:6379 redis:7-alpine
+
+cd backend
+export JANUSGATE_REAL_PG_URL=postgresql+asyncpg://janusgate:janusgate@127.0.0.1:5433/janusgate
+export JANUSGATE_REAL_REDIS_URL=redis://127.0.0.1:6380/15
+export JANUSGATE_REQUIRE_REAL_SERVICES=1   # 强制真实执行；不设则无服务时 skip
+uv sync --frozen --extra dev
+uv run pytest tests/test_real_services_integration.py
+# 真库迁移门禁（可选）
+JANUSGATE_PG_MIGRATION_URL="$JANUSGATE_REAL_PG_URL" ../scripts/check-migrations.sh
+
+docker rm -f janusgate-pg janusgate-redis   # 用完清理
+```
+
+- **失败表现**：强制开关打开时，PG/Redis 连不上、迁移失败或并发用例断言不成立都会让 pytest 失败（非 skip）；真库迁移门禁失败会让对应 CI 步骤 exit 非 0。用例在专用临时 PG 库（`janusgate_c2_<hex>`）上跑完整迁移链并在结束后 `DROP`，Redis 用独立逻辑库，互不污染。
+- **口径边界**：真实远端 CI run 未在本环境联网验证；真实环境验证仅本机 Docker（PG16/Redis7 临时容器）。多副本 Redis/Sentinel/Cluster 与真实远端部署的现场验收仍属后续（见任务书第 3.5 节 C-2 行）。
+
+## 字段加密密钥环（C-4）
+
+TOTP 种子、OIDC/OAuth2 Client Secret、RADIUS 共享密钥与通知渠道凭据在库里都是
+AES-256-GCM 密文。C-4 起这些列使用**独立于 `SECRET_KEY` 的字段加密密钥环**，密文自带
+版本与 key_id：`v1:<key_id>:<base64url(nonce||ciphertext)>`。
+
+| 变量 | 说明 |
+|------|------|
+| `FIELD_ENCRYPTION_KEYS` | 密钥环，`key_id=密钥材料` 逗号分隔。key_id 限 `[A-Za-z0-9_-]{1,32}`，`legacy` 是保留字。密钥材料必须是 32 字节：64 位 hex（推荐）或 base64/base64url。 |
+| `FIELD_ENCRYPTION_ACTIVE_KEY_ID` | 新密文使用的 key_id。单密钥可留空（自动取唯一 key）；多密钥必填且必须命中密钥环。 |
+| `FIELD_ENCRYPTION_LEGACY_ENABLED` | 默认 `true`：过渡期允许读取无前缀 legacy 密文（密钥 `sha256(SECRET_KEY)`）。存量重加密完成并验证后设 `false` 废除。 |
+| `FIELD_ENCRYPTION_LEGACY_KEY` | 可选，显式指定 legacy 密钥材料（32 字节）。留空按既有派生方式 `sha256(SECRET_KEY)`。 |
+
+生成密钥（每个 key_id 一条，不要复用 `SECRET_KEY`）：
+
+```bash
+python -c 'import secrets; print(secrets.token_hex(32))'
+```
+
+生产（`APP_ENV=production`）**必须显式设置密钥环**：缺失、弱值（可枚举字节）、与
+`SECRET_KEY` 相同或同源（`sha256(SECRET_KEY)`）都会在启动时失败，不静默降级。开发/测试
+留空时用代码内公开的确定性常量，不构成生产保护。
+
+Helm：密钥材料只进 Secret（`secret.fieldEncryptionKeys` / `secret.fieldEncryptionLegacyKey`
+或 `existingSecret`），`config.fieldEncryptionActiveKeyId` 与
+`config.fieldEncryptionLegacyEnabled` 是非敏感配置进 ConfigMap。Compose 经 `.env`
+（`env_file`）注入，backend/worker/migrate 三个服务共用同一份密钥环。
+
+**升级注意**：C-4 不新增数据库迁移（C-4 当时唯一 head 为 `c3v1a2b3c4d5`；C-6 起 head 为 `c6v1a2b3c4d5`）。已验证
+`users.totp_secret` 的 `String(200)` 足够容纳新格式：TOTP 种子固定 32 字符，
+最长 key_id（32 字符）下密文约 116 字符；其余加密列都是 `Text`。升级后既有 legacy
+密文仍可读（`FIELD_ENCRYPTION_LEGACY_ENABLED=true`），随后按
+[运维手册](runbooks.md)「字段加密密钥轮换与存量重加密（C-4）」跑重加密。
+
+解密失败一律 fail-closed：抛 `FieldDecryptionError`（消息只有稳定码），不再把密文当
+明文返回。各调用点的对外口径见[管理员手册](admin.md)「字段加密密钥与 fail-closed（C-4）」。
 
 ## 多副本前置条件
 
@@ -202,4 +486,57 @@ kubectl rollout status deployment/janusgate -n janusgate
 curl -fsS http://localhost:8000/health
 ```
 
-涉及数据库迁移时，先按 `deploy/README.md` 的发布与回滚 runbook 判断 schema 是否向后兼容。
+涉及数据库迁移时，先按 `deploy/README.md` 的发布与回滚 runbook 判断 schema 是否向后兼容。备份与恢复步骤、必须与数据库一同保护的密钥（`SECRET_KEY`/`AUDIT_CHAIN_HMAC_SECRET`/`FIELD_ENCRYPTION_KEYS` 与 active key_id/legacy 开关）及恢复后验证清单见[运维手册「备份与恢复演练（E-2b）」](runbooks.md)；破坏性迁移前先备份并跑一次 `scripts/backup-restore-drill.sh`。
+
+B-7 升级说明：迁移 `b7v1a2b3c4d5`（接在 `b3v1a2b3c4d5` 后）为 `secret_records` 增加 `tenant_id` 并按已知拥有者（`accounts.secret_id` → `account_backups.secret_id` → `credential_rotations.previous_secret_id`/`new_secret_id` → `ssh_certificate_authorities.private_key_secret_id`）回填存量行；同一 secret 被多租户引用时按该优先级取第一个拥有者，无法推导的孤儿行回退 `default`，不丢数据。升级后建议抽查 `SELECT id, tenant_id FROM secret_records;` 确认归属。该迁移的 downgrade 只删除索引与列，不删除 secret 行；回滚到旧版本后跨租户隔离随之失效，回滚前请评估。
+
+C-3 升级说明：迁移 `c3v1a2b3c4d5`（接在 `b7v1a2b3c4d5` 后，C-6 前为唯一 head）为 `audit_events` 增加 `hash_algorithm`（存量行回填 `sha256`，新事件写 `hmac-sha256`），并新建 `audit_chain_anchors` 链头锚定表。**生产升级前必须设置 `AUDIT_CHAIN_HMAC_SECRET`**（≥32 字符且不同于 `SECRET_KEY`，生成命令 `python -c 'import secrets; print(secrets.token_hex(32))'`；Helm 经 `secret.auditChainHmacSecret` 或 `existingSecret` 注入），否则应用启动即失败——这是有意的 fail-closed，不静默降级为无密钥 SHA-256。存量 legacy 行仍按无密钥 SHA-256 校验，不被误判篡改；升级后建议运行 `python -m app.cli verify-audit-chain --tenant-id <id>` 确认链干净。SIEM 投递 outbox 循环随 worker 进程（`AUDIT_SIEM_DELIVERY_ENABLED` 默认 true；`worker.enabled` 默认 false，现场未验收前不要在生产开启）。downgrade 删锚定表与算法列，不删事件行；回滚后锚定与新链校验失效，回滚前请评估。密钥轮换与死信处置见[运维手册](runbooks.md)「审计链校验与 SIEM outbox 运维（C-3）」。
+
+C-4 升级说明：字段加密密钥环独立于 `SECRET_KEY`，**生产升级前必须设置
+`FIELD_ENCRYPTION_KEYS`**（32 字节密钥材料，不得与 `SECRET_KEY` 相同或同源；Helm 经
+`secret.fieldEncryptionKeys` 或 `existingSecret` 注入），否则应用启动即失败。不新增迁移
+（C-4 当时唯一 head 为 `c3v1a2b3c4d5`，C-6 起为 `c6v1a2b3c4d5`）；`users.totp_secret` 的 `String(200)` 已验证足够容纳
+`v1:<key_id>:<base64url(nonce||ct)>`（32 字符 TOTP 种子 + 最长 32 字符 key_id 约 116 字符），
+其余加密列为 `Text`。升级后存量无前缀 legacy 密文仍按 `sha256(SECRET_KEY)` 读取
+（`FIELD_ENCRYPTION_LEGACY_ENABLED=true`），不会导致既有 TOTP/OIDC/OAuth2/RADIUS/通知凭据
+失效；随后运行 `python -m app.cli rotate-field-encryption --dry-run` 与
+`python -m app.cli rotate-field-encryption` 把存量重加密到 active key，确认 dry-run 计数为 0
+后才可移除旧 key 或把 `FIELD_ENCRYPTION_LEGACY_ENABLED` 设为 `false`。解密失败改为
+fail-closed（拒绝认证/拒绝投递），不再静默把密文当秘密使用。回滚到 C-4 之前的版本后，
+新格式 `v1:` 密文无法被旧代码解密（旧实现会把密文原样返回），回滚前请评估。
+
+C-6 升级说明：迁移 `c6v1a2b3c4d5`（接在 `c3v1a2b3c4d5` 后）新建
+`connector_enrollment_tokens` 表，持久化一次性连接器 enrollment token：只存 SHA-256
+摘要（`token_digest` 唯一约束），永不存明文；`used_at`/`used_by_connector_id` 记录原子
+消费结果，可选绑定 name/environment/公钥指纹/mTLS 证书指纹/attestation nonce/digest。
+升级后管理端不能再无 token 直建受信任连接器：`POST /api/v1/connectors/` 直建路径已移除，
+改为管理端 `POST /api/v1/connectors/enrollment-tokens` 签发、连接器 `POST /api/v1/connectors/enroll`
+凭 token 注册（详见[连接器信任模型](connectors-trust.md)）。downgrade 删除该表（含未使用
+token），不删除已注册连接器；回滚到 C-6 之前后旧直建路径恢复、enrollment 强制失效，回滚前请评估。
+
+E-5a 升级说明：迁移 `e5a1a2b3c4d5`（接在 `c6v1a2b3c4d5` 后）新建
+`notification_templates` 租户级通知消息模板表（名称租户内唯一），并为 `notification_deliveries`
+补 `(tenant_id, created_at)` 复合索引支撑投递报表时间窗口筛选。模板渲染为应用层白名单变量替换，
+不引入模板引擎依赖；downgrade 删除模板表与复合索引，已入队投递的渲染结果随 payload 保留。
+
+E-5b 升级说明：迁移 `e5b1a2b3c4d5`（接在 `e5a1a2b3c4d5` 后，E-5b 当时为唯一 head、49 versions）为
+`report_definitions` 增加可空 `sql_text` 列，承载租户级自定义只读 SQL 报表原文（内置模板报表该列为空），
+不新增表、不新增权限名。自定义 SQL 报表仅允许保守只读 SELECT 子集（白名单租户表列、必须绑定
+`tenant_id = :tenant_id`、行数上限 1000、PG 只读事务 + `statement_timeout = 5000`），创建与运行两处校验，
+错误只回稳定码（详见[平台治理](platform-governance.md)「自定义 SQL 报表（E-5b）」）。downgrade 删除
+`sql_text` 列（已保存的自定义 SQL 报表定义随之丢失，内置模板/保存模板不受影响）；回滚前请评估。
+
+E-5c 升级说明：**不新增迁移**。更多资源类型标签（asset/account/session）复用既有
+`resource_label_bindings` 表（已支持任意 `resource_type`/`resource_id`），E-5c 本身不新增表/权限名/运行时依赖
+（E-5c 当时唯一 head 仍 `e5b1a2b3c4d5`；E-5d 后唯一 head 为 `e5d1a2b3c4d5`）。新增通用绑定接口 `PUT /api/v1/governance/labels/{label_id}/bindings/{resource_type}`，
+旧资产绑定接口与 `asset_ids` 字段含义不变（详见[平台治理](platform-governance.md)「资源标签」）。无需数据库变更，回滚无 schema 影响。
+
+E-5d 升级说明：迁移 `e5d1a2b3c4d5`（当前唯一 head，接在 `e5b1a2b3c4d5` 后，50 versions）为
+`users` 增加可空 `active_organization_id` 列（`String(64)`），承载当前租户内用户显式激活的组织上下文，
+不新增表（E-4c 表清单 81/73/8 不变）、不新增权限名/运行时依赖。**存量行无需回填**：认证边界按
+「存储值（仍可访问且 active）→ 用户归属组织（可访问）→ null」解析有效激活组织，未切换过的用户行为不变。
+切换接口 `POST /api/v1/tenancy/active-organization` 仅 JWT 登录会话可用（API Key 403），目标不存在/跨租户/
+不可访问/非 active 统一 404 `ORGANIZATION_NOT_FOUND`；成功切换同事务递增 `users.permissions_version`，
+旧 JWT 下一次请求实时重解析新组织权限。downgrade 仅删除 `active_organization_id` 列（已切换用户的激活组织
+选择随之丢失，归属组织/角色绑定/权限版本不受影响）；回滚到 E-5d 之前后组织切换能力失效，回滚前请评估。
+详见 [RBAC](rbac.md)「组织切换（E-5d）」与[管理员手册](admin.md)「组织切换（E-5d）」。

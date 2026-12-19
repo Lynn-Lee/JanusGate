@@ -158,6 +158,9 @@ describe('LoginPage security key step', () => {
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
     await userEvent.click(await screen.findByRole('button', { name: '验证' }));
     expect(await screen.findByText('资产列表')).toBeInTheDocument();
-    expect(localStorage.getItem('janusgate-access-token')).toBe('access-ukey');
+    // C-7：令牌只存内存，不落 web storage。
+    expect(localStorage.getItem('janusgate-access-token')).toBeNull();
+    expect(localStorage.getItem('janusgate-refresh-token')).toBeNull();
+    expect(sessionStorage.getItem('janusgate-access-token')).toBeNull();
   });
 });

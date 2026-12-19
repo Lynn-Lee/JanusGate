@@ -11,6 +11,7 @@ from app.core.database import Base
 from app.models.rbac import RoleBindingModel, RoleModel, RoleObjectPermissionModel
 from app.rbac.constants import BUILTIN_AUDITOR, BUILTIN_USER
 from app.rbac.ops import dump_json_list, new_binding_id, new_object_permission_id, new_role_id
+from app.rbac.permissions import SCOPE_TENANT_WIDE_PERMISSION
 from app.rbac.repository import ensure_builtin_roles
 from app.rbac.resolver import RbacResolver
 from app.tenancy.scope import ActorScope
@@ -37,7 +38,7 @@ async def test_ensure_builtin_roles_idempotent(
         assert len(first) == 4
         assert second == []
         roles = await RbacResolver.list_roles(
-            session, ActorScope(user_id="u1", tenant_id="tenant-a", permissions=("admin",))
+            session, ActorScope(user_id="u1", tenant_id="tenant-a", permissions=(SCOPE_TENANT_WIDE_PERMISSION,))
         )
         assert len(roles) == 4
         builtin_keys = {role.builtin_key for role in roles}

@@ -302,13 +302,13 @@ export function SessionsPage() {
       </Card>
 
       <Modal
-        title={null}
+        title="图形会话重放窗口"
         open={replayRecordingId != null}
         footer={null}
         width="90vw"
         destroyOnHidden
         closable={false}
-        styles={{ body: { padding: 0 } }}
+        styles={{ header: { display: 'none' }, body: { padding: 0 } }}
         onCancel={() => setReplayRecordingId(null)}
       >
         {replayRecordingId != null ? (

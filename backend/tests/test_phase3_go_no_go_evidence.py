@@ -12,7 +12,11 @@ def test_phase3_go_no_go_evidence_package_covers_release_gate() -> None:
     assert "Decision: GO" in evidence
     assert "docs/architecture/10-master-evaluation-and-roadmap.md" in evidence
     assert "pytest -q --cov=app --cov-report=term-missing --cov-fail-under=80" in evidence
-    assert "pytest --cov=app --cov-report=term-missing --cov-fail-under=80" in workflow
+    # E-1：全量 pytest 额外产出 coverage.json 供管理端覆盖率门禁消费。
+    assert (
+        "pytest --cov=app --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=80"
+        in workflow
+    )
 
     for page in [
         "Login",

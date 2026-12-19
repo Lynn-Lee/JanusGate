@@ -173,12 +173,13 @@ async def test_interactive_session_parses_edited_command_line(server: _RunningSe
 
     session = await SshInteractiveSession.open(_target(server), credential, sink)
     try:
-        # 含退格的原始键入：解析器还原为规范命令 "sudo id"。
-        event = await session.run_command("sl\x7fudo id")
+        # 含退格的原始键入：解析器还原为规范命令 "whoami"
+        # （B-4 起 sudo 属高危默认拒绝，样本改用非高危命令，仍验证退格解析）。
+        event = await session.run_command("wx\x7fhoami")
     finally:
         await session.close()
 
-    assert event.command == "sudo id"
+    assert event.command == "whoami"
 
 
 async def test_interactive_session_as_context_manager_closes(server: _RunningServer) -> None:
@@ -335,6 +336,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.main import app
 
 
@@ -377,7 +379,7 @@ def _seed_reject_rm_via_crud(*, tenant_id: str = "tenant-a") -> None:
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": ["admin"],
+        "permissions": list(expand_legacy_admin_permissions(["admin"])),
     }
     with TestClient(app) as client:
         created = client.post(

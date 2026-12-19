@@ -1,9 +1,13 @@
 """Security regression tests for password, token, and field encryption helpers."""
 from __future__ import annotations
 
+import base64
+
 import jwt
+import pytest
 
 from app.core.config import settings
+from app.core.field_encryption import FIELD_DECRYPTION_FAILED, FieldDecryptionError
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -67,3 +71,21 @@ def test_field_encryption_uses_randomized_aead_and_round_trips() -> None:
     assert ciphertext_a != ciphertext_b
     assert decrypt_field(ciphertext_a) == plaintext
     assert decrypt_field(ciphertext_b) == plaintext
+
+
+def test_field_decryption_failure_is_fail_closed_not_ciphertext_echo() -> None:
+    """C-4：解密失败抛稳定码异常，不再静默把输入密文当明文返回。"""
+
+    ciphertext = encrypt_field("root-password-123")
+    head, key_id, payload = ciphertext.split(":")
+    raw = bytearray(base64.urlsafe_b64decode(payload))
+    raw[-1] ^= 0x01
+    broken = f"{head}:{key_id}:{base64.urlsafe_b64encode(bytes(raw)).decode()}"
+
+    with pytest.raises(FieldDecryptionError) as excinfo:
+        decrypt_field(broken)
+    assert excinfo.value.code == FIELD_DECRYPTION_FAILED
+    assert str(excinfo.value) == FIELD_DECRYPTION_FAILED
+    assert broken not in str(excinfo.value)
+    assert "root-password-123" not in str(excinfo.value)
+    assert decrypt_field("") == ""

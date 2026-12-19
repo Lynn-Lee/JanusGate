@@ -7,8 +7,39 @@
 ## 登录与权限
 
 - 所有受保护 API 默认使用 Bearer access token。
-- 管理接口要求当前用户具备对应权限或 `admin`。
+- 管理接口要求当前用户具备对应**显式权限名**（E-4b 起 `admin` 不再是通配符，仅作兼容标记；system_admin 持显式完整权限集合，存量含 `admin` 角色在 resolver/认证边界兼容展开，见 [RBAC](rbac.md)「admin 通配符收敛」）。
 - 普通用户不能审批自己的 JIT 申请，也不能读取他人的申请、grant、会话或审计详情。
+
+### 令牌存储、安全头与菜单收敛（C-7）
+
+- **令牌存储**：浏览器 access token 只存内存，refresh token 由 HttpOnly cookie（`janusgate_refresh`，SameSite=Strict，Path=/api/v1/auth，生产 Secure）承载，不落 localStorage/sessionStorage。页面刷新经 cookie 静默恢复会话；登出或刷新失败时服务端清 cookie。非浏览器 API 客户端仍可用 JSON body `refresh_token` 刷新。评审与残余风险见[认证安全](auth-security.md)。
+- **部署要求**：生产必须 HTTPS（Secure cookie + HSTS）；前端与 API 需同站部署（nginx/Ingress 同域代理），跨站 cookie 不生效。跨源开发需目标源在 `CORS_ORIGINS` 白名单且允许 credentials。
+- **安全响应头**：后端统一下发 nosniff、X-Frame-Options DENY、Referrer-Policy、保守 CSP（API `default-src 'none'`）；生产加 HSTS；auth 响应 `Cache-Control: no-store`。开发态 Swagger UI 豁免 CSP，生产无 docs 路由。
+- **菜单收敛**：`/auth/me` 返回 `menu_permissions`，控制台按菜单键过滤导航并守卫路由（未授权路由重定向到首个允许路由；无菜单权限显示「没有可访问的功能」）。映射：assets→/assets、accounts→/accounts、sessions→/sessions、workflows→/workflow 与 /jobs、tenancy→/tenancy、audits→/audits、settings→/settings 与 /ssh-ca、rbac→/settings；dashboard 无独立路由。导航隐藏不是 API 安全边界，后端接口仍强制权限。已移除过时的「Phase 3 MVP」标识。
+
+### 权限即时生效（B-3）
+
+角色与用户组变更不再等 JWT 快照过期（默认 30 分钟）才生效：
+
+- 每个用户有权限版本 `users.permissions_version`；登录与 refresh 签发的令牌携带 `perm_ver`。角色绑定增删、角色权限/菜单变更、角色对象权限新增、用户组成员增删/替换、启用/停用、组角色替换、删除用户组，以及补挂内置角色绑定，都在同一事务内为受影响用户原子递增版本。
+- 每次 JWT 认证比对版本：不一致（含升级前没有 `perm_ver` 的旧令牌）时服务端实时重解析当前权限，授予与收回下一次请求即生效；一致时沿用签发快照。版本不一致不返回 401，不会触发前端自动刷新或登出；权限被收回表现为受保护接口 403。
+- 不引入新的 Redis 键；Redis 不可用时仍是既有黑名单检查的 fail-closed 401。多副本无缓存一致性问题；配置只读副本（`DATABASE_READ_REPLICA_URL`）时即时性受复制延迟约束，与用户停用检查同口径。
+- 用户停用/启用由每请求的 `is_active` 检查即时拒绝，不依赖版本。API Key 权限仍实时解析。
+- **直接改数据库必须同步递增版本**：绕过 API 修改 `roles` / `role_bindings` / `role_object_permissions` / `user_group_memberships` / `user_groups.enabled` 或 `users.is_superuser` 时，旧令牌快照不会自动失效。改完后对受影响用户执行：
+
+  ```sql
+  UPDATE users SET permissions_version = permissions_version + 1
+  WHERE tenant_id = '<租户>' AND id IN (<受影响用户 id>);
+  ```
+
+  不确定影响范围时可整租户递增（代价只是这些用户下一次请求多一次权限解析）。迁移 `b3v1a2b3c4d5` 为存量用户补 `permissions_version=0`。
+
+### 租户与接口权限修复（B-7）
+
+- **连接测试**：`POST /api/v1/assets/test-connection?asset_id=` 只在调用者租户作用域内解析资产，管理员也不能跨租户探测；跨租户/不存在/停用统一 404「资产不存在」，不发起探测。显式 `address` + allowlist 与 SSRF 私网拦截语义不变。
+- **用户目录**：`GET /api/v1/users/` 不再对默认 `assets:read` 开放。可访问权限：`acl:read`、`rbac:read`、`rbac:manage`、`workflow:admin`、`webhooks:read`、`webhooks:write`、`notifications:read`、`notifications:write`、`assets:write`（分别对应 LoginACL、用户组、工单、通知订阅、资产授权等确需用户目录的管理面板；system_admin 经显式完整权限集合命中，legacy `admin` 已在边界展开）。未授权 404 `USERS_NOT_FOUND`。分页 `limit` 默认 50（1..200）、`offset` ≥0，响应含 `items`/`total`/`limit`/`offset`，按用户名再按 id 排序，仅本租户活跃用户。控制台选择器逐页拉全目录，不漏用户。
+- **secret_records 租户列与迁移**：迁移 `b7v1a2b3c4d5`（接在 `b3v1a2b3c4d5` 后，唯一 head 改为 `b7v1a2b3c4d5`）为 `secret_records` 增加 `tenant_id`（String(64) NOT NULL 带索引）。存量行按已知拥有者回填：`accounts.secret_id`（当前引用，优先）→ `account_backups.secret_id` → `credential_rotations.previous_secret_id` / `new_secret_id` → `ssh_certificate_authorities.private_key_secret_id`；同一 secret 被多租户引用时按该优先级取第一个拥有者，无法推导的孤儿行回退 `default`，不丢数据。升级后请抽查回填结果（例如 `SELECT id, tenant_id FROM secret_records;`），发现归属错误时在启用相关作业前手工修正。downgrade 删除索引与列，不删除 secret 行。
+- **存储层强制隔离**：secret 的创建/读取/解包/轮换/撤销只在同租户内命中；跨租户按 `SECRET_NOT_FOUND` 拒绝，覆盖/更新同样拒绝；缺租户上下文 fail-closed（`SECRET_TENANT_REQUIRED`）。会话建连、账号作业 worker、备份恢复、SSH CA 签名均已传入所属租户。外部 Vault HTTP 路径的 secret 命名不变，租户隔离由部署侧 Vault mount/path 前缀与令牌策略承担。
 
 ### 登录限流
 
@@ -19,9 +50,19 @@
 - 反向代理后面如果这项仍是空的，所有人共用代理 IP，IP 限额会误伤其他人。生产环境必须配置 `TRUSTED_PROXY_CIDRS`。
 - 会话连接和会话共享的 IP 仍用连接对端，不读这项。Helm 对应 `config.rateLimitLoginPerMinute`、`config.rateLimitLoginIpPerMinute`、`config.trustedProxyCidrs`。
 
+### 2FA 挑战票据（B-5）
+
+二次验证票据（`two_fa_token`）自 B-5 起**先验码、验码成功后才原子消费**，运维与 helpdesk 注意：
+
+- 用户输错 TOTP/短信/邮件验证码不再使票据失效：票据 5 分钟有效期内可用同一票据重试，无需重新输入口令。验证码错误仍计入用户名失败限流（默认 5 次/分钟），连续输错会触发 429，等 60 秒窗口过去即可。
+- 票据一次性：验码成功即消费，同一票据不能换第二次令牌；重放/并发提交返回统一 401「2FA 凭证无效或已过期」。邮件/短信验证码本身也是一次性的，验码成功即作废；TOTP 码按时间窗校验，同一码配新票据（重新口令登录）仍可用，TOTP 全局防重放属后续 backlog。
+- 验码成功后票据即消费：随后的登录 ACL 拒绝（403）或会话登记失败（503）不会退还票据，用户需重新口令登录。Redis 故障时票据预检/消费 fail-closed 拒绝，不签发令牌。
+- 已登记安全密钥的用户只能走安全密钥断言登录，`/auth/login/2fa` 对其一律 401「无法登录」；短信/邮件验证码只存 HMAC 摘要，投递失败不留下可用验证码。
+- 无新配置项、无数据库迁移；Redis 键沿用 `mfa:challenge:consumed:{jti}`（TTL 300 秒）。接口契约与审计事件不变，详见 [API 文档](api.md)「2FA 挑战票据：先验码后消费（B-5）」。
+
 ### 认证源
 
-- OIDC 和通用 OAuth2 配置只允许 `admin` 访问；Client Secret 只以密文保存，设置接口和页面不回显明文。
+- OIDC 和通用 OAuth2 配置只允许 `auth-providers:manage` 权限访问（仅 system_admin 持有）；Client Secret 只以密文保存，设置接口和页面不回显明文。
 - OAuth2 使用 authorization-code + PKCE；授权状态和登录 ticket 通过 Redis 一次性消费，回调只按当前租户的既有用户邮箱绑定，不自动创建用户。
 - OIDC、OAuth2、SAML 和 CAS 的设置接口校验失败时，只返回下面这些原文或异常类名。start 和回调失败仍跳回登录页，错误仍是「无法登录」。口令、PEM、token、断言和伪造码只进脱敏后的服务端日志。
 
@@ -105,6 +146,18 @@
 
 丢失 UKey 时，用户联系管理员。管理员在系统设置「用户」里核对身份后，调用 `POST /api/v1/admin/users/{user_id}/security-keys/clear`，请求体必须是 `{"confirm": true}`。确认文案见上面的「用户列表与清除安全密钥」。清除后该用户用剩余的 TOTP、短信或邮件登录；都没有则只验证第一因子，然后在个人设置重新登记。清除不撤销该用户已有的登录会话和 refresh token。全程写审计。管理员不能从该接口清除自己的密钥，只能在个人设置删除，删最后一把使用同样的警告。个人设置删除会对用户行 `SELECT ... FOR UPDATE`，避免两把密钥同时被删掉后标志仍为启用。接口不返回、也不能导出公钥。本切片不校验 attestation，因此不能证明插入的是指定硬件。PKCS#11 / 证书型 UKey 不做。登记、登录第二步和个人设置里的删除仍见 `security-key.md`。
 
+### API Key
+
+每个登录用户可为自己创建 API Key，用于脚本/CI 以本人身份调用 API：
+
+- `POST /api/v1/auth/apikeys`（body `{"name": "ci"}`）创建。响应一次性返回 `key_id` 与 `secret`，服务端只存 `secret` 的 SHA-256 哈希，之后任何接口不再回显明文。
+- `GET /api/v1/auth/apikeys` 只列当前用户自己的 key（`key_id`、`name`、`is_active`、`last_used_at`、`created_at`），不含 secret 或哈希。
+- `DELETE /api/v1/auth/apikeys/{key_id}` 吊销自己的 key；他人或不存在的 key 返回 404。吊销立即生效，下一次请求即 401。
+
+认证方式为请求头 `X-API-Key: <key_id>:<secret>`。认证成功后按 key 属主加载用户/租户上下文，权限实时按 RBAC 解析（与登录同一套解析器，角色变更即时生效；B-3 起 JWT 登录会话也通过权限版本即时生效，见「权限即时生效」）。API Key 不受登录 ACL、JWT 黑名单、口令变更与安全密钥登记截止线影响；停用用户（`is_active=false`）的 key 立即不可用。当前模型没有过期时间字段，key 长期有效直到吊销；泄露时立即吊销并重建。只要请求带了 `Authorization` 头（哪怕 Basic/空/畸形）就只走 JWT 鉴权，绝不回退 API Key。secret 与哈希不出现在日志、响应或审计中。
+
+**能力边界**：API Key 用于普通业务 API（资产、会话、`/auth/me` 等），**不能管理登录凭据**。创建/列表/吊销 API Key、TOTP（`/auth/2fa/*`）、短信/邮件 MFA、安全密钥（`/auth/security-keys/*`）、通行密钥管理（`/auth/passkeys/register*`）与改密（`/auth/password/change`）这些自服务路由仅接受 JWT 登录会话，API Key 访问返回 403。因此管理 API Key 本身（创建/吊销）必须在浏览器登录会话里操作；泄露的 API Key 无法铸造新 key、启用攻击者自有第二因子或登记/删除安全密钥来持久化接管账号。`last_used_at` 按 60 秒窗口节流写入；API Key 认证暂无独立失败限流，应用当前也没有全局限流兜底（C-9 已移除未接线的全局限流死配置），失败限流列入后续任务。详见 [API 文档](api.md)。
+
 ## 资产、账号与会话
 
 - 资产页面用于查看平台、资产和 JIT 申请入口。`/assets` 的「连接」视图在每一行最左边放星标：未收藏是灰色空心，已收藏是琥珀色实心。点星标只切换收藏，不发起连接。「管理」视图没有星标。工具栏开关「只看收藏」把状态写进 `?favorite=1`。没有可连接资产时仍显示「没有可连接的资产」；有可连接资产但没有收藏时显示「还没有收藏的资产」和「在资产行点星标即可收藏」。收藏不授予连接权，授权收回后该资产从收藏列表消失。
@@ -120,7 +173,6 @@
     AND error_code NOT IN (
       'ACCOUNT_BACKUP_FAILED',
       'ACCOUNT_BACKUP_RESTORE_FAILED',
-      'ACCOUNT_CHECK_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
       'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
@@ -230,7 +282,6 @@
     AND error_code NOT IN (
       'ACCOUNT_BACKUP_FAILED',
       'ACCOUNT_BACKUP_RESTORE_FAILED',
-      'ACCOUNT_CHECK_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
       'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
@@ -332,7 +383,6 @@
     AND failure_reason NOT IN (
       'ACCOUNT_BACKUP_FAILED',
       'ACCOUNT_BACKUP_RESTORE_FAILED',
-      'ACCOUNT_CHECK_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
       'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
@@ -505,7 +555,6 @@
     AND failure_reason NOT IN (
       'ACCOUNT_BACKUP_FAILED',
       'ACCOUNT_BACKUP_RESTORE_FAILED',
-      'ACCOUNT_CHECK_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
       'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
@@ -718,7 +767,6 @@
     AND failure_reason NOT IN (
       'ACCOUNT_BACKUP_FAILED',
       'ACCOUNT_BACKUP_RESTORE_FAILED',
-      'ACCOUNT_CHECK_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_FAILED',
       'ACCOUNT_GATEWAY_VERIFY_SSH_ONLY',
       'ACCOUNT_GATHER_BOOTSTRAP_NOT_FOUND',
@@ -927,13 +975,14 @@
 
 ## 通知渠道
 
-设置页提供「通知渠道」「系统消息订阅」「站内信」三块。渠道管理需要 `webhooks:read` / `webhooks:write` 或 admin；订阅需要 `notifications:read` / `notifications:write` 或 admin；站内信只返回当前登录用户自己的消息。
+设置页提供「通知渠道」「系统消息订阅」「站内信」三块。渠道管理需要 `webhooks:read` / `webhooks:write`；订阅需要 `notifications:read` / `notifications:write`；站内信只返回当前登录用户自己的消息。
 
 - IM（钉钉 / 飞书 / Lark / 企微 / Slack）只允许官方 host；机器人凭据从 URL 剥离后加密保存，响应与页面不回显。
 - 邮件 / 短信只走 HTTPS 网关 Bearer，不直连 SMTP。
 - 通知规则不能绑定站内信渠道；站内信通过系统消息订阅并必须指定接收人。
 - 投递失败进入 #t47 已有的重试 / dead-letter；错误不泄露 payload、token 或下游响应体。
-- `notification_deliveries.last_error` 只保存 `WEBHOOK_DELIVERY_HTTP_FAILED`、`WEBHOOK_DELIVERY_TRANSPORT_FAILED` 或异常类名。HTTP 状态码、下游正文、URL userinfo 和口令不写入该列，`GET /api/v1/notification-deliveries/` 返回这个字段。下面的语句不是迁移，执行前备份并把时间换成实际上线时刻。它幂等：白名单中的值不会被改写；已经写成 `LEGACY_DELIVERY_ERROR` 的行再次执行仍是同一个值。
+- 投递由 worker 进程（`python -m app.worker`）内的通知投递定时循环执行，默认随 worker 启用（`NOTIFICATION_DELIVERY_ENABLED=true`）。Helm `worker.enabled` 默认 false、Compose 在 `worker` profile 下，未启用 worker 时投递队列保持 pending，不会外呼。启用顺序与限制见[安装手册](install.md)「自动化 worker」。
+- `notification_deliveries.last_error` 只保存 `WEBHOOK_DELIVERY_HTTP_FAILED`、`WEBHOOK_DELIVERY_TRANSPORT_FAILED`、`CHANNEL_CREDENTIAL_UNDECRYPTABLE`（C-4：渠道凭据密文不可解密，fail-closed 不外呼）或异常类名。HTTP 状态码、下游正文、URL userinfo 和口令不写入该列，`GET /api/v1/notification-deliveries/` 返回这个字段。下面的语句不是迁移，执行前备份并把时间换成实际上线时刻。它幂等：白名单中的值不会被改写；已经写成 `LEGACY_DELIVERY_ERROR` 的行再次执行仍是同一个值。
 
   ```sql
   UPDATE notification_deliveries
@@ -942,15 +991,64 @@
     AND created_at < TIMESTAMPTZ '2026-10-10 00:00:00+00'
     AND last_error NOT IN (
       'WEBHOOK_DELIVERY_HTTP_FAILED',
-      'WEBHOOK_DELIVERY_TRANSPORT_FAILED'
+      'WEBHOOK_DELIVERY_TRANSPORT_FAILED',
+      'CHANNEL_CREDENTIAL_UNDECRYPTABLE'
     )
   ```
 
 配套 API 与错误码见 `docs/api-contract.md` 与 [通知渠道](notification-channels.md)。
 
+## 通知模板与投递报表（E-5a）
+
+设置页「通知订阅」分区新增「通知消息模板」「通知投递报表」两块，均按 `notifications:read` / `notifications:write` 显隐（写操作仅 write）：
+
+- **通知消息模板**：租户级 CRUD/启停（名称租户内唯一），按事件类型与适用渠道匹配（`*` 通配，多个命中取最早创建）。内容只允许白名单变量 `{{ event_type }}` / `{{ tenant_id }}` / `{{ resource_name }}` / `{{ resource_id }}` / `{{ actor_username }}`，缺失变量渲染为空串；非白名单占位、密钥类字段、表达式/模板引擎语法一律拒绝（400 `NOTIFICATION_TEMPLATE_INVALID_PLACEHOLDER`），不做任何代码执行。表单提供不落库渲染预览（`POST /api/v1/notification-templates/preview`）。命中模板时 IM 文本用渲染正文、站内信标题用渲染标题、WebHook/网关 payload 携带渲染结果；未命中保持既有内容零回归。标题 ≤240、正文 ≤4000，渲染输出脱敏并截断。
+- **通知投递报表**：`GET /api/v1/notification-deliveries/report` 按状态/渠道/事件类型/规则/时间窗口筛选，返回四态计数（不受状态筛选影响）、失败/死信数、尝试次数分布（0/1/2/3+）、最近 5 条失败（仅稳定错误码，不含 payload/凭据/收件人）与分页列表（limit 1..200）。旧投递列表 `GET /api/v1/notification-deliveries/` 契约不变。
+- 迁移 `e5a1a2b3c4d5`（接在 `c6v1a2b3c4d5` 后）新建 `notification_templates` 并为投递表补 `(tenant_id, created_at)` 复合索引。模板/报表不新增权限名，受限角色不扩权。
+- **未做项**：模板仅受限变量替换，不是完整模板语言（无条件/循环/过滤器）；真实渠道外呼渲染效果与多副本锁现场未验收。
+
+详见 [通知渠道](notification-channels.md)「消息模板（E-5a）」「投递报表（E-5a）」。
+
+## 自定义 SQL 报表（E-5b）
+
+审计页「报表中心」下方新增「自定义 SQL 报表」管理面板，按 `audit:read`（列表/运行）与 `audit:write`（创建/编辑/删除）显隐，受限角色不扩权：
+
+- **管理**：租户级创建/编辑/删除/运行自定义只读 SQL 报表（名称租户内唯一，重名 409 `SQL_REPORT_NAME_CONFLICT`）。列表/运行结果以表格展示，错误以稳定码提示。面板明确展示「只读 SELECT、白名单表列、必须 `tenant_id = :tenant_id`、行数上限 1000」限制提示。
+- **安全边界**：v1 仅允许单条只读 SELECT（禁 JOIN/CTE/子查询/UNION/多语句/注释/锁子句/DML/DDL/会话 SET）；仅白名单租户业务表 `assets`/`accounts`/`sessions`/`audit_events` 与逐表显式列白名单，禁敏感列（凭据/密钥/口令哈希/payload/metadata 等）与 `pg_*`/`information_schema` 系统目录；函数仅 `COUNT/SUM/MIN/MAX/AVG`。WHERE 必须含顶层 AND 的 `tenant_id = :tenant_id` 绑定谓词，拒绝 OR 绕过/字面量覆盖/跨列比较。创建与运行两处校验，运行期复校验 stored SQL 防绕过写入。
+- **执行**：SQL ≤4000 字符、列 ≤30、行 ≤1000（超出截断 `truncated=true`）；PG 只读事务 `SET LOCAL transaction_read_only = on` + `statement_timeout = 5000`。错误只回稳定码 `SQL_REPORT_INVALID`/`SQL_REPORT_FORBIDDEN`/`SQL_REPORT_TIMEOUT`/`SQL_REPORT_FAILED`，不回显 SQL 原文/DB 细节/业务数据。跨租户/不存在 404 `REPORT_NOT_FOUND`。
+- 迁移 `e5b1a2b3c4d5`（接在 `e5a1a2b3c4d5` 后）为 `report_definitions` 增可空 `sql_text` 列，不新增表、不新增权限名。内置模板与保存模板行为零回归。
+- **未做项**：不支持多表 JOIN/复杂 CTE/UNION/子查询；无 DB 级 RLS；真实 PG 大表性能现场未验收。
+
+详见 [平台治理](platform-governance.md)「自定义 SQL 报表（E-5b）」与 `docs/api-contract.md`。
+
+## 资源标签多资源类型（E-5c）
+
+设置页「资源标签」面板在既有资产标签基础上扩展按资源类型查看与维护绑定，按 `assets:read`（列表）与 `assets:write`（创建/编辑/删除/绑定）显隐，受限角色不扩权：
+
+- **支持矩阵**：`asset`（资产，整型 ID）、`account`（账号，整型 ID，受组织/团队/项目作用域约束）、`session`（会话，字符串 ID）。列表按类型展示资产数/账号数/会话数。
+- **维护绑定**：每行「绑定」打开弹层，选择资源类型后以标签式输入维护 ID 集合，**按类型整体替换**（幂等、去重、空集合清空该类型，不影响其它类型）。资产走旧 `PUT /labels/{id}/assets`，账号/会话走通用 `PUT /labels/{id}/bindings/{resource_type}`。标签创建/编辑（名称/颜色）/删除保持既有行为，删除一并清理全部类型绑定。
+- **安全边界**：标签管理权限沿用 `assets:*`，不新增权限名、不改 `SYSTEM_ADMIN_PERMISSIONS`/受限角色；绑定不改变对资源本身的操作权限。每个资源经 `scoped_select` 校验当前租户与作用域可见，跨租户/越界/不存在统一同码 404（`ASSET_NOT_FOUND`/`ACCOUNT_NOT_FOUND`/`SESSION_NOT_FOUND`）不泄露存在性；未知类型 400 `LABEL_RESOURCE_TYPE_UNSUPPORTED`、非法 ID 400 `LABEL_RESOURCE_ID_INVALID`。
+- **迁移**：不新增迁移（`resource_label_bindings` 已支持任意 `resource_type`/`resource_id`），唯一 head 与版本数不变、不新增表、不新增权限名、不新增运行时依赖。
+- **未做项**：不是全资源类型（仅 asset/account/session）；不做标签批量导入导出；绑定不写审计事件。
+
+详见 [平台治理](platform-governance.md)「资源标签」与 `docs/api-contract.md`「E-5c 资源标签多资源类型 API」。
+
+## 组织切换（E-5d）
+
+顶栏个人区域提供组织切换器（`aria-label="切换当前组织"`），在**当前租户内**切换激活组织，采用轻量归属模型（不新增成员表、不做任意成员邀请/退出）：
+
+- **使用**：切换器显示当前激活组织并列出可访问组织（仅当前租户 `status=active` 且可访问）。选择目标组织后调用 `POST /api/v1/tenancy/active-organization`，成功后刷新 `/api/v1/auth/me` 更新权限/菜单/当前组织，并以激活组织为 key 重挂载内容触发页面数据刷新。单个可访问组织时禁用切换；无可访问组织时不渲染切换器。加载态 `role="status"`、错误 `role="alert"`。
+- **可访问集合**：用户归属组织 ∪ 组织范围角色绑定（本人或启用用户组）对应的 active 组织；superuser 或内置 `system_admin` 系统范围有效绑定（含启用用户组）可见当前租户全部 active 组织。跨租户永不可见，禁用组织不出现。
+- **权限与数据**：组织范围角色绑定与对象权限仅匹配激活组织时生效；含组织/团队/项目列的数据模型（如账号）按激活组织过滤，团队/项目仅保留属于激活组织且同租户的记录。superuser/system_admin 的 `scope:tenant-wide` 租户级数据可见性不因切换收窄。
+- **审计**：每次实际切换写 `tenancy.organization.switched` 审计事件（资源类型 `organization`、资源 ID 为目标组织），metadata 仅 `from_organization_id`/`to_organization_id`，不含权限/凭据等敏感内容；同当前激活组织重复切换幂等，不重复递增版本/写审计。
+- **直接改库注意**：切换在同一事务递增 `users.permissions_version`，旧 JWT 下一次请求实时重解析。若直接改库变更 `users.active_organization_id` 或组织归属/绑定，须手动递增受影响用户的 `permissions_version`（SQL 见下「权限即时生效」），否则旧令牌可能沿用旧组织权限快照。直接写入的 `active_organization_id` 若失效（组织停用/绑定撤销），认证边界自动回退归属组织或 `null`。
+- **迁移**：新增 `users.active_organization_id`（nullable `String(64)`，迁移 `e5d1a2b3c4d5`），不新增表，存量无需回填。升级与回滚见[安装手册](install.md)「E-5d 升级说明」。
+
+详见 [RBAC](rbac.md)「组织切换（E-5d）」与 `docs/api-contract.md`「E-5d 组织切换 API」。
+
 ## License / Edition
 
-`GET /api/v1/admin/license-summary` 只允许 `admin` 读取当前 configured/effective edition、license status、启用能力和禁用能力。若已通过 `POST /api/v1/admin/license-config` 写入持久化配置，摘要优先读取 DB 中的激活配置；否则回退环境变量。
+`GET /api/v1/admin/license-summary` 只允许 `license:manage` 权限（仅 system_admin 持有）读取当前 configured/effective edition、license status、启用能力和禁用能力。若已通过 `POST /api/v1/admin/license-config` 写入持久化配置，摘要优先读取 DB 中的激活配置；否则回退环境变量。
 
 前端 Settings 页已提供最小 License lifecycle 表单，可选择 `community` / `enterprise`，以及 `hmac` / `ed25519` / `external-http` verifier，并提交 license key、signing secret 或公钥到 `POST /api/v1/admin/license-config`。`external-http` 模式只通过页面提交 opaque license key；HTTPS validation endpoint 和 service token 仍从环境读取，不通过页面提交或写入 DB。提交后页面只刷新脱敏 `LicenseSummary`，不会展示请求中的 license key、signing secret、公钥或原始 payload。
 
@@ -977,7 +1075,9 @@ External license service evidence 固定在 `docs/site/fixtures/license-operatio
 
 ## 审计与报表
 
-- `audit_events.siem_delivery_error` 只保存 `SIEM_DELIVERY_FAILED` 或异常类名。hash chain 排除 `siem_delivery_*`，只改这一列不破坏 hash。下面的语句不是迁移，执行前备份并把时间换成实际上线时刻。它幂等：白名单中的值不会被改写；已经写成 `LEGACY_SIEM_DELIVERY_ERROR` 的行再次执行仍是同一个值。
+- 通用审计写接口已移除（B-6）：`POST /api/v1/audits/events`、`POST /api/v1/audits/operate-logs`、`POST /api/v1/audits/activity-logs` 不再存在（405/404），审计事件仅由服务端内部钩子写入；`audit:write` 不再对应任意审计事件写入，仍用于报表目录创建等既有语义。连接器文件传输入库（`POST /api/v1/connectors/{connector_id}/file-transfers`）保持可用，metadata 全部由服务端构造。
+- SIEM 投递边界仍是桩（B-6 明确声明，S-07）：默认未配置时当前事件不会离开本系统。未配置真实投递时事件状态为 `not_configured`（未投递/未配置），`siem_delivery_error` 为 null、不写重试时间、投递尝试为 0。原 `force_siem_failure` 测试钩子已移除，metadata 不再影响投递行为。C-3 起投递经 outbox 异步解耦：注入已配置客户端时创建只落库 `pending`，worker 循环投递成功才 `delivered`、失败才 `failed`、超限进 `dead_letter`（见下方「审计账本加固」）。真实远端 SIEM 端点尚未实现与验收（后续独立任务，不在 C-5 实现；C-5 已落地生产配置护栏与 outbox 事务外投递）。审计页「SIEM failed」卡片只统计 `failed`，`not_configured` 时显示 0 不代表投递健康。
+- `audit_events.siem_delivery_error` 只保存 `SIEM_DELIVERY_FAILED` 或异常类名。hash chain 排除 `siem_delivery_*`，只改这一列不破坏 hash。下面的语句不是迁移，执行前备份并把时间换成实际上线时刻。它幂等：白名单中的值不会被改写；已经写成 `LEGACY_SIEM_DELIVERY_ERROR` 的行再次执行仍是同一个值。该清洗仅约束落库错误值，不代表已有真实 SIEM 投递。
 
   ```sql
   UPDATE audit_events
@@ -990,21 +1090,75 @@ External license service evidence 固定在 `docs/site/fixtures/license-operatio
   ```
 - 审计日志页展示当前租户事件列表和报表摘要。操作日志、改密日志、作业日志仍是原来的三个标签，新到旧排列，空态为「还没有记录」。操作日志的资源显示为「资产 · 名称」或「账号 · 名称」（名称在写入时保存）；改密日志里，轮换的账号显示为「账号名 @ 资产名」，自助改密显示「登录密码」，方式是自助改密或轮换；作业日志的 Playbook 带名称，检查模式追加「（检查模式）」，临时命令显示「临时命令」。这三个标签没有过滤、导出或详情抽屉。
 - 活动日志列出登录、登出和强制下线，按时间倒序分页，第一页是最新记录。登录失败的用户名后有灰字「（尝试）」，不是链接。结果列区分成功和失败，不显示失败原因，也不显示浏览器标识。
-- 「登录会话」只列出本次进程在 Redis 里登记的登录，按签发时间倒序分页。页头说明会话缓存重启后列表会清空，历史要看活动日志。刷新会把同一 `sid` 的会话记录和租户索引续到新 refresh 的寿命。记录已经不在时，按这次刷新的用户和租户补上；没有 `sid` 的旧 refresh 第一次刷新也会补上。Redis 写失败时这次刷新不签发新令牌。管理员可以强制下线，包括自己的当前会话；下线后该 `sid` 的访问令牌和 refresh 立即失效。踢自己会回到登录页。非管理员看不到操作列。Redis 不可用时不能登录、不能列出或踢下线。Redis 丢数据后，已踢下线的标记也会消失，对方在令牌过期前可能恢复访问；这时以活动日志为准，必要时让用户重新登录并再次下线。经反向代理时，列表里的 IP 是代理地址。
+- 「登录会话」只列出本次进程在 Redis 里登记的登录，按签发时间倒序分页。页头说明会话缓存重启后列表会清空，历史要看活动日志。刷新接口 `POST /api/v1/auth/token/refresh` 接受 JSON body 里的 `refresh_token`（非浏览器客户端）或登录时写入的 HttpOnly cookie（浏览器，C-7）；query 传参不是有效凭据，不签发。刷新成功会轮换签发新的一对 access/refresh：同一 `sid` 的会话记录和租户索引续到新 refresh 的寿命，旧 refresh 立即拉黑失效。记录已经不在时，按这次刷新的用户和租户补上；没有 `sid` 的旧 refresh 第一次刷新也会补上。Redis 写失败时这次刷新不签发新令牌。已轮换/已拉黑的旧 refresh 再次使用按重用处理：统一 401，该 `sid` 的所有 access 和 refresh 一并吊销，活动日志写 `auth.refresh.reused`（不含令牌原文）。登出 `POST /api/v1/auth/logout` 允许已过期的 access token（仍校验签名与会话归属），access 过期的用户也能吊销自己的会话；控制台已接入自动刷新：业务请求 401 时 single-flight 刷新并重试一次，刷新失败清理本地会话回到登录页，详见 [API 文档](api.md)。管理员可以强制下线，包括自己的当前会话；下线后该 `sid` 的访问令牌和 refresh（含轮换后新签发的）立即失效。踢自己会回到登录页。非管理员看不到操作列。Redis 不可用时不能登录、不能列出或踢下线。Redis 丢数据后，已踢下线的标记也会消失，对方在令牌过期前可能恢复访问；这时以活动日志为准，必要时让用户重新登录并再次下线。经反向代理时，列表里的 IP 是代理地址。
 - 「在线 PAM 会话」是资产连接会话，不是登录会话。接口仍是 `GET /api/v1/audits/online-sessions`。
 - 资产创建、更新、删除，账号创建、更新，以及发起凭据轮换，会在业务提交成功后写入操作日志。账号更新只记录改了哪些字段，不记录字段值。审计写失败不会让已经成功的操作返回 500。
 - 审计页「报表中心」可运行 `audit-summary` / `soc2-access` 模板，结果不含 metadata / message / resource_id / session_id。
 - SOC2 合规报表导出只返回事件 ID、hash chain 边界、签名和 WORM 归档元数据，不返回原始 metadata、message、resource_id 或 session_id 明细。
-- 正式 #t54 云签章配置 `COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms`（AWS KMS MAC）。`external-hmac` / `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` 仅开发边界，**不算**云 KMS 签章。篡改报表摘要后 `verify` 必须失败。
+- 正式 #t54 云签章配置 `COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms`（AWS KMS MAC）。`external-hmac` / `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` 仅开发边界，**不算**云 KMS 签章；C-5 起生产（`APP_ENV=production`）强制 `aws-kms`，配置 `local-hmac`/`external-hmac` 启动即失败。篡改报表摘要后 `verify` 必须失败。
 - 设置页提供用户偏好、资源标签、白名单系统配置和泄露密码库（只展示 SHA-256）。
 - 本地密码历史：自助改密与管理员重置本地影子时拒绝复用当前或近 5 条；错误文案「不能使用最近用过的密码」；响应不回显 hash。
+
+### 审计账本加固（C-3）
+
+- **配置**：`AUDIT_CHAIN_HMAC_SECRET` 为审计链专用 HMAC 密钥，独立于 `SECRET_KEY`。生产（`APP_ENV=production`）必须显式设置且 ≥32 字符、不同于 `SECRET_KEY`，缺省/弱值/复用都会启动失败；开发/测试留空时用代码内公开的确定性常量。Helm 经 `secret.auditChainHmacSecret`（或 `existingSecret` 的 `AUDIT_CHAIN_HMAC_SECRET` 键）注入。`AUDIT_CHAIN_ANCHOR_EVERY_N_EVENTS`（默认 1，最小 1）控制每 N 条事件同事务锚定一次，首条必锚定。`AUDIT_SIEM_DELIVERY_*` 控制 outbox 循环（`AUDIT_SIEM_DELIVERY_ENABLED` 默认 true、interval 30s、batch 20、timeout 5s、max_attempts 3、retry 300s、锁 TTL 120000ms，锁 TTL 必须大于 batch×timeout×1000）。
+- **迁移**：`c3v1a2b3c4d5`（接在 `b7v1a2b3c4d5` 后，C-6 前为唯一 head）为 `audit_events` 增加 `hash_algorithm`（存量行 server_default `sha256`，新事件 `hmac-sha256`），并新建 `audit_chain_anchors` 锚定表（`UNIQUE(tenant_id, sequence_number)`）。downgrade 删锚定表与算法列，不删事件行；回滚后新链校验与锚定随之失效，回滚前评估。
+- **运维校验**：`python -m app.cli verify-audit-chain --tenant-id <id>` 只读校验整条租户链（序号连续、哈希衔接、按算法重算、锚定一致）。输出只含计数、稳定问题码、序号与事件/锚定 ID；一致退出码 0，异常退出码 1。纯 legacy 链（C-3 前写入、无锚定）不报 `ANCHOR_MISSING`。
+- **排障**：`AUDIT_CHAIN_EVENT_HASH_MISMATCH` 表示某行内容被改或密钥不匹配（换密钥后旧 HMAC 行无法用新密钥重算，见 runbooks 密钥轮换）；`AUDIT_CHAIN_TAIL_TRUNCATED`/`AUDIT_CHAIN_ANCHOR_EVENT_MISMATCH` 表示尾部事件被删或回滚；`AUDIT_CHAIN_APPEND_CONFLICT` 表示并发首写重试耗尽（未写入、链未破坏，调用方按审计失败语义记日志）。`dead_letter` 事件不再自动重试，需人工核查下游后处置。
+
+### 字段加密密钥与 fail-closed（C-4）
+
+- **配置**：`FIELD_ENCRYPTION_KEYS` 是字段加密专用密钥环（`key_id=密钥材料` 逗号分隔），独立于 `SECRET_KEY`，覆盖 `users.totp_secret`、`oidc_providers.client_secret_encrypted`、`oauth2_providers.client_secret_encrypted`、`radius_providers.secret_encrypted`、`webhook_endpoints.credential_encrypted`。key_id 限 `[A-Za-z0-9_-]{1,32}`（`legacy` 保留）；密钥材料必须是 32 字节（64 位 hex 或 base64/base64url）。生产必须显式设置：缺失、弱值（可枚举字节）、与 `SECRET_KEY` 相同或同源（`sha256(SECRET_KEY)`）都启动失败；开发/测试留空时用代码内公开的确定性常量，不静默降级为 `SECRET_KEY` 派生或无密钥。`FIELD_ENCRYPTION_ACTIVE_KEY_ID` 指定新密文使用的 key（单密钥可留空，多密钥必填）。Helm 密钥只进 Secret（`secret.fieldEncryptionKeys`），key_id 与 legacy 开关进 ConfigMap。启动校验失败只输出稳定码与配置项名（`Settings` 已设 `hide_input_in_errors`），不把密钥材料或 `SECRET_KEY` 回显进异常文本与 stderr。
+- **密文格式**：新写入固定 `v1:<key_id>:<base64url(nonce||ciphertext)>`，AES-256-GCM AEAD、随机 12 字节 nonce；解密按密文自带 key_id 在密钥环中选密钥。空字符串/NULL 语义不变（原样返回，不算错误）。
+- **存量兼容**：无前缀 legacy 密文（`base64url(nonce||ct)`，密钥 `sha256(SECRET_KEY)`）在 `FIELD_ENCRYPTION_LEGACY_ENABLED=true`（默认）时仍可读，升级不会让既有 TOTP/OIDC/OAuth2/RADIUS/通知凭据失效。`FIELD_ENCRYPTION_LEGACY_KEY` 可显式指定 legacy 密钥材料。**废除条件**：`rotate-field-encryption --dry-run` 报告 `rotated=0` 且 `failed=0`（即无 legacy/旧 key 存量）后，才可移除旧 key 或把开关设为 `false`；此后 legacy 密文按解密失败拒绝。
+- **fail-closed 语义**：`decrypt_field` 失败不再静默返回密文，而是抛 `FieldDecryptionError`，消息只有稳定码（`FIELD_CIPHERTEXT_MALFORMED`/`FIELD_KEY_UNKNOWN`/`FIELD_DECRYPTION_FAILED`/`FIELD_LEGACY_DECRYPTION_DISABLED`），不含密钥、明文或原始密文。各调用点对外口径：TOTP 校验按验证码错误拒绝（`verify_totp` 返回 False，启用/停用 TOTP 报「TOTP 验证码错误」）；RADIUS 回落按「用户名或密码错误」401 且不向 RADIUS 服务器发包；OIDC 回调失败重定向并在服务端记 `OIDC_CLIENT_SECRET_UNDECRYPTABLE`；OAuth2 start/callback 失败重定向并记 `OAUTH2_CLIENT_SECRET_UNDECRYPTABLE`；邮件/短信 MFA 网关报 `EMAIL_MFA_CHANNEL_UNAVAILABLE`/`SMS_MFA_CHANNEL_UNAVAILABLE` 且不外呼；通知渠道投递报 `CHANNEL_CREDENTIAL_UNDECRYPTABLE`，按既有重试/死信处置，`notification_deliveries.last_error` 只留该稳定码。任何路径都不会把密文当秘密继续认证或连接。
+- **迁移与列宽**：C-4 不新增迁移（C-4 当时唯一 head 为 `c3v1a2b3c4d5`，C-6 起为 `c6v1a2b3c4d5`）。已验证 `users.totp_secret` 的 `String(200)` 足够：TOTP 种子固定 32 字符，最长 key_id（32 字符）下密文约 116 字符；其余加密列都是 `Text`。
+- **轮换与重加密**：`python -m app.cli rotate-field-encryption [--dry-run] [--batch-size N]`（默认 200）按主键分批扫描上述五列，把 legacy/旧 key 密文用 active key 重加密；已是 active key 的跳过，重复执行无副作用。同 key 密文会做**只验不改**的 AEAD 校验：解不开的损坏行计入 `failed` 与稳定码（不算 `current`，dry-run 同样识别），因此「dry-run `rotated=0` 且 `failed=0`」不会被损坏密文骗过。单行解密失败只计数并保留原值，批内成功行照常提交；扫描后值被并发改写时乐观守卫不命中、不覆盖。输出只含表名/列名、计数与稳定码，不含密文、明文、密钥材料或 key_id；存在失败行退出码 1。完整步骤与旧密钥废除前置条件见 [runbooks](runbooks.md)「字段加密密钥轮换与存量重加密（C-4）」。
+- **边界**：其它仍由 `SECRET_KEY` 派生的用途不在 C-4 范围内（SSH CA master key、账号备份封存、邮件/短信验证码 HMAC、本地 KMS fallback、`session_runtime`/worker 装配传参），语义未改，保留为后续独立密钥化任务（各有存量数据/签名兼容约束）；清单与归属结论见任务书第 4 节第 50 条。合规报表 `local-hmac` 签章的生产使用已由 C-5 禁止（见下节），开发/测试边界保留。
+
+### 合规报表生产护栏（C-5）
+
+- **生产强制**：`APP_ENV=production` 时 `COMPLIANCE_REPORT_SIGNER_PROVIDER` 必须 `aws-kms`（拒绝 `local-hmac`/`external-hmac`），`COMPLIANCE_REPORT_WORM_ARCHIVE_PROVIDER` 必须 `external-http`（拒绝 `memory`）。`external-http` 启动即校验 `COMPLIANCE_REPORT_WORM_ARCHIVE_URL` 为 `https://`、`COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN` 非空、`COMPLIANCE_REPORT_WORM_ARCHIVE_TIMEOUT_SECONDS > 0`；`aws-kms` 必填 key_id/region（可回落 `KMS_KEY_ID`/`KMS_AWS_REGION`）、endpoint 设置时 HTTPS、MAC 算法非空。任一不满足启动 fail-fast，报错只含配置项名与稳定说明，不回显密钥材料。开发/测试维持 `local-hmac` + `memory` 默认。**Compose 生产部署必须在 `.env` 显式设置 `APP_ENV=production`**（compose 不内置该默认，`.env.example` 为本地开发示例；未显式设置则护栏不生效、仍是开发默认），见 [install.md](install.md)「合规报表生产护栏（C-5）」。
+- **Helm 分流**：非敏感配置经 `config.complianceReport*` 进 ConfigMap；`COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN` 与 `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` 只经 `secret.complianceReportWormArchiveToken`/`secret.complianceReportExternalHmacSecret`（或 `existingSecret` 同名键）进 Secret。chart 默认生产安全形态（signer `aws-kms`、WORM `external-http`），必填运维值未填写时启动（含 migrate hook Job）fail-fast。配置表见 [install.md](install.md)「合规报表生产护栏（C-5）」。
+- **SIEM outbox 事务边界**：worker 按「短事务 claim+commit → 事务外投递 → 短事务更新」处理（C-3 审核 P2-1 修复）：claim 递增 `siem_delivery_attempts` 并写可见性窗口后提交释放行锁，外部投递期间不持有数据库行/表锁，同租户审计追加不被慢外呼阻塞；更新只写 `siem_delivery_*` 列不改链字段。at-least-once 保持：投递后写回前崩溃的行在可见性窗口到期后重投（接收方按事件 id 去重）；尝试预算耗尽的崩溃残留行在 claim 阶段直接进 `dead_letter`。真实远端 SIEM HTTP/syslog/Kafka 端点仍是后续独立任务（不在 C-5 实现），内置桩 `not_configured` 诚实语义不变。
+- **剩余边界**：其它 `SECRET_KEY` 派生用途（SSH CA master key、账号备份封存、邮件/短信验证码 HMAC、本地 KMS fallback、装配传参）保留为后续独立密钥化任务，语义未改（任务书第 4 节第 50 条）；历史存量 `delivered` 行（旧 no-op 桩虚报）未清洗；WORM 外部归档与云签章的现场 CMK/端点证据未验收。
+
+### 连接器信任模型与 enrollment token（C-6）
+
+- **强制注册**：受信任连接器只能凭一次性 enrollment token 注册。管理端 `POST /api/v1/connectors/enrollment-tokens`（`connectors:write`，按调用者租户）签发，连接器 `POST /api/v1/connectors/enroll` 凭 token 注册（无需管理 JWT，租户来自 token）。旧 `POST /api/v1/connectors/` 免 token 直建路径已移除（405/404），管理端不能再无 token 直建受信任连接器。完整流程与错误码见[连接器信任模型](connectors-trust.md)。
+- **摘要存储与一次性**：新表 `connector_enrollment_tokens`（迁移 `c6v1a2b3c4d5`，当前唯一 head，接在 `c3v1a2b3c4d5` 后）只存 SHA-256 摘要（`token_digest` 唯一约束），永不存明文。明文 token（前缀 `jge_`）仅在签发响应返回一次。注册经条件 UPDATE（`used_at IS NULL`）原子消费，同一 token 并发只放行一个；校验/写库失败回滚不消耗。downgrade 删该表，不删已注册连接器。
+- **绑定强制**：token 可绑定 name/environment/公钥指纹/mTLS 证书指纹/attestation nonce/digest；注册请求必须提供且完全匹配。attestation 绑定时 nonce 与 digest 必须同时出现且都匹配。token 未绑定 mTLS/attestation 时注册请求自报这些字段一律拒绝。公钥/mTLS 指纹须带 `sha256:` 前缀。稳定码：`INVALID_ENROLLMENT_TOKEN`/`ENROLLMENT_TOKEN_EXPIRED`（401）、`ENROLLMENT_TOKEN_ALREADY_USED`（409）、`ENROLLMENT_TOKEN_BINDING_MISMATCH`/`CONNECTOR_ATTESTATION_MISMATCH`（403）、`CONNECTOR_ATTESTATION_REQUIRED`/`INVALID_CONNECTOR_FINGERPRINT`/`INVALID_CONNECTOR_MTLS_FINGERPRINT`（400）。错误与日志不回显 token 明文或私钥；注册响应只含 `mtls_bound`/`attestation_bound` 布尔。
+- **审计与 SDK**：签发 best-effort 写 `connector.enrollment_token.issued`（只记租户/到期/绑定布尔，不含 token/摘要），审计失败不阻断签发。`ConnectorSdkClient.issue_enrollment_token` 用管理 token 签发，`enroll` 凭 token 注册且不发送管理 bearer，`heartbeat`/`rotate_key` 保持管理 token；SDK 异常不回显 token。
+- **边界**：attestation 是注册期 nonce/digest 绑定，非硬件远程证明；传输层 mTLS 终止与指纹透传由部署/网关承担；会话 connection token 签发路径未在本切片改造；过期 token 定时清理未做。
+
+## 控制台页面模块结构与路由按需加载（E-3a）
+
+E-3a（评估基线 Q-04/Q-05 前端部分）把两个巨型页面拆为子模块，并在路由级做 code-splitting。**行为、接口调用、权限判断、DOM 文案与可访问名称零变化**；本节只描述代码组织与构建产物口径。
+
+- 模块布局：
+  - `frontend/src/pages/SettingsPage.tsx` 只保留页面组合、顶栏与权限判定（各面板显隐仍按 `is_superuser`/权限字符串判定，辅助函数在 `pages/settings/permissions.ts`）。子模块位于 `frontend/src/pages/settings/`：`RuntimeSummaryCards.tsx`（运行时/安全/部署摘要卡）、`LicenseSummaryCard.tsx`（License 摘要与配置表单）、`EndpointRoutingPanel.tsx`、`AccountTemplatePanels.tsx`、`ZonePanels.tsx`、`OverlayAclPanels.tsx`（三类 overlay ACL）、`overlayAclShared.ts`（ACL 类型/选项/文案辅助），以及既有的 OIDC/OAuth2/RADIUS/安全密钥/治理/通知/审批流/用户/用户组面板。
+  - `frontend/src/pages/AssetsPage.tsx` 只保留页面组合与管理/连接切换、管理权限判定，并继续具名导出 `WIRED_CONNECT_PROTOCOLS`、`isWiredConnectProtocol`、`connectProtocolsForPlatform`、`connectProtocolsForAsset`、`k8sConnectBlockedCopy`（自 `pages/assets/connectProtocols.ts` re-export，兼容既有引用）。子模块位于 `frontend/src/pages/assets/`：`AssetConnectPanel.tsx`（连接视图/收藏/K8s 建连弹层）、`AssetManagePanel.tsx`（树与工作区组合）、`NodeWorkspace.tsx`、`DirectAssetsTab.tsx`、`WhoCanConnectTab.tsx`、`AddGrantModal.tsx`、`CreateNodeButton.tsx`、`connectProtocols.ts`、`treeUtils.ts`（`buildTree`/`impactCopy`）。
+- 路由按需加载：`frontend/src/App.tsx` 对 9 个受保护路由页面用 `React.lazy` + 每路由独立 `Suspense` 边界懒加载，fallback 为 `role="status"` 的可访问加载态（「页面加载中…」），懒加载期间保留 AppShell 导航不整页闪烁。**登录页保留在入口 chunk 同步加载**（未认证首屏即登录页，避免再等一次动态加载）。
+- 构建 chunk 口径：`npm run build` 后入口 JS 约 24 kB（gzip 约 8 kB），各路由页面为独立 chunk（如 `AssetsPage-*.js`、`SettingsPage-*.js`）；vendor 经 `vite.config.ts` `manualChunks` 拆为 `vendor-react`（react/react-dom/router）、`vendor-antd`（antd 及其 rc-*/dayjs 等依赖）、`vendor-guacamole`（图形回放）。`chunkSizeWarningLimit` 按实测最大 vendor chunk 留少量余量设定（当前 1200 kB），不用超大阈值掩盖单 chunk 过大。CSP `script-src 'self'` 下动态 chunk 同源加载，E2E `route-chunks.spec.ts` 断言未访问路由的 chunk 不提前加载、访问后同源 200。
+- 未做项：不做视觉回归/截图基线、不做移动端响应式重设计、不做 vendor 以外精细打包调优；真实生产 nginx/HTTP2/弱网下动态 chunk 首屏与缓存未现场验收。无障碍基线与管理界面分区体验属 E-3b。
+
+## 无障碍基线与管理界面分区（E-3b）
+
+E-3b（评估基线 Q-05）在 E-3a 拆分后的模块结构上补齐控制台无障碍基线与管理界面分区体验。**不改后端接口与权限语义**；菜单收敛（C-7）、登录令牌模型与 refresh 行为（B-2）保持不变。
+
+- Landmark 与键盘：`AppShell` 提供 `<nav aria-label="主导航">` 与 `<main>` landmark（antd `Layout.Content` 本身渲染 `main`，id `jg-main-content`、`tabIndex=-1` 可聚焦）。页首有 skip-to-content 链接「跳到主要内容」（`.jg-skip-link`，平时视觉隐藏、键盘聚焦可见），回车把焦点移入主要内容区。当前路由菜单链接带 `aria-current="page"`。全局 `:focus-visible` 提供可见焦点环（鼠标点击不显示）。路由懒加载 fallback 为 `role="status"`；会话恢复/用户加载态用 `aria-live="polite"` 加可读文案「正在恢复登录状态…」。
+- 仅图标控件与装饰图标：收藏星标按钮带 `aria-label`（收藏/取消收藏），账号托管/SSH CA 等操作按钮带 `aria-label` 或可见文字；按钮内装饰性图标与菜单图标 `aria-hidden`，避免读屏重复播报。资产页管理/连接切换（Segmented）带 `aria-label="资产视图切换"`，当前态由各选项 `aria-checked` 表达。
+- 表单与反馈：登录页表单 label 由 antd Form 正确关联，错误提示 `role="alert"`，提交期间有 `role="status"` 可读状态；加载/空态 `role="status"`（`StatusView`），错误态 `role="alert"`。所有经 `useApiMessage` 的保存/操作 toast（License 保存、SSO 保存、通知渠道等）同步播报到全局 `aria-live="polite"` 区（`components/LiveRegion.tsx`），视觉提示不丢失。弹窗/抽屉均有可访问名称；图形重放弹层用隐藏标题头（`title="图形会话重放窗口"` + `styles.header display:none`）给 `role="dialog"` 命名，外观不变。
+- Settings 分区导航：系统设置页顶部新增 `<nav aria-label="设置分区导航">`，分区按钮带 `aria-controls` 指向分区容器、当前分区 `aria-current="true"`；键盘 Tab 聚焦、Enter 激活、左右方向键在分区间移动焦点；激活后滚动定位到分区第一张卡片。分区按既有权限判定过滤显隐（运行摘要/治理策略/部署摘要/通知订阅常显；单点登录、账号模板管理、审批流管理、管理员维护、用户组管理、网域与 ACL 按权限显示）。分区容器 `.jg-settings-section` 用 `display:contents`，卡片仍是原网格布局项，**全部既有卡片渲染顺序、权限过滤与行为不变**。分区 id：`settings-overview`、`settings-sso`、`settings-governance`、`settings-deployment`、`settings-templates`、`settings-tickets`、`settings-notifications`、`settings-admins`、`settings-groups`、`settings-acls`。
+- 已知未做项：不做全站 WCAG 2.1 AA 逐条审计与 axe 类自动扫描（列后续，避免新增依赖与范围膨胀）；屏幕阅读器（NVDA/VoiceOver）真实设备、高对比模式、移动端触控/响应式未现场验收；未做动态对比度/全页面人工无障碍走查。测试口径见 [测试指南](testing.md)「无障碍基线与管理界面分区（E-3b）」。
 
 ## 运维门禁
 
 - 本地快速检查优先运行 `git diff --check`。
-- 后端改动运行 `ruff check .`、`mypy app` 和 `pytest -q`。
+- 后端改动在 `uv sync --frozen --extra dev` 重建的锁定环境里运行 `ruff check .`、`mypy app` 和 `pytest -q`；依赖或 dev 工具版本变更后须 `uv lock` 刷新并通过 `uv lock --check`（C-1，见 [安装手册](install.md)「本地开发与依赖锁定」）。
 - 前端改动运行 `npm run lint`、`npm run typecheck`、`npm test -- --run` 和 `npm run build`。
 - 部署/Helm 改动运行 `docker compose config`、`helm lint deploy/helm/janusgate` 和相关 Phase 5 smoke 脚本。
+- 迁移与真库门禁（C-2）：`scripts/check-migrations.sh` 默认走临时 sqlite；设 `JANUSGATE_PG_MIGRATION_URL` 时对真实 PG16 执行 upgrade head → alembic check → downgrade base 并校验 GIN 表达式索引/租户列真实建/删。CI backend-quality 带 PG16+Redis7 service，pytest 设 `JANUSGATE_REQUIRE_REAL_SERVICES=1` 强制 `tests/test_real_services_integration.py` 真实执行（无服务即失败，非 skip）；本地无服务时优雅跳过。详见 [安装手册](install.md)「真实 PG/Redis 集成测试（C-2）」与 [runbooks](runbooks.md)「真实 PG/Redis 门禁与集成测试（C-2）」。
 
 ## 截图证据
 

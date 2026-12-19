@@ -35,7 +35,9 @@ async def test_sqlalchemy_secret_record_store_persists_envelope_records(
             record_store=SqlAlchemySecretRecordStore(session),
         )
 
-        secret = await provider.create_secret(name="root-password", plaintext="S3cret!")
+        secret = await provider.create_secret(
+            name="root-password", plaintext="S3cret!", tenant_id="tenant-a"
+        )
         await session.commit()
 
     async with session_factory() as session:
@@ -43,6 +45,7 @@ async def test_sqlalchemy_secret_record_store_persists_envelope_records(
             select(SecretRecordModel).where(SecretRecordModel.id == secret.id)
         )
         assert stored_model is not None
+        assert stored_model.tenant_id == "tenant-a"
         assert stored_model.ciphertext != "S3cret!"
         assert stored_model.encrypted_data_key is not None
 
@@ -51,4 +54,4 @@ async def test_sqlalchemy_secret_record_store_persists_envelope_records(
             record_store=SqlAlchemySecretRecordStore(session),
         )
 
-        assert await reloaded_provider.unwrap(secret.id) == "S3cret!"
+        assert await reloaded_provider.unwrap(secret.id, tenant_id="tenant-a") == "S3cret!"

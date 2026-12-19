@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy import func, select
@@ -36,7 +36,7 @@ from app.core.deps import (
     _coerce_timestamp as coerce_token_timestamp,
 )
 from app.core.deps import (
-    current_user,
+    current_login_user,
     forget_kept_login_session,
     get_redis,
     login_session_id,
@@ -46,6 +46,7 @@ from app.core.exceptions import LOGIN_RATE_LIMITED_RESPONSES
 from app.core.security import decode_token
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
+from app.rbac.permissions import require_permission_or_403
 from app.schemas.auth import TokenResponse
 from app.services.auth import AuthService
 from app.services.email_mfa import consume_email_code
@@ -56,6 +57,11 @@ from app.services.login_rate_limit import (
     mfa_attempt_username,
     note_username_failure,
     raise_for_login_rate_limit,
+)
+from app.services.login_sessions import (
+    LoginSessionUnavailableError,
+    consume_totp_replay,
+    revoke_other_user_sessions,
 )
 from app.services.mfa_method import (
     SECURITY_KEY,
@@ -215,8 +221,7 @@ class AdminClearResponse(BaseModel):
 
 
 def _require_admin(user: dict[str, Any]) -> None:
-    if "admin" not in user.get("permissions", []):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+    require_permission_or_403(user, "security-keys:manage")
 
 
 def _actor(user: dict[str, Any] | User, *, tenant_id: str | None = None) -> dict[str, Any]:
@@ -512,7 +517,7 @@ async def _peek_step_up(redis: Redis, token: str, *, user_id: int, purpose: str)
 @router.get("/", response_model=SecurityKeyListResponse)
 async def list_security_keys(
     db: AsyncSession = Depends(get_read_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SecurityKeyListResponse:
     rows = await _user_keys(db, int(user["id"]))
     items = [SecurityKeyItem(id=row.id, name=row.name, created_at=row.created_at) for row in rows]
@@ -524,7 +529,7 @@ async def step_up_options(
     data: StepUpOptionsRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> StepUpOptionsResponse:
     del data
     account = await _load_current_user(db, user)
@@ -548,7 +553,7 @@ async def step_up_options(
 async def step_up_send(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> dict[str, str]:
     account = await _load_current_user(db, user)
     method = _current_method(account)
@@ -566,7 +571,7 @@ async def step_up(
     data: StepUpRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> StepUpResponse:
     account = await _load_current_user(db, user)
     method = _current_method(account)
@@ -578,6 +583,9 @@ async def step_up(
     try:
         if method == "totp":
             if not await AuthService.verify_totp(db, account.id, data.code):
+                raise ValueError("PASSKEY_STEP_UP_INVALID")
+            # TOTP 全局防重放（C-8）：与登录 2FA 共用用户+验证码摘要标记。
+            if not await consume_totp_replay(redis, user_id=account.id, code=data.code):
                 raise ValueError("PASSKEY_STEP_UP_INVALID")
         elif method == "sms":
             if not await consume_sms_code(redis, user_id=account.id, code=data.code):
@@ -600,6 +608,9 @@ async def step_up(
             await db.commit()
         else:
             raise ValueError("PASSKEY_STEP_UP_INVALID")
+    except LoginSessionUnavailableError:
+        # TOTP 防重放 Redis 不可用：fail-closed，不放行 step-up，不泄露内部细节。
+        raise HTTPException(status_code=400, detail=VERIFY_FAIL) from None
     except (ValueError, json.JSONDecodeError) as exc:
         await _audit(
             actor=_actor(account),
@@ -623,7 +634,7 @@ async def register_options(
     data: RegisterOptionsRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> RegisterOptionsResponse:
     account = await _load_current_user(db, user)
     await _peek_step_up(redis, data.step_up_token, user_id=account.id, purpose="register")
@@ -647,7 +658,7 @@ async def register_security_key(
     request: Request,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SecurityKeyItem:
     account = await _load_current_user(db, user)
     await _peek_step_up(redis, data.step_up_token, user_id=account.id, purpose="register")
@@ -707,6 +718,22 @@ async def register_security_key(
             await forget_kept_login_session(redis, user_id=account.id)
         raise HTTPException(status_code=409, detail=ALREADY_REGISTERED) from None
     await db.refresh(row)
+    if kept_sessions is not None:
+        # 截止线已随 DB 提交生效；此处才清理该用户其它 login-session 键与租户索引成员，
+        # 保留当前会话。提交失败不会走到这里。清理失败只记异常类名，不破坏登记成功语义。
+        _, keep_sid = _bearer_access_session(request)
+        if keep_sid:
+            try:
+                await revoke_other_user_sessions(
+                    redis,
+                    user_id=account.id,
+                    tenant_id=str(account.tenant_id or "default"),
+                    keep_sid=keep_sid,
+                )
+            except Exception as exc:
+                logger.error(
+                    "security key session cleanup failed (%s)", type(exc).__name__
+                )
     await _consume(redis, f"security-key:step-up:{data.step_up_token}")
     await _audit(
         actor=_actor(account),
@@ -735,7 +762,7 @@ async def delete_security_key(
     data: DeleteRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> None:
     account = await _load_current_user(db, user, for_update=True)
     await _peek_step_up(redis, data.step_up_token, user_id=account.id, purpose="delete")
@@ -795,6 +822,7 @@ async def login_options(
 async def login_security_key(
     data: LoginAssertionRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
@@ -864,7 +892,7 @@ async def login_security_key(
         metadata={"key_id": credential.id},
     )
     return await issue_login_tokens(
-        db, account, request, "security_key", redis, extra={"2fa_verified": True}
+        db, account, request, "security_key", redis, response=response, extra={"2fa_verified": True}
     )
 
 
@@ -873,7 +901,7 @@ async def admin_clear_security_keys(
     user_id: int,
     data: AdminClearRequest,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AdminClearResponse:
     """管理员清除他人的全部安全密钥。不能清除自己的。不返回公钥。"""
 

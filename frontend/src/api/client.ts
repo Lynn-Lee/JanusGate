@@ -53,11 +53,37 @@ export async function parseApiError(response: Response): Promise<ApiError> {
   return error;
 }
 
+export type RefreshedTokens = {
+  access_token: string;
+  refresh_token: string;
+};
+
 export type ApiClientOptions = {
   baseUrl?: string;
   getToken?: () => string | null;
+  onTokensRefreshed?: (tokens: RefreshedTokens) => void;
   onUnauthorized?: () => void;
 };
+
+const REFRESH_PATH = '/api/v1/auth/token/refresh';
+
+// 这些端点自身的 401 不触发 refresh，也不触发 onUnauthorized：
+// 登录/2FA/SSO 换票/安全密钥与通行密钥登录是前认证入口，refresh/logout 不能递归。
+const REFRESH_EXEMPT_PREFIXES = [
+  '/api/v1/auth/login',
+  '/api/v1/auth/token/refresh',
+  '/api/v1/auth/logout',
+  '/api/v1/auth/security-keys/login',
+  '/api/v1/auth/passkeys/login',
+  '/api/v1/auth/oidc/exchange',
+  '/api/v1/auth/oauth2/exchange',
+  '/api/v1/auth/cas/exchange',
+  '/api/v1/auth/saml/exchange'
+];
+
+function isRefreshExempt(path: string): boolean {
+  return REFRESH_EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
 
 type DocsScreenshotFixture = {
   api_responses?: Record<string, unknown>;
@@ -93,12 +119,20 @@ function getDocsScreenshotFixtureResponse(path: string): unknown | undefined {
 export class ApiClient {
   private readonly baseUrl: string;
   private readonly getToken?: () => string | null;
+  private readonly onTokensRefreshed?: (tokens: RefreshedTokens) => void;
   private readonly onUnauthorized?: () => void;
+  private refreshInFlight: Promise<string> | null = null;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = options.baseUrl ?? import.meta.env.VITE_API_BASE_URL ?? '';
     this.getToken = options.getToken;
+    this.onTokensRefreshed = options.onTokensRefreshed;
     this.onUnauthorized = options.onUnauthorized;
+  }
+
+  // 会话恢复入口：凭据是 HttpOnly refresh cookie，JS 不读取 refresh token。
+  refreshSession(): Promise<string> {
+    return this.refreshOnce();
   }
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -107,22 +141,9 @@ export class ApiClient {
       return docsFixtureResponse as T;
     }
 
-    const headers = new Headers(init.headers);
-    if (!headers.has('Content-Type') && init.body) {
-      headers.set('Content-Type', 'application/json');
-    }
-    const token = this.getToken?.();
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
-
-    const response = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    const response = await this.fetchWithRefresh(path, init);
     if (!response.ok) {
-      const error = await parseApiError(response);
-      if (error.status === 401) {
-        this.onUnauthorized?.();
-      }
-      throw error;
+      throw await this.toApiError(response, path);
     }
     if (response.status === 204) {
       return undefined as T;
@@ -131,20 +152,89 @@ export class ApiClient {
   }
 
   async requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+    const response = await this.fetchWithRefresh(path, init);
+    if (!response.ok) {
+      throw await this.toApiError(response, path);
+    }
+    return response.blob();
+  }
+
+  private async toApiError(response: Response, path: string): Promise<ApiError> {
+    const error = await parseApiError(response);
+    if (error.status === 401 && !isRefreshExempt(path)) {
+      this.onUnauthorized?.();
+    }
+    return error;
+  }
+
+  // 401 时凭 HttpOnly cookie 换新 access token 并重试原请求一次；刷新失败保留
+  // 原 401，由 toApiError 触发 onUnauthorized 清理会话，不会递归刷新。
+  private async fetchWithRefresh(path: string, init: RequestInit): Promise<Response> {
+    const response = await this.send(path, init);
+    if (response.status !== 401 || isRefreshExempt(path) || !this.getToken?.()) {
+      return response;
+    }
+    let accessToken: string;
+    try {
+      accessToken = await this.refreshOnce();
+    } catch {
+      return response;
+    }
+    return this.send(path, init, accessToken);
+  }
+
+  // single-flight：并发 401 共享同一次刷新，避免良性并发触发服务端令牌族吊销。
+  private refreshOnce(): Promise<string> {
+    if (!this.refreshInFlight) {
+      this.refreshInFlight = this.refreshTokens().finally(() => {
+        this.refreshInFlight = null;
+      });
+    }
+    return this.refreshInFlight;
+  }
+
+  private async refreshTokens(): Promise<string> {
+    // DEV 截图 fixture 可以注入 refresh 响应；真实浏览器只靠 cookie。
+    const fixture = getDocsScreenshotFixtureResponse(REFRESH_PATH) as
+      | Partial<RefreshedTokens>
+      | undefined;
+    const tokens = fixture ?? (await this.fetchRefreshTokens());
+    if (!tokens.access_token) {
+      throw new Error('刷新响应缺少令牌');
+    }
+    this.onTokensRefreshed?.({
+      access_token: tokens.access_token,
+      refresh_token: tokens.refresh_token ?? ''
+    });
+    return tokens.access_token;
+  }
+
+  private async fetchRefreshTokens(): Promise<Partial<RefreshedTokens>> {
+    // 直接用 fetch 而非 request()，refresh 自身的 401 不会再触发刷新。
+    // credentials: 'include' 携带 HttpOnly refresh cookie；body 为空 JSON，
+    // 满足后端 cookie 路径的 JSON Content-Type 约束（CSRF 防护的一部分）。
+    const response = await fetch(`${this.baseUrl}${REFRESH_PATH}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    if (!response.ok) {
+      throw await parseApiError(response);
+    }
+    return (await response.json()) as Partial<RefreshedTokens>;
+  }
+
+  private send(path: string, init: RequestInit, accessToken?: string): Promise<Response> {
     const headers = new Headers(init.headers);
-    const token = this.getToken?.();
+    if (!headers.has('Content-Type') && init.body) {
+      headers.set('Content-Type', 'application/json');
+    }
+    const token = accessToken ?? this.getToken?.();
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
     }
-    const response = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
-    if (!response.ok) {
-      const error = await parseApiError(response);
-      if (error.status === 401) {
-        this.onUnauthorized?.();
-      }
-      throw error;
-    }
-    return response.blob();
+    return fetch(`${this.baseUrl}${path}`, { ...init, headers });
   }
 
   get<T>(path: string): Promise<T> {

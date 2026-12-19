@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from redis.exceptions import RedisError
@@ -864,3 +865,94 @@ def _stub_issue(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(auth_api, "_token_data_for_user", token_data)
     monkeypatch.setattr(auth_api, "_enforce_login_acl", allow)
+
+
+# --- C-8（第 35 条）：零/负限额启动拒绝、并发口令校验预占上限 ----------------------
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("RATE_LIMIT_LOGIN_PER_MINUTE", 0),
+        ("RATE_LIMIT_LOGIN_PER_MINUTE", -1),
+        ("RATE_LIMIT_LOGIN_IP_PER_MINUTE", 0),
+        ("RATE_LIMIT_LOGIN_IP_PER_MINUTE", -5),
+    ],
+)
+def test_zero_or_negative_login_limit_rejected_at_startup(field: str, value: int) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(SECRET_KEY="k" * 32, _env_file=None, **{field: value})
+    # 错误消息只含配置项名，不含输入整体或密钥。
+    assert field in str(exc_info.value)
+    assert "k" * 32 not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_password_verification_capped_by_username_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from app.schemas.auth import LoginRequest, TokenResponse
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_LOGIN_PER_MINUTE", 2)
+    monkeypatch.setattr(settings, "RATE_LIMIT_LOGIN_IP_PER_MINUTE", 1000)
+    redis = IncrRedis()
+    _install(redis)
+    active = 0
+    max_active = 0
+
+    async def authenticate(_db: object, _username: str, _password: str) -> Any:
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.05)
+        active -= 1
+        return user()
+
+    async def issue(*_a: object, **_k: object) -> TokenResponse:
+        return TokenResponse(access_token="a", refresh_token="r")
+
+    async def allow(*_a: object, **_k: object) -> None:
+        return None
+
+    monkeypatch.setattr(AuthService, "authenticate", authenticate)
+    monkeypatch.setattr(auth_api, "issue_login_tokens", issue)
+    monkeypatch.setattr(auth_api, "_enforce_login_acl", allow)
+    monkeypatch.setattr(login_rate_limit_now(), lambda: 1_700_001_000.0)
+    request = _request("testclient")
+    data = LoginRequest(username="alice", password="Password1!")
+
+    async def one() -> Any:
+        try:
+            return await auth_api.login(data, request, Response(), IdleDB(), redis)  # type: ignore[arg-type]
+        except HTTPException as exc:
+            return exc
+
+    results = await asyncio.gather(*(one() for _ in range(8)))
+    # 同一用户名并发口令校验数不超过用户名限额（消除并发 bcrypt 超限）。
+    assert max_active <= 2
+    issued = [r for r in results if isinstance(r, TokenResponse)]
+    limited = [r for r in results if isinstance(r, HTTPException) and r.status_code == 429]
+    assert len(issued) == 2
+    assert len(limited) == 6
+    # 预占键 finally 释放后不残留计数。
+    inflight = [k for k in redis.values if k.startswith("login-rl:inflight:")]
+    assert all(redis.values[k] in {"0", 0} for k in inflight) or not inflight
+
+
+@pytest.mark.asyncio
+async def test_concurrency_slot_releases_on_failure_and_counts_failure_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.login_rate_limit import password_verification_slot
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_LOGIN_PER_MINUTE", 5)
+    redis = IncrRedis()
+    monkeypatch.setattr(login_rate_limit_now(), lambda: 1_700_001_060.0)
+    # 失败仍释放预占（不残留），失败桶由调用方计入。
+    with pytest.raises(ValueError):
+        async with password_verification_slot(redis, "alice"):
+            raise ValueError("bad password")
+    inflight = [k for k in redis.values if k.startswith("login-rl:inflight:")]
+    assert all(redis.values[k] in {"0", 0} for k in inflight) or not inflight

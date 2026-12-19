@@ -21,6 +21,7 @@ from app.core.license import (
     get_license_summary_from_external_verifier,
 )
 from app.main import app
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 def _future_expires_at() -> str:
@@ -69,7 +70,7 @@ def install_user(*, permissions: list[str]) -> None:
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

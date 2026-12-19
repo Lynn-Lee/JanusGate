@@ -8,11 +8,26 @@
       "display_name": "Docs Admin",
       "email": "admin@example.com",
       "is_superuser": true,
-      "totp_enabled": false
+      "totp_enabled": false,
+      "menu_permissions": [
+        "dashboard",
+        "assets",
+        "accounts",
+        "sessions",
+        "audits",
+        "workflows",
+        "tenancy",
+        "rbac",
+        "settings"
+      ]
     },
     "/health": {
       "status": "ok",
       "version": "0.1.0"
+    },
+    "/api/v1/auth/token/refresh": {
+      "access_token": "docs-screenshot-token",
+      "refresh_token": "docs-screenshot-refresh-token"
     }
   },
   "evidence": [
@@ -25,8 +40,16 @@
           "configured_edition": "enterprise",
           "effective_edition": "community",
           "license_status": "invalid",
-          "enabled_features": ["audit_reports", "core_pam", "workflow_jit"],
-          "disabled_features": ["admin_console", "edition_feature_flags", "license_management"],
+          "enabled_features": [
+            "audit_reports",
+            "core_pam",
+            "workflow_jit"
+          ],
+          "disabled_features": [
+            "admin_console",
+            "edition_feature_flags",
+            "license_management"
+          ],
           "expires_at": null
         }
       },
@@ -76,7 +99,10 @@
           "tenant_id": "tenant-a",
           "template": "soc2-access",
           "total": 2,
-          "event_ids": ["audit-1", "audit-2"],
+          "event_ids": [
+            "audit-1",
+            "audit-2"
+          ],
           "hash_chain_start": "sha256-start",
           "hash_chain_end": "sha256-end",
           "period_start": "2026-07-05T15:30:00Z",
@@ -105,7 +131,9 @@
               "session_id": null,
               "severity": "medium",
               "message": "审批通过",
-              "metadata": { "safe": "visible" },
+              "metadata": {
+                "safe": "visible"
+              },
               "sequence_number": 1,
               "created_at": "2026-07-01T00:02:00Z"
             }
@@ -333,7 +361,9 @@
               "ca_id": 3,
               "name": "Tenant A SSH CA",
               "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITenantACa",
-              "trusted_asset_ids": [1]
+              "trusted_asset_ids": [
+                1
+              ]
             }
           ],
           "total": 1

@@ -60,6 +60,7 @@ POST /api/v1/connectors/{connector_id}/session-recordings/{recording_id}/command
 - **审计字段**：`remote_path`、`direction`（`upload`/`download`）、`size_bytes`、`sha256`、`status`（`success`/`failed`）、`error_code`。携带 SHA-256 摘要与字节数，便于并入 #t61 的 hash chain 与 WORM 归档（#t78 约束）。
 - **失败可见**：传输失败时先投递一条 `status=failed` 的事件再抛出类型化错误（`SSH_SFTP_UPLOAD_FAILED` / `SSH_SFTP_DOWNLOAD_FAILED`），保证失败传输在审计中不丢失。
 - **落库**：`POST /api/v1/connectors/{connector_id}/file-transfers` 把传输事件写入审计 hash chain。列表接口是 `GET /api/v1/audits/file-transfers`。
+- **分块流式（C-8，S-13）**：上传/下载按 `SFTP_TRANSFER_CHUNK_BYTES`（默认 256 KiB）分块读写并增量计算 SHA-256 与字节计数，内部工作内存只与块大小相关，不再整文件入内存。另提供流式 API `upload_stream(remote_path, chunks)`（异步字节迭代器）与 `download_stream(remote_path)`（异步产出块）。`upload_bytes`/`download_bytes` 保留并走分块路径。单次传输超过 `SFTP_MAX_TRANSFER_BYTES`（默认 100 MiB）时 fail-closed，抛稳定码 `SSH_SFTP_TRANSFER_TOO_LARGE` 并投递 `status=failed` 事件（`sha256` 空串），不静默截断。两项配置启动校验 >0。成功事件的 `sha256`/`size_bytes` 与方向/状态语义不变。
 
 ## 主机密钥采集（scan → 审批 → 固定）
 

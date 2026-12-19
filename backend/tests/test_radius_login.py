@@ -14,6 +14,7 @@ from app.core.deps import current_user, get_redis
 from app.core.security import hash_password
 from app.main import app
 from app.models.user import User
+from app.rbac.permissions import expand_legacy_admin_permissions
 from tests.memory_redis import MemoryRedis
 
 
@@ -78,7 +79,7 @@ async def test_radius_login_binds_existing_user_without_provisioning(
         "id": "1",
         "username": "admin",
         "tenant_id": "tenant-a",
-        "permissions": ["admin"],
+        "permissions": list(expand_legacy_admin_permissions(["admin"])),
     }
     app.dependency_overrides[get_redis] = lambda: MemoryRedis()
 
@@ -123,7 +124,7 @@ async def test_radius_reject_stays_generic_unauthorized(
         "id": "1",
         "username": "admin",
         "tenant_id": "tenant-a",
-        "permissions": ["admin"],
+        "permissions": list(expand_legacy_admin_permissions(["admin"])),
     }
     with TestClient(app) as client:
         client.put(

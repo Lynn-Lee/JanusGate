@@ -20,7 +20,7 @@ class FakeSecretProvider:
         self.value = value
         self.calls: list[str] = []
 
-    async def unwrap(self, secret_id: str) -> str:
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
         self.calls.append(secret_id)
         return self.value
 
@@ -110,7 +110,7 @@ async def test_break_glass_rejects_expired_or_cross_tenant_consumption() -> None
         store=InMemoryBreakGlassTokenStore(),
         now=lambda: now,
     )
-    actor = {"id": "admin-1", "tenant_id": "tenant-a", "permissions": ["admin"]}
+    actor = {"id": "admin-1", "tenant_id": "tenant-a", "permissions": ["vault:break-glass"]}
     issue = await service.issue(
         actor=actor,
         secret_id="sec-1",
@@ -121,7 +121,7 @@ async def test_break_glass_rejects_expired_or_cross_tenant_consumption() -> None
     with pytest.raises(ValueError, match="BREAK_GLASS_ACTOR_MISMATCH"):
         await service.consume(
             token=issue.token,
-            actor={"id": "admin-2", "tenant_id": "tenant-a", "permissions": ["admin"]},
+            actor={"id": "admin-2", "tenant_id": "tenant-a", "permissions": ["vault:break-glass"]},
             provider=FakeSecretProvider(),
         )
 

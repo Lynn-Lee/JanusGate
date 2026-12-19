@@ -7,7 +7,8 @@ import { RadiusSettingsCard } from './RadiusSettingsCard';
 
 describe('RadiusSettingsCard', () => {
   beforeEach(() => {
-    localStorage.setItem('janusgate-access-token', 'token-1');
+    localStorage.clear();
+    vi.restoreAllMocks();
   });
 
   it('saves radius settings without rendering the shared secret', async () => {

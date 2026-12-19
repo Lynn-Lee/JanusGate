@@ -1,12 +1,7 @@
 import { Select } from 'antd';
+import { fetchAllDirectoryUsers, type DirectoryUser } from '../api/directory';
 import { useAuth } from '../auth/AuthContext';
 import { useApiData } from '../pages/pageUtils';
-
-export type DirectoryUser = {
-  id: number | string;
-  username: string;
-  display_name?: string;
-};
 
 type UserSelectProps = {
   value?: string | string[];
@@ -31,9 +26,7 @@ export function UserSelect({
   maxCount
 }: UserSelectProps) {
   const { api } = useAuth();
-  const users = useApiData(() => api.get<{ items: DirectoryUser[]; total: number }>(
-    '/api/v1/users/'
-  ), []);
+  const users = useApiData(() => fetchAllDirectoryUsers(api), []);
   const options = (users.data?.items ?? []).map((item) => ({
     value: String(item.id),
     label: userLabel(item),

@@ -12,6 +12,12 @@ RequestHandler = Callable[[Request], Awaitable[Response]]
 
 PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 REQUEST_DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
+# E-2a 保留清理的固定低基数 table 标签（仅这三张表，无租户/业务维度）。
+RETENTION_CLEANUP_TABLES = (
+    "connector_enrollment_tokens",
+    "graphical_session_leases",
+    "automation_job_runs",
+)
 
 
 @dataclass
@@ -36,7 +42,11 @@ class PrometheusMetricsRegistry:
         self._automation_job_timeouts = 0
         self._automation_abandoned_handler_exits = 0
         self._automation_dead_letter_stream_length = 0
+        self._automation_scheduler_lock_lost = 0
+        self._automation_audit_key_cleanup_failures = 0
         self._login_rate_limited = 0
+        self._retention_cleanup_deleted: dict[str, int] = dict.fromkeys(RETENTION_CLEANUP_TABLES, 0)
+        self._retention_cleanup_failures: dict[str, int] = dict.fromkeys(RETENTION_CLEANUP_TABLES, 0)
 
     def record_audit_write_failure(self) -> None:
         """业务已经提交、审计写入失败时加一。指标不带租户或资源标签。"""
@@ -78,10 +88,33 @@ class PrometheusMetricsRegistry:
 
         self._automation_dead_letter_stream_length = max(0, int(length))
 
+    def record_automation_scheduler_lock_lost(self) -> None:
+        """调度锁续期失败/丢失、停止到期调度时加一。不带副本或锁键名。"""
+
+        self._automation_scheduler_lock_lost += 1
+
+    def record_automation_audit_key_cleanup_failure(self) -> None:
+        """按保留窗口清理 ``automation_job_audit_keys`` 失败时加一。不带审计正文。"""
+
+        self._automation_audit_key_cleanup_failures += 1
+
     def record_login_rate_limited(self) -> None:
         """一次登录尝试因限流被拒绝时加一。不带用户名、IP 或维度。"""
 
         self._login_rate_limited += 1
+
+    def record_retention_cleanup_deleted(self, table: str, count: int) -> None:
+        """E-2a：某表保留清理本轮精确删除条数累加。table 仅限固定三表，无租户/业务标签。"""
+
+        if count > 0:
+            self._retention_cleanup_deleted[table] = (
+                self._retention_cleanup_deleted.get(table, 0) + count
+            )
+
+    def record_retention_cleanup_failure(self, table: str) -> None:
+        """E-2a：某表保留清理单轮失败时加一。只计次数，不带异常原文或租户。"""
+
+        self._retention_cleanup_failures[table] = self._retention_cleanup_failures.get(table, 0) + 1
 
     def record_http_request(
         self,
@@ -167,11 +200,43 @@ class PrometheusMetricsRegistry:
                 "# TYPE janusgate_automation_dead_letter_stream_length gauge",
                 "janusgate_automation_dead_letter_stream_length "
                 f"{self._automation_dead_letter_stream_length}",
+                "# HELP janusgate_automation_scheduler_lock_lost_total Scheduler lock renewals lost, stopping due scheduling.",
+                "# TYPE janusgate_automation_scheduler_lock_lost_total counter",
+                "janusgate_automation_scheduler_lock_lost_total "
+                f"{self._automation_scheduler_lock_lost}",
+                "# HELP janusgate_automation_audit_key_cleanup_failures_total Failed retention cleanups of automation job audit dedup keys.",
+                "# TYPE janusgate_automation_audit_key_cleanup_failures_total counter",
+                "janusgate_automation_audit_key_cleanup_failures_total "
+                f"{self._automation_audit_key_cleanup_failures}",
                 "# HELP janusgate_login_rate_limited_total Login attempts rejected by the login rate limit.",
                 "# TYPE janusgate_login_rate_limited_total counter",
                 f"janusgate_login_rate_limited_total {self._login_rate_limited}",
             ]
         )
+        lines.extend(
+            [
+                "# HELP janusgate_retention_cleanup_deleted_total Rows deleted by E-2a retention cleanup, per table.",
+                "# TYPE janusgate_retention_cleanup_deleted_total counter",
+            ]
+        )
+        for table in RETENTION_CLEANUP_TABLES:
+            labels = _labels(table=table)
+            lines.append(
+                f"janusgate_retention_cleanup_deleted_total{{{labels}}} "
+                f"{self._retention_cleanup_deleted.get(table, 0)}"
+            )
+        lines.extend(
+            [
+                "# HELP janusgate_retention_cleanup_failures_total Failed E-2a retention cleanup rounds, per table.",
+                "# TYPE janusgate_retention_cleanup_failures_total counter",
+            ]
+        )
+        for table in RETENTION_CLEANUP_TABLES:
+            labels = _labels(table=table)
+            lines.append(
+                f"janusgate_retention_cleanup_failures_total{{{labels}}} "
+                f"{self._retention_cleanup_failures.get(table, 0)}"
+            )
         return "\n".join(lines) + "\n"
 
     def reset(self) -> None:
@@ -184,7 +249,11 @@ class PrometheusMetricsRegistry:
         self._automation_job_timeouts = 0
         self._automation_abandoned_handler_exits = 0
         self._automation_dead_letter_stream_length = 0
+        self._automation_scheduler_lock_lost = 0
+        self._automation_audit_key_cleanup_failures = 0
         self._login_rate_limited = 0
+        self._retention_cleanup_deleted = dict.fromkeys(RETENTION_CLEANUP_TABLES, 0)
+        self._retention_cleanup_failures = dict.fromkeys(RETENTION_CLEANUP_TABLES, 0)
 
 
 metrics_registry = PrometheusMetricsRegistry()

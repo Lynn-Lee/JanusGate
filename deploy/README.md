@@ -178,7 +178,7 @@ helm upgrade --install janusgate deploy/helm/janusgate \
 
 存活探针读 `WORKER_HEARTBEAT_FILE`（默认 `/tmp/janusgate-worker.heartbeat`），文件缺失或 mtime 超过 60 秒则失败。就绪探针读 `WORKER_READY_FILE`（默认 `/tmp/janusgate-worker.ready`），文件存在且 mtime 小于 45 秒才通过。心跳在空闲、在途和退避时最多每 15 秒更新一次。就绪文件只在 Redis 已连接且消费组就绪时更新，进入退避时删除。
 
-worker 进程没有 `/metrics`。`janusgate_automation_dead_letters_total`、`janusgate_automation_abandoned_handler_exits_total` 以及续约取消、作业超时、死信流长度这些计数只在 worker 进程内存里，`os._exit(1)` 之后抓不到。API 的 `GET /metrics` 渲染 API 进程自己的 registry。`janusgate_automation_audit_key_release_failures_total` 在 API 审计路径里递增，会出现在 API 的 `/metrics`。异常退出看 `kube_pod_container_status_restarts_total` 或 `docker inspect` 的 `RestartCount`，以及日志 `abandoned automation handler still running after shutdown grace; exiting process`。详见 `docs/site/runbooks.md`「Worker 退出与重启」。
+worker 进程的 `/metrics` 默认关闭（`WORKER_METRICS_PORT=0`，C-8）；显式配置 `WORKER_METRICS_PORT`（1..65535）后在 `WORKER_METRICS_HOST`（默认 127.0.0.1）提供 `GET/HEAD /metrics`，可在运行期抓取本进程计数（现场抓取未验收）。默认关闭时 `janusgate_automation_dead_letters_total`、`janusgate_automation_abandoned_handler_exits_total` 以及续约取消、作业超时、死信流长度、调度锁续期失败（`janusgate_automation_scheduler_lock_lost_total`）、审计键清理失败（`janusgate_automation_audit_key_cleanup_failures_total`）这些计数只在 worker 进程内存里，`os._exit(1)` 之后抓不到。API 的 `GET /metrics` 渲染 API 进程自己的 registry。`janusgate_automation_audit_key_release_failures_total` 在 API 审计路径里递增，会出现在 API 的 `/metrics`。异常退出看 `kube_pod_container_status_restarts_total` 或 `docker inspect` 的 `RestartCount`，以及日志 `abandoned automation handler still running after shutdown grace; exiting process`。详见 `docs/site/runbooks.md`「Worker 退出与重启」。
 
 轮换必须使用 HTTP Vault。本地 Vault 是进程内内存，worker 会拒绝在其上轮换。
 

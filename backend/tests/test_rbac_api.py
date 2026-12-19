@@ -13,6 +13,7 @@ from app.core.deps import current_user
 from app.main import app
 from app.models.rbac import RoleBindingModel, RoleModel
 from app.rbac.ops import dump_json_list, new_binding_id, new_role_id
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def install_user(*, tenant_id: str, permissions: list[str], user_id: str = "user
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

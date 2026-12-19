@@ -226,7 +226,7 @@ async def test_no_flow_empty_reviewers_admin_only() -> None:
         )
     approved = await service.approve_request(
         ticket.id,
-        actor={"id": "admin-1", "username": "admin", "tenant_id": "tenant-1", "permissions": ["admin"]},
+        actor={"id": "admin-1", "username": "admin", "tenant_id": "tenant-1", "permissions": ["workflow:approve", "workflow:admin"]},
         decision_reason="ok",
         grant_ttl_seconds=600,
     )

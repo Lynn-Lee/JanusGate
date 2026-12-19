@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,7 +32,9 @@ async def reject_if_password_reused(
 ) -> None:
     """拒绝与当前本地 hash 或最近 N 条历史相同的新口令（bcrypt verify）。"""
 
-    if has_usable_local_password(user) and verify_password(new_password, user.password_hash):
+    if has_usable_local_password(user) and await asyncio.to_thread(
+        verify_password, new_password, user.password_hash
+    ):
         raise ValueError(REUSE_REJECT_MESSAGE)
 
     result = await db.execute(
@@ -40,7 +44,7 @@ async def reject_if_password_reused(
         .limit(PASSWORD_HISTORY_KEEP)
     )
     for old_hash in result.scalars().all():
-        if verify_password(new_password, old_hash):
+        if await asyncio.to_thread(verify_password, new_password, old_hash):
             raise ValueError(REUSE_REJECT_MESSAGE)
 
 

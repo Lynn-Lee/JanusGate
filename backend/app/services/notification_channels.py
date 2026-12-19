@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.field_encryption import FieldDecryptionError
 from app.core.security import decrypt_field, encrypt_field
 from app.models.webhook import InAppMessage, NotificationDelivery, WebhookEndpoint
 from app.services.notification_delivery_worker import NotificationDeliverySender
@@ -55,6 +56,24 @@ _STABLE_TRANSPORT_ERROR = "channel delivery transport failed"
 _STABLE_STATUS_ERROR = "channel delivery failed with status {status}"
 _INBOX_MISSING_RECIPIENT = "inbox delivery missing recipient"
 _INBOX_STORE_UNAVAILABLE = "inbox store unavailable"
+# 渠道凭据密文不可解密（C-4 fail-closed）：投递按失败重试/死信，不回显密文。
+CHANNEL_CREDENTIAL_UNDECRYPTABLE = "CHANNEL_CREDENTIAL_UNDECRYPTABLE"
+
+# E-5a：模板渲染结果在已脱敏 payload 中的保留键；渠道层据此生成标题/正文。
+TEMPLATE_PAYLOAD_KEY = "notification_template"
+
+
+def rendered_template_from_payload(payload: dict[str, object]) -> dict[str, str] | None:
+    """从已脱敏 payload 提取模板渲染结果；形状不合法返回 None（按无模板处理）。"""
+
+    rendered = payload.get(TEMPLATE_PAYLOAD_KEY)
+    if not isinstance(rendered, dict):
+        return None
+    title = rendered.get("title")
+    body = rendered.get("body")
+    if not isinstance(title, str) or not isinstance(body, str):
+        return None
+    return {"title": title, "body": body}
 
 
 class ChannelValidationError(ValueError):
@@ -171,19 +190,37 @@ def sanitize_channel_target(
 
 
 def encrypt_channel_credential(value: str | None) -> str | None:
+    """用当前 active key 加密渠道凭据；空值返回 None（不落空密文）。
+
+    密钥环不可用时抛 FieldEncryptionError，调用方按配置失败处理，不落明文。
+    """
+
     if not value:
         return None
     return encrypt_field(value)
 
 
 def decrypt_channel_credential(value: str | None) -> str | None:
+    """解密渠道凭据，仅供内存拼装投递目标；空值返回 None。
+
+    密文不可解密时抛 ``ChannelValidationError("CHANNEL_CREDENTIAL_UNDECRYPTABLE")``，
+    不返回密文，调用方必须拒绝投递，不得把密文当凭据发出去。
+    """
+
     if not value:
         return None
-    return decrypt_field(value)
+    try:
+        return decrypt_field(value)
+    except FieldDecryptionError as exc:
+        raise ChannelValidationError(CHANNEL_CREDENTIAL_UNDECRYPTABLE) from exc
 
 
 def reconstruct_delivery_url(endpoint: WebhookEndpoint) -> str:
-    """把已剥离的凭据装回官方 IM / 网关 URL。结果仅内存使用，禁止写入响应。"""
+    """把已剥离的凭据装回官方 IM / 网关 URL。结果仅内存使用，禁止写入响应。
+
+    凭据密文不可解密时抛 ``ChannelValidationError("CHANNEL_CREDENTIAL_UNDECRYPTABLE")``，
+    不返回带密文的 URL，调用方必须拒绝投递。
+    """
 
     channel_type = endpoint.channel_type or CHANNEL_WEBHOOK
     credential = decrypt_channel_credential(endpoint.credential_encrypted)
@@ -201,9 +238,17 @@ def reconstruct_delivery_url(endpoint: WebhookEndpoint) -> str:
 
 
 def im_request_body(channel_type: str, *, event_type: str, payload: dict[str, object]) -> dict[str, object]:
-    """构造各 IM 官方机器人文本消息。payload 必须已脱敏。"""
+    """构造各 IM 官方机器人文本消息。payload 必须已脱敏。
 
-    text = f"{event_type} {json.dumps(payload, ensure_ascii=False, sort_keys=True)}"
+    E-5a：payload 含模板渲染结果时用渲染正文；否则保持既有
+    ``event_type + JSON`` 文本格式（无模板零回归）。
+    """
+
+    rendered = rendered_template_from_payload(payload)
+    if rendered is not None:
+        text = rendered["body"]
+    else:
+        text = f"{event_type} {json.dumps(payload, ensure_ascii=False, sort_keys=True)}"
     if channel_type == CHANNEL_DINGTALK:
         return {"msgtype": "text", "text": {"content": text}}
     if channel_type in {CHANNEL_FEISHU, CHANNEL_LARK}:
@@ -249,13 +294,15 @@ class ChannelNotificationSender(NotificationDeliverySender):
             raise RuntimeError(_INBOX_MISSING_RECIPIENT)
         if self._session_factory is None:
             raise RuntimeError(_INBOX_STORE_UNAVAILABLE)
+        rendered = rendered_template_from_payload(payload)
+        title = rendered["title"] if rendered is not None else delivery.event_type
         async with self._session_factory() as session:
             session.add(
                 InAppMessage(
                     tenant_id=delivery.tenant_id,
                     recipient_user_id=recipient,
                     event_type=delivery.event_type,
-                    title=delivery.event_type,
+                    title=title,
                     body_json=json.dumps(payload, sort_keys=True, default=str),
                     delivery_id=delivery.id,
                 )

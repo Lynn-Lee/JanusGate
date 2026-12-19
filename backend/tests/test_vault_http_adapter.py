@@ -30,7 +30,7 @@ async def test_vault_http_unwrapper_reads_kv_v2_value_without_putting_token_in_u
         http_client=http_client,
     )
     try:
-        assert await provider.unwrap("sec_123") == "secret-value"
+        assert await provider.unwrap("sec_123", tenant_id="tenant-a") == "secret-value"
     finally:
         await http_client.aclose()
 
@@ -53,7 +53,7 @@ async def test_vault_http_unwrapper_fails_closed_without_response_body_leak() ->
     )
     try:
         with pytest.raises(ValueError, match="VAULT_SECRET_UNAVAILABLE") as exc_info:
-            await provider.unwrap("sec_123")
+            await provider.unwrap("sec_123", tenant_id="tenant-a")
     finally:
         await http_client.aclose()
 
@@ -85,7 +85,7 @@ async def test_vault_http_unwrapper_reuses_approval_scope_guard() -> None:
     )
     try:
         with pytest.raises(ValueError, match="SECRET_UNWRAP_APPROVAL_REQUIRED"):
-            await provider.unwrap_after_approval("sec-123", None)
+            await provider.unwrap_after_approval("sec-123", None, tenant_id="tenant-a")
         value = await provider.unwrap_after_approval(
             "sec-123",
             ApprovalState(
@@ -95,6 +95,7 @@ async def test_vault_http_unwrapper_reuses_approval_scope_guard() -> None:
                 workflow_request_id="workflow-1",
                 constraints={"vault_secret_id": "sec-123"},
             ),
+            tenant_id="tenant-a",
         )
         assert value == "approved-secret"
     finally:

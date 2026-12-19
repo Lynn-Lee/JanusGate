@@ -225,7 +225,7 @@ async def test_no_flow_empty_reviewers_admin_only() -> None:
         )
     approved = await service.approve_request(
         ticket.id,
-        actor={"id": "admin-1", "username": "admin", "tenant_id": "tenant-1", "permissions": ["admin"]},
+        actor={"id": "admin-1", "username": "admin", "tenant_id": "tenant-1", "permissions": ["workflow:approve", "workflow:admin"]},
         decision_reason="ok",
         grant_ttl_seconds=28800,
     )
@@ -265,7 +265,7 @@ async def test_multi_level_login_request_flow() -> None:
 @pytest.mark.asyncio
 async def test_anti_self_approval() -> None:
     service = _service()
-    actor = {"id": "user-1", "username": "alice", "tenant_id": "tenant-1", "permissions": ["admin"]}
+    actor = {"id": "user-1", "username": "alice", "tenant_id": "tenant-1", "permissions": ["workflow:approve", "workflow:admin"]}
     ticket = await service.ensure_login_request_ticket(actor=actor, reviewer_subject_ids=["user-1"])
     with pytest.raises(PermissionError, match="SELF_APPROVAL_NOT_ALLOWED"):
         await service.approve_request(
@@ -313,7 +313,7 @@ async def test_ticket_flow_crud_new_types_and_cross_tenant_404() -> None:
             "id": "admin-1",
             "username": "admin",
             "tenant_id": "tenant-a",
-            "permissions": ["admin", "workflow:admin"],
+            "permissions": ["workflow:approve", "workflow:admin"],
         }
 
     app.dependency_overrides[current_user] = admin_user
@@ -350,7 +350,7 @@ async def test_ticket_flow_crud_new_types_and_cross_tenant_404() -> None:
                     "id": "admin-2",
                     "username": "admin2",
                     "tenant_id": "tenant-b",
-                    "permissions": ["admin", "workflow:admin"],
+                    "permissions": ["workflow:approve", "workflow:admin"],
                 }
 
             app.dependency_overrides[current_user] = other_tenant

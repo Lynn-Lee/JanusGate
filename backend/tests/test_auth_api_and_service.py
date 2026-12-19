@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 
 from app.api import auth as auth_api
+from app.core import deps as deps_module
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis, require_permission
 from app.core.security import create_access_token, create_refresh_token
@@ -17,6 +18,7 @@ from app.main import app
 from app.models.user import ApiKey, User
 from app.services import auth as auth_service_module
 from app.services.auth import AuthService
+from app.services.organization_context import OrganizationContext
 
 
 class ScalarResult:
@@ -137,6 +139,25 @@ def stub_token_data_for_fake_db(monkeypatch: pytest.MonkeyPatch) -> None:
         return payload
 
     monkeypatch.setattr(auth_api, "_token_data_for_user", _token_data)
+
+
+@pytest.fixture(autouse=True)
+def stub_org_context_for_fake_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    # E-5d：本文件用队列式 FakeDB 聚焦认证/凭据行为，组织上下文由
+    # tests/test_e5d_organization_switch.py 以真库覆盖；这里桩为中性上下文，
+    # 避免组织解析查询打乱 FakeDB 队列（不弱化本文件的认证断言）。
+    async def _resolve(db: Any, *, user: User, tenant_id: str, group_ids: Any = ()) -> OrganizationContext:
+        del db, tenant_id, group_ids
+        return OrganizationContext(
+            accessible=(),
+            active_organization_id=None,
+            organization_id=getattr(user, "organization_id", None),
+            team_id=getattr(user, "team_id", None),
+            project_id=getattr(user, "project_id", None),
+        )
+
+    monkeypatch.setattr(auth_api, "resolve_organization_context", _resolve)
+    monkeypatch.setattr(deps_module, "resolve_organization_context", _resolve)
 
 
 def install_db(fake_db: FakeDB) -> None:
@@ -286,7 +307,7 @@ def test_refresh_token_endpoint_rejects_access_token_and_disabled_user(monkeypat
     monkeypatch.setattr(auth_api, "decode_token", lambda _token: {"type": "access", "sub": "1"})
 
     with TestClient(app) as client:
-        response = client.post("/api/v1/auth/token/refresh", params={"refresh_token": "access-token"})
+        response = client.post("/api/v1/auth/token/refresh", json={"refresh_token": "access-token"})
 
     assert response.status_code == 401
     assert response.json()["detail"] == "非法的 token 类型"
@@ -296,7 +317,7 @@ def test_refresh_token_endpoint_rejects_access_token_and_disabled_user(monkeypat
     monkeypatch.setattr(auth_api, "decode_token", lambda _token: {"type": "refresh", "sub": "1", "jti": "refresh-jti", "iat": datetime.now(UTC)})
 
     with TestClient(app) as client:
-        response = client.post("/api/v1/auth/token/refresh", params={"refresh_token": "refresh-token"})
+        response = client.post("/api/v1/auth/token/refresh", json={"refresh_token": "refresh-token"})
 
     assert response.status_code == 401
     assert response.json()["detail"] == "用户不存在或已被禁用"
@@ -310,7 +331,7 @@ def test_refresh_token_endpoint_issues_new_token_pair(monkeypatch: pytest.Monkey
     monkeypatch.setattr(auth_api, "create_refresh_token", lambda payload: f"new-refresh:{payload['sub']}")
 
     with TestClient(app) as client:
-        response = client.post("/api/v1/auth/token/refresh", params={"refresh_token": "refresh-token"})
+        response = client.post("/api/v1/auth/token/refresh", json={"refresh_token": "refresh-token"})
 
     assert response.status_code == 200
     assert response.json()["access_token"] == "new-access:alice"
@@ -389,13 +410,21 @@ async def test_current_user_rejects_refresh_tokens_blacklisted_tokens_and_missin
 async def test_current_user_returns_active_user_and_rejects_disabled_user() -> None:
     credentials = HTTPAuthorizationCredentials(
         scheme="Bearer",
-        credentials=create_access_token({"sub": "1", "permissions": ["assets:read"]}),
+        credentials=create_access_token(
+            {
+                "sub": "1",
+                "permissions": ["assets:read"],
+                "menu_permissions": ["dashboard", "assets", "sessions"],
+                "perm_ver": 0,
+                "org_ctx": None,
+            }
+        ),
     )
 
     # current_user now resolves enabled group_ids from DB membership (ignore JWT).
     authenticated = await current_user(
         credentials,
-        FakeDB(ScalarResult(user()), ScalarResult(values=[])),
+        FakeDB(ScalarResult(user(permissions_version=0)), ScalarResult(values=[])),
         FakeRedis(),
     )
 
@@ -406,7 +435,9 @@ async def test_current_user_returns_active_user_and_rejects_disabled_user() -> N
         "organization_id": None,
         "team_id": None,
         "project_id": None,
+        "active_organization_id": None,
         "permissions": ["assets:read"],
+        "menu_permissions": ["dashboard", "assets", "sessions"],
         "group_ids": [],
     }
 

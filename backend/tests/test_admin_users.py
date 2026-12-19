@@ -19,6 +19,7 @@ from app.main import app
 from app.models.audit import AuditEventModel
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.auth_type_norm import normalize_auth_type, normalized_auth_type
 from app.services.ldap_provisioning import LDAP_AUTH_TYPE
 
@@ -67,7 +68,12 @@ async def factory() -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
 
 @pytest.fixture
 def actor() -> dict[str, Any]:
-    return {"id": 1, "username": "admin", "tenant_id": "tenant-a", "permissions": ["admin"]}
+    return {
+        "id": 1,
+        "username": "admin",
+        "tenant_id": "tenant-a",
+        "permissions": list(expand_legacy_admin_permissions(["admin"])),
+    }
 
 
 @pytest.fixture
@@ -219,7 +225,7 @@ async def test_non_admin_is_forbidden(
     actor["permissions"] = ["assets:read"]
     response = api.get("/api/v1/admin/users/")
     assert response.status_code == 403
-    assert response.json()["detail"] == "缺少权限: admin"
+    assert response.json()["detail"] == "缺少权限: users:manage"
 
 
 async def test_search_and_pagination(

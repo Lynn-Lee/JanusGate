@@ -23,11 +23,19 @@ spec:
       http:
         paths:
           {{- range .paths }}
+          {{- $target := default "backend" .service }}
+          {{- if and (eq $target "frontend") (not $.Values.frontend.enabled) }}
+          {{- fail "ingress path targets frontend but frontend.enabled=false; set the path service to backend or enable frontend" }}
+          {{- end }}
           - path: {{ .path }}
             pathType: {{ .pathType }}
             backend:
               service:
+                {{- if eq $target "frontend" }}
+                name: {{ include "janusgate.frontend.fullname" $ }}
+                {{- else }}
                 name: {{ include "janusgate.fullname" $ }}
+                {{- end }}
                 port:
                   name: http
           {{- end }}

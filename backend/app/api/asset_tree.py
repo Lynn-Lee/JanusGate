@@ -52,6 +52,7 @@ from app.policy.asset_tree_ops import (
     new_permission_id,
     nodes_by_id,
 )
+from app.rbac.permissions import require_permission_or_403
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(tags=["资产树"])
@@ -62,10 +63,7 @@ DELETE_HAS_ASSETS = "先把资产移出或移到其他节点。"
 
 
 def _require_assets_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 def _not_found(code: str) -> NoReturn:

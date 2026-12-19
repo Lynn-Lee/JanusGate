@@ -40,6 +40,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* /root/.cache \
     && rm -f /usr/local/lib/python3.12/site-packages/pip/_vendor/bom.cdx.json
 
+# Alembic ships in the runtime image so deploy pipelines can run
+# `alembic upgrade head` without mounting source. Copied after the pip layer
+# so migration edits do not invalidate the dependency install cache.
+COPY --chown=appuser:appuser alembic.ini ./
+COPY --chown=appuser:appuser alembic ./alembic
+
 USER appuser
 
 EXPOSE 8000

@@ -106,7 +106,6 @@ const { chromium } = require('playwright');
 const baseUrl = process.env.JANUSGATE_FRONTEND_BASE_URL.replace(/\/+$/, '');
 const outputDir = process.env.JANUSGATE_DOC_SCREENSHOT_OUTPUT_DIR;
 const fixturePath = process.env.JANUSGATE_DOC_SCREENSHOT_FIXTURE_PATH;
-const accessToken = process.env.JANUSGATE_DOC_SCREENSHOT_ACCESS_TOKEN || 'docs-screenshot-token';
 const fixtureData = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
 
 async function runCaptureAction(page, action) {
@@ -136,9 +135,6 @@ async function assertScreenshotContract(page, evidence) {
 (async () => {
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
-  await context.addInitScript((token) => {
-    window.localStorage.setItem('janusgate-access-token', token);
-  }, accessToken);
   await context.addInitScript((fixture) => {
     window.localStorage.setItem('janusgate-doc-screenshot-fixture', JSON.stringify(fixture));
   }, fixtureData);

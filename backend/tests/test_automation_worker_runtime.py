@@ -215,6 +215,21 @@ class _FakeRedis:
         self.deleted_consumers.append(consumername)
         return 1
 
+    async def xgroup_delconsumer_if_idle(
+        self, name: str, groupname: str, consumername: str, min_idle_ms: int
+    ) -> int:
+        # 模拟 Lua 原子检查+删除：仅当该 consumer pending==0 且 idle>=阈值才删。
+        del name, groupname
+        for row in self.consumers:
+            if row.get("name") == consumername:
+                if int(row.get("pending") or 0) != 0:
+                    return 0
+                if int(row.get("idle") or 0) < min_idle_ms:
+                    return 0
+                break
+        self.deleted_consumers.append(consumername)
+        return 1
+
     async def try_scheduler_lock(self, key: str, owner: str, ttl_ms: int) -> bool:
         del key, owner, ttl_ms
         self.lock_calls += 1

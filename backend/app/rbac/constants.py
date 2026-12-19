@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from app.rbac.permissions import LEGACY_ADMIN_PERMISSION, SYSTEM_ADMIN_PERMISSIONS
+
 BUILTIN_SYSTEM_ADMIN = "system_admin"
 BUILTIN_ORG_ADMIN = "org_admin"
 BUILTIN_AUDITOR = "auditor"
@@ -21,19 +23,6 @@ ALL_MENU_KEYS: Final[tuple[str, ...]] = (
     "settings",
 )
 
-ADMIN_CONSOLE_PERMISSIONS: Final[tuple[str, ...]] = (
-    "admin",
-    "assets:read",
-    "assets:write",
-    "assets:test",
-    "audit:read",
-    "audit:write",
-    "sessions:connect",
-    "workflow:approve",
-    "workflow:audit",
-    "workflow:admin",
-)
-
 MVP_CONSOLE_PERMISSIONS: Final[tuple[str, ...]] = ("assets:read", "sessions:connect")
 
 BUILTIN_ROLE_DEFINITIONS: Final[dict[str, dict[str, object]]] = {
@@ -43,15 +32,7 @@ BUILTIN_ROLE_DEFINITIONS: Final[dict[str, dict[str, object]]] = {
         "scope_type": "system",
         "organization_id": None,
         "description": "租户级系统管理员，拥有全部管理权限。",
-        "permissions": (
-            *ADMIN_CONSOLE_PERMISSIONS,
-            "rbac:read",
-            "rbac:manage",
-            "tenancy:read",
-            "tenancy:write",
-            "accounts:read",
-            "accounts:write",
-        ),
+        "permissions": (LEGACY_ADMIN_PERMISSION, *sorted(SYSTEM_ADMIN_PERMISSIONS)),
         "menus": ALL_MENU_KEYS,
     },
     BUILTIN_ORG_ADMIN: {

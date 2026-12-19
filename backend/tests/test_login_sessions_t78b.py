@@ -23,6 +23,7 @@ from app.api import passkeys as passkeys_api
 from app.api import saml as saml_api
 from app.api import security_keys as security_keys_api
 from app.api.audits.service import audit_service
+from app.core import deps as deps_module
 from app.core.config import settings
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import get_redis
@@ -38,6 +39,7 @@ from app.services.login_sessions import (
     session_ttl_seconds,
 )
 from app.services.oauth2 import OAuth2Identity
+from app.services.organization_context import OrganizationContext
 from app.services.passkey_auth import b64url_encode
 from tests.memory_redis import MemoryRedis
 from tests.test_auth_api_and_service import FakeDB, ScalarResult, install_db, user
@@ -48,6 +50,24 @@ def _allow(*_args: object, **_kwargs: object) -> Any:
         return None
 
     return inner()
+
+
+@pytest.fixture(autouse=True)
+def stub_org_context_for_fake_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    # E-5d：本文件聚焦登录会话/登出，组织上下文由 test_e5d 以真库覆盖；
+    # 桩为中性上下文，避免组织解析查询打乱队列式 FakeDB（不弱化会话断言）。
+    async def _resolve(db: Any, *, user: User, tenant_id: str, group_ids: Any = ()) -> OrganizationContext:
+        del db, tenant_id, group_ids
+        return OrganizationContext(
+            accessible=(),
+            active_organization_id=None,
+            organization_id=getattr(user, "organization_id", None),
+            team_id=getattr(user, "team_id", None),
+            project_id=getattr(user, "project_id", None),
+        )
+
+    monkeypatch.setattr(auth_api, "resolve_organization_context", _resolve)
+    monkeypatch.setattr(deps_module, "resolve_organization_context", _resolve)
 
 
 def _stub_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -437,7 +457,7 @@ async def test_revoke_kills_only_that_sid_access_and_refresh(
         assert client.get("/api/v1/auth/me", headers=_auth(first["access_token"])).status_code == 401
         refreshed = client.post(
             "/api/v1/auth/token/refresh",
-            params={"refresh_token": first["refresh_token"]},
+            json={"refresh_token": first["refresh_token"]},
         )
         assert refreshed.status_code == 401
         assert client.get("/api/v1/auth/me", headers=_auth(second["access_token"])).status_code == 200
@@ -466,7 +486,7 @@ async def test_logout_revokes_access_and_refresh(
         assert client.get("/api/v1/auth/me", headers=_auth(issued["access_token"])).status_code == 401
         refreshed = client.post(
             "/api/v1/auth/token/refresh",
-            params={"refresh_token": issued["refresh_token"]},
+            json={"refresh_token": issued["refresh_token"]},
         )
         assert refreshed.status_code == 401
     events = [item for item in await _activity("tenant-a") if item.event_type == "auth.logout"]
@@ -494,7 +514,7 @@ async def test_refresh_reuses_sid_and_does_not_duplicate_the_session(
         redis.ttls[index_key] = 1
         refreshed = client.post(
             "/api/v1/auth/token/refresh",
-            params={"refresh_token": issued["refresh_token"]},
+            json={"refresh_token": issued["refresh_token"]},
         )
         assert refreshed.status_code == 200, refreshed.text
         assert decode_token(refreshed.json()["access_token"])["sid"] == sid
@@ -527,7 +547,7 @@ async def test_refresh_after_session_key_expiry_lets_admin_revoke_access_and_ref
         redis.values.pop(f"login-session:{sid}")
         refreshed = client.post(
             "/api/v1/auth/token/refresh",
-            params={"refresh_token": issued["refresh_token"]},
+            json={"refresh_token": issued["refresh_token"]},
         )
         assert refreshed.status_code == 200, refreshed.text
         access = refreshed.json()["access_token"]
@@ -546,14 +566,14 @@ async def test_refresh_after_session_key_expiry_lets_admin_revoke_access_and_ref
         assert (
             client.post(
                 "/api/v1/auth/token/refresh",
-                params={"refresh_token": issued["refresh_token"]},
+                json={"refresh_token": issued["refresh_token"]},
             ).status_code
             == 401
         )
         assert (
             client.post(
                 "/api/v1/auth/token/refresh",
-                params={"refresh_token": renewed},
+                json={"refresh_token": renewed},
             ).status_code
             == 401
         )
@@ -574,7 +594,7 @@ async def test_legacy_refresh_without_sid_appears_in_the_list_and_can_be_revoked
         legacy = jwt.encode(legacy_claims, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
         refreshed = client.post(
             "/api/v1/auth/token/refresh",
-            params={"refresh_token": legacy},
+            json={"refresh_token": legacy},
         )
         assert refreshed.status_code == 200, refreshed.text
         access = refreshed.json()["access_token"]
@@ -595,7 +615,7 @@ async def test_legacy_refresh_without_sid_appears_in_the_list_and_can_be_revoked
         assert (
             client.post(
                 "/api/v1/auth/token/refresh",
-                params={"refresh_token": renewed},
+                json={"refresh_token": renewed},
             ).status_code
             == 401
         )
@@ -924,15 +944,23 @@ def test_logout_without_sid_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     install_db(
         FakeDB(
             ScalarResult(account),
-            empty_groups,
             ScalarResult(account),
-            ScalarResult(None, values=[]),
+            empty_groups,
             ScalarResult(account),
             ScalarResult(None),
         )
     )
     _install_redis()
-    token = create_access_token({"sub": "1", "username": "alice", "permissions": ["assets:read"]})
+    token = create_access_token(
+        {
+            "sub": "1",
+            "username": "alice",
+            "permissions": ["assets:read"],
+            "menu_permissions": ["dashboard", "assets", "sessions"],
+            "perm_ver": 0,
+            "org_ctx": None,
+        }
+    )
     with TestClient(app) as client:
         logout = client.post("/api/v1/auth/logout", headers=_auth(token))
         assert logout.status_code == 204, logout.text

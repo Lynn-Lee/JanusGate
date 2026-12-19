@@ -22,6 +22,7 @@ from app.models.asset import Asset
 from app.models.asset_tree import ASSET_RESOURCE, CONNECT_ACTION, AssetPermissionModel
 from app.policy.decision import PolicyDecisionService
 from app.policy.repository import build_tenant_policy_service
+from app.rbac.permissions import SCOPE_TENANT_WIDE_PERMISSION, expand_legacy_admin_permissions
 from app.tenancy.scope import ActorScope
 
 
@@ -223,7 +224,7 @@ def install_user(*, permissions: list[str], user_id: str = "user-1") -> None:
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 
@@ -279,7 +280,7 @@ async def test_loaded_asset_permission_can_create_session(
     async with session_factory() as session:
         policy = await build_tenant_policy_service(
             session,
-            ActorScope(user_id="user-1", tenant_id="tenant-a", permissions=("admin",)),
+            ActorScope(user_id="user-1", tenant_id="tenant-a", permissions=(SCOPE_TENANT_WIDE_PERMISSION,)),
         )
     service, store = _gateway(policy)
     record = await service.create_session(
@@ -302,7 +303,7 @@ async def test_build_tenant_policy_service_allows_seeded_permission(
     async with session_factory() as session:
         policy = await build_tenant_policy_service(
             session,
-            ActorScope(user_id="user-1", tenant_id="tenant-a", permissions=("admin",)),
+            ActorScope(user_id="user-1", tenant_id="tenant-a", permissions=(SCOPE_TENANT_WIDE_PERMISSION,)),
         )
     client = PolicyDecisionServiceClient(policy)
     allowed = await client.evaluate(

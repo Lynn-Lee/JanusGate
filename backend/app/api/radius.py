@@ -7,7 +7,7 @@ import re
 import secrets
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,7 @@ from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.core.security import encrypt_field
 from app.models.radius import RadiusProvider
+from app.rbac.permissions import require_permission_or_403
 from app.schemas.radius import RadiusSettingsResponse, RadiusSettingsUpdate
 from app.services.http_public_error import logged_client_error
 from app.tenancy.scope import actor_scope_from_user
@@ -27,8 +28,7 @@ _NAS_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 def _require_admin(user: dict[str, Any]) -> None:
-    if "admin" not in user.get("permissions", []):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+    require_permission_or_403(user, "auth-providers:manage")
 
 
 def _response(provider: RadiusProvider | None) -> RadiusSettingsResponse:

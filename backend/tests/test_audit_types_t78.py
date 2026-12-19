@@ -169,39 +169,44 @@ async def test_file_transfer_ingest_isolates_tenant_and_inactive_connector(audit
 
 
 async def test_operate_and_activity_logs_are_tenant_scoped(audit_db) -> None:
+    from app.api.audits.schemas import AuditCategory, TypedAuditLogCreate
+    from app.api.audits.typed import record_typed_event
+
     app.dependency_overrides[current_user] = lambda: _audit_user()
     client = TestClient(app)
-    operate = client.post(
-        "/api/v1/audits/operate-logs",
-        json={
-            "event_type": "asset.update",
-            "action": "update",
-            "resource_type": "asset",
-            "resource_id": "asset-9",
-            "metadata": {"token": "secret-token", "field": "name"},
-        },
+    operate = await record_typed_event(
+        category=AuditCategory.operate,
+        payload=TypedAuditLogCreate(
+            event_type="asset.update",
+            action="update",
+            resource_type="asset",
+            resource_id="asset-9",
+            metadata={"token": "secret-token", "field": "name"},
+        ),
+        actor=_audit_user(),
     )
-    assert operate.status_code == 201
-    assert operate.json()["category"] == "operate"
-    assert operate.json()["metadata"]["token"] == "***REDACTED***"
-    assert operate.json()["metadata"]["field"] == "name"
+    assert operate.category.value == "operate"
+    assert operate.metadata["token"] == "***REDACTED***"
+    assert operate.metadata["field"] == "name"
 
-    activity = client.post(
-        "/api/v1/audits/activity-logs",
-        json={
-            "event_type": "user.login",
-            "action": "login",
-            "resource_type": "user",
-            "resource_id": "user-1",
-        },
+    activity = await record_typed_event(
+        category=AuditCategory.activity,
+        payload=TypedAuditLogCreate(
+            event_type="user.login",
+            action="login",
+            resource_type="user",
+            resource_id="user-1",
+        ),
+        actor=_audit_user(),
     )
-    assert activity.status_code == 201
+    assert activity.category.value == "activity"
     assert client.get("/api/v1/audits/operate-logs").json()["total"] == 1
     assert client.get("/api/v1/audits/activity-logs").json()["total"] == 1
 
     app.dependency_overrides[current_user] = lambda: _audit_user(tenant_id="tenant-b")
     assert client.get("/api/v1/audits/operate-logs").json()["total"] == 0
 
+    # B-6：通用分类写入口已删除，只读用户（乃至任何用户）都不能经 API 注入。
     app.dependency_overrides[current_user] = lambda: _read_only_user()
     forbidden = client.post(
         "/api/v1/audits/operate-logs",
@@ -212,7 +217,7 @@ async def test_operate_and_activity_logs_are_tenant_scoped(audit_db) -> None:
             "resource_id": "asset-9",
         },
     )
-    assert forbidden.status_code == 403
+    assert forbidden.status_code in (404, 405)
 
 
 async def test_password_change_route_writes_redacted_log(audit_db, monkeypatch: pytest.MonkeyPatch) -> None:

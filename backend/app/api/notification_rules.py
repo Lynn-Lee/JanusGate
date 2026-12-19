@@ -17,6 +17,7 @@ from app.api.webhook_schemas import (
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.models.webhook import NotificationRule, WebhookEndpoint
+from app.rbac.permissions import require_permission_or_403
 from app.services.notification_channels import CHANNEL_INBOX, parse_event_types
 
 router = APIRouter(prefix="/notification-rules", tags=["Notification Rules"])
@@ -72,10 +73,7 @@ async def create_notification_rule(
 
 
 def _require_notification_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 async def _get_active_webhook_endpoint(

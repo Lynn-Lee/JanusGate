@@ -41,8 +41,12 @@ class AuditSeverity(StrEnum):
 
 class SiemDeliveryStatus(StrEnum):
     pending = "pending"
+    # 未配置/未实现真实外投：事件不会离开本系统，不写错误与重试时间（B-6，S-07）。
+    not_configured = "not_configured"
     delivered = "delivered"
     failed = "failed"
+    # C-3 outbox：超过最大尝试次数后进死信，不再自动重试（运维可查可手工处置）。
+    dead_letter = "dead_letter"
 
 
 class AuditEventCreate(BaseModel):
@@ -84,6 +88,9 @@ class AuditEvent(BaseModel):
     sequence_number: int
     previous_event_hash: str | None = None
     event_hash: str
+    # C-3：链哈希算法标识（hmac-sha256 新链 / sha256 存量 legacy 链）。
+    # 不参与 hash 计算载荷，仅用于校验时分派算法。
+    hash_algorithm: str = "hmac-sha256"
     siem_delivery_status: SiemDeliveryStatus = SiemDeliveryStatus.pending
     siem_delivery_error: str | None = None
     siem_delivery_attempts: int = 0

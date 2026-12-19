@@ -17,11 +17,12 @@ from app.services.stored_public_error import stored_public_error
 
 logger = logging.getLogger(__name__)
 
-# 来源：本文件 HttpWebhookNotificationSender 实际抛出的稳定码。
+# 来源：本文件 HttpWebhookNotificationSender 与 notification_channels 渠道层实际抛出的稳定码。
 NOTIFICATION_PUBLIC_ERROR_CODES: frozenset[str] = frozenset(
     {
         "WEBHOOK_DELIVERY_HTTP_FAILED",
         "WEBHOOK_DELIVERY_TRANSPORT_FAILED",
+        "CHANNEL_CREDENTIAL_UNDECRYPTABLE",
     }
 )
 

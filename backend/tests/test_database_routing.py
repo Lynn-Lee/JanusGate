@@ -19,6 +19,7 @@ from app.api.governance import router as governance_router
 from app.api.notification_deliveries import router as notification_deliveries_router
 from app.api.notification_rules import router as notification_rules_router
 from app.api.notification_subscriptions import router as notification_subscriptions_router
+from app.api.notification_templates import router as notification_templates_router
 from app.api.passkeys import router as passkeys_router
 from app.api.radius import router as radius_router
 from app.api.saml import router as saml_router
@@ -53,6 +54,7 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/assets/{asset_id}/k8s/pods"),
     ("GET", "/assets/{asset_id}"),
     ("GET", "/auth/me"),
+    ("GET", "/auth/apikeys"),
     ("GET", "/auth/passkeys/"),
     ("GET", "/auth/radius/settings"),
     ("GET", "/auth/cas/settings"),
@@ -73,6 +75,9 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/governance/settings"),
     ("GET", "/governance/settings/revisions"),
     ("GET", "/notification-deliveries/"),
+    ("GET", "/notification-deliveries/report"),
+    ("GET", "/notification-templates/"),
+    ("GET", "/notification-templates/{template_id}"),
     ("GET", "/notification-rules/"),
     ("GET", "/notification-subscriptions/"),
     ("GET", "/in-app-messages/"),
@@ -83,6 +88,7 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/ssh-certificate-authorities/trust-bundle"),
     ("GET", "/ssh-certificates/"),
     ("GET", "/tenancy/organizations"),
+    ("GET", "/tenancy/organizations/accessible"),
     ("GET", "/tenancy/projects"),
     ("GET", "/tenancy/teams"),
     ("GET", "/webhook-endpoints/"),
@@ -148,6 +154,7 @@ ROUTERS_WITH_GET_ROUTES = [
     notification_deliveries_router,
     notification_rules_router,
     notification_subscriptions_router,
+    notification_templates_router,
     session_recordings_router,
     session_sharing_router,
     sessions_router,
@@ -165,9 +172,9 @@ def test_all_get_routes_are_classified_in_database_routing_inventory() -> None:
 
 def test_audit_routes_self_manage_sessions_without_request_db_dependency() -> None:
     # #t61：审计已持久化，但 AuditService 自管读写会话（写走主库、读走只读副本），
-    # 故审计读/写路由都不挂请求级 get_db/get_read_db 依赖。
+    # 故审计读路由不挂请求级 get_db/get_read_db 依赖。
+    # B-6：通用审计写 POST 路由已删除，审计事件只由服务端内部钩子写入。
     audit_routes = [
-        ("POST", "/api/v1/audits/events"),
         ("GET", "/api/v1/audits/events"),
         ("GET", "/api/v1/audits/reports/compliance"),
         ("GET", "/api/v1/audits/reports/summary"),
@@ -327,6 +334,9 @@ def test_notification_read_routes_use_read_database_dependency() -> None:
         (notification_deliveries_router, "GET", "/notification-deliveries/"),
         (notification_subscriptions_router, "GET", "/notification-subscriptions/"),
         (notification_subscriptions_router, "GET", "/in-app-messages/"),
+        (notification_templates_router, "GET", "/notification-templates/"),
+        (notification_templates_router, "GET", "/notification-templates/{template_id}"),
+        (notification_deliveries_router, "GET", "/notification-deliveries/report"),
     ]
 
     for router, method, path in read_routes:
@@ -341,6 +351,9 @@ def test_notification_write_routes_keep_writer_database_dependency() -> None:
         (notification_deliveries_router, "POST", "/notification-rules/{rule_id}/deliveries"),
         (notification_subscriptions_router, "POST", "/notification-subscriptions/"),
         (notification_subscriptions_router, "POST", "/notification-events/"),
+        (notification_templates_router, "POST", "/notification-templates/"),
+        (notification_templates_router, "PATCH", "/notification-templates/{template_id}"),
+        (notification_templates_router, "DELETE", "/notification-templates/{template_id}"),
     ]
 
     for router, method, path in write_routes:
@@ -397,6 +410,7 @@ def test_governance_write_routes_keep_writer_database_dependency() -> None:
         ("PATCH", "/governance/labels/{label_id}"),
         ("DELETE", "/governance/labels/{label_id}"),
         ("PUT", "/governance/labels/{label_id}/assets"),
+        ("PUT", "/governance/labels/{label_id}/bindings/{resource_type}"),
         ("PUT", "/governance/settings"),
         ("PUT", "/governance/preferences"),
         ("POST", "/governance/leak-passwords"),
@@ -406,6 +420,25 @@ def test_governance_write_routes_keep_writer_database_dependency() -> None:
 
     for method, path in write_routes:
         dependencies = _route_dependency_calls(router=governance_router, method=method, path=path)
+        assert get_db in dependencies
+        assert get_read_db not in dependencies
+
+
+def test_tenancy_organization_switch_routes_use_expected_database_dependencies() -> None:
+    # E-5d：accessible GET 只走读库；active-organization 切换 POST 只走写库。
+    read_routes = [
+        ("GET", "/tenancy/organizations/accessible"),
+    ]
+    for method, path in read_routes:
+        dependencies = _route_dependency_calls(router=tenancy_router, method=method, path=path)
+        assert get_read_db in dependencies
+        assert get_db not in dependencies
+
+    write_routes = [
+        ("POST", "/tenancy/active-organization"),
+    ]
+    for method, path in write_routes:
+        dependencies = _route_dependency_calls(router=tenancy_router, method=method, path=path)
         assert get_db in dependencies
         assert get_read_db not in dependencies
 
@@ -463,7 +496,8 @@ def test_connector_read_routes_use_read_database_dependency() -> None:
 
 def test_connector_write_routes_keep_writer_database_dependency() -> None:
     write_routes = [
-        ("POST", "/connectors/"),
+        ("POST", "/connectors/enrollment-tokens"),
+        ("POST", "/connectors/enroll"),
         ("POST", "/connectors/{connector_id}/heartbeat"),
         ("POST", "/connectors/{connector_id}/rotate-key"),
     ]
@@ -542,12 +576,22 @@ def test_auth_write_routes_keep_writer_database_dependency() -> None:
         ("POST", "/auth/2fa/disable"),
         ("POST", "/auth/password/change"),
         ("POST", "/auth/apikeys"),
+        ("DELETE", "/auth/apikeys/{key_id}"),
     ]
 
     for method, path in write_routes:
         dependencies = _route_dependency_calls(router=auth_router, method=method, path=path)
         assert get_db in dependencies
         assert get_read_db not in dependencies
+
+
+def test_auth_apikeys_read_route_uses_read_database_dependency() -> None:
+    dependencies = _route_dependency_calls(
+        router=auth_router, method="GET", path="/auth/apikeys", recursive=True
+    )
+
+    assert get_read_db in dependencies
+    assert get_db not in dependencies
 
 
 def test_session_list_read_route_uses_read_service_dependency() -> None:

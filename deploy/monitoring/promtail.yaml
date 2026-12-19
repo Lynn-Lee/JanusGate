@@ -1,0 +1,58 @@
+# E-2c（基线 Q-06/§4 第 8 项）Promtail 样例：只采集 JanusGate 容器 stdout 的
+# JSON 日志行（backend/worker 设 LOG_FORMAT=json 后每行一个 JSON 对象）。
+# 与 loki.yaml 配套。挂载宿主 /var/run/docker.sock（只读）与 /var/lib/docker/containers。
+# 不采集文件日志、不采集请求体/敏感头——应用侧日志本就不含这些内容。
+# docker stage 解包后 stream 标签为 stdout/stderr、日志行为 entry；stderr 行
+# （uvicorn 启动横幅等）与非 JSON/缺 service 的行都显式丢弃，只留应用 JSON 行。
+# 现场联调未验收，见 docs/site/observability.md。
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: janusgate-containers
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 15s
+    relabel_configs:
+      # 只保留 janusgate backend/worker 容器（按 compose 服务名/镜像名匹配）。
+      - source_labels: ["__meta_docker_container_name"]
+        regex: ".*janusgate.*(backend|worker|migrate).*"
+        action: keep
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_service"]
+        target_label: compose_service
+    pipeline_stages:
+      # 解开 docker json-file 包装：stream=stdout/stderr 标签，日志行成为 entry。
+      - docker: {}
+      # 仅采集 stdout；stderr 行（启动横幅等非应用 JSON）丢弃。
+      - match:
+          selector: '{stream="stderr"}'
+          action: drop
+      # 解析应用 JSON 行；trace_id/span_id 只提取不提升为标签（高基数）。
+      - json:
+          expressions:
+            timestamp: timestamp
+            level: level
+            service: service
+            environment: environment
+            trace_id: trace_id
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+      # 低基数标签：service/environment/level。容器名/租户/用户不做标签。
+      - labels:
+          service:
+          environment:
+          level:
+      # 非 JSON 行/缺 service 的行（json 解析失败不会自动丢行）显式丢弃，
+      # 确保只采集带 service 标签的应用 JSON 行。
+      - match:
+          selector: '{service=""}'
+          action: drop

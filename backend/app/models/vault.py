@@ -11,6 +11,7 @@ class SecretRecordModel(Base):
     __tablename__ = "secret_records"
 
     id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     name: Mapped[str] = mapped_column(String(240), nullable=False)
     nonce: Mapped[str] = mapped_column(String(120), nullable=False)
     ciphertext: Mapped[str] = mapped_column(Text, nullable=False)

@@ -10,7 +10,8 @@ const user = {
   display_name: '管理员',
   email: 'admin@example.com',
   is_superuser: true,
-  totp_enabled: false
+  totp_enabled: false,
+  menu_permissions: ['dashboard', 'assets', 'accounts', 'sessions', 'audits', 'workflows', 'tenancy', 'rbac', 'settings']
 };
 
 const summary = {
@@ -187,6 +188,9 @@ function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; jo
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith('/api/v1/auth/token/refresh')) {
+        return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
+      }
       if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
       if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(summary);
       if (url.endsWith('/api/v1/audits/events')) return Response.json(list([]));
@@ -205,7 +209,6 @@ function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; jo
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem('janusgate-access-token', 'token-1');
   vi.restoreAllMocks();
 });
 

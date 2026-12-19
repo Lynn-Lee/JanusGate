@@ -36,7 +36,7 @@ class FakeSecrets:
         self.value = value
         self.calls: list[str] = []
 
-    async def unwrap(self, secret_id: str) -> str:
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
         self.calls.append(secret_id)
         return self.value
 

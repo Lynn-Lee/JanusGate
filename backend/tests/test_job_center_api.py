@@ -16,6 +16,7 @@ from app.main import app
 from app.models.account import Account
 from app.models.asset import Asset, Platform
 from app.models.job_center import Job
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 class RecordingRedisStream:
@@ -82,7 +83,7 @@ def install_user(*, tenant_id: str, permissions: list[str], user_id: str = "user
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

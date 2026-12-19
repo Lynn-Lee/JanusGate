@@ -19,6 +19,7 @@ from app.models.asset import Asset
 from app.models.connector import Connector
 from app.models.endpoint import EndpointModel, EndpointRuleModel
 from app.models.zone import Zone
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.endpoint_router import SqlAlchemyEndpointRouter
 
 
@@ -52,7 +53,7 @@ def install_admin(tenant_id: str = "tenant-a") -> None:
         "id": 1,
         "username": "admin",
         "tenant_id": tenant_id,
-        "permissions": ["admin"],
+        "permissions": list(expand_legacy_admin_permissions(["admin"])),
     }
 
 

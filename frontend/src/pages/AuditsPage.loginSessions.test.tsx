@@ -134,6 +134,9 @@ function installFetch(options?: {
       const url = requestUrl(input);
       const path = url.pathname;
       const method = init?.method ?? 'GET';
+      if (path === '/api/v1/auth/token/refresh') {
+        return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
+      }
       if (path === '/api/v1/auth/me') {
         return Response.json({
           id: 1,
@@ -142,7 +145,8 @@ function installFetch(options?: {
           email: 'admin@example.com',
           is_superuser: admin,
           totp_enabled: false,
-          permissions: admin ? ['admin', 'audit:read'] : ['audit:read']
+          permissions: admin ? ['admin', 'audit:read'] : ['audit:read'],
+          menu_permissions: admin ? ['dashboard', 'assets', 'accounts', 'sessions', 'audits', 'workflows', 'tenancy', 'rbac', 'settings'] : ['dashboard', 'audits', 'sessions']
         });
       }
       if (path === '/api/v1/auth/logout') return new Response(null, { status: 204 });
@@ -188,7 +192,6 @@ function installFetch(options?: {
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem('janusgate-access-token', 'token-1');
   vi.restoreAllMocks();
 });
 

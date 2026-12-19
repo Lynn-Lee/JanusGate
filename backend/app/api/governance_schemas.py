@@ -21,11 +21,21 @@ class LabelBindingUpdate(BaseModel):
     asset_ids: list[int] = Field(default_factory=list)
 
 
+class LabelResourceBindingUpdate(BaseModel):
+    resource_ids: list[str] = Field(default_factory=list)
+
+
+class LabelBinding(BaseModel):
+    resource_type: str
+    resource_id: str
+
+
 class LabelResponse(BaseModel):
     id: int
     name: str
     color: str
     asset_ids: list[int]
+    bindings: list[LabelBinding] = Field(default_factory=list)
 
 
 class LabelListResponse(BaseModel):
@@ -105,6 +115,21 @@ class ReportResponse(BaseModel):
     template_key: str
     description: str
     builtin: bool
+    sql_text: str | None = None
+    created_by: str | None = None
+    created_at: str | None = None
+
+
+class SqlReportCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=300)
+    sql: str = Field(min_length=1, max_length=4000)
+
+
+class SqlReportUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=300)
+    sql: str | None = Field(default=None, min_length=1, max_length=4000)
 
 
 class ReportListResponse(BaseModel):

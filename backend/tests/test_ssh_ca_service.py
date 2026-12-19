@@ -51,7 +51,7 @@ class StaticSecretProvider:
     def __init__(self, secrets: dict[str, str]) -> None:
         self._secrets = secrets
 
-    def unwrap(self, secret_id: str) -> str:
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
         secret = self._secrets.get(secret_id)
         if secret is None:
             raise ValueError("SECRET_NOT_FOUND")

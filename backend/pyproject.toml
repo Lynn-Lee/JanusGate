@@ -17,11 +17,9 @@ dependencies = [
     "pydantic-settings>=2.6.0",
     "pyjwt[crypto]>=2.9.0",
     "bcrypt>=4.2.0",
-    "argon2-cffi>=23.1.0",
     "cryptography>=43.0.0",
     "pyotp>=2.9.0",
     "redis[hiredis]>=5.2.0",
-    "celery>=5.4.0",
     "httpx>=0.28.0",
     "boto3>=1.35.0",
     "asyncssh>=2.18.0",
@@ -29,28 +27,33 @@ dependencies = [
     "python-multipart>=0.0.12",
     "python-dotenv>=1.0.1",
     "python-ldap>=3.4.4",
-    "azure-identity>=1.18.0",
-    "openai>=1.60.0",
-    "structlog>=24.4.0",
-    "jinja2>=3.1.4",
     "signxml>=4.0,<6",
     "defusedxml>=0.7.1",
+    # E-2c：OTel 精确 pin（与 dev 工具同风格）。runtime/worker 镜像 `pip install .`
+    # 不读 uv.lock，区间约束会让镜像解析到时序不同的 instrumentation 版本，
+    # 脱敏时序可能静默失效；pin 到锁定版本保证镜像与 CI 一致。升级走 uv lock 流程。
+    "opentelemetry-api==1.46.2",
+    "opentelemetry-sdk==1.46.2",
+    "opentelemetry-exporter-otlp-proto-http==1.46.2",
+    "opentelemetry-instrumentation-fastapi==0.67b2",
 ]
 
 [project.optional-dependencies]
+# dev 工具精确 pin 到本地验证过的版本，防止 CI/本地工具链漂移（基线 Q-01/C-1）。
+# 升级流程：改 pin → `uv lock` → 本地全量门禁通过 → 提交 pyproject 与 uv.lock。
 dev = [
-    "pytest>=8.3.0",
-    "pytest-asyncio>=0.24.0",
-    "pytest-cov>=6.0.0",
-    "aiosqlite>=0.20.0",
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
+    "pytest-cov==7.1.0",
+    "aiosqlite==0.22.1",
     "httpx>=0.28.0",
-    "factory-boy>=3.3.0",
-    "mypy>=1.13.0",
-    "ruff>=0.7.0",
-    "pre-commit>=4.0.0",
-    "bandit>=1.7.0",
-    "pip-audit>=2.7.0",
-    "types-defusedxml>=0.7.0",
+    "factory-boy==3.3.3",
+    "mypy==2.4.0",
+    "ruff==0.15.20",
+    "pre-commit==4.6.0",
+    "bandit==1.9.4",
+    "pip-audit==2.10.1",
+    "types-defusedxml==0.7.0.20260504",
     "pglast>=7.0",
 ]
 

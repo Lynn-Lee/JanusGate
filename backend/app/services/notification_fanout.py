@@ -19,6 +19,7 @@ from app.services.notification_channels import (
     parse_event_types,
     redact_notification_payload,
 )
+from app.services.notification_templates import apply_notification_template
 
 
 class NotificationFanoutError(ValueError):
@@ -43,7 +44,6 @@ async def enqueue_notification_event(
     """
 
     redacted = redact_notification_payload(payload)
-    payload_json = json.dumps(redacted, sort_keys=True, default=str)
     now = datetime.now(UTC)
     targets = await _collect_targets(
         db=db,
@@ -53,13 +53,21 @@ async def enqueue_notification_event(
     )
     deliveries: list[NotificationDelivery] = []
     for endpoint, rule_id, recipient in targets:
+        # E-5a：命中模板时渲染结果随 payload 落库；未命中/渲染失败保持原 payload。
+        target_payload = await apply_notification_template(
+            db=db,
+            tenant_id=tenant_id,
+            event_type=event_type,
+            channel_type=endpoint.channel_type or "webhook",
+            redacted_payload=redacted,
+        )
         delivery = NotificationDelivery(
             tenant_id=tenant_id,
             notification_rule_id=rule_id,
             webhook_endpoint_id=endpoint.id,
             recipient_user_id=recipient,
             event_type=event_type,
-            payload_json=payload_json,
+            payload_json=json.dumps(target_payload, sort_keys=True, default=str),
             status="pending",
             attempts=0,
             next_attempt_at=now,

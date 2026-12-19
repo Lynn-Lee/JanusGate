@@ -210,3 +210,52 @@ async def test_passkey_register_requires_login_challenge(
     assert created.status_code == 201
     assert public_key.hex() not in created.text
     assert listed.json()["items"][0]["name"] == "笔记本"
+
+
+# --- C-8（S-12 第 16 条）：sign_count 回退拒绝（passkey 与安全密钥共享 _binding）------
+
+
+def _binding_for(sign_count: int, previous: int) -> int:
+    from app.services.passkey_auth import _binding
+
+    challenge = b"challenge-bytes"
+    client_data = json.dumps(
+        {
+            "type": "webauthn.get",
+            "challenge": b64url_encode(challenge),
+            "origin": "http://localhost:5173",
+            "crossOrigin": False,
+        }
+    ).encode()
+    return _binding(
+        client_data_json=client_data,
+        authenticator_data=_auth_data(sign_count),
+        challenge=challenge,
+        origin="http://localhost:5173",
+        rp_id="localhost",
+        expected_type="webauthn.get",
+        previous_sign_count=previous,
+    )
+
+
+def test_sign_count_zero_rejected_when_previous_nonzero() -> None:
+    # 已保存非 0 计数时拒绝回退到 0（不得把非 0 成功计数写回 0）。
+    with pytest.raises(ValueError, match="PASSKEY_SIGN_COUNT_REGRESSED"):
+        _binding_for(0, previous=5)
+
+
+def test_sign_count_zero_accepted_when_previous_zero() -> None:
+    # 已保存 0 时仍接受 0（部分 authenticator 恒返回 0）。
+    assert _binding_for(0, previous=0) == 0
+
+
+def test_sign_count_nonzero_regression_still_rejected() -> None:
+    with pytest.raises(ValueError, match="PASSKEY_SIGN_COUNT_REGRESSED"):
+        _binding_for(5, previous=5)
+    with pytest.raises(ValueError, match="PASSKEY_SIGN_COUNT_REGRESSED"):
+        _binding_for(3, previous=5)
+
+
+def test_sign_count_forward_accepted() -> None:
+    assert _binding_for(6, previous=5) == 6
+    assert _binding_for(1, previous=0) == 1

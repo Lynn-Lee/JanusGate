@@ -80,9 +80,9 @@ class _SessionSecretUnwrapper:
                 timeout_seconds=settings.VAULT_HTTP_TIMEOUT_SECONDS,
             )
 
-    async def unwrap(self, secret_id: str) -> str:
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
         if self._http is not None:
-            return await self._http.unwrap(secret_id)
+            return await self._http.unwrap(secret_id, tenant_id=tenant_id)
         kms = build_kms_key_provider(
             provider=self._settings.KMS_PROVIDER,
             key_id=self._settings.KMS_KEY_ID,
@@ -99,7 +99,7 @@ class _SessionSecretUnwrapper:
                 kms_provider=kms,
                 record_store=SqlAlchemySecretRecordStore(session),
             )
-            return await provider.unwrap(secret_id)
+            return await provider.unwrap(secret_id, tenant_id=tenant_id)
 
 
 def build_automation_handlers(

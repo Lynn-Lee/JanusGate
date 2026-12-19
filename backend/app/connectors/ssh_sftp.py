@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+from collections.abc import AsyncIterable, AsyncIterator
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -30,8 +31,13 @@ from app.connectors.ssh_channel import (
     SshCredential,
     SshTarget,
 )
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# 超过配置的最大传输字节数时的稳定错误码（fail-closed，不静默截断）。
+TRANSFER_TOO_LARGE_CODE = "SSH_SFTP_TRANSFER_TOO_LARGE"
+_TRANSFER_TOO_LARGE_DETAIL = "文件超过配置的最大传输字节数"
 
 
 class FileTransferDirection(StrEnum):
@@ -89,10 +95,21 @@ class SftpChannel:
         channel: SshChannel,
         sftp: asyncssh.SFTPClient,
         sink: FileTransferEventSink,
+        *,
+        chunk_bytes: int | None = None,
+        max_transfer_bytes: int | None = None,
     ) -> None:
         self._channel = channel
         self._sftp = sftp
         self._sink = sink
+        self._chunk_bytes = (
+            chunk_bytes if chunk_bytes is not None else settings.SFTP_TRANSFER_CHUNK_BYTES
+        )
+        self._max_transfer_bytes = (
+            max_transfer_bytes
+            if max_transfer_bytes is not None
+            else settings.SFTP_MAX_TRANSFER_BYTES
+        )
 
     @classmethod
     async def open(
@@ -104,6 +121,8 @@ class SftpChannel:
         connect_timeout: float = 10.0,
         jump_target: SshTarget | None = None,
         jump_credential: SshCredential | None = None,
+        chunk_bytes: int | None = None,
+        max_transfer_bytes: int | None = None,
     ) -> SftpChannel:
         """建立安全连接并打开 SFTP 会话。
 
@@ -123,45 +142,167 @@ class SftpChannel:
             with contextlib.suppress(asyncssh.Error, OSError):
                 await channel.close()
             raise
-        return cls(channel, sftp, sink)
+        return cls(
+            channel,
+            sftp,
+            sink,
+            chunk_bytes=chunk_bytes,
+            max_transfer_bytes=max_transfer_bytes,
+        )
 
     async def upload_bytes(self, data: bytes, remote_path: str) -> FileTransferEvent:
-        """上传内存字节到远端路径，投递并返回传输审计事件。
+        """上传内存字节到远端路径，分块写入并投递传输审计事件。
 
-        :raises SshChannelError: 传输失败（``SSH_SFTP_UPLOAD_FAILED``）；失败前已投递一条
-            ``status=failed`` 审计事件。
+        超过 ``SFTP_MAX_TRANSFER_BYTES`` 时 fail-closed（``SSH_SFTP_TRANSFER_TOO_LARGE``），
+        不静默截断。内部按 ``SFTP_TRANSFER_CHUNK_BYTES`` 分块写入并增量计算 SHA-256。
+
+        :raises SshChannelError: 传输失败（``SSH_SFTP_UPLOAD_FAILED``）或超限；失败前已投递
+            一条 ``status=failed`` 审计事件。
         """
 
+        if len(data) > self._max_transfer_bytes:
+            await self._emit_failed(
+                remote_path, FileTransferDirection.UPLOAD, len(data), TRANSFER_TOO_LARGE_CODE
+            )
+            raise SshChannelError(TRANSFER_TOO_LARGE_CODE, _TRANSFER_TOO_LARGE_DETAIL)
+        return await self._upload_chunks(remote_path, _bytes_chunks(data, self._chunk_bytes))
+
+    async def upload_stream(
+        self, remote_path: str, chunks: AsyncIterable[bytes]
+    ) -> FileTransferEvent:
+        """从异步字节迭代器流式上传，分块写入、增量 SHA-256 与字节计数。
+
+        工作内存只与块大小相关（调用方提供的单个块除外）。累计字节超过
+        ``SFTP_MAX_TRANSFER_BYTES`` 时 fail-closed，不静默截断。
+        """
+
+        return await self._upload_chunks(remote_path, chunks)
+
+    async def _upload_chunks(
+        self, remote_path: str, chunks: AsyncIterable[bytes]
+    ) -> FileTransferEvent:
+        digest = hashlib.sha256()
+        total = 0
         try:
             async with self._sftp.open(remote_path, "wb") as handle:
-                await handle.write(data)
+                async for chunk in chunks:
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > self._max_transfer_bytes:
+                        await self._emit_failed(
+                            remote_path,
+                            FileTransferDirection.UPLOAD,
+                            total,
+                            TRANSFER_TOO_LARGE_CODE,
+                        )
+                        raise SshChannelError(TRANSFER_TOO_LARGE_CODE, _TRANSFER_TOO_LARGE_DETAIL)
+                    digest.update(chunk)
+                    for offset in range(0, len(chunk), self._chunk_bytes):
+                        await handle.write(chunk[offset : offset + self._chunk_bytes])
+        except SshChannelError:
+            raise
         except (asyncssh.Error, OSError) as exc:
-            await self._emit_failed(remote_path, FileTransferDirection.UPLOAD, len(data), exc)
+            await self._emit_failed(
+                remote_path, FileTransferDirection.UPLOAD, total, type(exc).__name__
+            )
             raise SshChannelError(
                 "SSH_SFTP_UPLOAD_FAILED",
                 connector_failure_detail(logger, "sftp upload failed", exc),
             ) from exc
-        return await self._emit_success(remote_path, FileTransferDirection.UPLOAD, data)
+        return await self._emit_success(
+            remote_path, FileTransferDirection.UPLOAD, total, digest.hexdigest()
+        )
 
     async def download_bytes(self, remote_path: str) -> bytes:
-        """下载远端路径内容为内存字节，投递传输审计事件并返回内容。
+        """分块下载远端路径内容为内存字节，投递传输审计事件并返回内容。
 
-        :raises SshChannelError: 传输失败（``SSH_SFTP_DOWNLOAD_FAILED``）；失败前已投递一条
-            ``status=failed`` 审计事件。
+        按 ``SFTP_TRANSFER_CHUNK_BYTES`` 分块读取并增量计算 SHA-256；累计超过
+        ``SFTP_MAX_TRANSFER_BYTES`` 时 fail-closed（``SSH_SFTP_TRANSFER_TOO_LARGE``），
+        不静默截断。需要避免整文件入内存时改用 :meth:`download_stream`。
+
+        :raises SshChannelError: 传输失败（``SSH_SFTP_DOWNLOAD_FAILED``）或超限；失败前已投递
+            一条 ``status=failed`` 审计事件。
         """
 
+        digest = hashlib.sha256()
+        total = 0
+        buf = bytearray()
         try:
             async with self._sftp.open(remote_path, "rb") as handle:
-                data = await handle.read()
+                while True:
+                    raw: bytes | str = await handle.read(self._chunk_bytes)
+                    if not raw:
+                        break
+                    chunk = raw.encode("utf-8") if isinstance(raw, str) else raw
+                    total += len(chunk)
+                    if total > self._max_transfer_bytes:
+                        await self._emit_failed(
+                            remote_path,
+                            FileTransferDirection.DOWNLOAD,
+                            total,
+                            TRANSFER_TOO_LARGE_CODE,
+                        )
+                        raise SshChannelError(TRANSFER_TOO_LARGE_CODE, _TRANSFER_TOO_LARGE_DETAIL)
+                    digest.update(chunk)
+                    buf.extend(chunk)
+        except SshChannelError:
+            raise
         except (asyncssh.Error, OSError) as exc:
-            await self._emit_failed(remote_path, FileTransferDirection.DOWNLOAD, 0, exc)
+            await self._emit_failed(
+                remote_path, FileTransferDirection.DOWNLOAD, total, type(exc).__name__
+            )
             raise SshChannelError(
                 "SSH_SFTP_DOWNLOAD_FAILED",
                 connector_failure_detail(logger, "sftp download failed", exc),
             ) from exc
-        payload = data if isinstance(data, bytes) else data.encode("utf-8")
-        await self._emit_success(remote_path, FileTransferDirection.DOWNLOAD, payload)
-        return payload
+        await self._emit_success(
+            remote_path, FileTransferDirection.DOWNLOAD, total, digest.hexdigest()
+        )
+        return bytes(buf)
+
+    async def download_stream(self, remote_path: str) -> AsyncIterator[bytes]:
+        """流式下载：按块产出字节，增量 SHA-256 与字节计数，工作内存只与块大小相关。
+
+        调用方应消费完整个迭代器；正常结束时投递 ``status=success`` 审计事件，中途失败
+        投递 ``status=failed`` 事件并抛出 ``SshChannelError``。累计超过
+        ``SFTP_MAX_TRANSFER_BYTES`` 时 fail-closed，不静默截断。
+        """
+
+        digest = hashlib.sha256()
+        total = 0
+        try:
+            async with self._sftp.open(remote_path, "rb") as handle:
+                while True:
+                    raw: bytes | str = await handle.read(self._chunk_bytes)
+                    if not raw:
+                        break
+                    chunk = raw.encode("utf-8") if isinstance(raw, str) else raw
+                    total += len(chunk)
+                    if total > self._max_transfer_bytes:
+                        await self._emit_failed(
+                            remote_path,
+                            FileTransferDirection.DOWNLOAD,
+                            total,
+                            TRANSFER_TOO_LARGE_CODE,
+                        )
+                        raise SshChannelError(TRANSFER_TOO_LARGE_CODE, _TRANSFER_TOO_LARGE_DETAIL)
+                    digest.update(chunk)
+                    yield chunk
+        except SshChannelError:
+            raise
+        except (asyncssh.Error, OSError) as exc:
+            await self._emit_failed(
+                remote_path, FileTransferDirection.DOWNLOAD, total, type(exc).__name__
+            )
+            raise SshChannelError(
+                "SSH_SFTP_DOWNLOAD_FAILED",
+                connector_failure_detail(logger, "sftp download failed", exc),
+            ) from exc
+        else:
+            await self._emit_success(
+                remote_path, FileTransferDirection.DOWNLOAD, total, digest.hexdigest()
+            )
 
     async def close(self) -> None:
         """关闭 SFTP 会话与底层连接；SFTP 退出属最佳努力，不掩盖在飞的异常。"""
@@ -180,13 +321,14 @@ class SftpChannel:
         self,
         remote_path: str,
         direction: FileTransferDirection,
-        data: bytes,
+        size_bytes: int,
+        sha256: str,
     ) -> FileTransferEvent:
         event = FileTransferEvent(
             remote_path=remote_path,
             direction=direction,
-            size_bytes=len(data),
-            sha256=hashlib.sha256(data).hexdigest(),
+            size_bytes=size_bytes,
+            sha256=sha256,
             status=FileTransferStatus.SUCCESS,
         )
         await self._sink.emit(event)
@@ -197,7 +339,7 @@ class SftpChannel:
         remote_path: str,
         direction: FileTransferDirection,
         size_bytes: int,
-        exc: Exception,
+        error_code: str,
     ) -> None:
         event = FileTransferEvent(
             remote_path=remote_path,
@@ -205,6 +347,11 @@ class SftpChannel:
             size_bytes=size_bytes,
             sha256="",
             status=FileTransferStatus.FAILED,
-            error_code=type(exc).__name__,
+            error_code=error_code,
         )
         await self._sink.emit(event)
+
+
+async def _bytes_chunks(data: bytes, chunk_bytes: int) -> AsyncIterator[bytes]:
+    for offset in range(0, len(data), chunk_bytes):
+        yield data[offset : offset + chunk_bytes]

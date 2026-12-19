@@ -80,6 +80,7 @@ _TOKEN_NBCROW = 0xD2
 _TOKEN_DONE = 0xFD
 _TOKEN_DONEPROC = 0xFE
 _TOKEN_DONEINPROC = 0xFF
+_TOKEN_ORDER = 0xA9
 
 _TDS_VERSION = 0x74000004  # TDS 7.4
 _DEFAULT_PACKET_SIZE = 4096
@@ -370,7 +371,7 @@ def _parse_error_token(payload: bytes, idx: int) -> tuple[str, int]:
     end = start + 2 + length
     if end > len(payload):
         return "query failed", len(payload)
-    if idx + 4 > end:
+    if idx + 6 > end:
         return "query failed", end
     # number(4) state(1) class(1) msgtext US_VARCHAR ...
     idx += 6
@@ -595,16 +596,23 @@ def _parse_tabular_response(payload: bytes) -> tuple[str, str, int | None, bool]
             exit_code = 1
         elif token == _TOKEN_INFO:
             _, idx = _parse_error_token(payload, idx)
-        elif token == _TOKEN_LOGINACK:
+        elif token in {_TOKEN_LOGINACK, _TOKEN_ENVCHANGE}:
             if idx + 2 > len(payload):
-                break
+                raise _protocol_invalid()
             (length,) = struct.unpack_from("<H", payload, idx)
+            if idx + 2 + length > len(payload):
+                raise _protocol_invalid()
             idx += 2 + length
-            saw_loginack = True
-        elif token == _TOKEN_ENVCHANGE:
+            if token == _TOKEN_LOGINACK:
+                saw_loginack = True
+        elif token == _TOKEN_ORDER:
+            # ORDER（MS-TDS 2.2.7.13）：Length(USHORT) + ColNum 数组（每项 USHORT）。
+            # 含 ORDER BY 的查询会返回它；按长度校验后跳过，不当未知令牌拒绝。
             if idx + 2 > len(payload):
-                break
+                raise _protocol_invalid()
             (length,) = struct.unpack_from("<H", payload, idx)
+            if idx + 2 + length > len(payload):
+                raise _protocol_invalid()
             idx += 2 + length
         elif token == _TOKEN_COLMETADATA:
             columns, idx = _parse_colmetadata(payload, idx)
@@ -619,7 +627,7 @@ def _parse_tabular_response(payload: bytes) -> tuple[str, str, int | None, bool]
             raise SqlServerChannelError("SQLSERVER_PROTOCOL_INVALID", DB_CONNECT_DENIED_COPY)
         elif token in {_TOKEN_DONE, _TOKEN_DONEPROC, _TOKEN_DONEINPROC}:
             if idx + 12 > len(payload):
-                break
+                raise _protocol_invalid()
             status, _cur, _count = struct.unpack_from("<HHQ", payload, idx)
             idx += 12
             if status & 0x02:  # DONE_ERROR

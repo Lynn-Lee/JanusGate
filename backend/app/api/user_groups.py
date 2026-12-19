@@ -23,6 +23,11 @@ from app.models.rbac import SUBJECT_USER_GROUP, RoleBindingModel, RoleModel
 from app.models.user import User
 from app.models.user_group import UserGroupMembershipModel, UserGroupModel
 from app.rbac.ops import new_binding_id
+from app.rbac.permission_versions import (
+    bump_permissions_version,
+    member_user_ids_for_groups,
+)
+from app.rbac.permissions import has_any_permission, has_permission
 from app.services.user_groups import new_membership_id, new_user_group_id
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
@@ -34,18 +39,15 @@ def _not_found(code: str = "USER_GROUP_NOT_FOUND") -> NoReturn:
 
 
 def _require_list_permission(user: dict[str, Any]) -> None:
-    permissions = set(user.get("permissions", []))
-    allowed = {"admin", "rbac:read", "rbac:manage", "assets:read", "assets:write"}
-    if permissions.intersection(allowed):
-        return
-    _not_found("USER_GROUPS_NOT_FOUND")
+    if not has_any_permission(
+        user.get("permissions", []), "rbac:read", "rbac:manage", "assets:read", "assets:write"
+    ):
+        _not_found("USER_GROUPS_NOT_FOUND")
 
 
 def _require_manage_permission(user: dict[str, Any]) -> None:
-    permissions = set(user.get("permissions", []))
-    if permissions.intersection({"admin", "rbac:manage"}):
-        return
-    raise HTTPException(status_code=403, detail="缺少权限: rbac:manage")
+    if not has_permission(user.get("permissions", []), "rbac:manage"):
+        raise HTTPException(status_code=403, detail="缺少权限: rbac:manage")
 
 
 @router.get("/", response_model=UserGroupListResponse)
@@ -94,6 +96,9 @@ async def create_user_group(
     await db.flush()
     await _replace_members(db, actor_scope, group.id, member_ids)
     await _replace_role_bindings(db, actor_scope, group.id, role_ids)
+    await bump_permissions_version(
+        db, tenant_id=actor_scope.tenant_id, user_ids=member_ids
+    )
     await db.commit()
     await db.refresh(group)
     return await _group_response(db, actor_scope, group)
@@ -122,6 +127,12 @@ async def update_user_group(
     actor_scope = actor_scope_from_user(user)
     group = await _get_scoped_group(db, actor_scope, group_id)
     payload = data.model_dump(exclude_unset=True)
+    # 启用状态、成员或组角色变更都影响成员权限快照；先取旧成员，替换后新旧成员都递增版本。
+    affected: set[int] = set()
+    if {"enabled", "member_ids", "role_ids"} & payload.keys():
+        affected |= await member_user_ids_for_groups(
+            db, tenant_id=actor_scope.tenant_id, group_ids=[group.id]
+        )
     if "name" in payload:
         name = str(payload["name"] or "").strip()
         if not name:
@@ -134,12 +145,16 @@ async def update_user_group(
         member_ids = await _validate_member_ids(
             db, actor_scope, list(payload["member_ids"] or [])
         )
+        affected.update(member_ids)
         await _replace_members(db, actor_scope, group.id, member_ids)
     if "role_ids" in payload:
         role_ids = await _validate_role_ids(
             db, actor_scope, list(payload["role_ids"] or [])
         )
         await _replace_role_bindings(db, actor_scope, group.id, role_ids)
+    await bump_permissions_version(
+        db, tenant_id=actor_scope.tenant_id, user_ids=affected
+    )
     await db.commit()
     await db.refresh(group)
     return await _group_response(db, actor_scope, group)
@@ -156,6 +171,13 @@ async def delete_user_group(
     _require_manage_permission(user)
     actor_scope = actor_scope_from_user(user)
     group = await _get_scoped_group(db, actor_scope, group_id)
+    await bump_permissions_version(
+        db,
+        tenant_id=actor_scope.tenant_id,
+        user_ids=await member_user_ids_for_groups(
+            db, tenant_id=actor_scope.tenant_id, group_ids=[group.id]
+        ),
+    )
     await db.execute(
         delete(AssetPermissionModel).where(
             AssetPermissionModel.tenant_id == actor_scope.tenant_id,
@@ -197,6 +219,7 @@ async def add_members(
     user_ids = await _validate_member_ids(db, actor_scope, data.user_ids)
     existing = await _member_ids_for_groups(db, actor_scope, [group.id])
     current = set(existing.get(group.id, []))
+    added: list[int] = []
     for uid in user_ids:
         if uid in current:
             continue
@@ -209,6 +232,10 @@ async def add_members(
             )
         )
         current.add(uid)
+        added.append(uid)
+    await bump_permissions_version(
+        db, tenant_id=actor_scope.tenant_id, user_ids=added
+    )
     await db.commit()
     await db.refresh(group)
     return await _group_response(db, actor_scope, group)
@@ -237,6 +264,9 @@ async def remove_member(
     membership = result.scalar_one_or_none()
     if membership is None:
         raise HTTPException(status_code=404, detail="MEMBERSHIP_NOT_FOUND")
+    await bump_permissions_version(
+        db, tenant_id=actor_scope.tenant_id, user_ids=[user_id]
+    )
     await db.delete(membership)
     await db.commit()
     await db.refresh(group)

@@ -20,6 +20,7 @@ from app.api.audits.typed import record_file_transfer
 from app.core.database import get_db
 from app.core.deps import current_user
 from app.models.connector import Connector
+from app.rbac.permissions import require_permission_or_403
 
 router = APIRouter(tags=["文件传输审计"])
 
@@ -58,7 +59,4 @@ async def _get_active_scoped_connector(
 
 
 def _require_ingest_permission(user: dict[str, Any]) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or "connectors:write" in permissions:
-        return
-    raise HTTPException(status_code=403, detail="缺少权限: connectors:write")
+    require_permission_or_403(user, "connectors:write")

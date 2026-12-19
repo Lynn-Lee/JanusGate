@@ -125,6 +125,10 @@ def _binding(
     if authenticator_data[32] & _UP_FLAG == 0:
         raise ValueError("PASSKEY_USER_PRESENCE_REQUIRED")
     sign_count = int.from_bytes(authenticator_data[33:37], "big")
+    # 已保存非 0 计数时拒绝回退到 0（克隆/重置的 authenticator 不应把计数清零）。
+    # 已保存 0 时仍接受 0（部分 authenticator 恒返回 0）。
+    if previous_sign_count > 0 and sign_count == 0:
+        raise ValueError("PASSKEY_SIGN_COUNT_REGRESSED")
     if sign_count != 0 and sign_count <= previous_sign_count:
         raise ValueError("PASSKEY_SIGN_COUNT_REGRESSED")
     return sign_count

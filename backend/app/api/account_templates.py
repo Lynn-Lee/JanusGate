@@ -17,6 +17,7 @@ from app.api.account_template_schemas import (
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.models.account import Account, AccountTemplate
+from app.rbac.permissions import has_any_permission, require_permission_or_403
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/account-templates", tags=["账号模板"])
@@ -25,18 +26,12 @@ FIXED_PROTOCOL = "ssh"
 
 
 def _require_account_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 def _require_template_list_permission(user: dict[str, Any]) -> None:
-    permissions = user.get("permissions", [])
-    allowed = {"admin", "accounts:read", "accounts:write"}
-    if allowed.intersection(permissions):
-        return
-    raise HTTPException(status_code=403, detail="缺少权限: accounts:read")
+    if not has_any_permission(user.get("permissions", []), "accounts:read", "accounts:write"):
+        raise HTTPException(status_code=403, detail="缺少权限: accounts:read")
 
 
 @router.get("/", response_model=AccountTemplateListResponse)

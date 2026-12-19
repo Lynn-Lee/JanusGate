@@ -1051,24 +1051,91 @@ class AutomationWorker:
         )
         if not held or self._inflight is not None:
             return
+        await self._run_due_with_lock_renewal(lock)
+
+    async def _run_due_with_lock_renewal(
+        self, lock: Callable[[str, str, int], Awaitable[bool]]
+    ) -> None:
+        """运行到期调度期间周期性续锁（C-8 第 31 条）。
+
+        续锁间隔为锁 TTL 的 1/3，沿用 ``try_scheduler_lock`` 的归属校验（仅持有者续期）。
+        续锁失败/锁丢失时取消本轮调度并停止后续调度，记日志（仅异常类名）与指标。
+        运行结束停止续期任务，不泄漏。
+        """
+
+        scheduler = self._scheduler
+        if scheduler is None:
+            return
+        renew_interval = max(0.001, self._scheduler_lock_ttl_ms / 1000 / 3)
+        lock_lost = asyncio.Event()
+
+        async def _renew() -> None:
+            while not lock_lost.is_set():
+                try:
+                    await asyncio.wait_for(lock_lost.wait(), timeout=renew_interval)
+                    return
+                except TimeoutError:
+                    pass
+                try:
+                    renewed = await lock(
+                        SCHEDULER_LOCK_KEY,
+                        self._consumer_name,
+                        self._scheduler_lock_ttl_ms,
+                    )
+                except Exception as exc:
+                    logger.error("scheduler lock renew failed (%s)", type(exc).__name__)
+                    renewed = False
+                if not renewed:
+                    metrics_registry.record_automation_scheduler_lock_lost()
+                    logger.error("scheduler lock lost; stopping due scheduling")
+                    lock_lost.set()
+                    return
+
+        renew_task = asyncio.create_task(_renew())
+        due_task = asyncio.create_task(scheduler.run_due())
+        lost_task = asyncio.create_task(lock_lost.wait())
         try:
-            await self._scheduler.run_due()
-        except Exception as exc:
-            if _is_redis_connection_error(exc):
-                raise
-            _log_failure(
-                "automation scheduler failed",
-                exc,
-                message_id="",
-                job_type="scheduler",
+            done, _pending = await asyncio.wait(
+                {due_task, lost_task}, return_when=asyncio.FIRST_COMPLETED
             )
+            if due_task in done:
+                try:
+                    due_task.result()
+                except Exception as exc:
+                    if _is_redis_connection_error(exc):
+                        raise
+                    _log_failure(
+                        "automation scheduler failed",
+                        exc,
+                        message_id="",
+                        job_type="scheduler",
+                    )
+            else:
+                # 锁丢失：取消本轮调度，不再无锁运行。
+                due_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await due_task
+        finally:
+            lock_lost.set()
+            renew_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await renew_task
+            if not lost_task.done():
+                lost_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await lost_task
 
     async def _drop_idle_consumers(self) -> None:
-        """删掉没有 pending、空闲过久的其它 consumer。不删自己，也不删仍有消息的。"""
+        """删掉没有 pending、空闲过久的其它 consumer。不删自己，也不删仍有消息的。
+
+        检查 pending 与删除之间用原子方法（Lua 内 XPENDING 计数为 0 才 DELCONSUMER），
+        消除「检查通过之后、删除之前又被分到新 pending」的 RTT 竞态（C-8 第 32 条）。
+        """
 
         info = getattr(self._redis, "xinfo_consumers", None)
+        drop_atomic = getattr(self._redis, "xgroup_delconsumer_if_idle", None)
         drop = getattr(self._redis, "xgroup_delconsumer", None)
-        if info is None or drop is None:
+        if info is None or (drop_atomic is None and drop is None):
             return
         try:
             rows = await info(self._stream_name, self._group_name)
@@ -1078,13 +1145,23 @@ class AutomationWorker:
             return
         for row in rows:
             name = str(row.get("name", ""))
-            pending = int(row.get("pending") or 0)
             idle = int(row.get("idle") or 0)
             if not name or name == self._consumer_name:
                 continue
-            if pending != 0 or idle < self._consumer_idle_cleanup_ms:
+            if idle < self._consumer_idle_cleanup_ms:
                 continue
-            await drop(self._stream_name, self._group_name, name)
+            if drop_atomic is not None:
+                await drop_atomic(
+                    self._stream_name,
+                    self._group_name,
+                    name,
+                    self._consumer_idle_cleanup_ms,
+                )
+            elif drop is not None:
+                # 旧测试桩无原子方法时的退回路径：仍预检 pending（生产适配器恒有原子方法）。
+                if int(row.get("pending") or 0) != 0:
+                    continue
+                await drop(self._stream_name, self._group_name, name)
 
     async def _refuse_missing_committed_run(
         self,

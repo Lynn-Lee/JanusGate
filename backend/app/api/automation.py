@@ -12,6 +12,7 @@ from app.models.account import Account
 from app.models.asset import Asset
 from app.models.automation import AutomationJobRun
 from app.models.zone import ZoneGateway
+from app.rbac.permissions import require_permission_or_403
 from app.services.automation_worker import AutomationJobQueue, JsonValue, RedisStreamClient
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
@@ -431,10 +432,7 @@ async def enqueue_playbook_job(
 
 
 def _require_automation_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 async def _get_scoped_account(

@@ -18,6 +18,11 @@ from app.models.rbac import (
 )
 from app.rbac.constants import MVP_CONSOLE_PERMISSIONS
 from app.rbac.ops import load_json_list
+from app.rbac.permissions import (
+    LEGACY_ADMIN_PERMISSION,
+    SYSTEM_ADMIN_PERMISSIONS,
+    expand_legacy_admin_permissions,
+)
 from app.rbac.repository import ensure_builtin_roles, list_object_permissions_for_roles
 from app.tenancy.scope import ActorScope, scoped_select
 
@@ -88,6 +93,9 @@ class RbacResolver:
             )
             permissions.add(item.action)
 
+        # 兼容边界：存量角色含 legacy ``admin`` 时展开为显式完整集合（保留标记）。
+        permissions = set(expand_legacy_admin_permissions(permissions))
+
         if not permissions:
             return RbacResolver._default_user_effective()
 
@@ -114,8 +122,12 @@ class RbacResolver:
                 menu_permissions=(),
                 role_ids=(),
             )
+        # superuser 语义保持全量能力：显式完整集合 + 兼容标记 + 存量行附加权限。
+        # 旧 system_admin 行仅含 ``admin`` 或旧显式子集时，由此补齐而不依赖迁移。
+        stored = set(load_json_list(role.permissions_json))
+        permissions = stored | set(SYSTEM_ADMIN_PERMISSIONS) | {LEGACY_ADMIN_PERMISSION}
         return EffectiveRbac(
-            permissions=tuple(sorted(load_json_list(role.permissions_json))),
+            permissions=tuple(sorted(permissions)),
             menu_permissions=tuple(sorted(load_json_list(role.menu_permissions_json))),
             role_ids=(role.id,),
         )

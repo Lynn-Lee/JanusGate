@@ -9,7 +9,8 @@ const viewer = {
   display_name: 'alice',
   email: 'alice@example.com',
   is_superuser: false,
-  totp_enabled: false
+  totp_enabled: false,
+  menu_permissions: ['dashboard', 'assets', 'sessions']
 };
 
 const admin = {
@@ -18,7 +19,8 @@ const admin = {
   display_name: '管理员',
   email: 'admin@example.com',
   is_superuser: true,
-  totp_enabled: false
+  totp_enabled: false,
+  menu_permissions: ['dashboard', 'assets', 'accounts', 'sessions', 'audits', 'workflows', 'tenancy', 'rbac', 'settings']
 };
 
 const platform = { id: 1, name: 'Linux', category: 'host', protocols: '["ssh"]', is_active: true };
@@ -59,6 +61,9 @@ function installFetch(options?: {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method });
+    if (url.endsWith('/api/v1/auth/token/refresh')) {
+      return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
+    }
     if (url.endsWith('/api/v1/auth/me')) return Response.json(currentUser);
     if (url.endsWith('/api/v1/assets/platforms')) return Response.json([platform]);
     if (url.includes('/api/v1/assets/?favorite=true') && method === 'GET') return Response.json(favorites);
@@ -76,7 +81,6 @@ function installFetch(options?: {
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem('janusgate-access-token', 'token-1');
   history.pushState(null, '', '/assets');
 });
 

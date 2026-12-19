@@ -19,6 +19,7 @@ from app.core.security import encrypt_field
 from app.main import app
 from app.models.oidc import OidcProvider
 from app.models.user import User
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.oidc import (
     ISSUER_MUST_HTTPS,
     OIDC_LOGIN_FAIL,
@@ -133,7 +134,7 @@ def install_admin() -> None:
         "id": 1,
         "username": "admin",
         "tenant_id": "default",
-        "permissions": ["admin"],
+        "permissions": list(expand_legacy_admin_permissions(["admin"])),
     }
 
 

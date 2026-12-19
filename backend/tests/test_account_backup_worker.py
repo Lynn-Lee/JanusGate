@@ -41,7 +41,7 @@ class FakeSecrets:
         self.value = value
         self.calls: list[str] = []
 
-    async def unwrap(self, secret_id: str) -> str:
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
         self.calls.append(secret_id)
         return self.value
 
@@ -117,8 +117,8 @@ async def test_account_backup_unwrap_failure_records_risk_without_plaintext(
     await seed_account(session_factory)
 
     class BrokenSecrets:
-        async def unwrap(self, secret_id: str) -> str:
-            del secret_id
+        async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+            del secret_id, tenant_id
             raise ValueError("VAULT_SECRET_UNAVAILABLE")
 
     handler = AccountBackupWorkerHandler(

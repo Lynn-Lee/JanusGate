@@ -350,11 +350,11 @@ export function AccountsPage() {
         <Space>
           <Tag color="blue">{accounts.data?.total ?? 0} Accounts</Tag>
           <Tag color="cyan">{rotations.data?.total ?? 0} Rotations</Tag>
-          <Button icon={<PlusOutlined />} aria-label="创建账号" onClick={openCreate}>
+          <Button icon={<PlusOutlined aria-hidden />} aria-label="创建账号" onClick={openCreate}>
             创建账号
           </Button>
           <Button
-            icon={<EditOutlined />}
+            icon={<EditOutlined aria-hidden />}
             aria-label="编辑账号"
             disabled={!selectedAccount}
             onClick={openEdit}
@@ -363,7 +363,7 @@ export function AccountsPage() {
           </Button>
           <Button
             type="primary"
-            icon={<KeyOutlined />}
+            icon={<KeyOutlined aria-hidden />}
             aria-label="调度轮换"
             loading={scheduling}
             disabled={!selectedAccountId}

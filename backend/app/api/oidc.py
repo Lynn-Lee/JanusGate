@@ -5,7 +5,7 @@ import logging
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,9 +17,11 @@ from app.api.auth import (  # noqa: E402
     issue_login_tokens,
 )
 from app.api.security_keys import security_key_login_response
+from app.core.auth_cookies import set_refresh_cookie
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.core.security import create_mfa_token
+from app.rbac.permissions import require_permission_or_403
 from app.schemas.auth import TokenResponse
 from app.schemas.oidc import (
     OidcExchangeRequest,
@@ -46,8 +48,7 @@ router = APIRouter(prefix="/auth/oidc", tags=["OIDC"])
 
 
 def _require_admin(user: dict[str, Any]) -> None:
-    if "admin" not in user.get("permissions", []):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+    require_permission_or_403(user, "auth-providers:manage")
 
 
 def _settings_response(provider: Any, *, request: Request) -> OidcSettingsResponse:
@@ -229,6 +230,7 @@ async def oidc_callback(
 @router.post("/exchange", response_model=TokenResponse)
 async def oidc_exchange(
     data: OidcExchangeRequest,
+    response: Response,
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
     payload = await oidc_service.consume_login_ticket(redis, data.ticket)
@@ -242,8 +244,11 @@ async def oidc_exchange(
             mfa_method=str(payload.get("mfa_method") or ""),
         )
     if kind == "tokens":
+        refresh_token = str(payload.get("refresh_token") or "")
+        if refresh_token:
+            set_refresh_cookie(response, refresh_token)
         return TokenResponse(
             access_token=str(payload.get("access_token") or ""),
-            refresh_token=str(payload.get("refresh_token") or ""),
+            refresh_token=refresh_token,
         )
     raise HTTPException(status_code=401, detail=OIDC_LOGIN_FAIL)

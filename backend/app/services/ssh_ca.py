@@ -44,7 +44,7 @@ class SshCertificateSigner(Protocol):
 
 
 class SshCaSecretProvider(Protocol):
-    def unwrap(self, secret_id: str) -> str: ...
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> str: ...
 
 
 class VaultOpenSshCertificateSigner:
@@ -52,7 +52,9 @@ class VaultOpenSshCertificateSigner:
         self._secret_provider = secret_provider
 
     async def sign(self, request: SshCertificateSigningRequest) -> str:
-        ca_private_key = self._load_ca_private_key(request.private_key_secret_id)
+        ca_private_key = self._load_ca_private_key(
+            request.private_key_secret_id, tenant_id=request.tenant_id
+        )
         public_key = self._load_public_key(request.public_key)
         certificate = (
             SSHCertificateBuilder()
@@ -67,9 +69,9 @@ class VaultOpenSshCertificateSigner:
         )
         return certificate.public_bytes().decode()
 
-    def _load_ca_private_key(self, secret_id: str) -> SSHCertPrivateKeyTypes:
+    def _load_ca_private_key(self, secret_id: str, *, tenant_id: str) -> SSHCertPrivateKeyTypes:
         try:
-            private_key = self._secret_provider.unwrap(secret_id)
+            private_key = self._secret_provider.unwrap(secret_id, tenant_id=tenant_id)
             loaded_key = load_ssh_private_key(private_key.encode(), password=None)
             if not isinstance(
                 loaded_key,

@@ -21,6 +21,9 @@ class User(Base):
     organization_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     team_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     project_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # E-5d 当前激活组织：仅当前租户内可访问且 active 的组织；认证边界每次从库解析，
+    # 失效时回退归属组织或 null。不建索引（只按用户行读取，不作查询过滤维度）。
+    active_organization_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_superuser: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -37,6 +40,10 @@ class User(Base):
     # 安全密钥登记作废其它登录会话的截止线。与口令变更时间分开，避免拉长口令有效期。
     sessions_revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    # B-3 权限版本：影响权限的 RBAC 变更在同一事务内递增；JWT perm_ver 不一致时实时重解析。
+    permissions_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

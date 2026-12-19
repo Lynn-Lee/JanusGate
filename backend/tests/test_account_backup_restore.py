@@ -109,7 +109,7 @@ async def test_restore_updates_secret_reference_without_returning_plaintext(
             LocalKmsEnvelopeKeyProvider(MASTER),
             SqlAlchemySecretRecordStore(session),
         )
-        assert await provider.unwrap(body["secret_id"]) == "restored-plain-secret"
+        assert await provider.unwrap(body["secret_id"], tenant_id="tenant-a") == "restored-plain-secret"
 
 
 @pytest.mark.asyncio

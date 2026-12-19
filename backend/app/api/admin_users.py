@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,7 @@ from app.core.database import get_read_db
 from app.core.deps import current_user
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
+from app.rbac.permissions import require_permission_or_403
 from app.services.auth_type_norm import normalize_auth_type
 from app.services.mfa_method import (
     effective_mfa_method,
@@ -43,8 +44,7 @@ class AdminUserListResponse(BaseModel):
 
 
 def _require_admin(user: dict[str, Any]) -> None:
-    if "admin" not in user.get("permissions", []):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+    require_permission_or_403(user, "users:manage")
 
 
 def display_auth_type(value: str | None) -> str:

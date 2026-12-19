@@ -6,3 +6,9 @@ Check rollout:
 Port-forward for a local health check:
   kubectl port-forward svc/{{ include "janusgate.fullname" . }} 8000:{{ .Values.service.port }} -n {{ .Release.Namespace }}
   curl -fsS http://localhost:8000/health
+{{- if .Values.frontend.enabled }}
+
+Console (nginx SPA, /api proxied to the backend Service):
+  kubectl port-forward svc/{{ include "janusgate.frontend.fullname" . }} 8080:{{ .Values.frontend.service.port }} -n {{ .Release.Namespace }}
+  open http://localhost:8080
+{{- end }}

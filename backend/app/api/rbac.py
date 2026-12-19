@@ -30,6 +30,11 @@ from app.models.rbac import (
 )
 from app.models.user_group import UserGroupModel
 from app.rbac.ops import dump_json_list, new_binding_id, new_object_permission_id, new_role_id
+from app.rbac.permission_versions import (
+    bump_role_permissions_version,
+    bump_subject_permissions_version,
+)
+from app.rbac.permissions import require_permission_or_403
 from app.rbac.repository import (
     ensure_builtin_roles,
     role_menu_permissions,
@@ -38,6 +43,7 @@ from app.rbac.repository import (
 )
 from app.rbac.resolver import RbacResolver
 from app.services.http_public_error import logged_client_error
+from app.services.organization_context import rbac_scope_from_user
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(tags=["RBAC"])
@@ -45,10 +51,7 @@ logger = logging.getLogger(__name__)
 
 
 def _require_rbac_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 def _not_found(code: str) -> NoReturn:
@@ -88,7 +91,7 @@ async def get_effective_rbac(
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(current_user),
 ) -> EffectiveRbacResponse:
-    actor_scope = actor_scope_from_user(user)
+    actor_scope = rbac_scope_from_user(user)
     effective = await RbacResolver.resolve(
         db,
         actor_scope=actor_scope,
@@ -205,6 +208,10 @@ async def update_role(
     if data.menu_permissions is not None:
         role.menu_permissions_json = dump_json_list(data.menu_permissions)
 
+    if data.permissions is not None or data.menu_permissions is not None:
+        await bump_role_permissions_version(
+            db, tenant_id=actor_scope.tenant_id, role_id=role_id
+        )
     await db.commit()
     await db.refresh(role)
     return _role_response(role)
@@ -236,6 +243,7 @@ async def delete_role(
     for item in object_perms.scalars().all():
         await db.delete(item)
     await db.delete(role)
+    # 删除前置校验已保证无绑定，没有用户的权限快照受影响，无需递增版本。
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -310,6 +318,12 @@ async def create_role_binding(
         organization_id=data.organization_id,
     )
     db.add(binding)
+    await bump_subject_permissions_version(
+        db,
+        tenant_id=actor_scope.tenant_id,
+        subject_type=data.subject_type,
+        subject_id=data.subject_id,
+    )
     await db.commit()
     await db.refresh(binding)
     return _binding_response(binding)
@@ -330,6 +344,12 @@ async def delete_role_binding(
     binding = await RbacResolver.find_binding(db, actor_scope, binding_id)
     if binding is None:
         _not_found("BINDING_NOT_FOUND")
+    await bump_subject_permissions_version(
+        db,
+        tenant_id=actor_scope.tenant_id,
+        subject_type=binding.subject_type,
+        subject_id=binding.subject_id,
+    )
     await db.delete(binding)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -374,5 +394,8 @@ async def add_object_permission(
         action=payload.action,
     )
     db.add(item)
+    await bump_role_permissions_version(
+        db, tenant_id=actor_scope.tenant_id, role_id=role_id
+    )
     await db.commit()
     return payload

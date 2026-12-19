@@ -10,11 +10,13 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.field_encryption import FieldDecryptionError
 from app.core.security import decrypt_field, encrypt_field
 from app.models.oauth2 import OAuth2Provider
 
 DEFAULT_SCOPES = "openid profile email"
 OAUTH2_LOGIN_FAIL = "无法登录"
+OAUTH2_CLIENT_SECRET_UNDECRYPTABLE = "OAUTH2_CLIENT_SECRET_UNDECRYPTABLE"  # nosec B105 - 稳定错误码常量，非凭据
 STATE_REDIS_PREFIX = "oauth2:state:"
 TICKET_REDIS_PREFIX = "oauth2:ticket:"
 STATE_TTL_SECONDS = 600
@@ -246,12 +248,22 @@ class OAuth2ProviderService:
 
     @staticmethod
     def to_config(provider: OAuth2Provider) -> OAuth2ProviderConfig:
+        """把 provider 行转成 adapter 配置（含解密后的 client_secret，仅内存使用）。
+
+        密文不可解密时抛 ``ValueError("OAUTH2_CLIENT_SECRET_UNDECRYPTABLE")``，
+        不带密文/密钥原文；调用方按登录失败处理，不用密文当 secret 继续换票。
+        """
+
+        try:
+            client_secret = decrypt_field(provider.client_secret_encrypted)
+        except FieldDecryptionError as exc:
+            raise ValueError(OAUTH2_CLIENT_SECRET_UNDECRYPTABLE) from exc
         return OAuth2ProviderConfig(
             authorization_endpoint=provider.authorization_endpoint,
             token_endpoint=provider.token_endpoint,
             userinfo_endpoint=provider.userinfo_endpoint,
             client_id=provider.client_id,
-            client_secret=decrypt_field(provider.client_secret_encrypted),
+            client_secret=client_secret,
             scopes=provider.scopes or DEFAULT_SCOPES,
         )
 

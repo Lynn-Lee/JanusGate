@@ -38,6 +38,15 @@ service:
 config:
   appEnv: production
   logLevel: INFO
+  # E-2c（Q-06）：结构化日志默认 text（行为兼容），json 输出固定字段 JSON 行。
+  logFormat: text
+  # OTel 追踪默认关闭（endpoint 空=不创建 exporter/不外发）。endpoint 是 collector
+  # 基地址（如 https://otel-collector:4318），生产设置时必须 https://；当前 scope
+  # 无认证头，未来若需 endpoint token 只放 Secret，不进 ConfigMap。
+  otelServiceName: janusgate
+  otelExporterOtlpEndpoint: ""
+  otelTracesSamplerRatio: "1.0"
+  otelTracesExportTimeoutSeconds: "10"
   redisUrl: redis://redis-master:6379/0
   redisMode: single
   redisSentinelUrls: ""
@@ -50,7 +59,6 @@ config:
   rateLimitLoginPerMinute: "5"
   rateLimitLoginIpPerMinute: "30"
   trustedProxyCidrs: ""
-  rateLimitGlobalPerMinute: "120"
   graphicalGatewayTimeoutSeconds: "10"
   graphicalRecordingRoot: "/tmp/janusgate-recordings"
   graphicalRecordingStore: local
@@ -92,6 +100,49 @@ config:
   ansiblePlaybookCpuLimitSeconds: "0"
   workerHeartbeatFile: /tmp/janusgate-worker.heartbeat
   workerReadyFile: /tmp/janusgate-worker.ready
+  # 通知投递定时循环随 worker 进程运行；worker.enabled=false 时本开关无效果。
+  notificationDeliveryEnabled: true
+  # C-3：SIEM 投递 outbox 循环随 worker 进程运行；审计写事务内不做外部投递。
+  auditSiemDeliveryEnabled: true
+  # C-8：worker /metrics 端点默认关闭（0）。显式配置 1..65535 才在 workerMetricsHost 上
+  # 监听 GET/HEAD /metrics（Prometheus 文本）。绑定失败 worker 显式退出。现场抓取未验收。
+  workerMetricsPort: "0"
+  workerMetricsHost: "127.0.0.1"
+  # C-8：automation_job_audit_keys 去重键按 created_at 保留窗口周期性分批清理（不在启动时扫表）。
+  automationJobAuditKeyRetentionSeconds: "604800"
+  automationJobAuditKeyCleanupIntervalSeconds: "3600"
+  automationJobAuditKeyCleanupBatchSize: "500"
+  # E-2a（Q-07）：worker 内三表数据保留清理循环（周期、单批上限、首轮等待间隔不启动扫表、
+  # 多副本幂等无单例锁）。每表保留窗口（秒）0=禁用该表清理；间隔>0、批大小>=1、保留秒>=0。
+  # audit_events/audit_chain_anchors 不自动删除（破坏 hash chain），保留靠外部归档/WORM。
+  retentionCleanupIntervalSeconds: "3600"
+  retentionCleanupBatchSize: "500"
+  connectorEnrollmentTokenRetentionSeconds: "604800"
+  graphicalSessionLeaseRetentionSeconds: "2592000"
+  automationJobRunRetentionSeconds: "7776000"
+  # C-3：每 N 条审计事件同事务写一条链头锚定（1 = 每条都锚定）。
+  auditChainAnchorEveryNEvents: "1"
+  # C-4：字段加密新密文使用的 key_id（非敏感）。单密钥可留空；多密钥必填。
+  # 密钥材料本身在 secret.fieldEncryptionKeys，不进 ConfigMap。
+  fieldEncryptionActiveKeyId: ""
+  # C-4：过渡期允许读取无前缀 legacy 密文（sha256(SECRET_KEY) 派生）。
+  # 存量重加密完成并验证后设 false 废除 legacy 读取。
+  fieldEncryptionLegacyEnabled: true
+  # C-5：合规报表生产护栏。config.appEnv=production 时 signer 必须 aws-kms、
+  # WORM 归档必须 external-http，否则应用启动即失败（local-hmac/external-hmac/
+  # memory 仅开发/测试边界，不构成云 KMS 签章与 WORM 保护）。生产必填运维值：
+  # complianceReportAwsKmsKeyId/Region（或 kmsKeyId/kmsAwsRegion 回落）、
+  # complianceReportWormArchiveUrl（https://）与 secret.complianceReportWormArchiveToken；
+  # 未填写同样启动 fail-fast。见 docs/site/install.md「合规报表生产护栏（C-5）」。
+  complianceReportSignerProvider: aws-kms
+  complianceReportExternalSigningKeyId: ""
+  complianceReportAwsKmsKeyId: ""
+  complianceReportAwsKmsRegion: ""
+  complianceReportAwsKmsEndpointUrl: ""
+  complianceReportAwsKmsMacAlgorithm: HMAC_SHA_256
+  complianceReportWormArchiveProvider: external-http
+  complianceReportWormArchiveUrl: ""
+  complianceReportWormArchiveTimeoutSeconds: "5"
   breakGlassTokenStore: memory
   breakGlassTokenRedisKeyPrefix: "janusgate:break-glass:"
 
@@ -122,11 +173,72 @@ graphicalGateway:
       cpu: 500m
       memory: 512Mi
 
+# SPA console served by nginx. /api/ (REST + WebSocket) is proxied to the
+# backend Service of this release; override backendHost/backendPort only when
+# the API lives outside this release. nginx listens on container.port (8080)
+# as uid 101 with a read-only root filesystem and /tmp emptyDir.
+frontend:
+  enabled: true
+  image:
+    repository: ghcr.io/lynn-lee/janusgate-frontend
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  replicas: 1
+  service:
+    type: ClusterIP
+    port: 80
+  container:
+    port: 8080
+  backendHost: "" # default: backend Service fullname of this release
+  backendPort: "" # default: service.port
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+    fsGroup: 101
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    readOnlyRootFilesystem: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  livenessProbe:
+    httpGet:
+      path: /
+      port: http
+    initialDelaySeconds: 5
+    periodSeconds: 30
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /
+      port: http
+    initialDelaySeconds: 3
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
 secret:
   # Do not commit real values. Prefer existingSecret in shared environments.
   # existingSecret must provide: SECRET_KEY, DATABASE_URL,
   # DATABASE_READ_REPLICA_URL, JWT_ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES,
-  # REFRESH_TOKEN_EXPIRE_DAYS, COMMAND_SEARCH_BEARER_TOKEN when Elasticsearch search is enabled,
+  # REFRESH_TOKEN_EXPIRE_DAYS, AUDIT_CHAIN_HMAC_SECRET (C-3, production required,
+  # >=32 chars and different from SECRET_KEY; app refuses to start otherwise),
+  # FIELD_ENCRYPTION_KEYS (C-4, production required, 32-byte key material per
+  # key_id, independent from SECRET_KEY; app refuses to start otherwise),
+  # COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN (C-5, production required when the WORM
+  # archive provider is external-http; app refuses to start otherwise),
+  # COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET (C-5, development/test only; production
+  # forces COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms),
+  # COMMAND_SEARCH_BEARER_TOKEN when Elasticsearch search is enabled,
   # VAULT_TOKEN when VAULT_PROVIDER=http,
   # KMS_TOKEN when KMS_PROVIDER=external-http,
   # LDAP_BIND_PASSWORD when LDAP_ENABLED=true.
@@ -135,6 +247,21 @@ secret:
   # kmsToken and ldapBindPassword stay in this Secret.
   existingSecret: ""
   secretKey: ""
+  # C-3 审计链专用 HMAC 密钥：生产必填（≥32 字符且不同于 secretKey），
+  # 留空时应用在生产环境启动即失败，不静默降级为无密钥 SHA-256。
+  auditChainHmacSecret: ""
+  # C-4 字段加密密钥环：生产必填。格式 `key_id=64位hex` 逗号分隔（32 字节密钥，
+  # 独立于 secretKey；相同或同源会被应用拒绝启动）。轮换时先追加新 key 并把
+  # config.fieldEncryptionActiveKeyId 指向新 key，跑 rotate-field-encryption 重加密
+  # 存量后再移除旧 key。密钥只进 Secret，不进 ConfigMap。
+  fieldEncryptionKeys: ""
+  # 可选：显式 legacy 密钥材料（32 字节）。留空按 sha256(SECRET_KEY) 读存量密文。
+  fieldEncryptionLegacyKey: ""
+  # C-5 合规报表敏感值：只进 Secret，不进 ConfigMap。
+  # WORM 归档 Bearer token：生产 external-http 必填，留空时应用启动即失败。
+  complianceReportWormArchiveToken: ""
+  # external-hmac 签章密钥：仅开发/测试边界（生产强制 aws-kms，不允许使用）。
+  complianceReportExternalHmacSecret: ""
   databaseUrl: ""
   databaseReadReplicaUrl: ""
   jwtAlgorithm: HS256
@@ -157,9 +284,17 @@ ingress:
   annotations: {}
   hosts:
     - host: janusgate.example.com
+      # service: backend (default) or frontend. With frontend.enabled=true the
+      # console is served at / and the API at /api. Setting frontend.enabled=false
+      # while a path still targets frontend fails the render; point those paths
+      # back at backend explicitly.
       paths:
+        - path: /api
+          pathType: Prefix
+          service: backend
         - path: /
           pathType: Prefix
+          service: frontend
   tls: []
 
 resources:
@@ -188,7 +323,7 @@ livenessProbe:
 
 readinessProbe:
   httpGet:
-    path: /health
+    path: /health/ready
     port: http
   initialDelaySeconds: 5
   periodSeconds: 10

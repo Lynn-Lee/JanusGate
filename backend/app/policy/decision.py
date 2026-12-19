@@ -34,6 +34,12 @@ from app.policy.asset_permission import (
     node_covers_asset_node,
     request_account_protocol,
 )
+from app.policy.command_normalization import (
+    COMMAND_HIGH_RISK_DEFAULT_DENY,
+    DB_PROTOCOLS,
+    CommandSegment,
+    analyze_command,
+)
 from app.policy.schemas import (
     CommandDecisionRequest,
     CommandDecisionResponse,
@@ -211,15 +217,23 @@ class PolicyDecisionService:
         )
 
     def evaluate_command(self, request: CommandDecisionRequest) -> CommandDecisionResponse:
-        """评估会话内单条命令是否被命令过滤 ACL 拦截 / 需复核。
+        """评估会话内单条命令是否被命令过滤 ACL 拦截 / 需复核 / 高危默认拒绝。
 
-        语义要点：命令过滤是叠加在**已授权会话**之上的精炼层（会话本身已由
-        :meth:`evaluate` 走 deny-by-default 授权），因此与会话级判定相反——**无任何 ACL 命中
-        时默认放行**（``accept``），否则每个 ACL 都要显式放行才可用，不可运维。
+        语义要点：命令过滤是叠加在**已授权会话**之上的**纵深防御**层（会话本身已由
+        :meth:`evaluate` 走 deny-by-default 授权），不是强安全边界（交互式 shell 的别名、
+        脚本、编码与动态执行无法穷尽，见 docs/site/acl-command-filter.md）。
 
-        判定：按 ``priority`` 升序（小者优先）取**首个**「选择器匹配且命令命中其任一命令组」
-        的 ACL，其动作决定归一化效果（reject→deny / review→review / 其余→allow 并带告警/通知
-        obligation）。不匹配的 ACL 让位给下一优先级。租户不一致直接拒绝。
+        判定（B-4，基线 S-03）：先经 :func:`analyze_command` 规范化（NFKC、零宽/控制字符、
+        反斜杠续接、引号/转义、ANSI-C 引用、路径前缀、环境变量赋值前缀）并按 ``;`` 换行
+        ``&&`` ``||`` ``|`` ``&`` 子 shell ``$()`` 反引号 ``{ …; }`` ``sh -c`` 等拆段；
+        **仅显式 DB 协议**（context.protocol / resource.type）走 SQL 语句拆分分支
+        （注释/dollar-quoting/转义引号豁免），shell 路径不做 SQL 首词启发式。
+        **空命令 / 超长 / 解析失败 / 超复杂度一律 fail-closed 拒绝**。每段按 ``priority``
+        升序取首个「选择器匹配且命中其任一命令组」的 ACL（reject→deny / review→review /
+        其余→allow 带告警/通知 obligation）；**无 ACL 命中的段若属高危类别则默认拒绝**
+        （``COMMAND_HIGH_RISK_DEFAULT_DENY``），显式 accept ACL 是白名单出口。段间聚合：
+        任一 deny 即 deny，其次 review，否则 allow。非高危且无 ACL 命中仍默认放行
+        （``COMMAND_ACCEPTED_BY_DEFAULT``）。租户不一致直接拒绝。
         """
 
         trace: list[str] = [
@@ -238,6 +252,16 @@ class PolicyDecisionService:
                 trace=trace,
             )
 
+        analysis = analyze_command(request.command, sql_mode=self._command_is_sql(request))
+        if analysis.failure_reason:
+            trace.append(f"command_analysis_failed:{analysis.failure_reason}")
+            return self._command_response(
+                effect=CommandFilterEffect.DENY,
+                action=CommandFilterAction.REJECT,
+                reason_code=analysis.failure_reason,
+                trace=trace,
+            )
+
         groups_by_id = {
             group.id: group
             for group in self._command_groups
@@ -253,24 +277,35 @@ class PolicyDecisionService:
             key=lambda acl: (acl.priority, acl.id),
         )
 
-        for acl in candidates:
-            if not self._command_acl_selectors_match(acl, request):
-                trace.append(f"command_acl:{acl.id}:selector_not_matched")
-                continue
-            matched_group_id = self._command_matched_group(acl, request.command, groups_by_id)
-            if matched_group_id is None:
-                trace.append(f"command_acl:{acl.id}:command_not_in_groups")
+        review_response: CommandDecisionResponse | None = None
+        allow_response: CommandDecisionResponse | None = None
+        merged_obligations: dict[str, object] = {}
+
+        for index, segment in enumerate(analysis.segments):
+            trace.append(f"segment[{index}]:{segment.raw}")
+            matched = self._match_command_acl(candidates, segment, groups_by_id, request, trace)
+            if matched is None:
+                if segment.high_risk:
+                    trace.append(
+                        f"segment[{index}]:high_risk_default_deny:{','.join(segment.risk_codes)}"
+                    )
+                    return self._command_response(
+                        effect=CommandFilterEffect.DENY,
+                        action=CommandFilterAction.REJECT,
+                        reason_code=COMMAND_HIGH_RISK_DEFAULT_DENY,
+                        trace=trace,
+                    )
+                trace.append(f"segment[{index}]:no_matching_command_acl")
                 continue
 
-            trace.append(f"command_acl:{acl.id}:matched:group={matched_group_id}")
-            action = str(acl.action)
-            effect = _COMMAND_ACTION_EFFECTS.get(action, CommandFilterEffect.ALLOW)
+            acl, matched_group_id, action, effect = matched
             reviewers = (
                 self._load_json_list(acl.reviewer_subject_ids_json)
                 if effect is CommandFilterEffect.REVIEW
                 else []
             )
-            return self._command_response(
+            obligations = self._command_obligations(action, reviewers)
+            response = self._command_response(
                 effect=effect,
                 action=action,
                 reason_code=f"COMMAND_{action.upper()}",
@@ -278,8 +313,22 @@ class PolicyDecisionService:
                 matched_acl_id=acl.id,
                 matched_command_group_id=matched_group_id,
                 reviewer_subject_ids=reviewers,
-                obligations=self._command_obligations(action, reviewers),
+                obligations=obligations,
             )
+            if effect is CommandFilterEffect.DENY:
+                return response
+            if effect is CommandFilterEffect.REVIEW:
+                if review_response is None:
+                    review_response = response
+                continue
+            merged_obligations.update(obligations)
+            if allow_response is None:
+                allow_response = response
+
+        if review_response is not None:
+            return review_response
+        if allow_response is not None:
+            return allow_response.model_copy(update={"obligations": merged_obligations})
 
         trace.append("no_matching_command_acl")
         return self._command_response(
@@ -288,6 +337,42 @@ class PolicyDecisionService:
             reason_code="COMMAND_ACCEPTED_BY_DEFAULT",
             trace=trace,
         )
+
+    @staticmethod
+    def _command_is_sql(request: CommandDecisionRequest) -> bool:
+        """仅显式 DB 协议（context.protocol / resource.type）路由 SQL 拆分分支。
+
+        不做首关键词启发式：SSH/K8s 等 shell 路径必须始终走完整 shell 规范化与逐段
+        判定，避免 ``select x | rm -rf /`` 这类首词伪装的管道/替换/重定向绕过。
+        """
+
+        protocol = str(request.context.get("protocol") or "").lower()
+        resource_type = str(request.resource.type or "").lower()
+        return protocol in DB_PROTOCOLS or resource_type in DB_PROTOCOLS
+
+    def _match_command_acl(
+        self,
+        candidates: list[CommandFilterAclModel],
+        segment: CommandSegment,
+        groups_by_id: dict[str, CommandGroupModel],
+        request: CommandDecisionRequest,
+        trace: list[str],
+    ) -> tuple[CommandFilterAclModel, str, str, CommandFilterEffect] | None:
+        """按优先级取首个命中该段的 ACL；未命中返回 None（让位高危默认拒绝）。"""
+
+        for acl in candidates:
+            if not self._command_acl_selectors_match(acl, request):
+                trace.append(f"command_acl:{acl.id}:selector_not_matched")
+                continue
+            matched_group_id = self._command_matched_group(acl, segment, groups_by_id)
+            if matched_group_id is None:
+                trace.append(f"command_acl:{acl.id}:command_not_in_groups")
+                continue
+            trace.append(f"command_acl:{acl.id}:matched:group={matched_group_id}")
+            action = str(acl.action)
+            effect = _COMMAND_ACTION_EFFECTS.get(action, CommandFilterEffect.ALLOW)
+            return acl, matched_group_id, action, effect
+        return None
 
     def _command_acl_selectors_match(
         self, acl: CommandFilterAclModel, request: CommandDecisionRequest
@@ -303,26 +388,32 @@ class PolicyDecisionService:
     def _command_matched_group(
         self,
         acl: CommandFilterAclModel,
-        command: str,
+        segment: CommandSegment,
         groups_by_id: dict[str, CommandGroupModel],
     ) -> str | None:
         for group_id in self._load_json_list(acl.command_group_ids_json):
             group = groups_by_id.get(group_id)
-            if group is not None and self._command_matches_group(command, group):
+            if group is not None and self._command_matches_group(segment, group):
                 return group_id
         return None
 
-    def _command_matches_group(self, command: str, group: CommandGroupModel) -> bool:
+    def _command_matches_group(self, segment: CommandSegment, group: CommandGroupModel) -> bool:
+        """命令组对段落的原始文本与去引号规范化文本逐一匹配。
+
+        字面命令按词边界、不区分大小写（``rm`` 命中 ``sudo RM -rf``、``/bin/rm``，
+        但不误伤 ``charmander``）；正则按 search 部分匹配（大小写由配置者用 ``(?i)`` 控制）。
+        非法正则安全跳过，绝不让配置错误抛异常打断会话。
+        """
+
         patterns = self._load_json_list(group.patterns_json)
         is_regex = group.match_type == CommandGroupMatchType.REGEX
         for pattern in patterns:
             if not pattern:
                 continue
-            # 字面命令按词边界匹配（``rm`` 命中 ``sudo rm -rf`` 但不误伤 ``charmander``）；
-            # 正则按 search 部分匹配。非法正则安全跳过，绝不让配置错误抛异常打断会话。
             expression = pattern if is_regex else rf"\b{re.escape(pattern)}\b"
+            flags = 0 if is_regex else re.IGNORECASE
             try:
-                if re.search(expression, command):
+                if any(re.search(expression, text, flags) for text in segment.match_texts):
                     return True
             except re.error:
                 continue

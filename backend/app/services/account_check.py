@@ -50,7 +50,9 @@ class AccountCheckWorkerHandler:
                     reason=CHECK_FAILED_COPY,
                 )
                 await session.commit()
-                raise ValueError("ACCOUNT_CHECK_FAILED")
+                # 已提交终态 failed（ACCOUNT_NOT_FOUND）是确定性失败：正常返回让 worker ack，
+                # 不抛异常滞留 PEL 反复重投至死信。
+                return
 
             account, asset = row
             error_code = _configuration_error(account, asset)
@@ -74,7 +76,8 @@ class AccountCheckWorkerHandler:
                     reason=CHECK_FAILED_COPY,
                 )
                 await session.commit()
-                raise ValueError("ACCOUNT_CHECK_FAILED")
+                # 配置类确定性失败已提交终态 failed + 白名单 error_code：正常返回让 worker ack。
+                return
 
             await _record_run(
                 session,

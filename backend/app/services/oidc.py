@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.field_encryption import FieldDecryptionError
 from app.core.security import decrypt_field, encrypt_field
 from app.models.oidc import OidcProvider
 from app.models.user import User
@@ -29,6 +30,7 @@ from app.models.user import User
 DEFAULT_SCOPES = "openid profile email"
 OIDC_LOGIN_FAIL = "无法登录"
 ISSUER_MUST_HTTPS = "Issuer 必须是 HTTPS"
+OIDC_CLIENT_SECRET_UNDECRYPTABLE = "OIDC_CLIENT_SECRET_UNDECRYPTABLE"  # nosec B105 - 稳定错误码常量，非凭据
 STATE_REDIS_PREFIX = "oidc:state:"
 TICKET_REDIS_PREFIX = "oidc:ticket:"
 STATE_TTL_SECONDS = 600
@@ -250,8 +252,17 @@ class OidcService:
         code_verifier: str,
         callback_url: str,
     ) -> dict[str, Any]:
+        """用授权码换 token 并取邮箱。
+
+        Client Secret 密文不可解密时抛 ``ValueError("OIDC_CLIENT_SECRET_UNDECRYPTABLE")``，
+        不带密文/密钥原文，调用方按登录失败处理，不用密文当 secret 继续换票。
+        """
+
         discovery = await self.discover(provider.issuer_url)
-        secret = decrypt_field(provider.client_secret_encrypted)
+        try:
+            secret = decrypt_field(provider.client_secret_encrypted)
+        except FieldDecryptionError as exc:
+            raise ValueError(OIDC_CLIENT_SECRET_UNDECRYPTABLE) from exc
         data = {
             "grant_type": "authorization_code",
             "code": code,

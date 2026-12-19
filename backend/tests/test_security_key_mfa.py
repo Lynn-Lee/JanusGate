@@ -30,6 +30,7 @@ from app.main import app
 from app.models.audit import AuditEventModel
 from app.models.security_key import SecurityKeyCredential
 from app.models.user import User
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.auth import AuthService
 from app.services.passkey_auth import b64url_encode
 from tests.test_auth_api_and_service import FakeDB, async_value
@@ -223,7 +224,9 @@ async def _patch_user(factory: async_sessionmaker[AsyncSession], user_id: int, *
 def _bind(actor: dict[str, Any], user_id: int, username: str = "alice", *, admin: bool = False) -> None:
     actor["id"] = user_id
     actor["username"] = username
-    actor["permissions"] = ["admin"] if admin else ["assets:read"]
+    actor["permissions"] = (
+        list(expand_legacy_admin_permissions(["admin"])) if admin else ["assets:read"]
+    )
 
 
 def _issued_token(
@@ -951,8 +954,9 @@ async def test_registration_revokes_other_sessions_and_keeps_current(
     _use_real_current_user(None)
     assert _me_status(api, current_access) == 200
     assert _me_status(api, other_access) == 200
-    before = api.post("/api/v1/auth/token/refresh", params={"refresh_token": older_refresh})
+    before = api.post("/api/v1/auth/token/refresh", json={"refresh_token": older_refresh})
     assert before.status_code == 200, before.text
+    older_renewed = before.json()["refresh_token"]
     _use_real_current_user(actor)
 
     private_key, public_key, credential_id = _key_material()
@@ -968,13 +972,13 @@ async def test_registration_revokes_other_sessions_and_keeps_current(
     assert current_access not in created.text
     assert current_refresh not in created.text
 
-    stale = api.post("/api/v1/auth/token/refresh", params={"refresh_token": older_refresh})
+    stale = api.post("/api/v1/auth/token/refresh", json={"refresh_token": older_renewed})
     assert stale.status_code == 401
     other_refresh_response = api.post(
-        "/api/v1/auth/token/refresh", params={"refresh_token": other_refresh}
+        "/api/v1/auth/token/refresh", json={"refresh_token": other_refresh}
     )
     assert other_refresh_response.status_code == 401
-    kept = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    kept = api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_refresh})
     assert kept.status_code == 200, kept.text
     minted_access = kept.json()["access_token"]
     assert minted_access
@@ -1014,6 +1018,118 @@ async def test_registration_revokes_other_sessions_and_keeps_current(
     assert current_refresh not in blob
     assert older_refresh not in blob
     assert "eyJ" not in blob
+
+
+@pytest.mark.asyncio
+async def test_registration_cleans_other_login_session_records(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    redis: MemoryRedis,
+) -> None:
+    # C-8（第 30 条）：登记撤销其它会话时清理 login-session 键与租户索引，保留当前、不误删他人。
+    from app.services.login_sessions import (
+        index_key,
+        list_login_sessions,
+        register_login_session,
+        session_key,
+    )
+
+    user_id = await _add_user(factory)
+    other_user_id = await _add_user(factory, username="bob", email="bob@example.test")
+    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    _bind(actor, user_id)
+    async with factory() as session:
+        account = await session.get(User, user_id)
+        other = await session.get(User, other_user_id)
+    assert account is not None and other is not None
+    issued_at = datetime.now(UTC)
+    current_sid = uuid.uuid4().hex
+    other_sid1 = uuid.uuid4().hex
+    other_sid2 = uuid.uuid4().hex
+    bob_sid = uuid.uuid4().hex
+    for sid, usr in (
+        (current_sid, account), (other_sid1, account), (other_sid2, account), (bob_sid, other)
+    ):
+        await register_login_session(
+            redis, sid=sid, user=usr, method="password", ip="1.1.1.1", user_agent="t", issued_at=issued_at
+        )
+    current_access = _issued_token(
+        user_id, kind="access", iat=int(issued_at.timestamp()) - 60, sid=current_sid
+    )
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="清理会话",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 201, created.text
+    assert session_key(current_sid) in redis.values
+    assert session_key(other_sid1) not in redis.values
+    assert session_key(other_sid2) not in redis.values
+    assert session_key(bob_sid) in redis.values  # 其它用户不受影响
+    listed = await list_login_sessions(redis, tenant_id="tenant-a")
+    sids = {item["sid"] for item in listed}
+    assert current_sid in sids
+    assert other_sid1 not in sids and other_sid2 not in sids
+    assert bob_sid in sids
+    assert other_sid1 not in redis.values.get(index_key("tenant-a"), "")
+
+
+@pytest.mark.asyncio
+async def test_registration_commit_failure_does_not_clean_sessions(
+    factory: async_sessionmaker[AsyncSession],
+    api: TestClient,
+    actor: dict[str, Any],
+    redis: MemoryRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # C-8（第 30 条）：清理只在 DB 提交成功后做；提交失败不得提前删 Redis 会话。
+    from sqlalchemy.exc import IntegrityError
+
+    from app.services.login_sessions import register_login_session, session_key
+
+    user_id = await _add_user(factory)
+    await _patch_user(factory, user_id, password_changed_at=datetime.now(UTC) - timedelta(days=1))
+    _bind(actor, user_id)
+    async with factory() as session:
+        account = await session.get(User, user_id)
+    assert account is not None
+    issued_at = datetime.now(UTC)
+    current_sid = uuid.uuid4().hex
+    other_sid = uuid.uuid4().hex
+    for sid in (current_sid, other_sid):
+        await register_login_session(
+            redis, sid=sid, user=account, method="password", ip="1.1.1.1", user_agent="t", issued_at=issued_at
+        )
+    current_access = _issued_token(
+        user_id, kind="access", iat=int(issued_at.timestamp()) - 60, sid=current_sid
+    )
+
+    async def failing_commit(self: AsyncSession) -> None:
+        raise IntegrityError("stmt", {}, Exception("conflict"))
+
+    async def noop_rollback(self: AsyncSession) -> None:
+        return None
+
+    monkeypatch.setattr(AsyncSession, "commit", failing_commit)
+    monkeypatch.setattr(AsyncSession, "rollback", noop_rollback)
+    private_key, public_key, credential_id = _key_material()
+    created, _options, _token = _register(
+        api,
+        private_key=private_key,
+        public_key=public_key,
+        credential_id=credential_id,
+        name="提交失败",
+        headers={"Authorization": f"Bearer {current_access}"},
+    )
+    assert created.status_code == 409
+    # 提交失败：其它会话键未被清理。
+    assert session_key(other_sid) in redis.values
+    assert session_key(current_sid) in redis.values
 
 
 @pytest.mark.asyncio
@@ -1057,7 +1173,7 @@ async def test_admin_clear_does_not_revoke_sessions(
         assert account.password_changed_at == before_cutoff
         assert account.sessions_revoked_at is None
     assert not any(key.startswith("jwt:kept-session:") for key in redis.values)
-    kept = api.post("/api/v1/auth/token/refresh", params={"refresh_token": refresh})
+    kept = api.post("/api/v1/auth/token/refresh", json={"refresh_token": refresh})
     assert kept.status_code == 200, kept.text
     _use_real_current_user(None)
     assert _me_status(api, access) == 200
@@ -1101,10 +1217,10 @@ async def test_registration_revokes_same_second_other_session(
     )
     assert created.status_code == 201, created.text
 
-    kept_refresh = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    kept_refresh = api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_refresh})
     assert kept_refresh.status_code == 200, kept_refresh.text
     other_refresh_response = api.post(
-        "/api/v1/auth/token/refresh", params={"refresh_token": other_refresh}
+        "/api/v1/auth/token/refresh", json={"refresh_token": other_refresh}
     )
     assert other_refresh_response.status_code == 401
 
@@ -1140,21 +1256,20 @@ async def test_missing_keep_record_rejects_current_session_too(
         headers={"Authorization": f"Bearer {current_access}"},
     )
     assert created.status_code == 201, created.text
-    assert (
-        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
-        == 200
-    )
+    first_kept = api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_refresh})
+    assert first_kept.status_code == 200, first_kept.text
+    current_renewed = first_kept.json()["refresh_token"]
 
     for key in list(redis.values):
         if key.startswith("jwt:kept-session:"):
             del redis.values[key]
 
     assert (
-        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
+        api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_renewed}).status_code
         == 401
     )
     assert (
-        api.post("/api/v1/auth/token/refresh", params={"refresh_token": other_refresh}).status_code
+        api.post("/api/v1/auth/token/refresh", json={"refresh_token": other_refresh}).status_code
         == 401
     )
     _use_real_current_user(None)
@@ -1168,7 +1283,7 @@ async def test_missing_keep_record_rejects_current_session_too(
     redis.get = unavailable  # type: ignore[method-assign]
     redis.values[f"jwt:kept-session:{user_id}"] = f"1:{current_sid}"
     assert (
-        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
+        api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_renewed}).status_code
         == 401
     )
     assert _me_status(api, current_access) == 401
@@ -1221,7 +1336,7 @@ async def test_keep_record_write_failure_revokes_current_session_too(
         assert account.sessions_revoked_at is not None
 
     assert (
-        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
+        api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_refresh}).status_code
         == 401
     )
     _use_real_current_user(None)
@@ -1254,7 +1369,7 @@ async def test_refresh_before_registration_keeps_the_current_refresh(
     refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=current_sid)
     other_refresh = _issued_token(user_id, kind="refresh", iat=issued_at, sid=other_sid)
 
-    first = api.post("/api/v1/auth/token/refresh", params={"refresh_token": refresh})
+    first = api.post("/api/v1/auth/token/refresh", json={"refresh_token": refresh})
     assert first.status_code == 200, first.text
     current_access = first.json()["access_token"]
     current_refresh = first.json()["refresh_token"]
@@ -1273,13 +1388,13 @@ async def test_refresh_before_registration_keeps_the_current_refresh(
     )
     assert created.status_code == 201, created.text
 
-    second = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    second = api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_refresh})
     assert second.status_code == 200, second.text
     minted_access = second.json()["access_token"]
     assert _claim(minted_access, "sid") == current_sid
     assert _claim(second.json()["refresh_token"], "sid") == current_sid
     assert (
-        api.post("/api/v1/auth/token/refresh", params={"refresh_token": other_refresh}).status_code
+        api.post("/api/v1/auth/token/refresh", json={"refresh_token": other_refresh}).status_code
         == 401
     )
 
@@ -1328,7 +1443,7 @@ async def test_refresh_in_registration_second_opens_me(
     )
     assert created.status_code == 201, created.text
 
-    refreshed = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    refreshed = api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_refresh})
     assert refreshed.status_code == 200, refreshed.text
     minted_access = refreshed.json()["access_token"]
     assert _claim(minted_access, "sid") == current_sid
@@ -1365,10 +1480,9 @@ async def test_redis_connection_error_on_me_and_refresh_is_401(
         headers={"Authorization": f"Bearer {current_access}"},
     )
     assert created.status_code == 201, created.text
-    assert (
-        api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh}).status_code
-        == 200
-    )
+    first_ok = api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_refresh})
+    assert first_ok.status_code == 200, first_ok.text
+    current_renewed = first_ok.json()["refresh_token"]
 
     calls = {"count": 0}
 
@@ -1383,7 +1497,7 @@ async def test_redis_connection_error_on_me_and_refresh_is_401(
     me = api.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {current_access}"})
     assert me.status_code == 401
     assert me.json()["detail"] == "无法验证凭据"
-    refreshed = api.post("/api/v1/auth/token/refresh", params={"refresh_token": current_refresh})
+    refreshed = api.post("/api/v1/auth/token/refresh", json={"refresh_token": current_renewed})
     assert refreshed.status_code == 401
     assert refreshed.json()["detail"] == "refresh_token 无效或已过期"
 

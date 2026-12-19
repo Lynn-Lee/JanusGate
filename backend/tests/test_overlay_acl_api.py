@@ -14,6 +14,7 @@ from app.main import app
 from app.models.acl import ConnectMethodAclModel, LoginAssetAclModel, OverlayAclAction
 from app.models.asset_tree import NODE_RESOURCE, NodeModel
 from app.models.user import User
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 @pytest.fixture
@@ -50,7 +51,7 @@ def install_user(*, tenant_id: str, permissions: list[str], user_id: str = "user
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 
@@ -320,6 +321,7 @@ async def test_users_directory_lists_tenant_usernames(
         listed_b = client.get("/api/v1/users/")
         install_user(tenant_id="tenant-a", permissions=[])
         denied = client.get("/api/v1/users/")
+        # B-7：默认 assets:read 不再放行用户目录，普通用户不能枚举同事。
         install_user(tenant_id="tenant-a", permissions=["assets:read"])
         listed_assets = client.get("/api/v1/users/")
 
@@ -335,5 +337,5 @@ async def test_users_directory_lists_tenant_usernames(
         {"id": 7, "username": "carol", "display_name": "", "auth_type": "local"}
     ]
     assert denied.status_code == 404
-    assert listed_assets.status_code == 200
-    assert listed_assets.json()["items"][0]["username"] == "bob"
+    assert listed_assets.status_code == 404
+    assert listed_assets.json()["detail"] == "USERS_NOT_FOUND"

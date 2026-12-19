@@ -47,3 +47,21 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "janusgate.graphicalGateway.fullname" -}}
 {{- printf "%s-graphical-gateway" (include "janusgate.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
+
+{{- define "janusgate.frontend.fullname" -}}
+{{- printf "%s-frontend" (include "janusgate.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* Frontend pods must not match the backend Service selector (name+instance). */}}
+{{- define "janusgate.frontend.selectorLabels" -}}
+app.kubernetes.io/name: {{ printf "%s-frontend" (include "janusgate.name" .) | trunc 63 | trimSuffix "-" }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "janusgate.frontend.backendHost" -}}
+{{- default (include "janusgate.fullname" .) .Values.frontend.backendHost -}}
+{{- end -}}
+
+{{- define "janusgate.frontend.backendPort" -}}
+{{- default .Values.service.port .Values.frontend.backendPort -}}
+{{- end -}}

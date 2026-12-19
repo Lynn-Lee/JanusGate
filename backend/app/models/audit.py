@@ -35,6 +35,11 @@ class AuditEventModel(Base):
     sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
     previous_event_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # C-3：链哈希算法标识。存量行为无密钥 ``sha256``（迁移 server_default），
+    # 新事件为带密钥 ``hmac-sha256``；校验按本列分派，不悄悄改旧行算法。
+    hash_algorithm: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="sha256"
+    )
     siem_delivery_status: Mapped[str] = mapped_column(String(20), nullable=False)
     siem_delivery_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     siem_delivery_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -48,4 +53,31 @@ class AuditEventModel(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "sequence_number", name="uq_audit_events_tenant_sequence"),
         Index("ix_audit_events_tenant_category", "tenant_id", "category"),
+    )
+
+
+class AuditChainAnchor(Base):
+    """C-3 链头锚定：每租户按序号递增的检查点，锚定哈希自身也成链。
+
+    与事件同事务写入（默认每条事件锚定一次）。事后整段删除/回滚/重写事件会让
+    ``verify_tenant_chain`` 发现锚定与事件不一致。锚定与事件同库，防的是部分篡改
+    与误操作；整库沦陷仍需外部 WORM 归档（合规报表路径）兜底。
+    """
+
+    __tablename__ = "audit_chain_anchors"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    previous_anchor_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    anchor_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "sequence_number", name="uq_audit_chain_anchors_tenant_sequence"
+        ),
     )

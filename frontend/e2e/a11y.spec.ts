@@ -1,0 +1,132 @@
+import { expect, test } from '@playwright/test';
+import { installApiFixtures, loginThroughUi } from './fixtures';
+
+// E-3b：基础无障碍 smoke——landmark、skip link 键盘可达、核心页面无未命名
+// button、Settings 分区导航键盘可用且按权限显隐、登录错误 role="alert"。
+// 不引入 axe 等新依赖，用 Playwright accessible role 断言。
+
+const CORE_ROUTES = ['/assets', '/accounts', '/sessions', '/workflow', '/tenancy', '/ssh-ca', '/audits', '/jobs', '/settings'];
+
+// 可访问名称近似计算：aria-label > 文本 > 后代带 aria-label 的图标 > title >
+// aria-labelledby / label[for] 关联（antd Form 的 Switch 等经 label 取名）。
+function unnamedButtonsScript() {
+  return Array.from(document.querySelectorAll('button'))
+    .filter((button) => {
+      const style = window.getComputedStyle(button);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      const labelledBy = button.getAttribute('aria-labelledby');
+      const labelFor = button.id ? document.querySelector(`label[for="${button.id}"]`) : null;
+      const name =
+        button.getAttribute('aria-label') ||
+        (button.textContent || '').trim() ||
+        button.querySelector('[aria-label]')?.getAttribute('aria-label') ||
+        button.getAttribute('title') ||
+        (labelledBy ? document.getElementById(labelledBy)?.textContent : '') ||
+        labelFor?.textContent ||
+        '';
+      return !name.trim();
+    })
+    .map((button) => button.outerHTML.slice(0, 160));
+}
+
+test.describe('无障碍基线 smoke（E-3b）', () => {
+  test('登录后存在主导航与 main landmark，skip link 键盘聚焦可见并跳转', async ({ page }) => {
+    await installApiFixtures(page);
+    await page.goto('/login');
+    await loginThroughUi(page);
+    await expect(page).toHaveURL(/\/assets$/);
+
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+    const main = page.getByRole('main');
+    await expect(main).toBeVisible();
+    await expect(main).toHaveAttribute('id', 'jg-main-content');
+
+    // 当前菜单链接 aria-current="page"。
+    await expect(page.getByRole('link', { name: '资产', exact: true })).toHaveAttribute('aria-current', 'page');
+
+    // 从页面顶部 Tab 第一下聚焦 skip link，且聚焦时可见。
+    await page.keyboard.press('Tab');
+    const skip = page.getByRole('link', { name: '跳到主要内容' });
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeVisible();
+
+    await page.keyboard.press('Enter');
+    await expect(main).toBeFocused();
+  });
+
+  test('核心页面没有未命名 button', async ({ page }) => {
+    await installApiFixtures(page);
+    await page.goto('/login');
+    await loginThroughUi(page);
+    await expect(page).toHaveURL(/\/assets$/);
+
+    for (const route of CORE_ROUTES) {
+      await page.goto(route);
+      await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+      await expect(page.getByRole('heading').first()).toBeVisible();
+      const unnamed = await page.evaluate(unnamedButtonsScript);
+      expect(unnamed, `${route} 存在未命名 button`).toEqual([]);
+    }
+  });
+
+  test('Settings 分区导航键盘可用且 aria-controls 指向真实分区', async ({ page }) => {
+    await installApiFixtures(page);
+    await page.goto('/login');
+    await loginThroughUi(page);
+    await page.goto('/settings');
+
+    const nav = page.getByRole('navigation', { name: '设置分区导航' });
+    await expect(nav).toBeVisible();
+    const buttons = nav.getByRole('button');
+    await expect(buttons).toHaveCount(10);
+    await expect(buttons.first()).toHaveAttribute('aria-current', 'true');
+
+    // 每个 aria-controls 指向真实分区容器。
+    const controls = await buttons.evaluateAll((items) => items.map((item) => item.getAttribute('aria-controls')));
+    for (const id of controls) {
+      expect(id).toBeTruthy();
+      await expect(page.locator(`#${id}`)).toHaveCount(1);
+    }
+
+    // 键盘：方向键在分区间移动焦点，Enter 激活，aria-current 跟随。
+    await buttons.first().focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(buttons.nth(1)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(buttons.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expect(buttons.first()).not.toHaveAttribute('aria-current', 'true');
+  });
+
+  test('受限用户 Settings 分区导航只保留获授分区', async ({ page }) => {
+    const limited = {
+      id: 2,
+      username: 'e2e-limited',
+      display_name: 'E2E 受限用户',
+      email: 'limited@example.test',
+      is_superuser: false,
+      totp_enabled: false,
+      permissions: ['assets:read'],
+      menu_permissions: ['assets', 'settings']
+    };
+    await installApiFixtures(page, limited);
+    await page.goto('/login');
+    await loginThroughUi(page);
+    await page.goto('/settings');
+
+    const nav = page.getByRole('navigation', { name: '设置分区导航' });
+    await expect(nav.getByRole('button')).toHaveCount(4);
+    await expect(nav.getByRole('button', { name: '管理员维护' })).toHaveCount(0);
+    await expect(nav.getByRole('button', { name: '用户组管理' })).toHaveCount(0);
+    await expect(nav.getByRole('button', { name: '网域与 ACL' })).toHaveCount(0);
+    await expect(nav.getByRole('button', { name: '单点登录' })).toHaveCount(0);
+  });
+
+  test('登录错误经 role="alert" 播报', async ({ page }) => {
+    await installApiFixtures(page);
+    await page.goto('/login');
+    await loginThroughUi(page, 'e2e-admin', 'wrong-password');
+    const alert = page.getByRole('alert');
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText('用户名或密码错误');
+  });
+});

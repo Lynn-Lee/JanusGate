@@ -2,7 +2,7 @@
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from app.core.license import (
     get_license_summary_from_external_verifier,
 )
 from app.models.admin import LicenseConfigurationModel
+from app.rbac.permissions import require_permission_or_403
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 ACTIVE_LICENSE_CONFIG_ID = "active"
@@ -87,8 +88,7 @@ async def update_admin_license_config(
 
 
 def _require_admin(user: dict[str, Any]) -> None:
-    if "admin" not in user.get("permissions", []):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+    require_permission_or_403(user, "license:manage")
 
 
 async def _build_summary_from_config(config: LicenseConfigurationModel) -> LicenseSummary:

@@ -1,8 +1,10 @@
 """#t65 M1：命令过滤 ACL 判定（PolicyDecisionService.evaluate_command）测试。
 
-覆盖：无 ACL 默认放行、reject 拦截、优先级序、review 返回复核人、正则组、字面命令词边界、
-选择器作用域、租户隔离、非法正则安全 no-match、告警/通知 obligation。ACL / 命令组以 ORM
-模型在内存直接构造（不落库），与判定服务解耦。
+覆盖：无 ACL 默认放行（非高危）、reject 拦截、优先级序、review 返回复核人、正则组、
+字面命令词边界、选择器作用域、租户隔离、非法正则安全 no-match、告警/通知 obligation。
+B-4 起：选择器/租户/失活不匹配的 ACL 不再命中，高危命令落入内置默认拒绝
+（``COMMAND_HIGH_RISK_DEFAULT_DENY``），相应用例断言「ACL 未命中 + 内置拒绝」。
+ACL / 命令组以 ORM 模型在内存直接构造（不落库），与判定服务解耦。
 """
 
 from __future__ import annotations
@@ -208,7 +210,11 @@ def test_regex_group_matches() -> None:
     )
 
     assert service.evaluate_command(_request("rm -rf /")).effect is CommandFilterEffect.DENY
-    assert service.evaluate_command(_request("rm -i file")).effect is CommandFilterEffect.ALLOW
+    # 正则未命中的 ``rm -i`` 不再被该 ACL 放行，但 ``rm`` 属高危 → 内置默认拒绝（B-4）。
+    fallback = service.evaluate_command(_request("rm -i file"))
+    assert fallback.effect is CommandFilterEffect.DENY
+    assert fallback.matched_acl_id == ""
+    assert fallback.reason_code == "COMMAND_HIGH_RISK_DEFAULT_DENY"
 
 
 def test_invalid_regex_is_safe_no_match() -> None:
@@ -234,7 +240,10 @@ def test_acl_scoped_to_other_subject_does_not_match() -> None:
 
     result = service.evaluate_command(_request("rm file"))
 
-    assert result.effect is CommandFilterEffect.ALLOW
+    # ACL 选择器不匹配（B-4 前是默认放行；现在高危命令落入内置默认拒绝，仍证明 ACL 未命中）。
+    assert result.effect is CommandFilterEffect.DENY
+    assert result.matched_acl_id == ""
+    assert result.reason_code == "COMMAND_HIGH_RISK_DEFAULT_DENY"
 
 
 def test_acl_scoped_to_specific_asset_and_account() -> None:
@@ -246,11 +255,11 @@ def test_acl_scoped_to_specific_asset_and_account() -> None:
     )
 
     assert service.evaluate_command(_request("rm file")).effect is CommandFilterEffect.DENY
-    # 其它账号不在选择器内 → 不匹配。
-    assert (
-        service.evaluate_command(_request("rm file", account_id="deploy")).effect
-        is CommandFilterEffect.ALLOW
-    )
+    # 其它账号不在选择器内 → ACL 不匹配；高危命令由内置基线拒绝（B-4）。
+    other_account = service.evaluate_command(_request("rm file", account_id="deploy"))
+    assert other_account.effect is CommandFilterEffect.DENY
+    assert other_account.matched_acl_id == ""
+    assert other_account.reason_code == "COMMAND_HIGH_RISK_DEFAULT_DENY"
 
 
 def test_other_tenant_acl_is_ignored() -> None:
@@ -261,7 +270,10 @@ def test_other_tenant_acl_is_ignored() -> None:
 
     result = service.evaluate_command(_request("rm file"))
 
-    assert result.effect is CommandFilterEffect.ALLOW
+    # 跨租户 ACL 不参与判定；高危命令由内置基线拒绝（B-4），仍证明外租户 ACL 未命中。
+    assert result.effect is CommandFilterEffect.DENY
+    assert result.matched_acl_id == ""
+    assert result.reason_code == "COMMAND_HIGH_RISK_DEFAULT_DENY"
 
 
 def test_tenant_mismatch_is_denied() -> None:
@@ -280,13 +292,17 @@ def test_inactive_acl_and_group_are_ignored() -> None:
         command_filter_acls=[_acl("acl-1", ["grp-rm"], is_active=False)],
         command_groups=[_group("grp-rm", ["rm"])],
     )
-    assert service.evaluate_command(_request("rm file")).effect is CommandFilterEffect.ALLOW
+    # 失活 ACL 不参与判定；高危命令由内置基线拒绝（B-4），仍证明失活 ACL 未命中。
+    inactive_acl = service.evaluate_command(_request("rm file"))
+    assert inactive_acl.effect is CommandFilterEffect.DENY
+    assert inactive_acl.matched_acl_id == ""
+    assert inactive_acl.reason_code == "COMMAND_HIGH_RISK_DEFAULT_DENY"
 
     service_inactive_group = PolicyDecisionService(
         command_filter_acls=[_acl("acl-1", ["grp-rm"])],
         command_groups=[_group("grp-rm", ["rm"], is_active=False)],
     )
-    assert (
-        service_inactive_group.evaluate_command(_request("rm file")).effect
-        is CommandFilterEffect.ALLOW
-    )
+    inactive_group = service_inactive_group.evaluate_command(_request("rm file"))
+    assert inactive_group.effect is CommandFilterEffect.DENY
+    assert inactive_group.matched_acl_id == ""
+    assert inactive_group.reason_code == "COMMAND_HIGH_RISK_DEFAULT_DENY"

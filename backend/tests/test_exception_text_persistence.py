@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.api.audits.schemas import AuditEventCreate
 from app.api.audits.service import SiemDeliveryError, audit_service
 from app.core.config import settings
 from app.core.database import Base, get_db, get_read_db
@@ -33,8 +34,10 @@ from app.models.asset import Asset, Platform
 from app.models.automation import AutomationJobRun
 from app.models.session_recording import SessionRecording
 from app.models.webhook import NotificationDelivery, NotificationRule, WebhookEndpoint
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.ansible_playbook import AnsiblePlaybookWorkerHandler
 from app.services.asset import ASSET_CONNECTIVITY_ERROR_CODES, AssetService
+from app.services.audit_siem_delivery_worker import AuditSiemDeliveryWorker
 from app.services.notification_delivery_worker import (
     NOTIFICATION_PUBLIC_ERROR_CODES,
     HttpWebhookNotificationSender,
@@ -164,7 +167,7 @@ def _api_text(path: str, session_factory: async_sessionmaker[AsyncSession], perm
         "id": "user-1",
         "username": "alice",
         "tenant_id": "tenant-a",
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_read_db] = override_db
@@ -298,31 +301,38 @@ def _audit_user() -> dict[str, object]:
     }
 
 
-def _post_audit(metadata: dict[str, object] | None = None) -> str:
+async def _create_and_list_audit(metadata: dict[str, object] | None = None) -> str:
+    # B-6：通用审计写 POST 路由已删除，改经内部服务写入，再从列表 API 读回。
     app.dependency_overrides[current_user] = _audit_user
     try:
+        created = await audit_service.create_event(
+            AuditEventCreate(
+                event_type="session.started",
+                action="start_session",
+                resource_type="asset",
+                resource_id="asset-1",
+                severity="low",
+                message="session started",
+                metadata=metadata or {},
+            ),
+            _audit_user(),
+        )
+        # C-3：投递失败发生在 outbox worker（创建只落库 pending），先跑一轮再读回。
+        worker = AuditSiemDeliveryWorker(
+            session_factory=audit_service._session_factory,
+            siem_client=audit_service._siem_client,
+        )
+        await worker.run_due_once()
         with TestClient(app) as client:
-            created = client.post(
-                "/api/v1/audits/events",
-                json={
-                    "event_type": "session.started",
-                    "action": "start_session",
-                    "resource_type": "asset",
-                    "resource_id": "asset-1",
-                    "severity": "low",
-                    "message": "session started",
-                    "metadata": metadata or {},
-                },
-            )
             listed = client.get("/api/v1/audits/events")
     finally:
         app.dependency_overrides.clear()
-    assert created.status_code == 201
     assert listed.status_code == 200
-    return created.text + listed.text
+    return created.model_dump_json() + listed.text
 
 
-def test_siem_delivery_error_hides_leaks_from_event_api(
+@pytest.mark.asyncio
+async def test_siem_delivery_error_hides_leaks_from_event_api(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -338,11 +348,11 @@ def test_siem_delivery_error_hides_leaks_from_event_api(
 
     for _name, exc in _LEAKS:
         monkeypatch.setattr(audit_service, "_siem_client", _Client(LeakSiemError(str(exc))))
-        body = _post_audit()
+        body = await _create_and_list_audit()
         assert "LeakSiem" in body or type(exc).__name__ in body
         _hidden(body)
     monkeypatch.setattr(audit_service, "_siem_client", _Client(CodedSiemError()))
-    coded = _post_audit()
+    coded = await _create_and_list_audit()
     assert "SIEM_DELIVERY_FAILED" in coded
     _hidden(coded)
     _log_hidden(caplog.text)

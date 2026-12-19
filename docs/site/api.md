@@ -25,26 +25,156 @@ scripts/build-docs-site.sh dist/docs-site
 
 ## 主要 API 分组
 
-- Auth：`/api/v1/auth/login`、refresh、MFA、当前用户和 API key。
+- Auth：`/api/v1/auth/login`、refresh（`POST /api/v1/auth/token/refresh`，JSON body，见下节「令牌刷新与轮换」）、MFA（2FA 挑战票据先验码后消费，见下节「2FA 挑战票据：先验码后消费（B-5）」）、当前用户和 API key（创建 `POST /api/v1/auth/apikeys`、列表 `GET /api/v1/auth/apikeys`、吊销 `DELETE /api/v1/auth/apikeys/{key_id}`）。API Key 鉴权见下节。
 - Auth sources：`/api/v1/auth/oidc/*`、`/api/v1/auth/oauth2/*`、`/api/v1/auth/radius/*`、`/api/v1/auth/cas/*`、`/api/v1/auth/saml/*` 与 `/api/v1/auth/passkeys/*`。OIDC 与 OAuth2 使用 PKCE/state 和一次性登录 ticket，只绑定已有用户。RADIUS、CAS、SAML2 与通行密钥同样不自动开户。Client Secret、RADIUS 共享密钥和断言原文不在响应中返回。设置接口校验失败只返回白名单错误文本或异常类名；start 和回调失败仍是「无法登录」。双因素、改密，以及工作流、RBAC、治理、资产协议、RADIUS、通行密钥、SSH 证书和命令检索的 `detail` / `message` 同样只留白名单或类名。安全密钥审计 metadata 的 `reason` 使用同一规则。邮件与短信验证码只存 HMAC 摘要。
-- Assets：`/api/v1/assets/`、平台列表和受控连接测试。`PUT /api/v1/assets/{asset_id}/favorite` 与 `DELETE /api/v1/assets/{asset_id}/favorite` 幂等收藏或取消；`GET /api/v1/assets/?favorite=true` 只返回当前用户仍有 connect 授权的收藏，每一项带 `is_favorite`。无授权和跨租户返回 404「资产不存在」。收藏不创建 AssetPermission。
+- Assets：`/api/v1/assets/`、平台列表和受控连接测试。`POST /api/v1/assets/test-connection?asset_id=` 只在调用者租户作用域内解析资产（B-7，见下节「租户与接口权限修复（B-7）」）。`PUT /api/v1/assets/{asset_id}/favorite` 与 `DELETE /api/v1/assets/{asset_id}/favorite` 幂等收藏或取消；`GET /api/v1/assets/?favorite=true` 只返回当前用户仍有 connect 授权的收藏，每一项带 `is_favorite`。无授权和跨租户返回 404「资产不存在」。收藏不创建 AssetPermission。
+- Users directory：`GET /api/v1/users/` 租户用户目录，仅管理/配置权限可访问并分页（B-7，见下节「租户与接口权限修复（B-7）」）。
 - Zones：`/api/v1/zones/` 与 `gateway-candidates`。详见[网域与网关](zones.md)。
 - Sessions：`/api/v1/sessions/`、connection token、`POST /api/v1/sessions/graphical-token`、图形 WebSocket、会话创建与关闭。详见[图形通道](connectors-graphical.md)。
+- Connectors：`POST /api/v1/connectors/enrollment-tokens`（管理端签发一次性 enrollment token）、`POST /api/v1/connectors/enroll`（连接器凭 token 注册，无需管理 JWT）、`GET /api/v1/connectors/`、`POST /api/v1/connectors/{id}/heartbeat`、`POST /api/v1/connectors/{id}/rotate-key`。C-6 起免 token 直建路径已移除，详见下节「连接器信任模型（C-6）」与[连接器信任模型](connectors-trust.md)。
 - Workflow/JIT：`/api/v1/workflows/requests`、审批、拒绝、撤销和 active grants。
 - Accounts：`/api/v1/accounts/`、账号轮换、网关账号校验、封存备份与 `POST /api/v1/accounts/{account_id}/backups/{backup_id}/restore`。恢复只返回新的 `secret_id`。详见[账号自动化](account-automation.md)。
 - Tenancy：`/api/v1/tenancy/organizations`、teams、projects。
 - SSH CA：`/api/v1/ssh-certificate-authorities/`、trust bundle 和 `/api/v1/ssh-certificates/`。
-- Audit：`/api/v1/audits/events`、`/operate-logs`、`/activity-logs`、`/password-changes`、`/job-logs`、`/login-sessions`、`/reports/summary`、`/reports/compliance`。资产增删改、账号增改和发起轮换写 `operate`；自助改密与 `credential.rotate` 写 `password_change`；playbook / adhoc 终态写 `job`；登录成功/失败、登出和强制下线写 `activity`。活动日志按 `sequence_number` 降序分页；登录会话按签发时间倒序分页。其它分类列表和合规报表仍升序。`POST /api/v1/auth/logout` 吊销当前登录会话。`POST /api/v1/audits/login-sessions/{sid}/revoke` 仅 admin。摘要和 metadata 不含口令或密钥。详见[审计类型](audit-types.md)。
+- Audit：`/api/v1/audits/events`、`/operate-logs`、`/activity-logs`、`/password-changes`、`/job-logs`、`/login-sessions`、`/reports/summary`、`/reports/compliance`（均为只读列表/报表）。资产增删改、账号增改和发起轮换写 `operate`；自助改密与 `credential.rotate` 写 `password_change`；playbook / adhoc 终态写 `job`；登录成功/失败、登出、强制下线和 refresh 重用（`auth.refresh.reused`）写 `activity`。B-6 起通用审计写接口（`POST /events`、`POST /operate-logs`、`POST /activity-logs`）已移除，审计仅由服务端钩子写入，见下节「审计写入收口与 SIEM 投递状态（B-6）」。活动日志按 `sequence_number` 降序分页；登录会话按签发时间倒序分页。其它分类列表和合规报表仍升序。`POST /api/v1/auth/logout` 吊销当前登录会话（过期 access 也可登出，见下节「登出与会话吊销」）。`POST /api/v1/audits/login-sessions/{sid}/revoke` 仅 `sessions:revoke`（仅 system_admin 持有）。摘要和 metadata 不含口令或密钥。详见[审计类型](audit-types.md)。
 - Automation：`/api/v1/automation/jobs/asset-scans`、credential rotations、playbooks 和 job runs。
 - Account automation：`/api/v1/automation/jobs/account-verifies`、`account-pushes`、`account-checks`、`account-change-secrets`、`account-removes`、`account-gathers`；队列只携带账号/资产 ID，远端失败 fail-closed。
 - Admin：`/api/v1/admin/license-summary` 与 admin-only `POST /api/v1/admin/license-config`。
-- Governance：`/api/v1/governance/labels/`、`/settings`、`/preferences`、`/leak-passwords`、`/reports`；详见[平台治理](platform-governance.md)。本地密码历史见同页「本地密码历史」。
-- RBAC：`/api/v1/rbac/` 角色、绑定、对象权限与 `GET /api/v1/rbac/effective`。详见[RBAC 角色与权限](rbac.md)。
-- ACL：命令过滤、数据脱敏，以及登录、资产登录、连接方式 overlay。判定进入 PolicyDecisionService。SSH/K8s/PTY/DB 在执行前调用。详见[命令过滤 ACL](acl-command-filter.md)。
+- Governance：`/api/v1/governance/labels/`（含 E-5c 多资源类型绑定 `PUT /labels/{label_id}/bindings/{resource_type}`，支持 asset/account/session）、`/settings`、`/preferences`、`/leak-passwords`、`/reports`（含 E-5b 自定义 SQL 报表 `POST /reports/sql`、`PATCH/DELETE /reports/{report_id}`、`POST /reports/run`）；详见[平台治理](platform-governance.md)「资源标签」与「自定义 SQL 报表（E-5b）」。本地密码历史见同页「本地密码历史」。
+- RBAC：`/api/v1/rbac/` 角色、绑定、对象权限与 `GET /api/v1/rbac/effective`。权限变更即时生效，见下节「权限即时生效（B-3）」。详见[RBAC 角色与权限](rbac.md)。
+- ACL：命令过滤、数据脱敏，以及登录、资产登录、连接方式 overlay。判定进入 PolicyDecisionService。SSH/K8s/PTY/DB 在执行前调用。命令过滤（B-4）：输入规范化后逐段判定，高危命令无 ACL 命中默认拒绝（`COMMAND_HIGH_RISK_DEFAULT_DENY`），空/畸形/超长输入 fail-closed；显式 `accept` ACL 是白名单出口。它是纵深防御而非强安全边界。详见[命令过滤 ACL](acl-command-filter.md)。
 - Asset tree / AssetPermission：`/api/v1/asset-nodes/`、`/api/v1/asset-nodes/{node_id}/assets`、`/api/v1/asset-nodes/{node_id}/permissions`、`/api/v1/asset-permissions/by-asset/{asset_id}` 和 `/api/v1/asset-permissions/{permission_id}`；详见[资产树与 AssetPermission](asset-tree-authorization.md)。
 - Notification channels：`/api/v1/webhook-endpoints/`、`/api/v1/notification-rules/`、`/api/v1/notification-subscriptions/`、`/api/v1/notification-events/`、`/api/v1/notification-deliveries/` 与 `/api/v1/in-app-messages/`；详见[通知渠道](notification-channels.md)。
+- Notification templates & delivery report（E-5a）：`/api/v1/notification-templates/`（CRUD/启停）、`/api/v1/notification-templates/preview`（白名单变量渲染预览）与 `/api/v1/notification-deliveries/report`（统计/筛选分页报表）；权限 `notifications:read` / `notifications:write`，旧投递列表契约不变，详见[通知渠道](notification-channels.md)。
 - Session sharing / endpoint routing：`/api/v1/session-sharing/*`、`/api/v1/endpoints/` 与 `/api/v1/endpoint-rules/`；分享控制面和端点规则均按租户隔离，连接材料不出现在响应。
 - Command search：默认数据库全文检索，也可通过 `COMMAND_SEARCH_BACKEND=elasticsearch` 接入 HTTPS Elasticsearch/OpenSearch 搜索后端；租户 filter 和 fail-closed 语义固定。
+
+## 令牌刷新与轮换
+
+`POST /api/v1/auth/token/refresh` 的凭据有两种来源（C-7，详见[认证安全](auth-security.md)）：
+
+- **非浏览器 API 客户端**：JSON body 携带 refresh token（B-1 契约保持）：
+
+```json
+{ "refresh_token": "<refresh_token>" }
+```
+
+- **浏览器前端**：body 可省略（或 `{}`），凭据是登录/刷新时写入的 HttpOnly cookie `janusgate_refresh`（Path=/api/v1/auth，SameSite=Strict，生产 Secure）。请求需 `credentials: 'include'` 且 Content-Type 为 application/json（cookie 路径拒绝携带非 JSON Content-Type 的请求，拦截跨站表单/带 body 的 no-cors 伪造；无 body 的 no-cors POST 不带 Content-Type，跨站拦截依赖 SameSite=Strict）。
+
+- **query 参数不再是有效凭据**：query 里的 `refresh_token` 永不参与认证；body 与 cookie 都没有凭据时返回 401，不签发任何令牌。旧集成必须改为 POST JSON body 或 cookie。
+- **轮换**：每次成功刷新签发一对新的 access/refresh（沿用同一 `sid`，登录会话续期到新 refresh 的寿命），旧 refresh 的 `jti` 立即被原子拉黑（`jwt:blacklist:{jti}`，`SET NX`，TTL 与 refresh 寿命相同），旧 refresh 随即失效。客户端必须保存每次响应里的新 `refresh_token`，不能重复使用旧的。
+- **重用检测**：已轮换/已拉黑的旧 refresh 再次使用返回统一 401「refresh_token 无效或已过期」（不泄露细节），并吊销该 `sid` 的整个令牌族——该会话已签发的所有 access 与 refresh 一并失效（沿用 `jwt:revoked-sid:{sid}` 机制），同时写 `auth.refresh.reused` 活动审计（不含令牌原文）。并发两次使用同一 refresh 时由 `SET NX` 原子判定，只有一个请求能成功，另一个按重用处理。
+- **fail-closed**：Redis 读或写失败（黑名单检查、会话续期/补登记、原子拉黑）时本次刷新返回 401，不签发新令牌。
+- 登出（`POST /api/v1/auth/logout`）与管理员强制下线（`POST /api/v1/audits/login-sessions/{sid}/revoke`）按 `sid` 吊销，覆盖轮换后新签发的 refresh。
+- 口令变更与安全密钥登记的截止线语义不变：早于截止线的 refresh 一律 401。
+- **前端已接入（B-2）**（C-7 改 cookie）：控制台请求返回 401 时自动以 HttpOnly cookie 调用本接口（`credentials: 'include'`、空 JSON body），成功后把新 access token 存入内存并重试原请求一次；refresh token 由后端重写 cookie，前端不读取也不保存。并发 401 共享同一次刷新（single-flight），避免良性并发刷新触发重用检测吊销整个令牌族。登录、2FA、SSO 换票、安全密钥/通行密钥登录、refresh 与 logout 自身的 401 不触发刷新。刷新失败时清理内存会话并回到登录页，不会递归刷新。页面加载时先尝试一次 cookie 刷新恢复会话（restoring 期间不跳登录页）。access token 只存内存，令牌不落 localStorage/sessionStorage（基线 S-08 已收口，评审见[认证安全](auth-security.md)）。
+- **失败清 cookie**：refresh 任何 ≥400 响应（含 401/422/503）都由服务端统一清除 refresh cookie（Max-Age=0），避免残留可续期凭据。
+
+## 登出与会话吊销
+
+`POST /api/v1/auth/logout` 吊销当前登录会话：该 `sid` 的 access 与 refresh 一并失效（沿用 `jwt:revoked-sid:{sid}`），覆盖轮换后新签发的 refresh。
+
+- **过期 access 也能登出（B-2）**：接口仍校验 JWT 签名、算法、令牌类型（access）与用户 active 状态，只放宽过期（exp）检查。access 过期的已登录用户仍能吊销自己的 `sid`，不再因 401 留下未吊销的会话。口令变更与安全密钥登记的截止线不阻断登出：效果只是吊销调用方自己的会话。
+- **不可伪造/越权**：`sid` 取自签名令牌；Redis 会话记录还在时额外校验记录里的用户与租户和令牌用户一致，不匹配返回 401。伪造签名、无凭证、非 access 类型（refresh/MFA 票据）、已拉黑或已吊销会话、停用用户都返回 401，不泄露细节。会话记录已随 TTL 消失时，签名本身证明 `sid` 属于该用户，登出补写吊销键。
+- 没有 `sid` 的旧令牌无法按会话吊销，仍返回 204；API Key 无 `sid`，是安全空操作。Redis 读失败返回 401，吊销写失败返回 503「暂时无法登出」。
+- **前端行为（B-2，C-7 改 cookie）**：登出携带内存中的 access（即使已过期）调用本接口；无论后端成功、失败还是网络异常，都清理内存会话并回到登录页。并发登出去重为一次后端请求。
+- **清 cookie（C-7）**：logout 的所有响应（204/401/503）都清除 refresh cookie；Redis 吊销失败返回 503 时 cookie 同样被清，浏览器侧会话结束，需重新登录。
+- 无破坏迁移：请求/响应契约不变（无 body，204/401/503），只放宽对过期 access 的接受；旧客户端不受影响。
+
+## 2FA 挑战票据：先验码后消费（B-5）
+
+`POST /api/v1/auth/login` 在需要二次验证时返回 `two_fa_token`（MFA 挑战票据，有效期 5 分钟）与 `mfa_method`；`POST /api/v1/auth/login/2fa` 用票据加验证码换取会话令牌。B-5 起票据生命周期为**先验证码，验码成功后才原子消费票据**：
+
+- **错误验证码不消费票据**：验证码错误返回 400（TOTP 为「TOTP 验证码错误」，短信/邮件为「验证码错误」），票据在有效期内仍可重试，不再因一次输错被迫重新输入口令。重试仍受登录限流约束：验证码错误计入用户名失败桶（默认 5 次/分钟），每次尝试计入 IP 桶（默认 30 次/分钟），超限返回 429。
+- **一次性原子消费**：验码成功后以 `SET mfa:challenge:consumed:{jti} 1 NX EX=300` 原子消费票据。同一票据加正确码并发提交时只有一个请求能签发令牌，其余在原子消费处被拒；已消费票据再次提交返回统一 401「2FA 凭证无效或已过期」。消费标记 TTL 覆盖票据剩余寿命。
+- **各方法的验证码语义**：邮件/短信验证码本身是一次性的——验码成功即从 Redis 删除（只存 HMAC 摘要），同一验证码不能二次使用；错误验证码不删除已发验证码。TOTP 码按时间窗校验、本身不消费，票据的一次性由原子消费保证；同一 TOTP 码在时间窗内配**不同票据**（每次口令登录各签发一张）仍可各自使用，TOTP 全局防重放属后续 backlog（基线 S-12），不在 B-5 范围。
+- **拒绝不泄露细节**：过期、伪造签名、非 MFA 类型、缺 `jti`、已消费的票据统一 401；用户不存在/停用返回 401「用户不存在或已被禁用」；已登记安全密钥的用户或 `mfa_method=security_key` 的票据走本接口一律 401「无法登录」（安全密钥断言走 `/auth/security-keys/login`，其本来就是先验断言后消费票据）。票据 `sub` 决定校验哪个用户的验证码，拿他人票据配自己的码（或反之）都按验证码错误拒绝。
+- **fail-closed**：票据预检或原子消费时 Redis 读写失败返回 401，不签发令牌；邮件/短信验码过程中 Redis 故障返回 503「暂时无法登录」。预检只用于尽早拒绝已消费票据、避免重放请求白白烧掉一次性邮件/短信验证码，不是安全边界——预检与消费之间的并发窗口由原子消费兜底。
+- **消费时点**：票据在验码成功后、登录 ACL 判定前消费。ACL 拒绝（403）或后续签发失败（如会话登记 Redis 故障 503）时票据已消费，需重新口令登录获取新票据。验证码错误则不消费。
+- **已知边界**：邮件/短信验证码的消费是「读摘要-比对-删除」三步，非单命令原子；同一验证码配两张不同有效的票据并发提交时，理论上两个请求都能通过验码（各自票据仍只消费一次）。利用前提是攻击者已两次通过口令第一因子并截获验证码，属既有行为，原子化（Lua 比对并删除）列入后续任务。
+- 请求/响应契约不变（`Login2FARequest`/`TokenResponse`，400/401/429/503），OpenAPI 仅更新本接口描述；审计语义不变——验证码失败写 `auth.login.failed`（不记验证码），成功写 `auth.login.succeeded`。
+
+## 权限即时生效（B-3）
+
+JWT 权限快照不再固定等 30 分钟过期才更新。每枚 access/refresh 令牌携带权限版本声明 `perm_ver`，对应用户行的 `users.permissions_version`：
+
+- **变更即递增**：角色绑定增删、角色权限/菜单变更、角色对象权限新增、用户组成员增删/替换、用户组启用/停用、用户组角色替换、用户组删除，以及登录/API Key 路径补挂内置角色绑定，都在同一数据库事务内为受影响用户原子递增 `permissions_version`。事务回滚时变更与版本一起回滚。
+- **认证即校验**：每次 JWT 认证把令牌 `perm_ver` 与用户行当前版本比对。一致时沿用签发时的快照（版本一致即代表签发后没有权限变更）；不一致（含缺失/非法声明的升级前旧令牌）时服务端用与登录/API Key 相同的 `RbacResolver` 实时重解析当前权限。**授予与收回都在下一次请求生效**，高权限收回立即 403，不会静默沿用旧快照。
+- **不产生额外 401**：版本不一致走服务端重解析而不是拒绝，因此不会触发前端 B-2 的自动刷新，也不会把用户登出；权限被收回的用户在受保护接口上得到的是 403。refresh 成功时重新解析权限并携带最新版本，新令牌回到快照快路径，不存在刷新循环。
+- **性能**：版本比对复用认证本就读取的用户行，正常请求零额外查询；只有权限刚变更的用户在令牌刷新/过期前多几次解析查询。不引入新的 Redis 键或缓存，无 TTL/失效传播问题；Redis 不可用时沿用既有黑名单检查的 fail-closed 401，语义不变。
+- **多副本**：版本与权限都从数据库读取，副本间无缓存一致性问题。配置 `DATABASE_READ_REPLICA_URL` 时，版本与 `is_active` 走同一读路径，即时性受复制延迟约束（与既有停用检查同口径）；强一致场景可不配读副本。
+- **运维注意**：绕过 API 直接改数据库的角色/绑定/成员数据时，必须同时递增受影响用户的 `permissions_version`（SQL 示例见[管理员手册](admin.md)「权限即时生效」），否则旧快照要等令牌刷新才更新。用户停用/启用仍由每请求的 `is_active` 检查即时拒绝，不依赖版本。
+- API Key 路径本来就是实时解析，语义不变；登出、refresh 轮换/重用检测、口令与安全密钥截止线语义均不受影响。
+
+## 审计写入收口与 SIEM 投递状态（B-6）
+
+- **通用审计写接口已移除**：`POST /api/v1/audits/events`、`POST /api/v1/audits/operate-logs`、`POST /api/v1/audits/activity-logs` 不再存在（请求返回 405/404），也不提供等价替代写入口。审计事件只能由服务端内部钩子/内部服务写入（`AuditService.create_event`、`record_typed_event`、`record_file_transfer`、`record_password_change`、`record_job_log` 等），所有 GET 列表与报表接口保留。
+- **连接器文件传输入库保持可用**：`POST /api/v1/connectors/{connector_id}/file-transfers` 只接受受约束的 `FileTransferIngest` 字段（会话/资产/账号/路径/方向/字节数/sha256/状态/错误码），审计 metadata 全部由服务端构造，不接受调用方自带 metadata；跨租户或非 active 连接器 404。
+- **`audit:write` 语义收窄**：不再对应任意审计事件写入；仍用于报表目录创建（`POST /api/v1/governance/reports`）等既有语义。读审计仍要 `audit:read`，强制下线仅 `sessions:revoke`（E-4b 起 `admin` 不再作通配，见 [RBAC](rbac.md)「admin 通配符收敛」）。
+- **SIEM 投递边界仍是桩**：默认未配置时当前事件不会离开本系统。未配置真实投递时事件 `siem_delivery_status` 为 `not_configured`（未投递/未配置），`siem_delivery_error` 为 null、不写重试时间、投递尝试为 0。原 `force_siem_failure` 测试钩子已移除，审计 metadata 不再影响投递行为。C-3 起投递经 outbox 异步解耦（见下节），真实远端 SIEM 端点尚未实现与验收（后续独立任务，不在 C-5 实现；C-5 已落地生产配置护栏与 outbox 事务外投递），见[审计类型](audit-types.md)与[运维手册](runbooks.md)。
+
+## 审计账本加固与异步投递（C-3）
+
+- **响应新增字段**：`AuditEvent` 增加 `hash_algorithm`（`hmac-sha256` 新链 / `sha256` 存量 legacy 链），标识该行链哈希算法；校验按该字段分派，存量链不被误判篡改。`SiemDeliveryStatus` 枚举新增 `dead_letter`（超过最大投递尝试次数，不再自动重试）。GET 列表与报表既有字段不变。
+- **HMAC 链**：新事件 `event_hash` 用独立密钥 `AUDIT_CHAIN_HMAC_SECRET` 做 HMAC-SHA256（不复用 `SECRET_KEY`；生产缺省/弱值启动失败）。`siem_delivery_*` 与 `hash_algorithm` 不参与哈希载荷，投递状态/重试变化不破坏链。
+- **异步投递语义**：审计创建在写事务内只落库——注入已配置投递客户端时事件为 `pending`（尝试 0），**创建接口不触发任何外部投递**；独立 worker 循环异步投递，成功 `delivered`、失败 `failed`（稳定码 + 重试时间）、超限 `dead_letter`。内置桩未配置时仍为 `not_configured`（尝试 0、无错误、无重试时间）。投递 at-least-once，接收方按事件 id 去重。
+- **链头锚定与校验**：每租户默认每条事件同事务写锚定检查点（`audit_chain_anchors`），删尾/回滚/重写可被发现。运维只读校验：`python -m app.cli verify-audit-chain --tenant-id <id>`，输出只含计数、稳定问题码与 ID，一致退出码 0、异常退出码 1。
+- **首条并发**：空租户并发首写经唯一约束冲突限次重试，全部成功且链完整；重试耗尽抛稳定码 `AUDIT_CHAIN_APPEND_CONFLICT`（未写入、不破坏链），审计写入失败不把业务变成 500 的既有语义保持。
+- 迁移 `c3v1a2b3c4d5`（接在 `b7v1a2b3c4d5` 后）：`audit_events.hash_algorithm` + `audit_chain_anchors` 表。配置、密钥轮换与死信处置见[管理员手册](admin.md)「审计账本加固（C-3）」与[运维手册](runbooks.md)「审计链校验与 SIEM outbox 运维（C-3）」。
+
+## 字段加密 fail-closed 语义（C-4）
+
+- **契约不变**：C-4 不新增/删除路径，也不新增响应字段——加密与解密只在服务端发生，TOTP 种子、OIDC/OAuth2 Client Secret、RADIUS 共享密钥与通知渠道凭据永不出现在响应、审计或 OpenAPI 输出中。密文格式为 `v1:<key_id>:<base64url(nonce||ciphertext)>`（AES-256-GCM），`docs/site/openapi.json` 与 C-3 后逐字节一致。
+- **失败不再静默**：字段密文无法解密时服务端抛 `FieldDecryptionError`（消息只有稳定码），不再把密文当明文返回。对外仍是各调用点既有的失败口径，不新增 HTTP 状态码：
+  - TOTP：`POST /api/v1/auth/login/2fa` 与 `/auth/2fa/*` 按验证码错误拒绝（启用/停用 TOTP 报「TOTP 验证码错误」），不会用密文当种子放行。
+  - RADIUS 回落：`POST /api/v1/auth/login` 返回 401「用户名或密码错误」，且不向 RADIUS 服务器发包。
+  - OIDC：`GET /api/v1/auth/oidc/callback` 失败重定向（`error=无法登录`），服务端记 `OIDC_CLIENT_SECRET_UNDECRYPTABLE`，不向 IdP token 端点换票。
+  - OAuth2：`GET /api/v1/auth/oauth2/start` 与 `/callback` 失败重定向，服务端记 `OAUTH2_CLIENT_SECRET_UNDECRYPTABLE`。
+  - 邮件/短信 MFA：投递按 `EMAIL_MFA_CHANNEL_UNAVAILABLE` / `SMS_MFA_CHANNEL_UNAVAILABLE` 失败，不外呼、不留下可用验证码。
+  - 通知渠道：投递失败记 `CHANNEL_CREDENTIAL_UNDECRYPTABLE`，`notification_deliveries.last_error` 只留该稳定码，按既有重试/死信处置。
+- **内部稳定码**（只进脱敏日志与运维输出，不作为 HTTP `detail` 回显）：`FIELD_CIPHERTEXT_MALFORMED`、`FIELD_KEY_UNKNOWN`、`FIELD_DECRYPTION_FAILED`、`FIELD_LEGACY_DECRYPTION_DISABLED`；启动期配置校验失败为 `FIELD_ENCRYPTION_KEYRING_INVALID` / `FIELD_ENCRYPTION_KEY_INVALID` / `FIELD_ENCRYPTION_KEY_WEAK` / `FIELD_ENCRYPTION_KEY_REUSES_SECRET_KEY` / `FIELD_ENCRYPTION_ACTIVE_KEY_UNKNOWN`。
+- **存量兼容**：无前缀 legacy 密文在过渡期（`FIELD_ENCRYPTION_LEGACY_ENABLED=true`，默认）仍可读，升级不会让既有登录与通知失效。密钥环由 `FIELD_ENCRYPTION_KEYS`（`key_id=32字节密钥材料`）配置，新密文用 `FIELD_ENCRYPTION_ACTIVE_KEY_ID` 指定的 key，均独立于 `SECRET_KEY`。密钥配置、轮换步骤与旧密钥废除前置条件见[管理员手册](admin.md)「字段加密密钥与 fail-closed（C-4）」与[运维手册](runbooks.md)「字段加密密钥轮换与存量重加密（C-4）」。
+
+## 租户与接口权限修复（B-7）
+
+- **连接测试租户边界**：`POST /api/v1/assets/test-connection?asset_id=` 仍要求 `assets:test` 权限，但资产按调用者租户作用域解析（与资产列表同一 `scoped_select` 口径，管理员也只在本租户范围内）。跨租户、不存在、停用的 `asset_id` 统一返回 404「资产不存在」，不发起任何探测，也不泄露其他租户资产是否存在。显式 `address` 路径语义不变：必须命中 `ASSET_TEST_CONNECTION_ALLOWLIST`，否则 400；SSRF 私网拦截与白名单错误语义不变。
+- **用户目录权限收紧**：`GET /api/v1/users/` 不再允许默认 `assets:read`（及空权限）访问。仅以下管理/配置权限可列出目录：`acl:read`（LoginACL 面板）、`rbac:read` / `rbac:manage`（用户组面板）、`workflow:admin`（工单审批面板）、`webhooks:read` / `webhooks:write`、`notifications:read` / `notifications:write`（通知订阅面板）、`assets:write`（资产授权面板）；system_admin 经显式完整权限集合命中，legacy `admin` 已在边界展开。未授权统一 404 `USERS_NOT_FOUND`（沿用既有隐藏语义）。只返回本租户活跃用户，不含密码哈希。
+- **用户目录分页**：`limit` 默认 50、范围 1..200，`offset` 默认 0、≥0；响应为 `items` / `total` / `limit` / `offset`，按 `username asc, id asc` 稳定排序。控制台目录选择器（UserSelect、LoginACL 面板、资产授权面板）按 `limit=200` 逐页拉全目录，分页后不会漏用户；只读 `assets:read` 用户在「谁能连」里看到的用户主体回退为主体 id，不再解析同事用户名。
+- **secret_records 租户隔离**：`secret_records` 增加 `tenant_id`（String(64) NOT NULL 带索引，迁移 `b7v1a2b3c4d5`，接在 `b3v1a2b3c4d5` 后）。信封加密存储与 provider 的创建/读取/解包/轮换/撤销全部强制同租户：跨租户用已知 `secret_id` 读取/轮换/撤销/覆盖统一按 `SECRET_NOT_FOUND` 处理，不泄露其他租户记录；缺租户上下文 fail-closed（`SECRET_TENANT_REQUIRED`）。会话解析、账号作业 worker、备份恢复与 SSH CA 签名路径都传入请求/账号所属租户。外部 Vault HTTP（`VAULT_PROVIDER=http`）的 secret 路径不变，其租户隔离由部署侧 mount/path 前缀与令牌策略承担。迁移 backfill 与升级说明见[管理员手册](admin.md)「租户与接口权限修复（B-7）」与[安装手册](install.md)。
+
+## API Key 鉴权
+
+除 JWT（`Authorization: Bearer <access_token>`）外，受保护接口也接受 API Key 请求头：
+
+```
+X-API-Key: <key_id>:<secret>
+```
+
+- `key_id` 与 `secret` 来自 `POST /api/v1/auth/apikeys` 的一次性响应。服务端只存 `secret` 的 SHA-256 哈希，创建后不再回显明文；`GET /api/v1/auth/apikeys` 只列自己的 key（不含 secret/哈希），`DELETE /api/v1/auth/apikeys/{key_id}` 吊销自己的 key（他人/不存在 404）。
+- 认证成功后按 key 属主加载用户与租户上下文，权限实时按 RBAC 解析（与登录同一解析器，角色变更即时生效）。返回的 `permissions` 与 JWT 登录一致；API Key 路径不携带 `sid`。
+- API Key 不受登录 ACL、JWT 黑名单、口令变更与安全密钥登记截止线影响；吊销（`is_active=false`）与停用用户立即拒绝。当前模型无过期时间字段，key 长期有效直到吊销。
+- **能力边界（重要）**：API Key 只能调用普通业务 API（如 `/auth/me`、资产、会话等），**不能管理登录凭据**。以下自服务路由仅接受 JWT 登录会话，API Key 访问返回 `403`：API Key 创建/列表/吊销（`/auth/apikeys*`）、TOTP（`/auth/2fa/*`）、短信/邮件 MFA（`/auth/sms-mfa/*`、`/auth/email-mfa/*`）、安全密钥（`/auth/security-keys/*`，含 step-up/登记/删除）、通行密钥管理（`/auth/passkeys/`、`/auth/passkeys/register*`）、改密（`/auth/password/change`）。这是为了防止泄露的 API Key 铸造新 key、启用攻击者自有第二因子或登记/删除安全密钥来持久化接管账号。管理这些凭据请用浏览器登录会话。`/auth/logout` 对 API Key 是安全空操作（API Key 无 `sid`，不吊销任何会话）。
+- **严格 Authorization 语义**：只要请求带了 `Authorization` 头（哪怕 `Basic`、空 `Bearer`、畸形或纯空白），就只走 JWT 路径，绝不回退 API Key；非可用 Bearer 直接 401。只有完全不带 `Authorization` 头时才允许 `X-API-Key`。两个凭证头都缺失返回 401。无效/格式错误/已吊销/停用用户的 key 返回 401，权限不足返回 403。
+- secret 与哈希不出现在日志、响应或审计中。校验用恒定时间比较。`last_used_at` 按 60 秒窗口节流写入（窗口内重复认证不产生写事务）；API Key 认证目前没有独立的失败次数限流，应用当前也没有全局限流兜底（当前 HTTP 中间件不包含任何限流器，C-9 已移除未接线的全局限流死配置）。失败限流是后续任务，见任务书 §3.5 A-4 未做项；在此之前请妥善保管 key，泄露立即吊销。
+
+## 连接器信任模型（C-6）
+
+- **签发**：`POST /api/v1/connectors/enrollment-tokens`（`connectors:write`，按调用者租户）。请求可选绑定 `connector_name`/`environment`/`public_key_fingerprint`/`mtls_certificate_fingerprint`/`attestation_nonce`/`attestation_digest` 与 `ttl_seconds`（默认 900，范围 60–86400，越界 422）。attestation nonce/digest 必须成对（否则 400 `INVALID_CONNECTOR_ATTESTATION_BINDING`）；公钥/mTLS 指纹须带 `sha256:` 前缀。响应 201 **一次性**返回明文 `enrollment_token`（前缀 `jge_`）与 id/expires_at/created_at/ttl/绑定布尔；DB 只存 SHA-256 摘要，后续管理接口不再返回明文。
+- **注册**：`POST /api/v1/connectors/enroll`，以 `enrollment_token` 为凭证，**不需要管理 JWT**，租户取自 token 记录。提交 name/environment/public_key_fingerprint/capabilities 及 token 绑定字段。成功 201 返回 `ConnectorResponse`（status 恒 active，只含 `mtls_bound`/`attestation_bound` 布尔，不含 enrollment token/attestation digest/私钥）。旧 `POST /api/v1/connectors/` 免 token 直建路径已移除（405/404）。
+- **强制与原子性**：token 不存在/过期 401（`INVALID_ENROLLMENT_TOKEN`/`ENROLLMENT_TOKEN_EXPIRED`），已用 409（`ENROLLMENT_TOKEN_ALREADY_USED`），绑定缺失/不匹配或未绑定却自报绑定 403（`ENROLLMENT_TOKEN_BINDING_MISMATCH`），attestation 绑定但缺失 400（`CONNECTOR_ATTESTATION_REQUIRED`）、不匹配 403（`CONNECTOR_ATTESTATION_MISMATCH`），指纹格式非法 400（`INVALID_CONNECTOR_FINGERPRINT`/`INVALID_CONNECTOR_MTLS_FINGERPRINT`），同租户同名 409（`CONNECTOR_ALREADY_EXISTS`）。注册经条件 UPDATE（`used_at IS NULL`）原子消费，同一 token 并发只放行一个；校验/写库失败回滚不消耗 token。错误与日志不回显 token 明文或私钥。
+- **管理接口保持**：列表/心跳/轮换仍按 `connectors:read`/`connectors:write` + 租户作用域；inactive/revoked 心跳/轮换 403 `CONNECTOR_NOT_ACTIVE`，跨租户 404 `CONNECTOR_NOT_FOUND`。
+- **审计与 SDK**：签发 best-effort 写 `connector.enrollment_token.issued`（不含 token/摘要）。`ConnectorSdkClient.issue_enrollment_token`（管理 token）→ `enroll`（凭 token，不发送管理 bearer）→ `heartbeat`/`rotate_key`（管理 token）；SDK 异常不回显 token。
+- 迁移 `c6v1a2b3c4d5`（当前唯一 head，接在 `c3v1a2b3c4d5` 后）新建 `connector_enrollment_tokens`。attestation 为注册期 nonce/digest 绑定（非硬件远程证明），传输层 mTLS 终止由部署/网关承担。详见[连接器信任模型](connectors-trust.md)与[管理员手册](admin.md)「连接器信任模型与 enrollment token（C-6）」。
+
+## 组织切换（E-5d）
+
+当前租户内组织切换（轻量归属模型，不新增成员表）。可访问集合 = 用户归属组织 ∪ 组织范围角色绑定（本人或启用用户组）对应的 active 组织；superuser/内置 `system_admin` 系统范围有效绑定可见当前租户全部 active 组织；跨租户永不可见。有效激活组织解析：`users.active_organization_id`（仍可访问）→ 归属组织（可访问）→ null。
+
+- `GET /api/v1/tenancy/organizations/accessible`：任意已认证用户（读库），返回 `{items:[{id,tenant_id,name,status}], active_organization_id, total}`，仅当前租户 active 可访问组织，稳定排序。
+- `POST /api/v1/tenancy/active-organization`：仅 JWT 登录会话（API Key 403，写库），body `{organization_id}`。目标不存在/跨租户/不可访问/非 active 统一 404 `ORGANIZATION_NOT_FOUND`（不泄漏存在性）。成功切换同事务写 `active_organization_id` + 递增 `permissions_version` 并写审计 `tenancy.organization.switched`（metadata 仅 `from_organization_id`/`to_organization_id`）；同激活组织重复切换幂等 200。响应含 `active_organization_id`、`organization`、`permissions`、`menu_permissions`（按新激活组织解析）。
+- `GET /api/v1/auth/me`：新增 `active_organization_id: string|null` 与 `organizations: [{id,name,status}]`；`permissions`/`menu_permissions` 按激活组织解析。
+
+不信任 JWT 组织声明，每次认证从 DB 读有效激活组织；切换递增 `perm_ver` 使旧 JWT 下一次请求实时重解析（不 401）；refresh 重签新上下文；API Key 实时按激活组织解析但不能切换。组织范围绑定与对象权限仅激活组织生效；含组织/团队/项目列的数据模型按激活组织过滤；`scope:tenant-wide` 租户级数据可见性不因切换收窄。迁移 `e5d1a2b3c4d5`（50 versions）增 `users.active_organization_id`，存量无需回填。完整契约与示例见 `docs/api-contract.md`「E-5d 组织切换 API」，语义见 [RBAC](rbac.md)「组织切换（E-5d）」。
 
 ## 错误响应
 

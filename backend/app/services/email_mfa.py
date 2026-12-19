@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.field_encryption import FieldDecryptionError
 from app.core.security import decrypt_field
 from app.models.webhook import WebhookEndpoint
 
@@ -34,6 +35,13 @@ class HttpsEmailGatewaySender:
         self._client = client
 
     async def send_code(self, *, db: AsyncSession, tenant_id: str, email: str, code: str) -> None:
+        """经租户 HTTPS 邮件网关投递验证码。
+
+        渠道缺失/非 HTTPS/凭据密文不可解密时抛 ``EMAIL_MFA_CHANNEL_UNAVAILABLE``，
+        下游非 2xx 或网络错误抛 ``EMAIL_MFA_DELIVERY_FAILED``；都不外呼可用凭据、
+        异常不含验证码或网关凭据。
+        """
+
         result = await db.execute(
             select(WebhookEndpoint)
             .where(WebhookEndpoint.tenant_id == tenant_id)
@@ -45,7 +53,11 @@ class HttpsEmailGatewaySender:
         endpoint = result.scalar_one_or_none()
         if endpoint is None or not str(endpoint.url).lower().startswith("https://"):
             raise ValueError("EMAIL_MFA_CHANNEL_UNAVAILABLE")
-        credential = decrypt_field(endpoint.credential_encrypted or "")
+        try:
+            credential = decrypt_field(endpoint.credential_encrypted or "")
+        except FieldDecryptionError as exc:
+            # 凭据密文不可解密时按渠道不可用拒绝投递，不用密文当 Bearer 发出去。
+            raise ValueError("EMAIL_MFA_CHANNEL_UNAVAILABLE") from exc
         if not credential:
             raise ValueError("EMAIL_MFA_CHANNEL_UNAVAILABLE")
         client = self._client or httpx.AsyncClient(timeout=5.0, verify=True, follow_redirects=False)

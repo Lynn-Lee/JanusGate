@@ -16,6 +16,7 @@ from app.models.acl import LoginAclModel, LoginAssetAclModel, OverlayAclAction
 from app.models.asset import Asset
 from app.models.asset_tree import ASSET_RESOURCE, CONNECT_ACTION, AssetPermissionModel
 from app.models.user import User
+from app.rbac.permissions import expand_legacy_admin_permissions
 from tests.memory_redis import MemoryRedis
 
 
@@ -53,7 +54,7 @@ def install_user(*, permissions: list[str], user_id: str = "user-1") -> None:
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

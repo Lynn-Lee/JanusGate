@@ -7,6 +7,12 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1)
 
 
+class RefreshTokenRequest(BaseModel):
+    """浏览器可省略 body（凭据走 HttpOnly cookie）；API 客户端仍传 refresh_token。"""
+
+    refresh_token: str | None = Field(default=None, min_length=1)
+
+
 class TokenResponse(BaseModel):
     access_token: str = ""
     refresh_token: str = ""
@@ -59,6 +65,14 @@ class ApiKeyListResponse(BaseModel):
     created_at: str
 
 
+class UserMeOrganization(BaseModel):
+    """E-5d：/auth/me 返回的可访问组织条目，与 accessible 响应组织字段一致。"""
+
+    id: str
+    name: str
+    status: str
+
+
 class UserMeResponse(BaseModel):
     id: int
     username: str
@@ -69,9 +83,13 @@ class UserMeResponse(BaseModel):
     email_mfa_enabled: bool = False
     sms_mfa_enabled: bool = False
     permissions: list[str] = Field(default_factory=list)
+    menu_permissions: list[str] = Field(default_factory=list)
     timezone: str = "Asia/Singapore"
     # 用户来源：local / ldap（#t76-A 首登自动开户为 ldap）。
     auth_type: str = "local"
+    # E-5d：当前有效激活组织（null 表示无激活组织）与可访问组织列表（稳定排序）。
+    active_organization_id: str | None = None
+    organizations: list[UserMeOrganization] = Field(default_factory=list)
 
 
 class UserDirectoryItem(BaseModel):
@@ -84,3 +102,5 @@ class UserDirectoryItem(BaseModel):
 class UserDirectoryListResponse(BaseModel):
     items: list[UserDirectoryItem]
     total: int
+    limit: int
+    offset: int

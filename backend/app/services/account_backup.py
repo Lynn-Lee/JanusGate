@@ -24,7 +24,7 @@ RISK_TYPE_BACKUP_FAILED = "backup_failed"
 
 
 class SecretUnwrapper(Protocol):
-    def unwrap(self, secret_id: str) -> Awaitable[str] | str: ...
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> Awaitable[str] | str: ...
 
 
 class AccountBackupSealer(Protocol):
@@ -73,7 +73,7 @@ def backup_sealer_from_settings() -> AesGcmAccountBackupSealer:
 
 
 class SecretRestorer(Protocol):
-    async def store(self, *, name: str, plaintext: str) -> str: ...
+    async def store(self, *, name: str, plaintext: str, tenant_id: str) -> str: ...
 
 
 class EnvelopeSecretRestorer:
@@ -91,8 +91,8 @@ class EnvelopeSecretRestorer:
             SqlAlchemySecretRecordStore(session),
         )
 
-    async def store(self, *, name: str, plaintext: str) -> str:
-        record = await self._provider.create_secret(name, plaintext)
+    async def store(self, *, name: str, plaintext: str, tenant_id: str) -> str:
+        record = await self._provider.create_secret(name, plaintext, tenant_id=tenant_id)
         return record.id
 
 
@@ -129,7 +129,9 @@ async def restore_account_backup(
             ciphertext=backup.ciphertext,
         )
         writer = restorer or EnvelopeSecretRestorer(session, master_key)
-        new_secret_id = await writer.store(name=f"account-{account_id}-restore", plaintext=plaintext)
+        new_secret_id = await writer.store(
+            name=f"account-{account_id}-restore", plaintext=plaintext, tenant_id=tenant_id
+        )
         account.secret_id = new_secret_id
         await session.commit()
         return new_secret_id
@@ -251,7 +253,7 @@ class AccountBackupWorkerHandler:
         nonce = ""
         ciphertext = ""
         try:
-            plaintext = await _unwrap(self._secrets, secret_id)
+            plaintext = await _unwrap(self._secrets, secret_id, tenant_id=tenant_id)
             nonce, ciphertext = sealer.seal(
                 tenant_id=tenant_id,
                 account_id=account_id,
@@ -380,8 +382,8 @@ async def _fail_without_account_mutation(
     )
 
 
-async def _unwrap(secrets: SecretUnwrapper, secret_id: str) -> str:
-    value = secrets.unwrap(secret_id)
+async def _unwrap(secrets: SecretUnwrapper, secret_id: str, *, tenant_id: str) -> str:
+    value = secrets.unwrap(secret_id, tenant_id=tenant_id)
     if isinstance(value, str):
         return value
     return await value

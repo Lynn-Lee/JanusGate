@@ -14,6 +14,7 @@ from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
 from app.main import app
 from app.models.webhook import InAppMessage, NotificationDelivery, WebhookEndpoint
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.notification_channels import (
     CHANNEL_DINGTALK,
     CHANNEL_SLACK,
@@ -60,7 +61,7 @@ def install_user(*, tenant_id: str, permissions: list[str], user_id: str = "1") 
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

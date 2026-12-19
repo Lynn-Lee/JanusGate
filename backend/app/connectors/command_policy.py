@@ -5,7 +5,7 @@
 
 - ``DENY`` 不落远程并写 #t61；``REVIEW`` 开/复用工单并返回 ``command_review_pending``（终端「命令待复核」）
 - ``evaluate_command`` 抛错 fail-closed
-- 无 ACL 命中仍 ALLOW（deny-overlay，沿用判定服务语义）
+- 非高危命令无 ACL 命中仍 ALLOW；高危命令无 ACL 命中默认拒绝（B-4，判定服务语义）
 - 审计元数据只带 ``command_sha256``，不落明文命令 / 密钥
 """
 
@@ -229,8 +229,8 @@ async def load_tenant_policy_service(
 ) -> Any:
     """按租户从库装载命令过滤 ACL + 脱敏规则。
 
-    无记录时返回空服务（overlay 放行）。库连不上返回
-    :class:`UnavailablePolicyStore`（fail-closed DENY），不得 overlay 放行。
+    无记录时返回空服务（非高危命令放行，高危命令仍由判定服务内置基线拒绝）。
+    库连不上返回 :class:`UnavailablePolicyStore`（fail-closed DENY），不得 overlay 放行。
     """
 
     from app.policy.repository import build_tenant_policy_service
@@ -265,7 +265,7 @@ async def default_command_policy_guard(
     db: AsyncSession | None = None,
     session_factory: Any | None = None,
 ) -> CommandPolicyGuard:
-    """生产默认守卫：按会话租户加载 ACL；无 ACL overlay 放行；拒绝走 #t61。"""
+    """生产默认守卫：按会话租户加载 ACL；非高危无 ACL 命中放行、高危默认拒绝；拒绝走 #t61。"""
 
     resolved_subject = subject or SubjectRef(id="unknown", tenant_id="default")
     resolved_resource = resource or ResourceRef(
@@ -367,6 +367,7 @@ class CommandPolicyGuard:
                     resource=self._resource,
                     account_id=self._account_id,
                     command=command,
+                    context={"protocol": self._protocol},
                 )
             )
         except Exception:

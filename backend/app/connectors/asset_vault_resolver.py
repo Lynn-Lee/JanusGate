@@ -75,26 +75,30 @@ PROTOCOL_MODES: dict[str, ConnectorSessionMode] = {
 
 
 class SessionSecretUnwrapper(Protocol):
-    async def unwrap(self, secret_id: str) -> str:
-        """按 secret_id 解开账号凭据明文（仅内存）。"""
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        """按 secret_id 在指定租户内解开账号凭据明文（仅内存）。"""
 
 
 class MappingSecretUnwrapper:
+    """测试/开发用静态映射：调用方须预先按租户准备好 secret 集合。"""
+
     def __init__(self, secrets: dict[str, str]) -> None:
         self._secrets = secrets
 
-    async def unwrap(self, secret_id: str) -> str:
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("SECRET_TENANT_REQUIRED")
         if secret_id not in self._secrets:
             raise ValueError("SECRET_NOT_FOUND")
         return self._secrets[secret_id]
 
 
 class CallableSecretUnwrapper:
-    def __init__(self, unwrap: Callable[[str], Awaitable[str] | str]) -> None:
+    def __init__(self, unwrap: Callable[[str, str], Awaitable[str] | str]) -> None:
         self._unwrap = unwrap
 
-    async def unwrap(self, secret_id: str) -> str:
-        value = self._unwrap(secret_id)
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        value = self._unwrap(secret_id, tenant_id)
         if isinstance(value, str):
             return value
         return await value
@@ -188,7 +192,7 @@ class AssetVaultSessionConnectionResolver:
                 )
 
         try:
-            password = await self._secrets.unwrap(account.secret_id)
+            password = await self._secrets.unwrap(account.secret_id, tenant_id=request.tenant_id)
         except Exception as exc:
             raise SshChannelError(
                 "CONNECTOR_TARGET_UNRESOLVED",
@@ -256,7 +260,7 @@ class AssetVaultSessionConnectionResolver:
         """解析数据库资产：Vault 密码仅内存；有 ``server_ca`` 时强制 TLS。"""
 
         try:
-            password = await self._secrets.unwrap(account.secret_id)
+            password = await self._secrets.unwrap(account.secret_id, tenant_id=request.tenant_id)
         except Exception as exc:
             raise SshChannelError(
                 "CONNECTOR_TARGET_UNRESOLVED",
@@ -468,7 +472,7 @@ class AssetVaultSessionConnectionResolver:
             secret_id = account.secret_id
 
         try:
-            plaintext = await self._secrets.unwrap(secret_id)
+            plaintext = await self._secrets.unwrap(secret_id, tenant_id=request.tenant_id)
         except Exception as exc:
             raise SshChannelError(ZONE_GATEWAY_UNAVAILABLE, CONNECT_DENIED_COPY) from exc
 
@@ -585,7 +589,7 @@ class AssetVaultSessionConnectionResolver:
 
     async def _unwrap_secret(self, request: ConnectorDispatchRequest, account: Account) -> str:
         try:
-            return await self._secrets.unwrap(account.secret_id)
+            return await self._secrets.unwrap(account.secret_id, tenant_id=request.tenant_id)
         except K8sChannelError:
             raise
         except Exception as exc:

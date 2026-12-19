@@ -15,6 +15,7 @@ from app.main import app
 from app.models.session import SessionModel
 from app.models.session_sharing import SessionShare
 from app.models.user import User
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ def install_user(*, user_id: int, username: str, tenant_id: str, permissions: li
         "id": user_id,
         "username": username,
         "tenant_id": tenant_id,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

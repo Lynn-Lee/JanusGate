@@ -328,8 +328,8 @@ class _RaisingSecrets:
     def __init__(self, exc: Exception) -> None:
         self._exc = exc
 
-    async def unwrap(self, secret_id: str) -> str:
-        del secret_id
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        del secret_id, tenant_id
         raise self._exc
 
 
@@ -346,8 +346,8 @@ class _EmptyHostKeys:
 
 
 class _PlainSecrets:
-    async def unwrap(self, secret_id: str) -> str:
-        del secret_id
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        del secret_id, tenant_id
         return "not-the-stored-error"
 
 

@@ -30,6 +30,7 @@ from app.core.deps import current_user, get_redis
 from app.main import app
 from app.models.session_recording import SessionCommandEvent
 from app.protocols.validation import ProtocolValidationError
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.services.auth_public_error import AUTH_PUBLIC_ERROR_CODES, auth_public_error
 from app.services.command_search import CommandSearchBackendError, ElasticsearchCommandSearchBackend
 from app.services.http_public_error import (
@@ -50,14 +51,14 @@ _USER = {
     "id": 1,
     "username": "alice",
     "tenant_id": "default",
-    "permissions": [
+    "permissions": list(expand_legacy_admin_permissions([
         "admin",
         "assets:write",
         "rbac:manage",
         "session-recordings:read",
         "ssh-certificates:issue",
         "workflow:admin",
-    ],
+    ])),
 }
 
 

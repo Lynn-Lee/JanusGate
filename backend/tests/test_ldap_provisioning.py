@@ -552,13 +552,29 @@ async def test_provisioned_user_api_shows_ldap_source_and_no_connectable_assets(
     assert me.json()["auth_type"] == "ldap"
     assert me.json()["is_superuser"] is False
     assert sorted(me.json()["permissions"]) == ["assets:read", "sessions:connect"]
-    assert directory_items.status_code == 200, directory_items.text
-    assert [(i["username"], i["auth_type"]) for i in directory_items.json()["items"]] == [
-        ("alice", "ldap")
-    ]
+    # B-7：默认 assets:read 不再放行用户目录；来源标签由 auth/me 与管理员目录验证。
+    assert directory_items.status_code == 404
+    assert directory_items.json()["detail"] == "USERS_NOT_FOUND"
     assert assets.status_code == 200, assets.text
     assert assets.json() == []
     assert client.get("/api/v1/admin/license-summary", headers=headers).status_code == 403
+
+    await _seed(
+        factory,
+        username="root-admin",
+        password_hash=hash_password("Admin-Passw0rd!"),
+        tenant_id=TENANT,
+        is_superuser=True,
+        auth_type="local",
+    )
+    admin_login = _login(client, "root-admin", "Admin-Passw0rd!")
+    assert admin_login.status_code == 200, admin_login.text
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+    admin_directory = client.get("/api/v1/users/", headers=admin_headers)
+    assert admin_directory.status_code == 200, admin_directory.text
+    assert ("alice", "ldap") in [
+        (i["username"], i["auth_type"]) for i in admin_directory.json()["items"]
+    ]
 
 
 # QA NO-SHIP 修复：用户名 NFKC 归一 + ASCII 白名单，目录宽松匹配不能绕过停用或冒充本地用户。

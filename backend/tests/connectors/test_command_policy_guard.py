@@ -138,6 +138,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.main import app
 
 
@@ -180,7 +181,7 @@ def _seed_reject_rm_via_crud(*, tenant_id: str = "tenant-a") -> None:
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": ["admin"],
+        "permissions": list(expand_legacy_admin_permissions(["admin"])),
     }
     with TestClient(app) as client:
         created = client.post(
@@ -209,9 +210,16 @@ async def test_default_guard_allows_when_tenant_has_no_acl(
         audit_sink=sink,
         session_factory=acl_session_factory,
     )
-    decision = await guard.authorize("rm -rf /")
+    # 无 ACL：非高危命令仍 overlay 放行……
+    decision = await guard.authorize("ls -la")
     assert decision.allowed is True
     assert sink.events == []
+    # ……但高危命令走 B-4 内置默认拒绝，并照常写拒绝审计。
+    denied = await guard.authorize("rm -rf /")
+    assert denied.allowed is False
+    assert denied.reason_code == "COMMAND_HIGH_RISK_DEFAULT_DENY"
+    assert len(sink.events) == 1
+    assert sink.events[0]["id"] == denied.audit_event_id
 
 
 @pytest.mark.asyncio

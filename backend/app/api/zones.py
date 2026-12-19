@@ -14,6 +14,7 @@ from app.core.deps import current_user
 from app.models.asset import Asset
 from app.models.zone import Zone, ZoneGateway
 from app.protocols.catalog import PROTOCOL_CATALOG
+from app.rbac.permissions import has_any_permission, require_permission_or_403
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/zones", tags=["网域"])
@@ -27,20 +28,16 @@ HOST_CLASS_ASSET_TYPES: frozenset[str] = frozenset(
 
 
 def _require_zone_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 def _require_zone_list_permission(user: dict[str, Any]) -> None:
     """设置页 ACL 读权限，或资产读写（所属网域下拉）。"""
 
-    permissions = user.get("permissions", [])
-    allowed = {"admin", "acl:read", "assets:read", "assets:write"}
-    if allowed.intersection(permissions):
-        return
-    raise HTTPException(status_code=403, detail="缺少权限: acl:read")
+    if not has_any_permission(
+        user.get("permissions", []), "acl:read", "assets:read", "assets:write"
+    ):
+        raise HTTPException(status_code=403, detail="缺少权限: acl:read")
 
 
 @router.get("/", response_model=ZoneListResponse)

@@ -1,10 +1,8 @@
 """
-安全模块：JWT 签发/验证、密码哈希、AES-256-GCM 字段加密。
-所有加密默认使用 AEAD 模式，禁止 ECB。
+安全模块：JWT 签发/验证、密码哈希。
+字段加密（AES-256-GCM、版本化密文与密钥环）在 ``app.core.field_encryption``，
+这里按既有导入路径显式再导出，禁止 ECB。
 """
-import base64
-import hashlib
-import os
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -12,13 +10,13 @@ from typing import Any
 
 import bcrypt
 import jwt
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.core.config import settings
+from app.core.field_encryption import decrypt_field as decrypt_field
+from app.core.field_encryption import encrypt_field as encrypt_field
 
 # ── 密码策略 ──
 PASSWORD_MIN_LENGTH = 8
-PASSWORD_EXPIRE_DAYS = 90
 BCRYPT_ROUNDS = 12
 
 
@@ -107,30 +105,19 @@ def decode_token(token: str) -> dict[str, Any]:
     return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
 
 
-# ── AES-256-GCM 字段加密（替代 JumpServer 的 SM4/AES-ECB）──
+def decode_token_allow_expired(token: str) -> dict[str, Any]:
+    """校验签名与算法后解码，仅放宽过期（exp）检查。登出提取 sid 专用。
 
-def _get_aes_key() -> bytes:
-    return hashlib.sha256(settings.SECRET_KEY.encode()).digest()
+    签名无效、算法不符或令牌畸形时抛出 jwt 异常，调用方应返回 401。
+    其它声明（如 iat 不在未来）仍按 PyJWT 默认校验。不得用于业务鉴权。
+    """
+
+    return jwt.decode(
+        token,
+        settings.SECRET_KEY,
+        algorithms=[settings.JWT_ALGORITHM],
+        options={"verify_exp": False},
+    )
 
 
-def encrypt_field(value: str) -> str:
-    if not value:
-        return value
-    key = _get_aes_key()
-    nonce = os.urandom(12)
-    aesgcm = AESGCM(key)
-    ciphertext = aesgcm.encrypt(nonce, value.encode(), None)
-    return base64.urlsafe_b64encode(nonce + ciphertext).decode()
-
-
-def decrypt_field(value: str) -> str:
-    if not value:
-        return value
-    try:
-        key = _get_aes_key()
-        raw = base64.urlsafe_b64decode(value.encode())
-        nonce, ciphertext = raw[:12], raw[12:]
-        aesgcm = AESGCM(key)
-        return aesgcm.decrypt(nonce, ciphertext, None).decode()
-    except Exception:
-        return value
+# ── AES-256-GCM 字段加密：实现见 app.core.field_encryption（C-4 密钥环/版本化密文）──

@@ -14,6 +14,8 @@ from app.models.rbac import (
 )
 from app.rbac.constants import BUILTIN_ROLE_DEFINITIONS, BUILTIN_USER
 from app.rbac.ops import dump_json_list, load_json_list, new_binding_id, new_role_id
+from app.rbac.permission_versions import bump_permissions_version
+from app.rbac.permissions import SCOPE_TENANT_WIDE_PERMISSION
 from app.tenancy.scope import ActorScope, scoped_select
 
 
@@ -77,13 +79,18 @@ async def ensure_default_user_binding(
     tenant_id: str,
     user_id: str,
 ) -> RoleBindingModel | None:
-    """无绑定时为用户挂上内置普通用户角色。"""
+    """无绑定时为用户挂上内置普通用户角色。
+
+    新建绑定与权限版本递增同事务提交；失败整体回滚，版本不前进。
+    """
     actor_scope = ActorScope(user_id=user_id, tenant_id=tenant_id)
     existing = await db.execute(
-        scoped_select(RoleBindingModel, actor_scope).where(
+        scoped_select(RoleBindingModel, actor_scope)
+        .where(
             RoleBindingModel.subject_type == "user",
             RoleBindingModel.subject_id == user_id,
         )
+        .limit(1)
     )
     if existing.scalar_one_or_none() is not None:
         return None
@@ -109,6 +116,7 @@ async def ensure_default_user_binding(
         organization_id=None,
     )
     db.add(binding)
+    await bump_permissions_version(db, tenant_id=tenant_id, user_ids=[user_id])
     await db.commit()
     await db.refresh(binding)
     return binding
@@ -120,7 +128,10 @@ async def ensure_superuser_binding(
     tenant_id: str,
     user_id: str,
 ) -> RoleBindingModel | None:
-    """超级用户自动绑定系统管理员角色，承接 is_superuser 迁移路径。"""
+    """超级用户自动绑定系统管理员角色，承接 is_superuser 迁移路径。
+
+    新建绑定与权限版本递增同事务提交；失败整体回滚，版本不前进。
+    """
     await ensure_builtin_roles(db, tenant_id)
     role_result = await db.execute(
         select(RoleModel).where(
@@ -132,7 +143,9 @@ async def ensure_superuser_binding(
     if role is None:
         return None
 
-    actor_scope = ActorScope(user_id=user_id, tenant_id=tenant_id, permissions=("admin",))
+    actor_scope = ActorScope(
+        user_id=user_id, tenant_id=tenant_id, permissions=(SCOPE_TENANT_WIDE_PERMISSION,)
+    )
     existing = await db.execute(
         scoped_select(RoleBindingModel, actor_scope).where(
             RoleBindingModel.subject_type == "user",
@@ -153,6 +166,7 @@ async def ensure_superuser_binding(
         organization_id=None,
     )
     db.add(binding)
+    await bump_permissions_version(db, tenant_id=tenant_id, user_ids=[user_id])
     await db.commit()
     await db.refresh(binding)
     return binding

@@ -20,6 +20,27 @@ class OrganizationListResponse(BaseModel):
     total: int
 
 
+class AccessibleOrganizationsResponse(BaseModel):
+    """E-5d：当前用户可访问组织集合与有效激活组织（仅当前租户 active）。"""
+
+    items: list[OrganizationResponse]
+    active_organization_id: str | None
+    total: int
+
+
+class ActiveOrganizationSwitchRequest(BaseModel):
+    organization_id: str = Field(min_length=1, max_length=64)
+
+
+class ActiveOrganizationSwitchResponse(BaseModel):
+    """E-5d：切换响应，permissions/menu_permissions 按新激活组织解析。"""
+
+    active_organization_id: str | None
+    organization: OrganizationResponse
+    permissions: list[str]
+    menu_permissions: list[str]
+
+
 class TeamCreate(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     organization_id: str = Field(min_length=1, max_length=64)

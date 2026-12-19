@@ -226,7 +226,7 @@ def test_blacklisted_refresh_token_is_rejected() -> None:
     install_auth_dependencies(user(), FakeRedis({f"jwt:blacklist:{payload['jti']}": "1"}))
 
     with TestClient(app) as client:
-        response = client.post("/api/v1/auth/token/refresh", params={"refresh_token": token})
+        response = client.post("/api/v1/auth/token/refresh", json={"refresh_token": token})
 
     assert response.status_code == 401
 
@@ -236,7 +236,7 @@ def test_refresh_token_issued_before_password_change_is_rejected() -> None:
     install_auth_dependencies(user(password_changed_at=datetime.now(UTC) + timedelta(seconds=1)))
 
     with TestClient(app) as client:
-        response = client.post("/api/v1/auth/token/refresh", params={"refresh_token": token})
+        response = client.post("/api/v1/auth/token/refresh", json={"refresh_token": token})
 
     assert response.status_code == 401
 

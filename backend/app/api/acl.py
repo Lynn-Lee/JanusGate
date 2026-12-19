@@ -57,6 +57,7 @@ from app.models.acl import (
     OverlayAclAction,
 )
 from app.models.user import User
+from app.rbac.permissions import require_permission_or_403
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(tags=["ACL"])
@@ -605,10 +606,7 @@ async def delete_connect_method_acl(
 
 
 def _require_acl_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 async def _get_scoped_acl(

@@ -4,11 +4,21 @@ from app.api.audits.schemas import AuditEvent
 from app.api.audits.service import audit_service
 from app.core.deps import current_user
 from app.main import app
+from app.services.audit_siem_delivery_worker import AuditSiemDeliveryWorker
 from app.workflows.audit import (
     WORKFLOW_AUDIT_EVENTS,
     WorkflowAuditSink,
     emit_workflow_audit_event_async,
 )
+
+
+async def _run_outbox_once() -> None:
+    """C-3：投递由 outbox worker 异步完成；用当前注入客户端跑一轮。"""
+    worker = AuditSiemDeliveryWorker(
+        session_factory=audit_service._session_factory,
+        siem_client=audit_service._siem_client,
+    )
+    await worker.run_due_once()
 
 
 def _system_actor() -> dict[str, object]:
@@ -73,6 +83,7 @@ async def test_emit_workflow_audit_event_redacts_metadata_and_reaches_siem_paylo
                 "decision_reason": "safe reason",
             },
         )
+        await _run_outbox_once()
     finally:
         audit_service._siem_client = original_siem_client
 
@@ -135,6 +146,7 @@ async def test_session_revoked_by_jit_grant_event_reaches_siem_payload(audit_db)
             resource_id="session-1",
             metadata={"session_id": "session-1", "cookie": "plain-cookie"},
         )
+        await _run_outbox_once()
     finally:
         audit_service._siem_client = original_siem_client
 
@@ -174,6 +186,7 @@ async def test_workflow_audit_sink_bridges_service_events_to_audit_service(audit
             }
         )
         ignored = await sink.publish({"type": "session.active", "tenant_id": "tenant-a"})
+        await _run_outbox_once()
     finally:
         audit_service._siem_client = original_siem_client
 
@@ -208,6 +221,7 @@ async def test_connection_token_issued_event_reaches_audit_without_plain_token(a
                 "expires_at": "2026-07-01T12:25:00+00:00",
             }
         )
+        await _run_outbox_once()
     finally:
         audit_service._siem_client = original_siem_client
 

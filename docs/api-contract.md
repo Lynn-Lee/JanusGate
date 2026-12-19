@@ -10,7 +10,7 @@
 - API 前缀：业务接口统一在 `/api/v1/*` 下暴露；健康检查保留 `/health`。
 - 认证：默认使用 Bearer access token；未认证或 token 失效返回 `401`。
 - 租户/权限：接口必须通过 `current_user` / `require_permission` 或业务层 actor-aware 查询控制租户与资源边界。Phase 4 起 `current_user` 会返回 `tenant_id`，以及可选的 `organization_id`、`team_id`、`project_id`；新增 DB 查询优先使用 `app.tenancy.scope.scoped_select()` 注入租户过滤。
-- Connector 信任：连接器注册、心跳、key rotation 和 connection token 签发必须 fail-closed。Phase 4 #t45 起 registry 会维护 `last_heartbeat_at` 租约，过期连接器不得签发 connection token；enrollment token 可绑定 mTLS 证书指纹，签发 token 时 presented fingerprint 必须与注册记录一致；enrollment token 也可绑定 attestation nonce/digest，注册请求必须携带匹配声明；active connector 可轮换 public key fingerprint，并记录 previous/current fingerprint 与轮换时间；后端 `ConnectorSdkClient` 封装持久化 Connector 管理 API，SDK 异常不得泄露 bearer token。
+- Connector 信任：连接器注册、心跳、key rotation 和 connection token 签发必须 fail-closed。Phase 4 #t45 起 registry 会维护 `last_heartbeat_at` 租约，过期连接器不得签发 connection token；enrollment token 可绑定 mTLS 证书指纹，签发 token 时 presented fingerprint 必须与注册记录一致；enrollment token 也可绑定 attestation nonce/digest，注册请求必须携带匹配声明；active connector 可轮换 public key fingerprint，并记录 previous/current fingerprint 与轮换时间。C-6 起 enrollment token 持久化（只存摘要、一次性原子消费），受信任连接器只能凭 token 经 `POST /api/v1/connectors/enroll` 注册，管理端免 token 直建路径已移除；后端 `ConnectorSdkClient` 封装持久化 Connector 管理 API，SDK 异常不得泄露 bearer token 或 enrollment token。
 - 时间字段：响应中业务时间优先使用 ISO 8601 字符串或 OpenAPI `date-time` schema，不返回本地化展示文案。
 - 分页/列表：现阶段列表响应优先返回 `items + total`；资产等历史接口仍保持数组响应，前端需按 OpenAPI 读取。
 
@@ -60,13 +60,14 @@
 - Sessions：`/api/v1/sessions/*`，会话创建/关闭，JIT grant 绑定。
 - Workflow/JIT：`/api/v1/workflows/*`，申请、提交、审批、拒绝、撤销、active grant。
 - Approval Policies：`/api/v1/workflows/approval-policies`，Phase 4 JIT 策略模板 / 审批策略基础管理与当前租户策略模拟。
-- Audit/SIEM：`/api/v1/audits/events`、`/api/v1/audits/reports/summary` 与 `/api/v1/audits/reports/compliance`，审计事件创建、检索、当前租户报表汇总和合规报表导出基础；合规报表响应包含 append-only WORM 归档元数据，不包含原始审计 metadata/message/resource/session 明细。
+- Audit/SIEM：`/api/v1/audits/events`、`/api/v1/audits/reports/summary` 与 `/api/v1/audits/reports/compliance`，审计事件检索、当前租户报表汇总和合规报表导出基础；B-6 起通用审计写接口（`POST /events`、`/operate-logs`、`/activity-logs`）已移除，审计事件仅由服务端内部钩子写入，`audit:write` 不再对应任意审计事件写入（仍用于报表目录创建等既有语义）；C-3 起审计链密钥化 HMAC（`AuditEvent.hash_algorithm` 标识 `hmac-sha256` 新链 / `sha256` 存量 legacy 链）、链头锚定（`audit_chain_anchors`，迁移 `c3v1a2b3c4d5`）、首条并发限次重试与 outbox 异步投递（创建只落库 `pending`/`not_configured`，锁内无外呼；worker 投递成功 `delivered`、失败 `failed`、超限 `dead_letter`），只读链校验入口 `python -m app.cli verify-audit-chain`；真实远端 SIEM 端点尚未实现与验收，默认未配置时事件为 `not_configured`（见 `docs/site/audit-types.md`）；合规报表响应包含 append-only WORM 归档元数据，不包含原始审计 metadata/message/resource/session 明细。
 - Tenancy：`/api/v1/tenancy/*`，Phase 4 组织/团队/项目管理与租户隔离 API。
 - Session Recordings：`/api/v1/sessions/{session_id}/recordings` 与 `/api/v1/session-recordings/*`，Phase 4 会话录制元数据、命令事件上报与命令检索。
 - Webhook Endpoints：`/api/v1/webhook-endpoints/*`，Phase 4 WebHook / 通知中心 endpoint 管理基础；Phase 6 #t75 扩展 `channel_type`（webhook / 钉钉 / 飞书 / Lark / 企微 / Slack / SMS / 邮件 / 站内信），IM 凭据从 URL 剥离后加密落库。
 - Notification Rules：`/api/v1/notification-rules/*`，Phase 4 WebHook / 通知规则管理基础；规则禁止绑定 inbox 渠道。
 - Notification Subscriptions：`/api/v1/notification-subscriptions/*` 与 `POST /api/v1/notification-events/`，Phase 6 #t75 系统消息订阅与按规则/订阅扇出。
-- Notification Deliveries：`/api/v1/notification-rules/{rule_id}/deliveries` 与 `/api/v1/notification-deliveries/*`，Phase 4 WebHook 可靠投递队列基础；`NotificationDeliveryWorker` 负责到期投递、失败重试和 dead-letter 状态推进；#t75 `ChannelNotificationSender` 按渠道分发 IM / HTTPS 网关 / 站内信，错误不泄露 payload 或下游响应体。
+- Notification Templates（E-5a）：`/api/v1/notification-templates/*` 与 `preview`，租户级消息模板 CRUD/启停与白名单变量渲染，见「E-5a 通知消息模板与投递报表 API」。
+- Notification Deliveries：`/api/v1/notification-rules/{rule_id}/deliveries` 与 `/api/v1/notification-deliveries/*`（含 E-5a `report` 统计报表），Phase 4 WebHook 可靠投递队列基础；`NotificationDeliveryWorker` 负责到期投递、失败重试和 dead-letter 状态推进；#t75 `ChannelNotificationSender` 按渠道分发 IM / HTTPS 网关 / 站内信，错误不泄露 payload 或下游响应体。
 - In-App Messages：`/api/v1/in-app-messages/`，Phase 6 #t75 当前用户站内信列表。
 - Governance：`/api/v1/governance/*`，Phase 6 #t79 平台治理：资源标签、动态系统配置、用户偏好、泄露密码库与报表目录；动态配置拒绝未知键与密钥类字段，泄露密码库只存 SHA-256，报表运行不返回审计明细。本地密码历史近 5 条 bcrypt（改密复用拒绝文案「不能使用最近用过的密码」），API 永不回显 `password_hash`。
 - Admin：`/api/v1/admin/license-summary` 与 `/api/v1/admin/license-config`，Phase 5 #t58 Edition / License 边界摘要和 admin-only 持久化配置 foundation，不返回 license key、签名 secret、外部 validation token 或任何商业密钥材料。
@@ -315,8 +316,7 @@ Approval policy DSL 当前支持 `context_equals`、`context_in`、`context_numb
     "connector": 1
   },
   "by_siem_delivery_status": {
-    "delivered": 1,
-    "failed": 1
+    "not_configured": 2
   }
 }
 ```
@@ -326,6 +326,7 @@ Approval policy DSL 当前支持 `context_equals`、`context_in`、`context_numb
 - 响应只返回聚合计数，不返回 audit metadata、message、resource_id、session_id 或任何可能含 token/secret/password 的明细字段。
 - 租户隔离以当前认证用户为准，跨租户事件不会参与统计。
 - `high_or_critical_total` 用于告警中心后续切片的高危事件入口，不等同于已实现告警投递。
+- `by_siem_delivery_status` 按 `siem_delivery_status` 聚合：默认未配置真实投递时事件为 `not_configured`（不写错误与重试时间）。C-3 起投递经 outbox 异步解耦：注入已配置客户端时创建落库 `pending`，worker 投递成功才计入 `delivered`、失败计入 `failed`（稳定码 + 重试时间）、超过最大尝试次数计入 `dead_letter`（不再自动重试）。`not_configured` 不代表投递健康。
 
 ## Phase 5 Audit Compliance Report API（#t54）
 
@@ -633,10 +634,11 @@ template=soc2-access
 - `NotificationDeliveryWorker` 只读取 `pending` / 到期 `failed` 记录，成功后标记 `delivered`，失败后更新 `attempts`、`last_error` 与下一次重试时间，达到最大尝试次数后标记 `dead_letter`。
 - `HttpWebhookNotificationSender` 使用 `POST` 向 endpoint URL 投递 `{event_type, delivery_id, payload}`，并附带 `X-JanusGate-Event-Type` 与 `X-JanusGate-Tenant-Id`。非 2xx 或网络错误会 fail-closed 抛出稳定错误，worker 随后进入重试/死信流程；错误信息不包含 payload、signing secret 或下游响应体。
 - **#t75**：`ChannelNotificationSender` 按 `channel_type` 分发官方 IM 文本、HTTPS 网关 Bearer（SMS/邮件）与站内信；inbox 规则入队返回 `400 INBOX_CHANNEL_REQUIRES_SUBSCRIPTION`。
+- **C-4**：渠道凭据密文（`webhook_endpoints.credential_encrypted`）无法解密时 fail-closed——不拼装投递 URL、不外呼，抛稳定码 `CHANNEL_CREDENTIAL_UNDECRYPTABLE`，worker 按既有重试/死信流程处置，`last_error` 只留该码（不含密文、明文或下游正文）。字段加密密钥环独立于 `SECRET_KEY`，密文格式 `v1:<key_id>:<base64url(nonce||ct)>`；过渡期仍可读无前缀 legacy 密文。
 
 ### GET `/api/v1/notification-deliveries/`
 
-用途：返回当前租户可见的通知投递队列记录，按 ID 升序返回 `{items,total}`。
+用途：返回当前租户可见的通知投递队列记录，按 ID 升序返回 `{items,total}`。E-5a 起另有 `GET /api/v1/notification-deliveries/report` 统计/筛选分页报表，本端点契约保持不变。
 
 鉴权：需要登录态；`admin` 或 `notifications:read` 权限可访问。响应不返回 payload、signing secret、连接 token 或外部投递凭据。
 
@@ -764,9 +766,15 @@ LDAP 来源用户（`auth_type=ldap`）不能本地改密/重置：`POST /api/v1
 
 用户来源字段：`GET /api/v1/auth/me` 与 `GET /api/v1/users/` 的每项均返回 `auth_type`（`local` / `ldap` 等，缺省 `local`）。
 
+C-7 起 `GET /api/v1/auth/me` 新增 `menu_permissions`（字符串数组）：与 JWT 菜单快照同口径（B-3 版本一致用快照，不一致或缺声明实时重解析），API Key 路径同样返回；既有 `permissions` 字段不变。控制台据此过滤导航并守卫路由（映射见 `docs/site/auth-security.md`）。`RefreshTokenRequest.refresh_token` 改为可选（浏览器省略 body 走 cookie）；`TokenResponse` 仍返回 `refresh_token` 供非浏览器客户端使用。
+
+用户目录（B-7）：`GET /api/v1/users/` 仅管理/配置权限可访问（`admin`、`acl:read`、`rbac:read`、`rbac:manage`、`workflow:admin`、`webhooks:read`、`webhooks:write`、`notifications:read`、`notifications:write`、`assets:write`），默认 `assets:read` 与空权限返回 404 `USERS_NOT_FOUND`。只列本租户活跃用户，不含密码哈希；`limit` 默认 50（1..200）、`offset` 默认 0（≥0），响应 `items`/`total`/`limit`/`offset`，按 `username asc, id asc` 稳定排序。`POST /api/v1/assets/test-connection?asset_id=` 只在调用者租户作用域内解析资产，跨租户/不存在/停用统一 404「资产不存在」且不发起探测；显式 `address` + allowlist 与 SSRF 语义不变。`secret_records` 带 `tenant_id`（迁移 `b7v1a2b3c4d5`），secret 创建/读取/解包/轮换/撤销强制同租户，跨租户按 `SECRET_NOT_FOUND` 处理。
+
 仓库里没有真实 LDAP 目录的现场联调记录，测试使用假 LDAP 连接（`connection_factory` 注入）。
 
 OAuth2 登录已经接入：租户级 `OAuth2Provider` 持久化配置，`GET/PUT /api/v1/auth/oauth2/settings`，以及 `start`、`callback`、`exchange`。授权码必须带 PKCE S256。authorization、token、userinfo 必须是 HTTPS。client secret 只进入 token 请求体，响应不回显。userinfo 只用 email 匹配已有用户。真实 IdP 的现场联调记录不在仓库里。
+
+字段加密 fail-closed（C-4）：TOTP 种子、OIDC/OAuth2 Client Secret、RADIUS 共享密钥与通知渠道凭据的密文由独立密钥环（`FIELD_ENCRYPTION_KEYS`，不复用 `SECRET_KEY`）加密，格式 `v1:<key_id>:<base64url(nonce||ct)>`；过渡期仍可读无前缀 legacy 密文（`FIELD_ENCRYPTION_LEGACY_ENABLED`，默认 true）。解密失败不再把密文当明文返回，而是按各调用点既有失败口径拒绝：TOTP 报「TOTP 验证码错误」，RADIUS 回落 401「用户名或密码错误」且不发包，OIDC/OAuth2 `start`/`callback` 失败重定向（服务端稳定码 `OIDC_CLIENT_SECRET_UNDECRYPTABLE` / `OAUTH2_CLIENT_SECRET_UNDECRYPTABLE`），邮件/短信 MFA 报 `EMAIL_MFA_CHANNEL_UNAVAILABLE` / `SMS_MFA_CHANNEL_UNAVAILABLE`。HTTP 状态码与响应结构不变，OpenAPI 无新增字段；密文、明文与密钥材料不进响应、审计或日志。存量重加密入口 `python -m app.cli rotate-field-encryption [--dry-run] [--batch-size N]`，输出只含表名/列名、计数与稳定码。
 
 ## Phase 6 通知渠道扩展 API（#t75）
 
@@ -834,6 +842,168 @@ OAuth2 登录已经接入：租户级 `OAuth2Provider` 持久化配置，`GET/PU
 用途：返回当前用户在当前租户的站内信 `{items,total}`。
 
 鉴权：需要登录态；不要求 `notifications:*`。只返回 `recipient_user_id` 等于当前用户的记录，不返回其他用户或跨租户消息。
+
+## E-5a 通知消息模板与投递报表 API
+
+### POST `/api/v1/notification-templates/`
+
+用途：在当前租户创建通知消息模板。名称租户内唯一；内容只允许白名单变量占位。
+
+鉴权：需要登录态；`notifications:write`（legacy `admin` 在认证边界展开为显式集合）。后端使用当前用户 `tenant_id` 写入。
+
+请求体：
+
+```json
+{
+  "name": "ops-template",
+  "description": "运维通知",
+  "event_types": ["audit.event.created"],
+  "channel_types": ["*"],
+  "title_template": "[{{ event_type }}] {{ resource_name }}",
+  "body_template": "事件 {{ event_type }}，资源 {{ resource_name }}（{{ resource_id }}）。",
+  "status": "active"
+}
+```
+
+校验与错误码：`event_types`/`channel_types` 非空列表（元素 ≤120/≤32），`title_template` ≤240、`body_template` ≤4000，越界/空值 422；渠道非 `*` 且非合法 `channel_type` 400 `NOTIFICATION_TEMPLATE_INVALID_CHANNEL_TYPE`；非白名单占位/表达式/模板引擎定界符/未闭合花括号 400 `NOTIFICATION_TEMPLATE_INVALID_PLACEHOLDER`；重名 409 `NOTIFICATION_TEMPLATE_NAME_CONFLICT`。白名单变量：`event_type`、`tenant_id`、`resource_name`、`resource_id`、`actor_username`；缺失变量渲染为空串，禁止密钥/凭据类字段，不执行任何表达式或代码。
+
+### GET `/api/v1/notification-templates/` 与 GET `/api/v1/notification-templates/{template_id}`
+
+用途：当前租户模板列表（按 id 升序 `{items,total}`）与详情。鉴权 `notifications:read`；跨租户/不存在统一 404 `NOTIFICATION_TEMPLATE_NOT_FOUND`。
+
+### PATCH `/api/v1/notification-templates/{template_id}`
+
+用途：部分更新（含 `status` 启停）。未提供字段保持原值；校验口径与创建一致。鉴权 `notifications:write`；跨租户 404。
+
+### DELETE `/api/v1/notification-templates/{template_id}`
+
+用途：删除模板，`204`。已入队投递不受影响（渲染结果已随 payload 落库）。鉴权 `notifications:write`；跨租户 404。
+
+### POST `/api/v1/notification-templates/preview`
+
+用途：不落库渲染预览。请求体 `{title_template, body_template, event_type, payload}`；payload 先脱敏再替换，输出截断到标题 240/正文 4000。鉴权 `notifications:read`；非法占位 400 `NOTIFICATION_TEMPLATE_INVALID_PLACEHOLDER`。
+
+模板与投递路径：事件扇出与规则直接入队按目标渠道匹配 active 模板（事件类型与渠道都命中，`*` 通配，多个命中取 id 最小），渲染结果以 `notification_template` 保留键随已脱敏 payload 落库；IM 文本用渲染正文、站内信标题用渲染标题、WebHook/网关 payload 携带渲染结果。未命中或渲染失败保持既有 payload/渠道行为零回归。
+
+### GET `/api/v1/notification-deliveries/report`
+
+用途：当前租户投递统计与筛选分页报表。鉴权 `notifications:read`。
+
+查询参数：`status`（pending/delivered/failed/dead_letter）、`channel_type`、`event_type`（≤120）、`rule_id`（≥1）、`created_from`/`created_to`（ISO 时间）、`limit`（默认 50，1..200）、`offset`（≥0）。非法枚举/越界 422；时间窗口颠倒 400 `NOTIFICATION_REPORT_INVALID_TIME_WINDOW`。
+
+响应：`total`/`limit`/`offset`、`status_counts`（四态计数，不受 `status` 筛选影响）、`failed_count`/`dead_letter_count`、`attempts_distribution`（`0`/`1`/`2`/`3+`）、`recent_failures`（最近 5 条失败/死信，仅 id/事件/状态/尝试次数/稳定错误码/更新时间，不含 payload、凭据或收件人）、`items`（按 id 降序分页，字段与旧列表一致）。聚合走 SQL `GROUP BY`，`(tenant_id, created_at)` 复合索引支撑时间窗口（迁移 `e5a1a2b3c4d5`）。
+
+兼容：`GET /api/v1/notification-deliveries/` 旧契约不变（按 id 升序返回租户全部 `{items,total}`）。
+
+## E-5b 自定义 SQL 报表 API
+
+租户级自定义只读 SQL 报表定义/运行。权限沿用 `audit:read`（列表/运行）与 `audit:write`（创建/修改/删除），受限角色不扩权；`scoped_select` 租户隔离，跨租户/不存在统一 404 `REPORT_NOT_FOUND`。内置模板与保存模板契约零回归。
+
+### POST `/api/v1/governance/reports/sql`
+
+用途：创建自定义只读 SQL 报表。鉴权 `audit:write`。请求体 `{name(1..100), description(≤300), sql(1..4000)}`。名称租户内唯一，重名 409 `SQL_REPORT_NAME_CONFLICT`；空名 400。创建期即经保守守卫校验，非法 SQL 400 `SQL_REPORT_INVALID`/`SQL_REPORT_FORBIDDEN`。响应 `ReportResponse`（`template_key=custom-sql`，附 `sql_text`/`created_by`/`created_at`，`builtin=false`）。
+
+### PATCH `/api/v1/governance/reports/{report_id}`
+
+用途：部分更新自定义 SQL 报表（`name`/`description`/`sql`）。鉴权 `audit:write`；改 SQL 复校验，口径与创建一致；重名 409。非 SQL 报表（内置模板保存行）400 `REPORT_NOT_SQL`；跨租户/不存在 404。
+
+### DELETE `/api/v1/governance/reports/{report_id}`
+
+用途：删除自定义 SQL 报表，`204`。鉴权 `audit:write`；非 SQL 报表 400 `REPORT_NOT_SQL`；跨租户/不存在 404。
+
+### GET `/api/v1/governance/reports` 与 POST `/api/v1/governance/reports/run`
+
+列表含内置模板（`builtin=true`）、保存模板与自定义 SQL 报表（`template_key=custom-sql`，附 `sql_text`）。运行以 `report_id` 定位；SQL 报表运行期复校验 stored SQL（防绕过写入），结果 `result={columns, rows, row_count, truncated}`，`template_key=custom-sql`。`template_key=custom-sql` 不能直接运行（400 `REPORT_TEMPLATE_UNKNOWN`）；旧内置模板运行行为不变。鉴权 `audit:read`/`audit:write`。
+
+### 保守只读 SQL 子集（v1）
+
+仅允许单条只读 `SELECT [DISTINCT] 列 FROM 单表 [别名] [WHERE ...] [GROUP BY ...] [HAVING ...] [ORDER BY ...] [LIMIT n [OFFSET m]]`。**拒绝裸 `*` 与 `别名.*`/`表.*`**（绕过列白名单返回敏感列），仅 `COUNT(*)` 允许；输出列别名不得与敏感列同名。禁止 WITH/CTE、JOIN、子查询、UNION/INTERSECT/EXCEPT、多语句/分号、注释、引号标识符、`SELECT INTO`、`FOR UPDATE/SHARE`、DML/DDL/COPY/CALL/DO/EXPLAIN、事务与会话 SET。函数仅白名单聚合 `COUNT/SUM/MIN/MAX/AVG`（`COUNT(*)` 允许），其余函数拒绝。字符串字面量内冒号经转义，不被当作绑定参数（唯一绑定参数 `:tenant_id`）。
+
+白名单租户业务表与列（全部带 `tenant_id`）：`assets`/`accounts`/`sessions`/`audit_events`，逐表显式列白名单见 [平台治理](site/platform-governance.md)「自定义 SQL 报表（E-5b）」。禁止敏感列（凭据/密钥/口令哈希/TOTP/恢复码/payload/metadata 等）与 `pg_*`/`information_schema`/`sqlite_master` 系统目录及未列出表/列/标识符。
+
+租户强制：WHERE 必须为顶层 AND 合取且含显式 `tenant_id = :tenant_id`（列左参数右，别名等价允许）；拒绝 OR 绕过/字面量覆盖/跨列比较/子查询，对 `tenant_id` 的非守卫谓词一律拒绝。参数经 DB API 绑定，禁止拼接租户值；解析后从 AST 重渲染规范化 SQL 再执行。
+
+执行安全：SQL ≤4000 字符、列 ≤30、行 ≤1000（超出截断 `truncated=true`，`LIMIT` 须 1..1000）；PG 只读事务 `SET LOCAL transaction_read_only = on` + `statement_timeout = 5000`。错误稳定码：`SQL_REPORT_INVALID`（400）、`SQL_REPORT_FORBIDDEN`（400）、`SQL_REPORT_TIMEOUT`（504）、`SQL_REPORT_FAILED`（400），不回显 SQL 原文/DB 细节/业务数据。
+
+迁移 `e5b1a2b3c4d5`（接在 `e5a1a2b3c4d5` 后）为 `report_definitions` 增可空 `sql_text` 列，不新增表/权限。v1 不支持多表 JOIN/复杂 CTE/UNION/子查询；无 DB 级 RLS；真实 PG 大表性能现场未验收。
+
+## E-5c 资源标签多资源类型 API
+
+在既有资产标签契约兼容基础上，把标签绑定扩展到租户内 `asset`/`account`/`session` 三类资源。权限沿用 `assets:read`（列表）与 `assets:write`（创建/修改/删除/绑定），不新增权限名、不改 `SYSTEM_ADMIN_PERMISSIONS`/受限角色；绑定不改变对资源本身的操作权限。全部经 `scoped_select` 校验当前租户与调用者作用域可见。
+
+### 支持资源类型矩阵
+
+| `resource_type` | 资源 | ID 类型 | 作用域 | 不存在/越界稳定码 |
+|----|----|----|----|----|
+| `asset` | 资产 | 整型 | 当前租户 | `404 ASSET_NOT_FOUND` |
+| `account` | 账号 | 整型 | 当前租户 + 组织/团队/项目 | `404 ACCOUNT_NOT_FOUND` |
+| `session` | 会话 | 字符串 | 当前租户 | `404 SESSION_NOT_FOUND` |
+
+`resource_type` 固定白名单，未知类型 `400 LABEL_RESOURCE_TYPE_UNSUPPORTED`；非法 ID（asset/account 非数字、session 空/纯空白）`400 LABEL_RESOURCE_ID_INVALID`。跨租户、越界作用域与不存在统一同码 404，不泄露存在性。
+
+### PUT `/api/v1/governance/labels/{label_id}/bindings/{resource_type}`
+
+用途：按资源类型整体替换该标签在该类型上的绑定集合（幂等、去重、稳定排序）。鉴权 `assets:write`。请求体 `{resource_ids: [str]}`；空集合清空该类型绑定，不影响其它类型。asset/account 的 ID 规范化为十进制整数字符串，session 保留字符串（去首尾空白）。每个资源须当前租户且作用域可见，混合合法与越界 ID 整体 404 不落库部分绑定。响应 `LabelResponse`。标签跨租户/不存在 404 `LABEL_NOT_FOUND`。
+
+### PUT `/api/v1/governance/labels/{label_id}/assets`（旧接口，契约不变）
+
+请求体 `{asset_ids: [int]}`，仅替换资产绑定；跨租户资产 `404 ASSET_NOT_FOUND`。行为与含义保持不变，响应同样回填统一 `bindings`。
+
+### LabelResponse 与列表
+
+`LabelResponse` 保留 `id/name/color/asset_ids`（`asset_ids` 含义不变，仅资产整型 ID 升序），新增 `bindings: [{resource_type, resource_id}]` 统一列表，按 `(resource_type, resource_id)` 稳定排序，覆盖全部已绑定类型。`GET/POST /labels/`、`PATCH/DELETE /labels/{label_id}` 与两个绑定接口均返回该结构。删除标签级联清理全部类型绑定。
+
+不新增迁移（`resource_label_bindings` 已支持任意 `resource_type`/`resource_id`），唯一 head 与版本数不变、不新增表/权限/运行时依赖。未做项：不是全资源类型（仅 asset/account/session）；不做标签批量导入导出；绑定不写审计事件。
+
+## E-5d 组织切换 API
+
+当前租户内组织切换，轻量归属模型（不新增成员表），不改既有资产授权与租户隔离语义。可访问集合 = 用户归属组织 ∪ 组织范围角色绑定（本人或启用用户组，角色存在于当前租户）对应的 active 组织；superuser 或内置 `system_admin` 系统范围有效绑定（含启用用户组）→ 当前租户全部 active 组织。跨租户永不可见，禁用/不存在组织不出现。有效激活组织解析顺序：`users.active_organization_id`（仍可访问且 active）→ 用户归属组织（可访问）→ null。组织范围绑定与对象权限仅匹配激活组织时生效；含组织/团队/项目列的数据模型按激活组织过滤；`scope:tenant-wide`（superuser/system_admin）租户级数据可见性不因切换收窄。
+
+### GET `/api/v1/tenancy/organizations/accessible`
+
+用途：当前用户可访问组织集合与有效激活组织。鉴权：任意已认证用户（JWT 或 API Key），不新增权限。读库 `get_read_db`。仅当前租户 `status=active` 且可访问组织，按 `(name, id)` 稳定排序。
+
+响应 `200`：
+
+```json
+{
+  "items": [
+    { "id": "org-beta", "tenant_id": "default", "name": "Beta 组织", "status": "active" },
+    { "id": "org-home", "tenant_id": "default", "name": "Home 组织", "status": "active" }
+  ],
+  "active_organization_id": "org-home",
+  "total": 2
+}
+```
+
+无可访问组织时 `items=[]`、`active_organization_id=null`、`total=0`。
+
+### POST `/api/v1/tenancy/active-organization`
+
+用途：切换当前激活组织。鉴权：仅 JWT 登录会话（`current_login_user`）；API Key 返回 `403`。写库 `get_db`。请求体 `{ "organization_id": "org-beta" }`（`organization_id` 1–64 字符）。
+
+目标不存在/跨租户/不可访问/非 active 统一 `404`，`detail="ORGANIZATION_NOT_FOUND"`，不泄漏存在性（不用 403 区分跨租户）。成功且上下文实际变化时同一事务写 `users.active_organization_id` + 原子递增 `users.permissions_version`（复用 `bump_permissions_version`）后提交，并写审计事件 `tenancy.organization.switched`（资源类型 `organization`、资源 ID 为目标组织，metadata 仅 `from_organization_id`/`to_organization_id`，无权限/凭据等敏感内容）。同当前激活组织重复切换幂等 `200`，不重复递增/审计。
+
+响应 `200`（`permissions`/`menu_permissions` 按新激活组织解析）：
+
+```json
+{
+  "active_organization_id": "org-beta",
+  "organization": { "id": "org-beta", "tenant_id": "default", "name": "Beta 组织", "status": "active" },
+  "permissions": ["accounts:read", "assets:read"],
+  "menu_permissions": ["accounts", "assets"]
+}
+```
+
+### GET `/api/v1/auth/me` 扩展字段
+
+`UserMeResponse` 新增 `active_organization_id: string | null`（当前有效激活组织）与 `organizations: [{id, name, status}]`（可访问组织列表，与 accessible 响应组织字段一致，稳定排序）。`permissions`/`menu_permissions` 按激活组织解析，不复用旧组织快照。
+
+### JWT / refresh / API Key 语义
+
+不信任 JWT 中的组织声明，每次认证从 DB 读取有效激活组织。切换递增 `perm_ver`，旧 JWT 下一次请求实时重解析新组织权限（不 401、不沿用旧快照）；refresh 重签新上下文。存在激活组织时认证边界总是按当前组织上下文重解析；JWT 另携带签发时组织快照标记 `org_ctx`（仅作一致性比较，非授权依据），缺声明（升级前旧令牌）或与 DB 有效激活组织不一致（含组织停用/绑定撤销回退 null）即强制重解析。伪造/携带 JWT 组织声明不被采纳，权限与数据仍按 DB。API Key 每次请求实时按当前激活组织解析，但不能调用切换接口（`current_login_user` 拒绝，403）。
+
+迁移 `e5d1a2b3c4d5`（当前唯一 head，接在 `e5b1a2b3c4d5` 后，50 versions）为 `users` 增加可空 `active_organization_id`（`String(64)`），不新增表，存量无需回填。未做项：轻量模型不做任意组织成员邀请/退出/成员管理；不支持跨租户组织切换；无任何可访问组织的既有用户保持现状租户级行为不收紧；仅含组织/团队/项目列的数据模型按激活组织过滤（Asset 等无组织列模型保持租户级）。
 
 ## Phase 4 Session Recording API（#t46）
 
@@ -1483,12 +1653,12 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 
 ## Phase 4 Connector Trust Chain（#t45）
 
-当前 #t45 已落地 Connector Registry 心跳租约、过期 fail-closed token 签发检查、mTLS 证书指纹绑定、enrollment-token 绑定的 attestation nonce/digest 注册校验、active connector public key rotation、租户隔离的持久化 Connector 管理 API，以及覆盖 create/heartbeat/rotate-key 的轻量 Connector SDK。
+当前 #t45 已落地 Connector Registry 心跳租约、过期 fail-closed token 签发检查、mTLS 证书指纹绑定、enrollment-token 绑定的 attestation nonce/digest 注册校验、active connector public key rotation、租户隔离的持久化 Connector 管理 API。C-6 起 enrollment token 持久化到 `connector_enrollment_tokens`（迁移 `c6v1a2b3c4d5`，接在 `c3v1a2b3c4d5` 后；E-5a 起唯一 head 为 `e5a1a2b3c4d5`），受信任连接器只能凭一次性 token 经 `POST /api/v1/connectors/enroll` 注册（无需管理 JWT，租户来自 token），管理端经 `POST /api/v1/connectors/enrollment-tokens` 签发；旧 `POST /api/v1/connectors/` 免 token 直建路径已移除。SDK 覆盖 issue-enrollment-token/enroll/heartbeat/rotate-key。
 
 安全语义：
 
-- Connector enrollment token 仍只保存 digest，不保存明文 token。
-- Enrollment token 可绑定 `mtls_certificate_fingerprint`；注册请求必须携带相同指纹，否则返回 `ENROLLMENT_TOKEN_BINDING_MISMATCH`。
+- Connector enrollment token 只保存 SHA-256 digest（`token_digest` 唯一约束），不保存明文 token；明文仅在签发响应一次性返回（前缀 `jge_`）。注册经条件 UPDATE（`used_at IS NULL`）原子消费，同一 token 并发只放行一个，校验/写库失败回滚不消耗。
+- Enrollment token 可绑定 `connector_name`/`environment`/`public_key_fingerprint`/`mtls_certificate_fingerprint`；注册请求必须携带相同值，否则返回 `ENROLLMENT_TOKEN_BINDING_MISMATCH`。token 未绑定 mTLS/attestation 时注册请求自报这些字段同样返回 `ENROLLMENT_TOKEN_BINDING_MISMATCH`。
 - Enrollment token 可绑定 `attestation_nonce` 与 `attestation_digest`；注册请求缺失 attestation 时返回 `CONNECTOR_ATTESTATION_REQUIRED`，nonce/digest 不匹配时返回 `CONNECTOR_ATTESTATION_MISMATCH`。
 - 注册成功后 Connector 记录保存绑定的 mTLS 证书指纹；未由 enrollment token 绑定的连接器不启用运行时 mTLS 指纹校验。
 - 注册成功后 Connector 记录保存 attestation nonce/digest 引用；registry 不保存 attestation 原始文档、设备私钥或平台证明材料。
@@ -1496,7 +1666,7 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 - 签发 connection token 前，若 Connector 记录存在 mTLS 证书指纹，调用方必须提供相同 presented certificate fingerprint；缺失或不匹配返回 `CONNECTOR_MTLS_CERTIFICATE_MISMATCH`。
 - mTLS 指纹只作为证书绑定引用进入 registry 记录；不得记录证书私钥、client certificate 明文或 TLS session secret。
 - 持久化管理 API 只返回 `mtls_bound` 与 `attestation_bound` 布尔值，不返回 enrollment token、attestation digest、私钥或长期凭据。
-- Connector SDK 只注入 `Authorization: Bearer <token>` 请求头，不把 access token 写入 `ConnectorSdkError` 的消息、`code` 或 `detail`；API 失败时保留 HTTP status 与统一错误码供调用方处理。
+- Connector SDK 对签发/心跳/轮换注入 `Authorization: Bearer <token>`，对 enroll 注册路径**不发送**管理 bearer（以 enrollment token 为凭证）；不把 access token 或 enrollment token 写入 `ConnectorSdkError` 的消息、`code` 或 `detail`；API 失败时保留 HTTP status 与统一错误码供调用方处理。
 
 ### GET `/api/v1/connectors/`
 
@@ -1529,34 +1699,89 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 }
 ```
 
-### POST `/api/v1/connectors/`
+### POST `/api/v1/connectors/enrollment-tokens`
 
-用途：在当前租户内创建持久化 Connector 记录，供控制台管理和 Connector SDK 调用。
+用途：管理端签发一次性连接器 enrollment token（C-6）。明文 token 仅本次响应返回一次，DB 只存 SHA-256 摘要。
 
-鉴权：需要登录态；`admin` 或 `connectors:write` 权限可访问。
+鉴权：需要登录态；`admin` 或 `connectors:write` 权限可访问，按调用者租户隔离。
 
-请求体：
+请求体（绑定字段均可选；`ttl_seconds` 默认 900，范围 60–86400）：
 
 ```json
 {
-  "name": "koko-prod-1",
+  "ttl_seconds": 900,
+  "connector_name": "koko-prod-1",
   "environment": "prod",
   "public_key_fingerprint": "sha256:connector-key",
   "mtls_certificate_fingerprint": "sha256:client-cert",
-  "capabilities": ["ssh", "database"],
-  "status": "active"
+  "attestation_nonce": "nonce-1",
+  "attestation_digest": "sha256:attest"
 }
 ```
 
-响应 `201`：同 `GET /api/v1/connectors/` 的单条 item。响应不返回 `mtls_certificate_fingerprint`、`attestation_nonce`、`attestation_digest`、enrollment token 或私钥材料。
+响应 `201`：
+
+```json
+{
+  "id": 3,
+  "enrollment_token": "jge_<一次性明文>",
+  "expires_at": "2026-07-04T00:15:00Z",
+  "created_at": "2026-07-04T00:00:00Z",
+  "ttl_seconds": 900,
+  "connector_name": "koko-prod-1",
+  "environment": "prod",
+  "public_key_bound": true,
+  "mtls_bound": true,
+  "attestation_bound": true
+}
+```
 
 错误码：
 
 | HTTP | detail | 说明 |
 | --- | --- | --- |
-| 400 | `INVALID_CONNECTOR_FINGERPRINT` | Connector public key fingerprint 不是 `sha256:` 格式 |
-| 400 | `INVALID_CONNECTOR_MTLS_FINGERPRINT` | mTLS certificate fingerprint 不是 `sha256:` 格式 |
-| 403 | `缺少权限: connectors:write` | 当前用户不能创建或更新 Connector |
+| 400 | `INVALID_CONNECTOR_FINGERPRINT` | 公钥指纹不是 `sha256:` 格式 |
+| 400 | `INVALID_CONNECTOR_MTLS_FINGERPRINT` | mTLS 指纹不是 `sha256:` 格式 |
+| 400 | `INVALID_CONNECTOR_ATTESTATION_BINDING` | attestation nonce/digest 未成对提供 |
+| 403 | `缺少权限: connectors:write` | 当前用户不能签发 enrollment token |
+| 422 | `VALIDATION_ERROR` | `ttl_seconds` 越界或字段长度非法 |
+
+### POST `/api/v1/connectors/enroll`
+
+用途：连接器凭一次性 enrollment token 注册受信任 Connector 记录（C-6）。旧 `POST /api/v1/connectors/` 免 token 直建路径已移除（405/404）。
+
+鉴权：**不需要管理 JWT**，以 `enrollment_token` 为凭证；租户取自 token 记录而非请求体。
+
+请求体：
+
+```json
+{
+  "enrollment_token": "jge_<一次性明文>",
+  "name": "koko-prod-1",
+  "environment": "prod",
+  "public_key_fingerprint": "sha256:connector-key",
+  "mtls_certificate_fingerprint": "sha256:client-cert",
+  "attestation_nonce": "nonce-1",
+  "attestation_digest": "sha256:attest",
+  "capabilities": ["ssh", "database"]
+}
+```
+
+响应 `201`：同 `GET /api/v1/connectors/` 的单条 item（status 恒 `active`）。响应不返回 `mtls_certificate_fingerprint`、`attestation_nonce`、`attestation_digest`、enrollment token 或私钥材料。
+
+错误码：
+
+| HTTP | detail | 说明 |
+| --- | --- | --- |
+| 401 | `INVALID_ENROLLMENT_TOKEN` | token 不存在 |
+| 401 | `ENROLLMENT_TOKEN_EXPIRED` | token 已过期 |
+| 409 | `ENROLLMENT_TOKEN_ALREADY_USED` | token 已消费（含并发落败方） |
+| 403 | `ENROLLMENT_TOKEN_BINDING_MISMATCH` | 绑定字段缺失/不匹配，或未绑定却自报绑定 |
+| 400 | `CONNECTOR_ATTESTATION_REQUIRED` | token 绑定 attestation 但注册缺失 claims |
+| 403 | `CONNECTOR_ATTESTATION_MISMATCH` | attestation nonce/digest 不匹配 |
+| 400 | `INVALID_CONNECTOR_FINGERPRINT` | 公钥指纹不是 `sha256:` 格式 |
+| 400 | `INVALID_CONNECTOR_MTLS_FINGERPRINT` | mTLS 指纹不是 `sha256:` 格式 |
+| 409 | `CONNECTOR_ALREADY_EXISTS` | 同租户同名 Connector 已存在 |
 
 ### POST `/api/v1/connectors/{connector_id}/heartbeat`
 
@@ -1931,9 +2156,9 @@ RBAC API 使用当前用户的 `tenant_id` 做边界，所有读取经过 `scope
 
 ### 权限解析与登录
 
-`RbacResolver.resolve()` 合并用户与用户组绑定的角色权限与对象级权限。登录与 refresh token 签发时将 `permissions`、`menu_permissions`、`role_ids` 写入 JWT。`is_superuser` 用户自动绑定 `system_admin` 内置角色，承接历史超级用户迁移路径；无绑定的普通用户回退到 `assets:read` + `sessions:connect`。
+`RbacResolver.resolve()` 合并用户与用户组绑定的角色权限与对象级权限。登录与 refresh token 签发时将 `permissions`、`menu_permissions`、`role_ids` 与权限版本 `perm_ver` 写入 JWT。`is_superuser` 用户自动绑定 `system_admin` 内置角色，承接历史超级用户迁移路径；无绑定的普通用户回退到 `assets:read` + `sessions:connect`。B-3 权限即时性：影响权限的角色/绑定/对象权限/用户组变更在同一事务内递增受影响用户的 `users.permissions_version`；JWT 认证时 `perm_ver` 与用户行版本不一致（含缺失声明的旧令牌）则服务端实时重解析权限，授予/收回下一次请求即生效，不返回 401、不触发前端刷新；一致时沿用签发快照。不引入新 Redis 键，Redis 故障仍是既有黑名单检查的 fail-closed 401。
 
-管理 API 需要 `rbac:read` 或 `rbac:manage`（`admin` 仍可作为通配符）。跨租户管理请求统一按 404 处理。RBAC 不绕过 #t64 资产连接授权判定。
+管理 API 需要 `rbac:read` 或 `rbac:manage` 等**显式权限名**。E-4b 起 `admin` 不再是任何守卫的通配符，仅作遗留角色/前端菜单兼容标记：`system_admin` 内置角色持显式完整权限集合（`app/rbac/permissions.py:SYSTEM_ADMIN_PERMISSIONS`，覆盖全部受保护路由与作用域判定）；存量含 `admin` 的角色（含既有租户 `system_admin` 旧行）在 resolver 边界、历史 JWT 快照在认证边界经 `expand_legacy_admin_permissions` 兼容展开为显式完整集合并保留标记，`is_superuser` 全量语义保持，受限角色（org_admin/auditor/user）权限集合不扩张。原仅 `admin` 可访问的路由改用专属显式权限（`governance:manage`/`license:manage`/`users:manage`/`sessions:revoke`/`sessions:manage`/`security-keys:manage`/`auth-providers:manage`/`vault:break-glass`/`tenancy:write`）；`scoped_select` 用显式 `scope:tenant-wide` 跳过组织/团队/项目维度过滤。跨租户管理请求统一按 404 处理。RBAC 不绕过 #t64 资产连接授权判定。
 
 ## Phase 4 Observability Metrics（#t51）
 
@@ -2058,9 +2283,9 @@ metadata，不记录 token 或 secret 明文。
 | POST | `/api/v1/auth/security-keys/step-up/options`、`step-up/send`、`step-up` | 登记或删除前再验证当前第二因子。未启用 MFA 时登记可直接拿到一次性 step-up |
 | POST | `/api/v1/auth/security-keys/register/options`、`register` | ES256、cross-platform、residentKey 与 userVerification 均为 discouraged。重复密钥返回「这把安全密钥已登记」。登记成功后按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话。截止线是 `sessions_revoked_at`，不改 `password_changed_at`。当前会话的访问令牌、refresh，以及用该 refresh 换出的新访问令牌共用 `sid`。Redis 保留时间不少于 refresh 的 7 天寿命；连接失败时访问校验和 refresh 返回 401。审计 `security_key.sessions_revoked` 不含令牌 |
 | POST | `/api/v1/auth/security-keys/{key_id}/delete` | 删除自己的一把。删光后回落 TOTP、短信、邮件 |
-| POST | `/api/v1/auth/login`、`/login/2fa`、`/login-requests` | 限流检查在校验口令或验证码之前。`/login-requests` 与 `/login` 共用用户名和 IP 限额，401 计入用户名失败；超限时不校验口令、不做 LDAP bind、不做 RADIUS。口令 401 的响应体与「用户不存在」逐字节一致，仍是「用户名或密码错误」。三种验证码失败仍是「验证码错误」或「TOTP 验证码错误」。超限为 429，见下方「登录限流」。成功签发时登记登录会话。`/login-requests` 不签发会话。Redis 不可用时 503「暂时无法登录」，不签发、不校验口令。失败审计不回传给客户端 |
-| POST | `/api/v1/auth/logout` | 吊销当前 `sid` 的 access 和 refresh，204。没有 `sid` 的旧令牌也是 204，且令牌继续有效直到过期。Redis 写入失败时 503「暂时无法登出」；访问校验已经因 Redis 不可用拒绝时先 401 |
-| POST | `/api/v1/auth/token/refresh` | 沿用原 `sid`。会话键还在时只顺延该键和租户索引的 TTL，不另记一行。键已经不在，或旧 refresh 没有 `sid`，按用户和租户补登记。Redis 不可用或续期写入失败时 401「refresh_token 无效或已过期」，不签发。`sid` 已吊销时同样 401 |
+| POST | `/api/v1/auth/login`、`/login/2fa`、`/login-requests` | 限流检查在校验口令或验证码之前。`/login-requests` 与 `/login` 共用用户名和 IP 限额，401 计入用户名失败；超限时不校验口令、不做 LDAP bind、不做 RADIUS。口令 401 的响应体与「用户不存在」逐字节一致，仍是「用户名或密码错误」。三种验证码失败仍是「验证码错误」或「TOTP 验证码错误」。2FA 票据先验码、验码成功后才原子消费（B-5）：错误验证码不使票据失效，有效期内可重试；成功后 `SET NX` 消费 `mfa:challenge:consumed:{jti}`，同一票据重放/并发统一 401「2FA 凭证无效或已过期」，票据预检/消费 Redis 故障 fail-closed 不签发。超限为 429，见下方「登录限流」。成功签发时登记登录会话。`/login-requests` 不签发会话。Redis 不可用时 503「暂时无法登录」，不签发、不校验口令。失败审计不回传给客户端 |
+| POST | `/api/v1/auth/logout` | 吊销当前 `sid` 的 access 和 refresh，204。允许已过期的 access token（B-2）：仍校验 JWT 签名、类型（access）与用户 active，只放宽 exp；Redis 会话记录还在时额外校验用户/租户归属，不匹配 401。伪造签名、无凭证、非 access 类型、已拉黑/已吊销会话、停用用户 401。没有 `sid` 的旧令牌也是 204，且令牌继续有效直到过期。Redis 写入失败时 503「暂时无法登出」；访问校验已经因 Redis 不可用拒绝时先 401 |
+| POST | `/api/v1/auth/token/refresh` | 凭据来自 JSON body 的 `refresh_token`（非浏览器客户端，B-1）或 HttpOnly cookie `janusgate_refresh`（浏览器，C-7；SameSite=Strict、Path=/api/v1/auth、生产 Secure；body 可省略，cookie 路径要求 JSON Content-Type）。query 传参不是有效凭据，无 body 凭据也无 cookie 时 401，不签发。成功刷新重写 refresh cookie；任何 ≥400 响应统一清 cookie。沿用原 `sid` 轮换新的一对 access/refresh，旧 refresh 的 `jti` 经 `SET NX` 原子拉黑（`jwt:blacklist:{jti}`，TTL 与 refresh 寿命相同）立即失效。会话键还在时只顺延该键和租户索引的 TTL，不另记一行。键已经不在，或旧 refresh 没有 `sid`，按用户和租户补登记。Redis 不可用或续期/拉黑写入失败时 401「refresh_token 无效或已过期」，不签发。`sid` 已吊销时同样 401。已轮换/已拉黑的旧 refresh 重用：统一 401，吊销该 `sid` 的 access 与 refresh 令牌族（`jwt:revoked-sid`），写 `auth.refresh.reused` 活动审计（不含令牌原文）；并发重用由 `SET NX` 原子判定 |
 | GET | `/api/v1/audits/activity-logs` | `audit:read` 或 `admin`。只列当前租户。按 `sequence_number` 降序，`limit`（默认 50，最大 200）和 `offset` 分页。操作日志、文件传输、改密、作业和合规报表仍升序 |
 | GET | `/api/v1/audits/login-sessions` | `audit:read` 或 `admin`。只列当前租户、本次进程登记过的会话，按签发时间倒序，`limit`（默认 50，最大 200）和 `offset` 分页。`current` 标出调用者自己的 `sid`。Redis 不可用时 503「暂时无法访问登录会话」 |
 | POST | `/api/v1/audits/login-sessions/{sid}/revoke` | 仅 `admin`。其它租户或不存在为 404，不写吊销键。同租户 204，access 与 refresh 立即失效。可以踢自己的当前会话 |

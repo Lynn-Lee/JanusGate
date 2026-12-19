@@ -145,10 +145,15 @@ export function LoginPage() {
                 : mfaMethod === 'sms'
                   ? '账号已完成密码校验，请输入刚刚发到手机的 6 位验证码。'
                   : '账号已完成密码校验，请输入认证器中的 6 位动态验证码。'
-              : '进入 Phase 3 MVP 控制台，完成 JIT 申请、审批、会话和审计闭环。'}
+              : '进入 JanusGate 控制台，完成 JIT 申请、审批、会话和审计闭环。'}
           </Typography.Paragraph>
         )}
-        {error ? <Alert showIcon type="error" message={error} className="jg-block" /> : null}
+        {error ? <Alert showIcon role="alert" type="error" message={error} className="jg-block" /> : null}
+        {loading ? (
+          <div role="status" className="jg-visually-hidden">
+            正在登录…
+          </div>
+        ) : null}
         {loginReview ? (
           <Alert
             showIcon
@@ -229,7 +234,7 @@ export function LoginPage() {
                 { pattern: /^\d{6}$/, message: '验证码必须为 6 位数字' }
               ]}
             >
-              <Input prefix={<LockOutlined />} autoComplete="one-time-code" inputMode="numeric" maxLength={6} />
+              <Input prefix={<LockOutlined aria-hidden />} autoComplete="one-time-code" inputMode="numeric" maxLength={6} />
             </Form.Item>
             <div className="jg-login-actions">
               <Button
@@ -297,10 +302,10 @@ export function LoginPage() {
               }}
             >
               <Form.Item label="用户名 / 邮箱" name="username" rules={[{ required: true, message: '请输入用户名或邮箱' }]}>
-                <Input prefix={<UserOutlined />} autoComplete="username" />
+                <Input prefix={<UserOutlined aria-hidden />} autoComplete="username" />
               </Form.Item>
               <Form.Item label="密码" name="password" rules={[{ required: true, message: '请输入密码' }]}>
-                <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
+                <Input.Password prefix={<LockOutlined aria-hidden />} autoComplete="current-password" />
               </Form.Item>
               <Button block type="primary" htmlType="submit" size="large" loading={loading} aria-label="登录">
                 登录
@@ -442,7 +447,7 @@ function SecurityKeyLoginStep({
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       {failed ? (
         <>
-          <Alert showIcon type="error" message={failureMessage} />
+          <Alert showIcon role="alert" type="error" message={failureMessage} />
           <Button autoInsertSpace={false} block onClick={onBack}>
             返回登录
           </Button>

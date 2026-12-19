@@ -38,7 +38,11 @@ def create_redis_client(
     cluster_cls: ClusterFactory = RedisCluster,
 ) -> Redis:
     if settings.REDIS_MODE == "single":
-        return Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        return Redis.from_url(
+            settings.REDIS_URL,
+            decode_responses=True,
+            socket_timeout=settings.REDIS_SOCKET_TIMEOUT_SECONDS,
+        )
     if settings.REDIS_MODE == "sentinel":
         sentinel = sentinel_cls(
             parse_redis_node_urls(settings.REDIS_SENTINEL_URLS),

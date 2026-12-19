@@ -3,15 +3,19 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.session_recordings import _build_command_search_filter
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
 from app.main import app
+from app.models.connector import Connector
 from app.models.session_recording import SessionCommandEvent
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 def test_session_command_events_define_full_text_search_indexes() -> None:
@@ -68,8 +72,43 @@ def install_user(*, tenant_id: str, permissions: list[str]) -> None:
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
+
+
+def _enroll_connector(
+    client: TestClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    name: str,
+    fingerprint: str,
+) -> httpx.Response:
+    """C-6：经 enrollment token 注册连接器（恒 active）；状态变更另走存储层。"""
+    token = client.post("/api/v1/connectors/enrollment-tokens", json={}).json()[
+        "enrollment_token"
+    ]
+    response = client.post(
+        "/api/v1/connectors/enroll",
+        json={
+            "enrollment_token": token,
+            "name": name,
+            "environment": "prod",
+            "public_key_fingerprint": fingerprint,
+            "capabilities": ["ssh"],
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response
+
+
+async def _set_connector_status(
+    session_factory: async_sessionmaker[AsyncSession], connector_id: int, status: str
+) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            update(Connector).where(Connector.id == connector_id).values(status=status)
+        )
+        await session.commit()
 
 
 @pytest.mark.asyncio
@@ -95,7 +134,7 @@ async def test_session_recording_api_creates_command_events_and_searches_by_tena
             f"/api/v1/session-recordings/{recording['id']}/commands",
             json={
                 "sequence": 1,
-                "command": "sudo systemctl restart nginx",
+                "command": "systemctl status nginx",
                 "exit_code": 0,
                 "output_excerpt": "token=raw-secret should be redacted",
             },
@@ -121,13 +160,13 @@ async def test_session_recording_api_creates_command_events_and_searches_by_tena
     assert command_response.status_code == 201
     command = command_response.json()
     assert command["recording_id"] == recording["id"]
-    assert command["command"] == "sudo systemctl restart nginx"
+    assert command["command"] == "systemctl status nginx"
     assert "raw-secret" not in command["output_excerpt"]
 
     assert tenant_a_search.status_code == 200
     assert tenant_a_search.json()["total"] == 1
     assert tenant_a_search.json()["items"][0]["session_id"] == "session-a"
-    assert tenant_a_search.json()["items"][0]["command"] == "sudo systemctl restart nginx"
+    assert tenant_a_search.json()["items"][0]["command"] == "systemctl status nginx"
 
     assert tenant_b_search.status_code == 200
     assert tenant_b_search.json() == {"items": [], "total": 0}
@@ -244,24 +283,17 @@ async def test_connector_session_recording_ingest_requires_active_same_tenant_co
 
     with TestClient(app) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
-        active_connector_response = client.post(
-            "/api/v1/connectors/",
-            json={
-                "name": "edge-a",
-                "environment": "prod",
-                "public_key_fingerprint": "sha256:connector-a",
-                "capabilities": ["ssh"],
-            },
+        active_connector_response = _enroll_connector(
+            client, session_factory, name="edge-a", fingerprint="sha256:connector-a"
         )
-        inactive_connector_response = client.post(
-            "/api/v1/connectors/",
-            json={
-                "name": "edge-inactive",
-                "environment": "prod",
-                "public_key_fingerprint": "sha256:connector-inactive",
-                "capabilities": ["ssh"],
-                "status": "inactive",
-            },
+        inactive_connector_response = _enroll_connector(
+            client,
+            session_factory,
+            name="edge-inactive",
+            fingerprint="sha256:connector-inactive",
+        )
+        await _set_connector_status(
+            session_factory, inactive_connector_response.json()["id"], "inactive"
         )
         recording_response = client.post(
             "/api/v1/sessions/session-a/recordings",
@@ -281,7 +313,7 @@ async def test_connector_session_recording_ingest_requires_active_same_tenant_co
             f"/session-recordings/{recording['id']}/commands",
             json={
                 "sequence": 1,
-                "command": "sudo systemctl restart nginx",
+                "command": "systemctl status nginx",
                 "exit_code": 0,
                 "output_excerpt": "password=raw-secret",
             },
@@ -311,7 +343,7 @@ async def test_connector_session_recording_ingest_requires_active_same_tenant_co
     command = ingest_response.json()
     assert command["recording_id"] == recording["id"]
     assert command["session_id"] == "session-a"
-    assert command["command"] == "sudo systemctl restart nginx"
+    assert command["command"] == "systemctl status nginx"
     assert "raw-secret" not in command["output_excerpt"]
 
     assert inactive_ingest_response.status_code == 403
@@ -467,14 +499,8 @@ async def test_connector_ingest_blocks_reject_and_masks_output(
 
     with TestClient(app) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
-        connector = client.post(
-            "/api/v1/connectors/",
-            json={
-                "name": "edge-a",
-                "environment": "prod",
-                "public_key_fingerprint": "sha256:connector-a",
-                "capabilities": ["ssh"],
-            },
+        connector = _enroll_connector(
+            client, session_factory, name="edge-a", fingerprint="sha256:connector-a"
         )
         recording = _create_recording(client)
         client.post(
@@ -544,12 +570,19 @@ async def test_other_tenant_acl_does_not_block_this_tenant_command(
         recording = _create_recording(client)
         allowed = client.post(
             f"/api/v1/session-recordings/{recording['id']}/commands",
-            json={"sequence": 1, "command": "rm -rf /data", "exit_code": 0},
+            json={"sequence": 1, "command": "ls -la /data", "exit_code": 0},
+        )
+        # 外租户 reject ACL 不命中本租户；高危 rm 由 B-4 内置基线拒绝（非外租户 ACL）。
+        high_risk = client.post(
+            f"/api/v1/session-recordings/{recording['id']}/commands",
+            json={"sequence": 2, "command": "rm -rf /data", "exit_code": 0},
         )
 
     assert foreign_acl.status_code == 201
     assert allowed.status_code == 201
-    assert allowed.json()["command"] == "rm -rf /data"
+    assert allowed.json()["command"] == "ls -la /data"
+    assert high_risk.status_code == 403
+    assert high_risk.json()["code"] == "COMMAND_HIGH_RISK_DEFAULT_DENY"
 
 
 

@@ -85,13 +85,14 @@ async def test_account_check_records_config_risk_without_secret_leak(
     await seed_account(session_factory, secret_id="")
     handler = AccountCheckWorkerHandler(session_factory=session_factory)
 
-    with pytest.raises(ValueError, match="ACCOUNT_CHECK_FAILED"):
-        await handler(
-            tenant_id="tenant-a",
-            requested_by="user-1",
-            payload={"account_id": 1},
-            message_id="check-2",
-        )
+    # 配置类确定性失败已提交终态：正常返回（让 worker ack），不再抛异常滞留 PEL。
+    result = await handler(
+        tenant_id="tenant-a",
+        requested_by="user-1",
+        payload={"account_id": 1},
+        message_id="check-2",
+    )
+    assert result is None
 
     async with session_factory() as session:
         run = await session.get(AutomationJobRun, "check-2")
@@ -101,3 +102,23 @@ async def test_account_check_records_config_risk_without_secret_leak(
     assert run.error_code == "ACCOUNT_SECRET_REFERENCE_MISSING"
     assert "sec-" not in str(run.reason)
     assert risk.risk_type == "check_failed"
+
+
+@pytest.mark.asyncio
+async def test_account_check_missing_account_returns_for_ack(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # 账号不存在：已提交 failed + ACCOUNT_NOT_FOUND 后正常返回，worker 会 ack，不滞留 PEL。
+    handler = AccountCheckWorkerHandler(session_factory=session_factory)
+    result = await handler(
+        tenant_id="tenant-a",
+        requested_by="user-1",
+        payload={"account_id": 999},
+        message_id="check-missing",
+    )
+    assert result is None
+    async with session_factory() as session:
+        run = await session.get(AutomationJobRun, "check-missing")
+    assert run is not None
+    assert run.status == "failed"
+    assert run.error_code == "ACCOUNT_NOT_FOUND"

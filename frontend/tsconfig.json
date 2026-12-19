@@ -21,12 +21,15 @@
     "jsx": "react-jsx",
     "types": [
       "vite/client",
-      "vitest/globals"
+      "vitest/globals",
+      "node"
     ]
   },
   "include": [
     "src",
     "vite.config.ts",
-    "eslint.config.js"
+    "eslint.config.js",
+    "e2e",
+    "playwright.config.ts"
   ]
 }

@@ -25,6 +25,8 @@ docker compose up -d
 
 - [研发总计划](docs/architecture/10-master-evaluation-and-roadmap.md) — 任务状态和完成度
 - [文档站](docs/site/index.md) — 安装、管理员和各功能说明
+- [交付状态看板](docs/site/delivery-status.md) — 代码侧与现场验收双口径、切片状态与验证快照
+- [许可合规与待决策事项](docs/site/license-compliance.md) — 许可现状事实清单与待法务/产品决策事项
 - [API 契约](docs/api-contract.md) — 联调契约；完整路径以 `docs/site/openapi.json` 为准
 - [JumpServer 评估](docs/architecture/00-final-evaluation.md) — JumpServer 问题清单，以及 JanusGate 现在如何避开它们
 
@@ -40,7 +42,7 @@ docker compose up -d
 
 ## License
 
-待定
+仓库根目录 `LICENSE` 为 GNU General Public License v3.0（GPLv3）完整文本，沿用 JumpServer 项目历史许可证提交史；当前代码树为独立重写（`0c2e833d2` 起），仓库保留 JumpServer 完整 git 历史。商业授权 / 双许可的最终口径仍待法务与产品书面定案（E-6a 已整理事实与待决策清单，E-6b blocked）；本节只陈述仓库现状，不构成许可定案。`#t58` Edition/License 技术能力（`JANUSGATE_EDITION`、license-summary/license-config 端点与验签）是软件功能与授权校验实现，不等于开源许可变更或商业授权已授予。详见 [许可合规与待决策事项](docs/site/license-compliance.md)、[研发任务书](docs/architecture/10-master-evaluation-and-roadmap.md) 与 [整改任务台账](docs/qa/remediation-task-plan.md)「E-6 切片拆解」。
 
 ## Phase 3 前端控制台
 

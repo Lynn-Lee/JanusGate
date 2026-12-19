@@ -10,7 +10,8 @@ const me = {
   email: 'admin@example.com',
   is_superuser: true,
   totp_enabled: false,
-  permissions: ['admin']
+  permissions: ['admin'],
+  menu_permissions: ['dashboard', 'assets', 'accounts', 'sessions', 'audits', 'workflows', 'tenancy', 'rbac', 'settings']
 };
 
 const users = [
@@ -67,6 +68,9 @@ function installFetch(options?: { failClear?: boolean; currentUser?: typeof me }
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
+    if (url.endsWith('/api/v1/auth/token/refresh')) {
+      return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
+    }
     if (url.endsWith('/api/v1/auth/me')) return Response.json(current);
     if (url.includes('/api/v1/admin/users/') && url.includes('/security-keys/clear')) {
       if (options?.failClear) return Response.json({ detail: '失败' }, { status: 500 });
@@ -105,7 +109,6 @@ function installFetch(options?: { failClear?: boolean; currentUser?: typeof me }
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem('janusgate-access-token', 'token-1');
   vi.restoreAllMocks();
 });
 

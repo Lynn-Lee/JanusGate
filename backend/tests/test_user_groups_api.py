@@ -19,6 +19,7 @@ from app.models.user import User
 from app.models.user_group import UserGroupMembershipModel, UserGroupModel
 from app.policy.asset_permission import find_effective_connect_permission
 from app.rbac.ops import dump_json_list, new_binding_id, new_role_id
+from app.rbac.permissions import expand_legacy_admin_permissions
 from app.rbac.resolver import RbacResolver
 from app.services.user_groups import resolve_enabled_group_ids
 from app.tenancy.scope import ActorScope
@@ -64,7 +65,7 @@ def install_user(
         "organization_id": None,
         "team_id": None,
         "project_id": None,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
         "group_ids": list(group_ids or []),
     }
 

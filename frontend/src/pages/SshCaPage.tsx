@@ -116,7 +116,7 @@ export function SshCaPage() {
                 title: '操作',
                 render: (_: unknown, record: SshCertificate) => (
                   <Button
-                    icon={<StopOutlined />}
+                    icon={<StopOutlined aria-hidden />}
                     aria-label={`撤销证书 ${record.serial}`}
                     disabled={record.status !== 'issued'}
                     onClick={() => void revokeCertificate(record)}

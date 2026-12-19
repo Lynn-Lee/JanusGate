@@ -9,7 +9,7 @@ import secrets
 from typing import Any, cast
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -21,10 +21,12 @@ from app.api.auth import (
     issue_login_tokens,
 )
 from app.api.security_keys import security_key_login_response
+from app.core.auth_cookies import set_refresh_cookie
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.core.security import create_mfa_token
 from app.models.user import User
+from app.rbac.permissions import require_permission_or_403
 from app.schemas.auth import TokenResponse
 from app.schemas.oauth2 import (
     OAuth2ExchangeRequest,
@@ -55,8 +57,7 @@ oauth2_service = OAuth2Service()
 
 
 def _require_admin(user: dict[str, Any]) -> None:
-    if "admin" not in user.get("permissions", []):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: admin")
+    require_permission_or_403(user, "auth-providers:manage")
 
 
 def _callback_url(request: Request) -> str:
@@ -272,7 +273,11 @@ async def callback(
 
 
 @router.post("/exchange", response_model=TokenResponse)
-async def exchange(data: OAuth2ExchangeRequest, redis: Redis = Depends(get_redis)) -> TokenResponse:
+async def exchange(
+    data: OAuth2ExchangeRequest,
+    response: Response,
+    redis: Redis = Depends(get_redis),
+) -> TokenResponse:
     raw = await _consume(redis, f"{TICKET_REDIS_PREFIX}{data.ticket}")
     if not raw:
         raise HTTPException(status_code=401, detail=OAUTH2_LOGIN_FAIL)
@@ -287,8 +292,11 @@ async def exchange(data: OAuth2ExchangeRequest, redis: Redis = Depends(get_redis
             mfa_method=str(payload.get("mfa_method") or ""),
         )
     if payload.get("kind") == "tokens":
+        refresh_token = str(payload.get("refresh_token") or "")
+        if refresh_token:
+            set_refresh_cookie(response, refresh_token)
         return TokenResponse(
             access_token=str(payload.get("access_token") or ""),
-            refresh_token=str(payload.get("refresh_token") or ""),
+            refresh_token=refresh_token,
         )
     raise HTTPException(status_code=401, detail=OAUTH2_LOGIN_FAIL)

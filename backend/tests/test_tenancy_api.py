@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
 from app.main import app
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 @pytest.fixture
@@ -71,7 +72,7 @@ def install_user(
         "organization_id": organization_id,
         "team_id": team_id,
         "project_id": project_id,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

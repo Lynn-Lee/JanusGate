@@ -6,22 +6,29 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from redis.asyncio import Redis
-from sqlalchemy import ColumnElement, or_, select
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_cookies import REFRESH_COOKIE_NAME, set_refresh_cookie
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import (
     _token_sid,
+    current_login_user,
     current_user,
     get_redis,
     login_session_id,
+    logout_user,
     password_change_rejects_issued_token,
     session_revocation_rejects_issued_token,
 )
 from app.core.exceptions import LOGIN_RATE_LIMITED_RESPONSES
+from app.core.field_encryption import FieldDecryptionError
 from app.core.security import (
     bind_login_session,
     create_access_token,
@@ -33,19 +40,25 @@ from app.core.security import (
 from app.models.radius import RadiusProvider
 from app.models.tenancy import DEFAULT_TENANT_TIMEZONE, Tenant
 from app.models.user import User
+from app.rbac.constants import (
+    MVP_CONSOLE_PERMISSIONS,  # noqa: F401  # 公开 re-export，测试/调用方经 auth_api 引用
+)
 from app.rbac.repository import ensure_default_user_binding, ensure_superuser_binding
 from app.rbac.resolver import RbacResolver
 from app.schemas.auth import (
+    ApiKeyListResponse,
     ChangePasswordRequest,
     CreateApiKeyRequest,
     EmailMfaCodeRequest,
     Login2FARequest,
     LoginRequest,
+    RefreshTokenRequest,
     TokenResponse,
     TwoFASetupResponse,
     TwoFAVerifyRequest,
     UserDirectoryItem,
     UserDirectoryListResponse,
+    UserMeOrganization,
     UserMeResponse,
 )
 from app.services.auth import AuthService
@@ -64,24 +77,34 @@ from app.services.ldap_provisioning import (
     resolve_or_provision_ldap_user,
 )
 from app.services.login_rate_limit import (
+    LoginRateLimitError,
     guard_json_login,
     mfa_attempt_method,
     mfa_attempt_username,
+    password_verification_slot,
+    raise_for_login_rate_limit,
     record_username_failure_or_reject,
 )
 from app.services.login_sessions import (
     LoginSessionUnavailableError,
     client_ip,
     client_user_agent,
+    consume_refresh_jti,
+    consume_totp_replay,
     read_token_block_flags,
     record_login_failed,
     record_login_succeeded,
     record_logout,
+    record_refresh_reused,
     refresh_login_session,
     register_login_session,
     revoke_login_sid,
 )
 from app.services.mfa_method import SECURITY_KEY, mfa_token_for, security_key_required
+from app.services.organization_context import (
+    rbac_scope_from_user,
+    resolve_organization_context,
+)
 from app.services.radius_auth import RadiusAuthenticator
 from app.services.safe_exception import log_redacted_exception
 from app.services.sms_mfa import (
@@ -91,25 +114,14 @@ from app.services.sms_mfa import (
     issue_sms_code,
 )
 from app.services.user_groups import resolve_enabled_group_ids
-from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
+from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 users_router = APIRouter(tags=["用户"])
 logger = logging.getLogger(__name__)
 
-MVP_CONSOLE_PERMISSIONS = ("assets:read", "sessions:connect")
-ADMIN_CONSOLE_PERMISSIONS = (
-    "admin",
-    "assets:read",
-    "assets:write",
-    "assets:test",
-    "audit:read",
-    "audit:write",
-    "sessions:connect",
-    "workflow:approve",
-    "workflow:audit",
-    "workflow:admin",
-)
+_MFA_CHALLENGE_CONSUMED_TTL_SECONDS = 300
+_REDIS_DOWN = (ConnectionError, OSError, TimeoutError, RedisConnectionError, RedisTimeoutError, RedisError)
 
 ldap_authenticator: LdapAuthenticator | None = None
 radius_authenticator: RadiusAuthenticator = RadiusAuthenticator()
@@ -121,12 +133,16 @@ sms_mfa_sender: SmsMfaSender = HttpsSmsGatewaySender()
 async def login(
     data: LoginRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
     await guard_json_login(redis, request, method="password", username=data.username)
     try:
-        return await _login_with_password(data, request, db, redis)
+        async with password_verification_slot(redis, data.username):
+            return await _login_with_password(data, request, response, db, redis)
+    except LoginRateLimitError as exc:
+        raise_for_login_rate_limit(exc)
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
             await record_username_failure_or_reject(redis, data.username)
@@ -142,6 +158,7 @@ async def login(
 async def _login_with_password(
     data: LoginRequest,
     request: Request,
+    response: Response,
     db: AsyncSession,
     redis: Redis,
 ) -> TokenResponse:
@@ -191,7 +208,7 @@ async def _login_with_password(
             mfa_method="email",
         )
 
-    return await issue_login_tokens(db, user, request, "password", redis)
+    return await issue_login_tokens(db, user, request, "password", redis, response=response)
 
 
 async def _tenant_id_for_username(db: AsyncSession, username: str) -> str:
@@ -277,7 +294,7 @@ async def _send_email_mfa_code(db: AsyncSession, redis: Redis, user: User) -> No
 async def sms_mfa_challenge(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> dict[str, str]:
     """给当前用户手机发送启用或关闭用的验证码。响应不含验证码。"""
 
@@ -291,7 +308,7 @@ async def enable_sms_mfa(
     data: EmailMfaCodeRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> dict[str, str]:
     account = await _load_current_user(db, user)
     if not await consume_sms_code(redis, user_id=account.id, code=data.code):
@@ -306,7 +323,7 @@ async def disable_sms_mfa(
     data: EmailMfaCodeRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> dict[str, str]:
     account = await _load_current_user(db, user)
     if not await consume_sms_code(redis, user_id=account.id, code=data.code):
@@ -320,7 +337,7 @@ async def disable_sms_mfa(
 async def email_mfa_challenge(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> dict[str, str]:
     """给当前用户邮箱发送启用/关闭用的验证码。响应不含验证码。"""
 
@@ -334,7 +351,7 @@ async def enable_email_mfa(
     data: EmailMfaCodeRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> dict[str, str]:
     account = await _load_current_user(db, user)
     if not await consume_email_code(redis, user_id=account.id, code=data.code):
@@ -349,7 +366,7 @@ async def disable_email_mfa(
     data: EmailMfaCodeRequest,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> dict[str, str]:
     account = await _load_current_user(db, user)
     if not await consume_email_code(redis, user_id=account.id, code=data.code):
@@ -373,7 +390,10 @@ async def _load_current_user(
 
 
 async def _authenticate_radius_user(db: AsyncSession, username: str, password: str) -> User | None:
-    """本地口令失败后，用租户 RADIUS 校验已有用户。不自动创建用户。"""
+    """本地口令失败后，用租户 RADIUS 校验已有用户。不自动创建用户。
+
+    共享密钥密文不可解密时按认证失败返回 None（fail-closed），只记稳定码日志。
+    """
 
     result = await db.execute(
         select(User).where(User.username == username).where(User.is_active.is_(True))
@@ -390,10 +410,18 @@ async def _authenticate_radius_user(db: AsyncSession, username: str, password: s
     if provider is None or not provider.host or not provider.secret_encrypted:
         return None
     try:
+        shared_secret = decrypt_field(provider.secret_encrypted)
+    except FieldDecryptionError as exc:
+        # 密文不可解密时拒绝 RADIUS 回落，只记稳定码，不把密文当共享密钥发出去。
+        logger.error(
+            "radius secret undecryptable tenant_id=%s code=%s", user.tenant_id, exc.code
+        )
+        return None
+    try:
         accepted = await radius_authenticator.authenticate(
             host=provider.host,
             port=int(provider.port or 1812),
-            shared_secret=decrypt_field(provider.secret_encrypted),
+            shared_secret=shared_secret,
             username=username,
             password=password,
             nas_identifier=provider.nas_identifier or "janusgate",
@@ -461,9 +489,20 @@ async def _find_ldap_user(db: AsyncSession, identity: ExternalIdentity) -> User 
 async def login_2fa(
     data: Login2FARequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
+    """先验证码，验码成功后才原子消费 2FA 挑战票据（B-5，基线 S-10）。
+
+    错误验证码不消费票据，用户可在票据 5 分钟有效期内重试，仍受登录限流约束。
+    邮件/短信验证码本身在验码时一次性消费；TOTP 码不消费，票据的一次性由
+    ``SET NX`` 原子消费保证。已消费/过期/伪造/方法不匹配的票据统一 401，
+    不泄露细节；预检与消费之间被并发抢先时，后到请求在原子消费处被拒，
+    同一票据加正确码并发提交只签发一次令牌。票据预检或消费时 Redis 读写
+    失败一律 fail-closed 拒绝，不签发令牌。
+    """
+
     await guard_json_login(
         redis,
         request,
@@ -479,9 +518,7 @@ async def login_2fa(
     jti = cast(str | None, payload.get("jti"))
     if not jti:
         raise HTTPException(status_code=401, detail="非法的 2FA 凭证")
-    consumed_key = f"mfa:challenge:consumed:{jti}"
-    if not await redis.set(consumed_key, "1", ex=300, nx=True):
-        raise HTTPException(status_code=401, detail="2FA 凭证无效或已过期")
+    await _reject_consumed_mfa_challenge(redis, jti)
     user_id = int(payload["sub"])
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
@@ -495,33 +532,110 @@ async def login_2fa(
     if method == SECURITY_KEY:
         raise HTTPException(status_code=401, detail="无法登录")
     if method == "email":
-        if not await consume_email_code(redis, user_id=user.id, code=data.totp_code):
-            await record_username_failure_or_reject(redis, str(user.username))
-            await _record_second_factor_failure(user, request, "email")
-            raise HTTPException(status_code=400, detail="验证码错误")
+        try:
+            verified = await consume_email_code(redis, user_id=user.id, code=data.totp_code)
+        except _REDIS_DOWN:
+            raise HTTPException(status_code=503, detail="暂时无法登录") from None
+        fail_detail = "验证码错误"
+        fail_method = "email"
     elif method == "sms":
-        if not await consume_sms_code(redis, user_id=user.id, code=data.totp_code):
-            await record_username_failure_or_reject(redis, str(user.username))
-            await _record_second_factor_failure(user, request, "sms")
-            raise HTTPException(status_code=400, detail="验证码错误")
-    elif not await AuthService.verify_totp(db, user.id, data.totp_code):
+        try:
+            verified = await consume_sms_code(redis, user_id=user.id, code=data.totp_code)
+        except _REDIS_DOWN:
+            raise HTTPException(status_code=503, detail="暂时无法登录") from None
+        fail_detail = "验证码错误"
+        fail_method = "sms"
+    else:
+        verified = await AuthService.verify_totp(db, user.id, data.totp_code)
+        fail_detail = "TOTP 验证码错误"
+        fail_method = "totp"
+    if not verified:
         await record_username_failure_or_reject(redis, str(user.username))
-        await _record_second_factor_failure(user, request, "totp")
-        raise HTTPException(status_code=400, detail="TOTP 验证码错误")
+        await _record_second_factor_failure(user, request, fail_method)
+        raise HTTPException(status_code=400, detail=fail_detail)
+    await _consume_mfa_challenge(redis, jti)
+    if method == "totp":
+        # TOTP 全局防重放（C-8）：数学校验通过且票据消费后，原子标记用户+验证码摘要。
+        # 同一码在 ±1 窗口内配不同票据也只放行一次；失败码不标记（上面已拒绝）。
+        try:
+            first_use = await consume_totp_replay(redis, user_id=user.id, code=data.totp_code)
+        except LoginSessionUnavailableError:
+            raise HTTPException(status_code=503, detail="暂时无法登录") from None
+        if not first_use:
+            await record_username_failure_or_reject(redis, str(user.username))
+            await _record_second_factor_failure(user, request, "totp")
+            raise HTTPException(status_code=400, detail="TOTP 验证码错误")
     review = await _enforce_login_acl(db, user, request)
     if review is not None:
         await _raise_or_bypass_login_review(db, user, review)
-    return await issue_login_tokens(db, user, request, method, redis, extra={"2fa_verified": True})
+    return await issue_login_tokens(
+        db, user, request, method, redis, response=response, extra={"2fa_verified": True}
+    )
+
+
+async def _reject_consumed_mfa_challenge(redis: Redis, jti: str) -> None:
+    """验码前预检票据是否已消费，已消费直接拒绝。
+
+    预检避免重放请求白白烧掉一次性邮件/短信验证码。预检不是安全边界：
+    与最终原子消费之间的并发窗口由 ``_consume_mfa_challenge`` 兜底。
+    Redis 读失败时 fail-closed 抛 401，不进入验码。
+    """
+
+    try:
+        consumed = await redis.get(f"mfa:challenge:consumed:{jti}")
+    except _REDIS_DOWN:
+        raise HTTPException(status_code=401, detail="2FA 凭证无效或已过期") from None
+    if consumed:
+        raise HTTPException(status_code=401, detail="2FA 凭证无效或已过期")
+
+
+async def _consume_mfa_challenge(redis: Redis, jti: str) -> None:
+    """验码成功后原子消费票据（``SET NX EX``，TTL 覆盖票据剩余寿命）。
+
+    消费失败（票据已被并发请求抢先消费或重放）或 Redis 写失败时抛统一
+    401，不签发令牌。调用方必须在此之前完成验证码校验。
+    """
+
+    try:
+        consumed = await redis.set(
+            f"mfa:challenge:consumed:{jti}",
+            "1",
+            ex=_MFA_CHALLENGE_CONSUMED_TTL_SECONDS,
+            nx=True,
+        )
+    except _REDIS_DOWN:
+        raise HTTPException(status_code=401, detail="2FA 凭证无效或已过期") from None
+    if not consumed:
+        raise HTTPException(status_code=401, detail="2FA 凭证无效或已过期")
 
 
 @router.post("/token/refresh", response_model=TokenResponse)
 async def refresh_token_endpoint(
-    refresh_token: str,
     request: Request,
+    response: Response,
+    data: RefreshTokenRequest | None = None,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
-    """沿用 sid 换新令牌，并把登录会话续到新 refresh 的寿命。Redis 写失败时不签发。"""
+    """沿用 sid 轮换新令牌对，并把登录会话续到新 refresh 的寿命。
+
+    凭据来源：POST JSON body 的 ``refresh_token``（非浏览器 API 客户端兼容），
+    或 body 未携带时的 HttpOnly cookie（浏览器前端，C-7）。query 参数不是有效
+    凭据。cookie 路径拒绝携带非 JSON Content-Type 的请求（跨站表单/带 body 的
+    no-cors 伪造）；无 body 的 no-cors POST 不带 Content-Type，跨站拦截依赖
+    SameSite=Strict 与 CORS credentials 白名单。成功时原子拉黑旧
+    refresh 的 ``jti`` 并重写 cookie；已轮换/已拉黑的旧 refresh 再次使用返回
+    统一 401，吊销该 ``sid`` 的令牌族并写 ``auth.refresh.reused`` 审计。Redis
+    读写失败不签发。失败响应由 AuthCookieHygieneMiddleware 统一清 cookie。
+    """
+    body_token = data.refresh_token if data is not None else None
+    refresh_token = body_token or request.cookies.get(REFRESH_COOKIE_NAME)
+    if not refresh_token:
+        raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
+    if not body_token:
+        content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if content_type and content_type != "application/json":
+            raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
     try:
         payload = decode_token(refresh_token)
     except Exception:
@@ -537,8 +651,10 @@ async def refresh_token_endpoint(
         )
     except LoginSessionUnavailableError:
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期") from None
-    if blacklisted or sid_revoked:
+    if sid_revoked:
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
+    if blacklisted:
+        await _reject_refresh_reuse(redis, payload, request)
     user_id = cast(str, payload.get("sub"))
     result = await db.execute(select(User).where(cast(Any, User.id) == int(user_id)))
     user = result.scalar_one_or_none()
@@ -574,19 +690,60 @@ async def refresh_token_endpoint(
         )
     except LoginSessionUnavailableError:
         raise HTTPException(status_code=401, detail="refresh_token 无效或已过期") from None
+    try:
+        consumed = await consume_refresh_jti(redis, jti=jti)
+    except LoginSessionUnavailableError:
+        raise HTTPException(status_code=401, detail="refresh_token 无效或已过期") from None
+    if not consumed:
+        # 预检之后、原子消费之前被并发请求抢先轮换：按重用吊销整个令牌族。
+        await _reject_refresh_reuse(redis, payload, request)
+    new_refresh = create_refresh_token(token_data)
+    set_refresh_cookie(response, new_refresh)
     return TokenResponse(
         access_token=create_access_token(token_data),
-        refresh_token=create_refresh_token(token_data),
+        refresh_token=new_refresh,
     )
+
+
+async def _reject_refresh_reuse(redis: Redis, payload: dict[str, Any], request: Request) -> None:
+    """重用已拉黑的 refresh：吊销该 sid 的令牌族、写审计，然后抛统一 401。
+
+    吊销写失败（Redis 不可用）只记日志，仍返回 401，不泄露细节。不带 sid 的旧
+    refresh 没有可吊销的会话，只写审计并拒绝。审计失败不影响拒绝。
+    """
+
+    sid = _token_sid(payload)
+    if sid:
+        try:
+            await revoke_login_sid(redis, sid)
+        except LoginSessionUnavailableError:
+            logger.warning("refresh 重用吊销会话失败 sid=%s (LoginSessionUnavailableError)", sid)
+    await record_refresh_reused(
+        actor={
+            "id": str(payload.get("sub") or ""),
+            "username": str(payload.get("username") or ""),
+            "tenant_id": str(payload.get("tenant_id") or "default"),
+        },
+        sid=sid or "",
+        ip=client_ip(request),
+    )
+    raise HTTPException(status_code=401, detail="refresh_token 无效或已过期")
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
     request: Request,
     redis: Redis = Depends(get_redis),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(logout_user),
 ) -> None:
-    """吊销当前登录会话。没有 sid 的旧令牌无法按会话吊销，仍返回 204。"""
+    """吊销当前登录会话，该 sid 的 access 与 refresh 一并失效。
+
+    允许已过期的 access token：仍校验 JWT 签名与用户/会话归属，只放宽过期
+    检查，access 过期的已登录用户仍能吊销自己的 sid。伪造签名、无凭证、
+    他人 sid、已吊销会话返回 401。没有 sid 的旧令牌无法按会话吊销，仍返回
+    204；API Key 无 sid，是安全空操作。Redis 写失败返回 503。无论成功还是
+    异常，响应都由 AuthCookieHygieneMiddleware 清除 refresh cookie。
+    """
 
     sid = user.get("sid")
     if not isinstance(sid, str) or not sid:
@@ -627,6 +784,12 @@ async def get_me(
             timezone = str(tenant.timezone)
     except Exception:
         timezone = DEFAULT_TENANT_TIMEZONE
+    org_context = await resolve_organization_context(
+        db,
+        user=db_user,
+        tenant_id=str(getattr(db_user, "tenant_id", None) or user.get("tenant_id") or "default"),
+        group_ids=tuple(str(g) for g in user.get("group_ids", ())),
+    )
     return UserMeResponse(
         id=db_user.id,
         username=db_user.username,
@@ -637,14 +800,20 @@ async def get_me(
         email_mfa_enabled=bool(getattr(db_user, "email_mfa_enabled", False)),
         sms_mfa_enabled=bool(getattr(db_user, "sms_mfa_enabled", False)),
         permissions=list(user.get("permissions") or []),
+        menu_permissions=list(user.get("menu_permissions") or []),
         timezone=timezone,
         auth_type=db_user.auth_type or "local",
+        active_organization_id=org_context.active_organization_id,
+        organizations=[
+            UserMeOrganization(id=org.id, name=org.name, status=org.status)
+            for org in org_context.accessible
+        ],
     )
 
 
 @router.post("/2fa/setup", response_model=TwoFASetupResponse)
 async def setup_2fa(
-    user: dict[str, Any] = Depends(current_user), db: AsyncSession = Depends(get_db)
+    user: dict[str, Any] = Depends(current_login_user), db: AsyncSession = Depends(get_db)
 ) -> TwoFASetupResponse:
     try:
         result = await AuthService.setup_totp(db, user["id"])
@@ -656,11 +825,14 @@ async def setup_2fa(
 @router.post("/2fa/verify", response_model=dict)
 async def verify_2fa(
     data: TwoFAVerifyRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> dict[str, str]:
     try:
-        await AuthService.enable_totp(db, user["id"], data.totp_code)
+        await AuthService.enable_totp(db, user["id"], data.totp_code, redis=redis)
+    except LoginSessionUnavailableError:
+        raise HTTPException(400, "TOTP 验证码错误") from None
     except ValueError as exc:
         raise HTTPException(400, _auth_error("totp enable rejected", exc)) from exc
     return {"status": "ok", "msg": "2FA 已启用"}
@@ -669,11 +841,14 @@ async def verify_2fa(
 @router.post("/2fa/disable", response_model=dict)
 async def disable_2fa(
     data: TwoFAVerifyRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> dict[str, str]:
     try:
-        await AuthService.disable_totp(db, user["id"], data.totp_code)
+        await AuthService.disable_totp(db, user["id"], data.totp_code, redis=redis)
+    except LoginSessionUnavailableError:
+        raise HTTPException(400, "TOTP 验证码错误") from None
     except ValueError as exc:
         raise HTTPException(400, _auth_error("totp disable rejected", exc)) from exc
     return {"status": "ok", "msg": "2FA 已禁用"}
@@ -682,7 +857,7 @@ async def disable_2fa(
 @router.post("/password/change", response_model=dict)
 async def change_password(
     data: ChangePasswordRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     try:
@@ -711,24 +886,54 @@ def _auth_error(message: str, exc: ValueError) -> str:
 @router.post("/apikeys", response_model=dict)
 async def create_api_key(
     data: CreateApiKeyRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     return await AuthService.create_api_key(db, user["id"], data.name)
 
 
+@router.get("/apikeys", response_model=list[ApiKeyListResponse])
+async def list_api_keys(
+    user: dict[str, Any] = Depends(current_login_user),
+    db: AsyncSession = Depends(get_read_db),
+) -> list[dict[str, Any]]:
+    """只列当前用户自己的 API Key。不返回 secret 或其哈希。仅限登录会话。"""
+
+    return await AuthService.list_api_keys(db, user["id"])
+
+
+@router.delete("/apikeys/{key_id}", response_model=dict)
+async def revoke_api_key(
+    key_id: str,
+    user: dict[str, Any] = Depends(current_login_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """吊销当前用户自己的 API Key。他人或不存在的 key 返回 404。仅限登录会话。"""
+
+    revoked = await AuthService.revoke_api_key(db, user["id"], key_id)
+    if not revoked:
+        raise HTTPException(status_code=404, detail="API Key 不存在")
+    return {"status": "ok"}
+
+
 @users_router.get("/users/", response_model=UserDirectoryListResponse)
 async def list_tenant_users(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(current_user),
 ) -> UserDirectoryListResponse:
-    """租户用户目录：LoginACL 与资产授权「谁能连」共用。不含密码哈希。"""
+    """租户用户目录：LoginACL、资产授权、用户组、工单与通知订阅等管理面板共用。
+
+    仅管理/配置权限可访问（默认 assets:read 不再放行），未授权统一 404 USERS_NOT_FOUND。
+    只返回本租户活跃用户，不含密码哈希；按 username asc, id asc 稳定排序并分页。
+    """
     _require_users_directory(user)
     actor_scope = actor_scope_from_user(user)
+    base = scoped_select(User, actor_scope).where(User.is_active.is_(True))
+    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
     result = await db.execute(
-        scoped_select(User, actor_scope)
-        .where(User.is_active.is_(True))
-        .order_by(User.username.asc(), User.id.asc())
+        base.order_by(User.username.asc(), User.id.asc()).limit(limit).offset(offset)
     )
     users = list(result.scalars().all())
     items = [
@@ -740,12 +945,32 @@ async def list_tenant_users(
         )
         for item in users
     ]
-    return UserDirectoryListResponse(items=items, total=len(items))
+    return UserDirectoryListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+# 用户目录只服务确实需要枚举用户的管理/配置面板：LoginACL（acl:read）、用户组
+# （rbac:read/rbac:manage）、工单审批（workflow:admin）、WebHook/通知订阅
+# （webhooks:*、notifications:*）与资产授权（assets:write）。system_admin 经显式
+# 权限集合命中这些权限；legacy ``admin`` 已在认证/resolver 边界展开，不再作通配。
+# 默认 assets:read 与空权限不再放行，避免普通用户枚举同事目录。
+_USERS_DIRECTORY_PERMISSIONS = frozenset(
+    {
+        "acl:read",
+        "rbac:read",
+        "rbac:manage",
+        "workflow:admin",
+        "webhooks:read",
+        "webhooks:write",
+        "notifications:read",
+        "notifications:write",
+        "assets:write",
+    }
+)
 
 
 def _require_users_directory(user: dict[str, Any]) -> None:
     permissions = user.get("permissions", [])
-    if "admin" in permissions or "acl:read" in permissions or "assets:read" in permissions:
+    if any(permission in _USERS_DIRECTORY_PERMISSIONS for permission in permissions):
         return
     raise HTTPException(status_code=404, detail="USERS_NOT_FOUND")
 
@@ -761,7 +986,10 @@ async def create_login_request(
 
     await guard_json_login(redis, request, method="password", username=data.username)
     try:
-        return await _create_login_request_ticket(data, request, db)
+        async with password_verification_slot(redis, data.username):
+            return await _create_login_request_ticket(data, request, db)
+    except LoginRateLimitError as exc:
+        raise_for_login_rate_limit(exc)
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
             await record_username_failure_or_reject(redis, data.username)
@@ -924,9 +1152,16 @@ async def issue_login_tokens(
     method: str,
     redis: Redis,
     *,
+    response: Response | None = None,
     extra: dict[str, Any] | None = None,
 ) -> TokenResponse:
-    """8 个登录签发点的唯一出口。刷新令牌不走这里。"""
+    """8 个登录签发点的唯一出口。刷新令牌不走这里。
+
+    ``response`` 是 FastAPI 注入的响应对象：直接把令牌对交付给客户端的入口
+    （口令/2FA/通行密钥/安全密钥登录）必须传，成功签发时同步写 refresh
+    cookie。SSO 回调把令牌存进一次性票据、由 exchange 交付，回调不传
+    response，cookie 在 exchange 响应上写。
+    """
 
     token_data = bind_login_session(await _token_data_for_user(db, user, extra=extra))
     sid = str(token_data["sid"])
@@ -956,6 +1191,8 @@ async def issue_login_tokens(
         ip=ip,
         user_agent=user_agent,
     )
+    if response is not None:
+        set_refresh_cookie(response, refresh_token)
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)
 
 
@@ -971,11 +1208,28 @@ async def _token_data_for_user(
     else:
         await ensure_default_user_binding(db, tenant_id=tenant_id, user_id=str(user.id))
 
-    actor_scope = ActorScope(user_id=str(user.id), tenant_id=tenant_id)
+    # 先取版本再解析权限：解析期间发生的权限变更会让版本前进，旧快照在认证时
+    # 因版本不一致被重解析；反过来则可能把过期快照标成最新版本。
+    version_result = await db.execute(
+        select(User.permissions_version).where(User.id == user.id)
+    )
+    perm_ver = int(version_result.scalar_one_or_none() or 0)
     group_ids = await resolve_enabled_group_ids(db, user_id=user.id, tenant_id=tenant_id)
+    # E-5d：登录/refresh 按当前有效激活组织解析权限并重签上下文。
+    org_context = await resolve_organization_context(
+        db, user=user, tenant_id=tenant_id, group_ids=group_ids
+    )
     effective = await RbacResolver.resolve(
         db,
-        actor_scope=actor_scope,
+        actor_scope=rbac_scope_from_user(
+            {
+                "id": user.id,
+                "tenant_id": tenant_id,
+                "active_organization_id": org_context.active_organization_id,
+                "team_id": org_context.team_id,
+                "project_id": org_context.project_id,
+            }
+        ),
         group_ids=group_ids,
         is_superuser=user.is_superuser,
     )
@@ -986,6 +1240,11 @@ async def _token_data_for_user(
         "permissions": list(effective.permissions),
         "menu_permissions": list(effective.menu_permissions),
         "role_ids": list(effective.role_ids),
+        "perm_ver": perm_ver,
+        # E-5d：签发时的有效激活组织快照标记，仅供认证边界做一致性比较以触发重解析，
+        # 绝不作为授权依据（授权永远用 DB 解析出的有效激活组织）。组织停用/绑定撤销
+        # 使有效激活组织变化（含回退 null）时，旧令牌下一次请求据此重解析，不沿用旧权限。
+        "org_ctx": org_context.active_organization_id,
     }
     if extra:
         token_data.update(extra)

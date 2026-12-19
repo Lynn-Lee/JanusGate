@@ -24,6 +24,7 @@ from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.models.connector import Connector
 from app.models.endpoint import EndpointModel, EndpointRuleModel
+from app.rbac.permissions import require_permission_or_403
 
 router = APIRouter(tags=["连接端点"])
 
@@ -137,8 +138,7 @@ def _tenant_id(user: dict[str, Any]) -> str:
 
 
 def _require_permission(user: dict[str, Any], permission: str) -> None:
-    if "admin" not in user.get("permissions", []) and permission not in user.get("permissions", []):
-        raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 def _as_utc(value: datetime | None) -> datetime | None:

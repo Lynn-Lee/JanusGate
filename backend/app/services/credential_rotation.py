@@ -220,7 +220,7 @@ async def _asset_display_name(session: AsyncSession, asset_id: int) -> str:
 
 def _due_rotation_query(
     now: datetime, limit: int
-) -> Select[CredentialRotation, Account]:
+) -> Select[tuple[CredentialRotation, Account]]:
     return (
         select(CredentialRotation, Account)
         .join(Account, CredentialRotation.account_id == Account.id)

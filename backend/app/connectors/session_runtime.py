@@ -587,13 +587,13 @@ def build_production_session_resolver(
             secret_key=settings.SECRET_KEY,
         )
 
-        async def _unwrap(secret_id: str) -> str:
+        async def _unwrap(secret_id: str, tenant_id: str) -> str:
             async with factory() as session:
                 provider = AsyncEnvelopeEncryptedSecretProvider(
                     kms_provider=kms,
                     record_store=SqlAlchemySecretRecordStore(session),
                 )
-                return await provider.unwrap(secret_id)
+                return await provider.unwrap(secret_id, tenant_id=tenant_id)
 
         secrets = CallableSecretUnwrapper(_unwrap)
 

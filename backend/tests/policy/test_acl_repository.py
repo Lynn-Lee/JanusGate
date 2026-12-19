@@ -205,8 +205,17 @@ async def test_built_service_for_other_tenant_has_no_rules(session_factory: asyn
         await _seed(session)
         service = await build_tenant_policy_service(session, _scope("tenant-c"))
 
-    # 本租户无 ACL：命令默认放行、文本原样。
+    # 本租户无 ACL：非高危命令默认放行、文本原样。
     command_result = service.evaluate_command(
+        CommandDecisionRequest(
+            subject=SubjectRef(id="user-9", tenant_id="tenant-c"),
+            resource=ResourceRef(id="asset-9", type="ssh_asset", tenant_id="tenant-c"),
+            account_id="root",
+            command="ls -la /data",
+        )
+    )
+    # 高危命令无 ACL 也走 B-4 内置默认拒绝（不是外租户 ACL 命中）。
+    high_risk_result = service.evaluate_command(
         CommandDecisionRequest(
             subject=SubjectRef(id="user-9", tenant_id="tenant-c"),
             resource=ResourceRef(id="asset-9", type="ssh_asset", tenant_id="tenant-c"),
@@ -224,4 +233,7 @@ async def test_built_service_for_other_tenant_has_no_rules(session_factory: asyn
     )
 
     assert command_result.effect is CommandFilterEffect.ALLOW
+    assert high_risk_result.effect is CommandFilterEffect.DENY
+    assert high_risk_result.matched_acl_id == ""
+    assert high_risk_result.reason_code == "COMMAND_HIGH_RISK_DEFAULT_DENY"
     assert mask_result.masked_text == "ssn 123-45-6789"

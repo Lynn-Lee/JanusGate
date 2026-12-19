@@ -109,7 +109,12 @@ class LeakPassword(Base):
 
 
 class ReportDefinition(Base):
-    """租户保存的具名报表，template_key 必须指向内置模板。"""
+    """租户保存的具名报表。
+
+    内置模板报表 ``template_key`` 指向内置模板、``sql_text`` 为空；自定义 SQL 报表
+    （E-5b）``template_key='custom-sql'``、``sql_text`` 存只读 SELECT 原文，创建与运行
+    两处都经 ``sql_report_guard`` 保守校验。
+    """
 
     __tablename__ = "report_definitions"
     __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_report_definitions_tenant_name"),)
@@ -119,5 +124,6 @@ class ReportDefinition(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     template_key: Mapped[str] = mapped_column(String(80), nullable=False)
     description: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    sql_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

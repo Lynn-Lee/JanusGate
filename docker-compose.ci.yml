@@ -11,7 +11,15 @@ services:
       args:
         # The workflow sets JANUSGATE_BASE_REGISTRY from the pre-pull step output.
         BASE_REGISTRY: ${JANUSGATE_BASE_REGISTRY:-mirror.gcr.io/library}
+  migrate:
+    build:
+      args:
+        BASE_REGISTRY: ${JANUSGATE_BASE_REGISTRY:-mirror.gcr.io/library}
   worker:
+    build:
+      args:
+        BASE_REGISTRY: ${JANUSGATE_BASE_REGISTRY:-mirror.gcr.io/library}
+  frontend:
     build:
       args:
         BASE_REGISTRY: ${JANUSGATE_BASE_REGISTRY:-mirror.gcr.io/library}

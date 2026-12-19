@@ -1,0 +1,47 @@
+# E-2c（基线 Q-06/§4 第 8 项）Loki 样例：单进程文件系统存储，仅供现场起步。
+# 与 promtail.yaml 配套：Promtail 采集 JanusGate 容器 stdout 的 JSON 日志行。
+# 生产请换对象存储/多副本/认证与 TLS，并按合规要求调整保留窗口。
+# 现场联调与日志留存调优未验收，见 docs/site/observability.md。
+
+auth_enabled: false # 样例仅限内网；生产必须前置认证/网络隔离
+
+server:
+  http_listen_port: 3100
+
+common:
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: "2024-01-01"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  # 日志保留窗口（样例 7 天）。合规留存要求更长时改这里并启用 compactor 保留。
+  retention_period: 168h
+  # 单查询最大返回条数/时间范围护栏，防大查询拖垮单进程实例。
+  max_entries_limit_per_query: 5000
+  max_query_length: 721h
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+# 标签基数护栏：service/environment/level 是低基数标签；trace_id/span_id
+# 绝不能做标签（每请求一个值），只留在 JSON 日志行里供查询时解析。
+# 应用侧已保证日志不含请求体/查询串/Authorization/Cookie/令牌/密钥，
+# Loki 侧不再做二次脱敏；若现场接入其它来源日志，须先脱敏再采集。

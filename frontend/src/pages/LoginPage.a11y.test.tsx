@@ -1,0 +1,95 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '../auth/AuthContext';
+import { LoginPage } from './LoginPage';
+
+// E-3b：登录页表单 label 关联、错误 role="alert"、提交状态 role="status"、标题层级。
+
+function renderLogin() {
+  return render(
+    <MemoryRouter initialEntries={['/login']}>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/assets" element={<div>资产列表</div>} />
+        </Routes>
+      </AuthProvider>
+    </MemoryRouter>
+  );
+}
+
+function installFetch(loginResponse: () => Response | Promise<Response>) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/login-options')) {
+        return Response.json({ enabled: false, display_name: '' });
+      }
+      if (url.endsWith('/api/v1/auth/token/refresh')) {
+        return Response.json({ detail: 'refresh_token 无效或已过期' }, { status: 401 });
+      }
+      if (url.endsWith('/api/v1/auth/login')) {
+        return loginResponse();
+      }
+      return Response.json({ detail: `Unhandled ${url}` }, { status: 404 });
+    })
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+describe('LoginPage 无障碍基线（E-3b）', () => {
+  it('表单 label 正确关联输入框，标题层级合理', async () => {
+    installFetch(() => Response.json({ detail: 'unused' }, { status: 500 }));
+    renderLogin();
+
+    expect(await screen.findByRole('heading', { level: 2, name: '登录 JanusGate' })).toBeInTheDocument();
+    const username = screen.getByLabelText('用户名 / 邮箱');
+    const password = screen.getByLabelText('密码');
+    expect(username.tagName).toBe('INPUT');
+    expect(password.tagName).toBe('INPUT');
+  });
+
+  it('登录错误用 role="alert" 播报', async () => {
+    installFetch(() =>
+      Response.json({ code: 'INVALID_CREDENTIALS', message: '用户名或密码错误', detail: null, request_id: '' }, { status: 401 })
+    );
+    renderLogin();
+
+    await userEvent.type(await screen.findByLabelText('用户名 / 邮箱'), 'alice');
+    await userEvent.type(screen.getByLabelText('密码'), 'wrong');
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('用户名或密码错误');
+  });
+
+  it('提交期间有 role="status" 可读状态，完成后移除', async () => {
+    let resolveLogin!: (response: Response) => void;
+    installFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveLogin = resolve;
+        })
+    );
+    renderLogin();
+
+    await userEvent.type(await screen.findByLabelText('用户名 / 邮箱'), 'alice');
+    await userEvent.type(screen.getByLabelText('密码'), 'password');
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('正在登录…');
+
+    resolveLogin(
+      Response.json({ code: 'INVALID_CREDENTIALS', message: '用户名或密码错误', detail: null, request_id: '' }, { status: 401 })
+    );
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+});

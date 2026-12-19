@@ -33,8 +33,17 @@ class SecretRecord:
     nonce: str
     ciphertext: str
     version: int
+    tenant_id: str
     encrypted_data_key: str | None = None
     status: SecretStatus = SecretStatus.ACTIVE
+
+
+def _require_tenant_id(tenant_id: str) -> str:
+    """租户上下文缺失时 fail-closed，不允许无租户读写 secret。"""
+
+    if not isinstance(tenant_id, str) or not tenant_id.strip():
+        raise ValueError("SECRET_TENANT_REQUIRED")
+    return tenant_id
 
 
 class KmsKeyProvider(Protocol):
@@ -243,7 +252,14 @@ class VaultHttpSecretUnwrapper:
         self._timeout_seconds = timeout_seconds
         self._http_client = http_client
 
-    async def unwrap(self, secret_id: str) -> str:
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        """按 secret_id 读取外部 Vault KV 明文。
+
+        租户上下文缺失时 fail-closed。外部 Vault 的租户隔离由部署侧 mount/path
+        前缀与令牌策略承担，本适配器不改写既有 secret 路径。
+        """
+
+        _require_tenant_id(tenant_id)
         if not secret_id or ".." in secret_id or "\x00" in secret_id:
             raise ValueError("VAULT_SECRET_ID_INVALID")
         path = "/v1/" + "/".join(
@@ -280,11 +296,13 @@ class VaultHttpSecretUnwrapper:
         self,
         secret_id: str,
         approval: ApprovalState | None,
+        *,
+        tenant_id: str,
     ) -> str:
         """仅在当前有效审批绑定目标 secret 时读取 Vault 明文。"""
 
         _validate_secret_unwrap_approval(secret_id, approval)
-        return await self.unwrap(secret_id)
+        return await self.unwrap(secret_id, tenant_id=tenant_id)
 
 
 class LocalKmsEnvelopeKeyProvider:
@@ -385,13 +403,13 @@ def build_kms_key_provider(
 class SecretRecordStore(Protocol):
     def put(self, record: SecretRecord) -> None: ...
 
-    def get(self, secret_id: str) -> SecretRecord | None: ...
+    def get(self, secret_id: str, *, tenant_id: str) -> SecretRecord | None: ...
 
 
 class AsyncSecretRecordStore(Protocol):
     async def put(self, record: SecretRecord) -> None: ...
 
-    async def get(self, secret_id: str) -> SecretRecord | None: ...
+    async def get(self, secret_id: str, *, tenant_id: str) -> SecretRecord | None: ...
 
 
 class InMemorySecretRecordStore:
@@ -399,10 +417,19 @@ class InMemorySecretRecordStore:
         self._records: dict[str, SecretRecord] = {}
 
     def put(self, record: SecretRecord) -> None:
+        _require_tenant_id(record.tenant_id)
+        existing = self._records.get(record.id)
+        if existing is not None and existing.tenant_id != record.tenant_id:
+            # 跨租户覆盖按不存在处理，不泄露其他租户的记录。
+            raise ValueError("SECRET_NOT_FOUND")
         self._records[record.id] = record
 
-    def get(self, secret_id: str) -> SecretRecord | None:
-        return self._records.get(secret_id)
+    def get(self, secret_id: str, *, tenant_id: str) -> SecretRecord | None:
+        _require_tenant_id(tenant_id)
+        record = self._records.get(secret_id)
+        if record is None or record.tenant_id != tenant_id:
+            return None
+        return record
 
 
 class SqlAlchemySecretRecordStore:
@@ -412,10 +439,14 @@ class SqlAlchemySecretRecordStore:
         self._session = session
 
     async def put(self, record: SecretRecord) -> None:
+        _require_tenant_id(record.tenant_id)
         model = await self._session.get(SecretRecordModel, record.id)
         if model is None:
-            model = SecretRecordModel(id=record.id)
+            model = SecretRecordModel(id=record.id, tenant_id=record.tenant_id)
             self._session.add(model)
+        elif model.tenant_id != record.tenant_id:
+            # 跨租户覆盖按不存在处理，不修改也不泄露其他租户的行。
+            raise ValueError("SECRET_NOT_FOUND")
 
         model.name = record.name
         model.nonce = record.nonce
@@ -425,9 +456,12 @@ class SqlAlchemySecretRecordStore:
         model.status = record.status.value
         await self._session.flush()
 
-    async def get(self, secret_id: str) -> SecretRecord | None:
+    async def get(self, secret_id: str, *, tenant_id: str) -> SecretRecord | None:
+        _require_tenant_id(tenant_id)
         result = await self._session.execute(
-            select(SecretRecordModel).where(SecretRecordModel.id == secret_id)
+            select(SecretRecordModel)
+            .where(SecretRecordModel.id == secret_id)
+            .where(SecretRecordModel.tenant_id == tenant_id)
         )
         model = result.scalar_one_or_none()
         if model is None:
@@ -438,6 +472,7 @@ class SqlAlchemySecretRecordStore:
             nonce=model.nonce,
             ciphertext=model.ciphertext,
             version=model.version,
+            tenant_id=model.tenant_id,
             encrypted_data_key=model.encrypted_data_key,
             status=SecretStatus(model.status),
         )
@@ -474,30 +509,36 @@ class LocalEncryptedSecretProvider:
         self._master_key = master_key
         self._records: dict[str, SecretRecord] = {}
 
-    def create_secret(self, name: str, plaintext: str) -> SecretRecord:
+    def create_secret(self, name: str, plaintext: str, *, tenant_id: str) -> SecretRecord:
+        _require_tenant_id(tenant_id)
         secret_id = f"sec_{uuid4().hex}"
-        record = self._encrypt_record(secret_id=secret_id, name=name, plaintext=plaintext, version=1)
+        record = self._encrypt_record(
+            secret_id=secret_id, name=name, plaintext=plaintext, version=1, tenant_id=tenant_id
+        )
         self._records[secret_id] = record
         return record
 
-    def get_record(self, secret_id: str) -> SecretRecord:
+    def get_record(self, secret_id: str, *, tenant_id: str) -> SecretRecord:
+        _require_tenant_id(tenant_id)
         record = self._records.get(secret_id)
-        if record is None:
+        if record is None or record.tenant_id != tenant_id:
             raise ValueError("SECRET_NOT_FOUND")
         return record
 
-    def unwrap(self, secret_id: str) -> str:
-        record = self.get_record(secret_id)
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        record = self.get_record(secret_id, tenant_id=tenant_id)
         if record.status == SecretStatus.REVOKED:
             raise ValueError("SECRET_REVOKED")
         return self._decrypt_record(record)
 
-    def unwrap_after_approval(self, secret_id: str, approval: ApprovalState | None) -> str:
+    def unwrap_after_approval(
+        self, secret_id: str, approval: ApprovalState | None, *, tenant_id: str
+    ) -> str:
         _validate_secret_unwrap_approval(secret_id, approval)
-        return self.unwrap(secret_id)
+        return self.unwrap(secret_id, tenant_id=tenant_id)
 
-    def rotate(self, secret_id: str, new_plaintext: str) -> SecretRecord:
-        current = self.get_record(secret_id)
+    def rotate(self, secret_id: str, new_plaintext: str, *, tenant_id: str) -> SecretRecord:
+        current = self.get_record(secret_id, tenant_id=tenant_id)
         if current.status == SecretStatus.REVOKED:
             raise ValueError("SECRET_REVOKED")
         rotated = self._encrypt_record(
@@ -505,15 +546,18 @@ class LocalEncryptedSecretProvider:
             name=current.name,
             plaintext=new_plaintext,
             version=current.version + 1,
+            tenant_id=current.tenant_id,
         )
         self._records[secret_id] = rotated
         return rotated
 
-    def revoke(self, secret_id: str) -> None:
-        current = self.get_record(secret_id)
+    def revoke(self, secret_id: str, *, tenant_id: str) -> None:
+        current = self.get_record(secret_id, tenant_id=tenant_id)
         current.status = SecretStatus.REVOKED
 
-    def _encrypt_record(self, secret_id: str, name: str, plaintext: str, version: int) -> SecretRecord:
+    def _encrypt_record(
+        self, secret_id: str, name: str, plaintext: str, version: int, tenant_id: str
+    ) -> SecretRecord:
         nonce = os.urandom(12)
         ciphertext = AESGCM(self._master_key).encrypt(nonce, plaintext.encode(), secret_id.encode())
         return SecretRecord(
@@ -522,6 +566,7 @@ class LocalEncryptedSecretProvider:
             nonce=base64.urlsafe_b64encode(nonce).decode(),
             ciphertext=base64.urlsafe_b64encode(ciphertext).decode(),
             version=version,
+            tenant_id=tenant_id,
         )
 
     def _decrypt_record(self, record: SecretRecord) -> str:
@@ -544,30 +589,35 @@ class EnvelopeEncryptedSecretProvider:
         self._kms_provider = kms_provider
         self._record_store = record_store or InMemorySecretRecordStore()
 
-    def create_secret(self, name: str, plaintext: str) -> SecretRecord:
+    def create_secret(self, name: str, plaintext: str, *, tenant_id: str) -> SecretRecord:
+        _require_tenant_id(tenant_id)
         secret_id = f"sec_{uuid4().hex}"
-        record = self._encrypt_record(secret_id=secret_id, name=name, plaintext=plaintext, version=1)
+        record = self._encrypt_record(
+            secret_id=secret_id, name=name, plaintext=plaintext, version=1, tenant_id=tenant_id
+        )
         self._record_store.put(record)
         return record
 
-    def get_record(self, secret_id: str) -> SecretRecord:
-        record = self._record_store.get(secret_id)
+    def get_record(self, secret_id: str, *, tenant_id: str) -> SecretRecord:
+        record = self._record_store.get(secret_id, tenant_id=tenant_id)
         if record is None:
             raise ValueError("SECRET_NOT_FOUND")
         return record
 
-    def unwrap(self, secret_id: str) -> str:
-        record = self.get_record(secret_id)
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        record = self.get_record(secret_id, tenant_id=tenant_id)
         if record.status == SecretStatus.REVOKED:
             raise ValueError("SECRET_REVOKED")
         return self._decrypt_record(record)
 
-    def unwrap_after_approval(self, secret_id: str, approval: ApprovalState | None) -> str:
+    def unwrap_after_approval(
+        self, secret_id: str, approval: ApprovalState | None, *, tenant_id: str
+    ) -> str:
         _validate_secret_unwrap_approval(secret_id, approval)
-        return self.unwrap(secret_id)
+        return self.unwrap(secret_id, tenant_id=tenant_id)
 
-    def rotate(self, secret_id: str, new_plaintext: str) -> SecretRecord:
-        current = self.get_record(secret_id)
+    def rotate(self, secret_id: str, new_plaintext: str, *, tenant_id: str) -> SecretRecord:
+        current = self.get_record(secret_id, tenant_id=tenant_id)
         if current.status == SecretStatus.REVOKED:
             raise ValueError("SECRET_REVOKED")
         rotated = self._encrypt_record(
@@ -575,16 +625,19 @@ class EnvelopeEncryptedSecretProvider:
             name=current.name,
             plaintext=new_plaintext,
             version=current.version + 1,
+            tenant_id=current.tenant_id,
         )
         self._record_store.put(rotated)
         return rotated
 
-    def revoke(self, secret_id: str) -> None:
-        current = self.get_record(secret_id)
+    def revoke(self, secret_id: str, *, tenant_id: str) -> None:
+        current = self.get_record(secret_id, tenant_id=tenant_id)
         current.status = SecretStatus.REVOKED
         self._record_store.put(current)
 
-    def _encrypt_record(self, secret_id: str, name: str, plaintext: str, version: int) -> SecretRecord:
+    def _encrypt_record(
+        self, secret_id: str, name: str, plaintext: str, version: int, tenant_id: str
+    ) -> SecretRecord:
         data_key = os.urandom(32)
         nonce = os.urandom(12)
         ciphertext = AESGCM(data_key).encrypt(nonce, plaintext.encode(), secret_id.encode())
@@ -594,6 +647,7 @@ class EnvelopeEncryptedSecretProvider:
             nonce=base64.urlsafe_b64encode(nonce).decode(),
             ciphertext=base64.urlsafe_b64encode(ciphertext).decode(),
             version=version,
+            tenant_id=tenant_id,
             encrypted_data_key=self._kms_provider.wrap_key(data_key),
         )
 
@@ -622,20 +676,23 @@ class AsyncEnvelopeEncryptedSecretProvider:
         self._kms_provider = kms_provider
         self._record_store = record_store
 
-    async def create_secret(self, name: str, plaintext: str) -> SecretRecord:
+    async def create_secret(self, name: str, plaintext: str, *, tenant_id: str) -> SecretRecord:
+        _require_tenant_id(tenant_id)
         secret_id = f"sec_{uuid4().hex}"
-        record = self._encrypt_record(secret_id=secret_id, name=name, plaintext=plaintext, version=1)
+        record = self._encrypt_record(
+            secret_id=secret_id, name=name, plaintext=plaintext, version=1, tenant_id=tenant_id
+        )
         await self._record_store.put(record)
         return record
 
-    async def get_record(self, secret_id: str) -> SecretRecord:
-        record = await self._record_store.get(secret_id)
+    async def get_record(self, secret_id: str, *, tenant_id: str) -> SecretRecord:
+        record = await self._record_store.get(secret_id, tenant_id=tenant_id)
         if record is None:
             raise ValueError("SECRET_NOT_FOUND")
         return record
 
-    async def unwrap(self, secret_id: str) -> str:
-        record = await self.get_record(secret_id)
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
+        record = await self.get_record(secret_id, tenant_id=tenant_id)
         if record.status == SecretStatus.REVOKED:
             raise ValueError("SECRET_REVOKED")
         return self._decrypt_record(record)
@@ -644,12 +701,14 @@ class AsyncEnvelopeEncryptedSecretProvider:
         self,
         secret_id: str,
         approval: ApprovalState | None,
+        *,
+        tenant_id: str,
     ) -> str:
         _validate_secret_unwrap_approval(secret_id, approval)
-        return await self.unwrap(secret_id)
+        return await self.unwrap(secret_id, tenant_id=tenant_id)
 
-    async def rotate(self, secret_id: str, new_plaintext: str) -> SecretRecord:
-        current = await self.get_record(secret_id)
+    async def rotate(self, secret_id: str, new_plaintext: str, *, tenant_id: str) -> SecretRecord:
+        current = await self.get_record(secret_id, tenant_id=tenant_id)
         if current.status == SecretStatus.REVOKED:
             raise ValueError("SECRET_REVOKED")
         rotated = self._encrypt_record(
@@ -657,16 +716,19 @@ class AsyncEnvelopeEncryptedSecretProvider:
             name=current.name,
             plaintext=new_plaintext,
             version=current.version + 1,
+            tenant_id=current.tenant_id,
         )
         await self._record_store.put(rotated)
         return rotated
 
-    async def revoke(self, secret_id: str) -> None:
-        current = await self.get_record(secret_id)
+    async def revoke(self, secret_id: str, *, tenant_id: str) -> None:
+        current = await self.get_record(secret_id, tenant_id=tenant_id)
         current.status = SecretStatus.REVOKED
         await self._record_store.put(current)
 
-    def _encrypt_record(self, secret_id: str, name: str, plaintext: str, version: int) -> SecretRecord:
+    def _encrypt_record(
+        self, secret_id: str, name: str, plaintext: str, version: int, tenant_id: str
+    ) -> SecretRecord:
         data_key = os.urandom(32)
         nonce = os.urandom(12)
         ciphertext = AESGCM(data_key).encrypt(nonce, plaintext.encode(), secret_id.encode())
@@ -676,6 +738,7 @@ class AsyncEnvelopeEncryptedSecretProvider:
             nonce=base64.urlsafe_b64encode(nonce).decode(),
             ciphertext=base64.urlsafe_b64encode(ciphertext).decode(),
             version=version,
+            tenant_id=tenant_id,
             encrypted_data_key=self._kms_provider.wrap_key(data_key),
         )
 

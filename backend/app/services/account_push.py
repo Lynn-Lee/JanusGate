@@ -41,7 +41,7 @@ class AccountPushTarget:
 
 
 class SecretUnwrapper(Protocol):
-    def unwrap(self, secret_id: str) -> Awaitable[str] | str: ...
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> Awaitable[str] | str: ...
 
 
 class HostKeyApprovalLookup(Protocol):
@@ -359,7 +359,7 @@ class AccountPushWorkerHandler:
             if not trusted:
                 raise ValueError("HOST_KEY_UNAPPROVED")
 
-            plaintext = await _unwrap(self._secrets, target.secret_id)
+            plaintext = await _unwrap(self._secrets, target.secret_id, tenant_id=tenant_id)
             if not is_private_key_secret(plaintext):
                 raise ValueError("ACCOUNT_PUSH_KEY_ONLY")
 
@@ -460,8 +460,8 @@ async def _fail_closed(
     await session.commit()
 
 
-async def _unwrap(secrets: SecretUnwrapper, secret_id: str) -> str:
-    value = secrets.unwrap(secret_id)
+async def _unwrap(secrets: SecretUnwrapper, secret_id: str, *, tenant_id: str) -> str:
+    value = secrets.unwrap(secret_id, tenant_id=tenant_id)
     if hasattr(value, "__await__"):
         return await value
     return str(value)

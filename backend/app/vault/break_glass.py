@@ -16,6 +16,7 @@ from typing import Any, Protocol
 
 from app.core.config import Settings, settings
 from app.policy.schemas import ApprovalState
+from app.rbac.permissions import has_permission
 from app.vault.provider import _approval_scope_includes_secret
 
 
@@ -28,7 +29,7 @@ class BreakGlassTokenStore(Protocol):
 
 
 class BreakGlassSecretProvider(Protocol):
-    async def unwrap(self, secret_id: str) -> str: ...
+    async def unwrap(self, secret_id: str, *, tenant_id: str) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -193,7 +194,7 @@ class BreakGlassAccessService:
             raise ValueError("BREAK_GLASS_TOKEN_NOT_FOUND")
         if consumed.expires_at <= self._now():
             raise ValueError("BREAK_GLASS_TOKEN_EXPIRED")
-        secret = await provider.unwrap(consumed.secret_id)
+        secret = await provider.unwrap(consumed.secret_id, tenant_id=consumed.tenant_id)
         await self._audit_event(
             {
                 "event_type": "vault.break_glass.consumed",
@@ -217,8 +218,7 @@ class BreakGlassAccessService:
 
     @staticmethod
     def _validate_actor(actor: dict[str, Any]) -> None:
-        permissions = {str(item) for item in actor.get("permissions", [])}
-        if "admin" not in permissions and "vault:break-glass" not in permissions:
+        if not has_permission(actor.get("permissions", []), "vault:break-glass"):
             raise ValueError("BREAK_GLASS_PERMISSION_REQUIRED")
 
     @staticmethod

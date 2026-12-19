@@ -18,8 +18,10 @@ cp "$repo_root/docs/site/install.md" "$output_abs/install.md"
 cp "$repo_root/docs/site/admin.md" "$output_abs/admin.md"
 cp "$repo_root/docs/site/admin-screenshots.md" "$output_abs/admin-screenshots.md"
 cp "$repo_root/docs/site/api.md" "$output_abs/api.md"
+cp "$repo_root/docs/site/auth-security.md" "$output_abs/auth-security.md"
 cp "$repo_root/docs/site/runbooks.md" "$output_abs/runbooks.md"
 cp "$repo_root/docs/site/connectors-ssh.md" "$output_abs/connectors-ssh.md"
+cp "$repo_root/docs/site/connectors-trust.md" "$output_abs/connectors-trust.md"
 cp "$repo_root/docs/site/connectors-k8s.md" "$output_abs/connectors-k8s.md"
 cp "$repo_root/docs/site/connectors-db.md" "$output_abs/connectors-db.md"
 cp "$repo_root/docs/site/connectors-graphical.md" "$output_abs/connectors-graphical.md"
@@ -41,6 +43,11 @@ cp "$repo_root/docs/site/cas-auth.md" "$output_abs/cas-auth.md"
 cp "$repo_root/docs/site/passkey-auth.md" "$output_abs/passkey-auth.md"
 cp "$repo_root/docs/site/security-key.md" "$output_abs/security-key.md"
 cp "$repo_root/docs/site/saml-auth.md" "$output_abs/saml-auth.md"
+cp "$repo_root/docs/site/testing.md" "$output_abs/testing.md"
+cp "$repo_root/docs/site/observability.md" "$output_abs/observability.md"
+cp "$repo_root/docs/site/tenant-isolation-rls.md" "$output_abs/tenant-isolation-rls.md"
+cp "$repo_root/docs/site/delivery-status.md" "$output_abs/delivery-status.md"
+cp "$repo_root/docs/site/license-compliance.md" "$output_abs/license-compliance.md"
 mkdir -p "$output_abs/assets"
 cp -R "$repo_root/docs/site/assets/screenshots" "$output_abs/assets/screenshots"
 mkdir -p "$output_abs/fixtures"
@@ -118,8 +125,10 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "admin.md",
     "admin-screenshots.md",
     "api.md",
+    "auth-security.md",
     "runbooks.md",
     "connectors-ssh.md",
+    "connectors-trust.md",
     "connectors-k8s.md",
     "connectors-db.md",
     "connectors-graphical.md",
@@ -140,7 +149,12 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "cas-auth.md",
     "passkey-auth.md",
     "security-key.md",
-    "saml-auth.md"
+    "saml-auth.md",
+    "testing.md",
+    "observability.md",
+    "tenant-isolation-rls.md",
+    "delivery-status.md",
+    "license-compliance.md"
   ]
 }
 JSON

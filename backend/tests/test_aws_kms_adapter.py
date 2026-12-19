@@ -124,12 +124,12 @@ def test_aws_kms_envelope_integrates_with_secret_provider_and_rejects_wrong_key_
         client=client,
     )
     provider = EnvelopeEncryptedSecretProvider(kms_provider=kms)
-    secret = provider.create_secret(name="db-root", plaintext="S3cret!")
-    stored = provider.get_record(secret.id)
+    secret = provider.create_secret(name="db-root", plaintext="S3cret!", tenant_id="tenant-a")
+    stored = provider.get_record(secret.id, tenant_id="tenant-a")
     assert stored.encrypted_data_key is not None
     assert stored.encrypted_data_key.startswith("aws-kms-v1:")
     assert "S3cret!" not in stored.ciphertext
-    assert provider.unwrap(secret.id) == "S3cret!"
+    assert provider.unwrap(secret.id, tenant_id="tenant-a") == "S3cret!"
 
     with pytest.raises(ValueError, match="SECRET_DATA_KEY_INVALID"):
         kms.wrap_key(b"short")

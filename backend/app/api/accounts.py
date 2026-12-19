@@ -30,6 +30,7 @@ from app.models.account import Account, AccountBackup, AccountTemplate, Credenti
 from app.models.asset import Asset
 from app.models.tenancy import Organization, Project, Team
 from app.models.zone import ZoneGateway
+from app.rbac.permissions import require_permission_or_403
 from app.services.account_backup import restore_account_backup
 from app.services.account_gateway_verify import GATEWAY_STATUS_VERIFYING
 from app.services.account_verify import VERIFY_STATUS_VERIFYING
@@ -507,10 +508,7 @@ async def _validate_template_id(
 
 
 def _require_account_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 async def _asset_is_zone_gateway(db: AsyncSession, *, tenant_id: str, asset_id: int) -> bool:

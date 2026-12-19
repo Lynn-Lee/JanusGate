@@ -29,6 +29,7 @@ from app.api.job_center_schemas import (
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.models.job_center import Job, JobExecution, JobPlaybook, JobVariable
+from app.rbac.permissions import require_permission_or_403
 from app.services.automation_worker import AutomationJobQueue, RedisStreamClient
 from app.services.job_center import (
     ADHOC_JOB_TYPE,
@@ -59,10 +60,7 @@ def get_automation_job_queue(
 
 
 def _require_automation_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 @router.get("/playbooks/", response_model=JobPlaybookListResponse)

@@ -35,7 +35,7 @@ class AccountVerifyTarget:
 
 
 class SecretUnwrapper(Protocol):
-    def unwrap(self, secret_id: str) -> Awaitable[str] | str: ...
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> Awaitable[str] | str: ...
 
 
 class SshAccountProbe(Protocol):
@@ -142,7 +142,7 @@ class AccountVerifyWorkerHandler:
             await session.commit()
 
         try:
-            plaintext = await _unwrap(self._secrets, target.secret_id)
+            plaintext = await _unwrap(self._secrets, target.secret_id, tenant_id=tenant_id)
             await self._probe.probe(target=target, secret_plaintext=plaintext)
         except Exception as exc:
             async with self._session_factory() as session:
@@ -191,8 +191,8 @@ class AccountVerifyWorkerHandler:
             await session.commit()
 
 
-async def _unwrap(secrets: SecretUnwrapper, secret_id: str) -> str:
-    value = secrets.unwrap(secret_id)
+async def _unwrap(secrets: SecretUnwrapper, secret_id: str, *, tenant_id: str) -> str:
+    value = secrets.unwrap(secret_id, tenant_id=tenant_id)
     if isinstance(value, str):
         return value
     return await value

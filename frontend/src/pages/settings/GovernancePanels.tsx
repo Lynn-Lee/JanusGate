@@ -1,4 +1,4 @@
-import { Button, Card, Empty, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Button, Card, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -7,8 +7,15 @@ import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
 
 type SettingItem = { key: string; value: boolean | number | string };
 type SettingList = { items: SettingItem[] };
-type LabelRecord = { id: number; name: string; color: string; asset_ids: number[] };
+type LabelBinding = { resource_type: string; resource_id: string };
+type LabelRecord = { id: number; name: string; color: string; asset_ids: number[]; bindings?: LabelBinding[] };
 type LabelList = { items: LabelRecord[]; total: number };
+type LabelResourceType = 'asset' | 'account' | 'session';
+const LABEL_RESOURCE_OPTIONS: { value: LabelResourceType; label: string }[] = [
+  { value: 'asset', label: '资产' },
+  { value: 'account', label: '账号' },
+  { value: 'session', label: '会话' }
+];
 type LeakRecord = { id: number; sha256: string; created_at: string };
 type LeakList = { items: LeakRecord[]; total: number; builtin_count: number };
 type ReportRecord = {
@@ -104,12 +111,87 @@ export function GovernancePreferenceCard() {
   );
 }
 
+function labelIdsForType(record: LabelRecord, type: LabelResourceType): string[] {
+  const bindings = record.bindings ?? [];
+  const fromBindings = bindings.filter((b) => b.resource_type === type).map((b) => b.resource_id);
+  if (type === 'asset' && fromBindings.length === 0 && record.asset_ids.length > 0) {
+    return record.asset_ids.map((id) => String(id));
+  }
+  return fromBindings;
+}
+
+function labelCountForType(record: LabelRecord, type: LabelResourceType): number {
+  if (type === 'asset') return record.asset_ids.length;
+  return (record.bindings ?? []).filter((b) => b.resource_type === type).length;
+}
+
 export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
   const messages = useApiMessage();
   const labels = useApiData(() => api.get<LabelList>('/api/v1/governance/labels/'), []);
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm<{ name: string; color: string }>();
+  const [editLabel, setEditLabel] = useState<LabelRecord | null>(null);
+  const [editForm] = Form.useForm<{ name: string; color: string }>();
+  const [bindingLabel, setBindingLabel] = useState<LabelRecord | null>(null);
+  const [bindingType, setBindingType] = useState<LabelResourceType>('asset');
+  const [bindingIds, setBindingIds] = useState<string[]>([]);
+  const [savingBindings, setSavingBindings] = useState(false);
+
+  const openBindings = (record: LabelRecord) => {
+    setBindingLabel(record);
+    setBindingType('asset');
+    setBindingIds(labelIdsForType(record, 'asset'));
+  };
+
+  const changeBindingType = (type: LabelResourceType) => {
+    setBindingType(type);
+    if (bindingLabel) setBindingIds(labelIdsForType(bindingLabel, type));
+  };
+
+  const saveBindings = async () => {
+    if (!bindingLabel) return;
+    setSavingBindings(true);
+    try {
+      if (bindingType === 'asset') {
+        const assetIds = bindingIds.map((value) => Number(value)).filter((n) => Number.isInteger(n));
+        await api.put(`/api/v1/governance/labels/${bindingLabel.id}/assets`, { asset_ids: assetIds });
+      } else {
+        await api.put(`/api/v1/governance/labels/${bindingLabel.id}/bindings/${bindingType}`, {
+          resource_ids: bindingIds
+        });
+      }
+      messages.success('已保存绑定');
+      setBindingLabel(null);
+      labels.reload();
+    } catch (error) {
+      messages.error(getErrorMessage(error));
+    } finally {
+      setSavingBindings(false);
+    }
+  };
+
+  const saveEdit = async (values: { name: string; color: string }) => {
+    if (!editLabel) return;
+    try {
+      await api.patch(`/api/v1/governance/labels/${editLabel.id}`, values);
+      messages.success('已更新标签');
+      setEditLabel(null);
+      labels.reload();
+    } catch (error) {
+      messages.error(getErrorMessage(error));
+    }
+  };
+
+  const removeLabel = async (record: LabelRecord) => {
+    try {
+      await api.delete(`/api/v1/governance/labels/${record.id}`);
+      messages.success('已删除标签');
+      labels.reload();
+    } catch (error) {
+      messages.error(getErrorMessage(error));
+    }
+  };
 
   const columns: ColumnsType<LabelRecord> = [
     { title: '名称', dataIndex: 'name' },
@@ -118,7 +200,37 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
       dataIndex: 'color',
       render: (color: string) => <Tag color={color}>{color}</Tag>
     },
-    { title: '资产数', render: (_: unknown, record: LabelRecord) => record.asset_ids.length }
+    { title: '资产数', render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'asset') },
+    { title: '账号数', render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'account') },
+    { title: '会话数', render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'session') },
+    ...(canWrite
+      ? [
+          {
+            title: '操作',
+            render: (_: unknown, record: LabelRecord) => (
+              <Space>
+                <Button type="link" onClick={() => openBindings(record)}>
+                  绑定
+                </Button>
+                <Button
+                  type="link"
+                  onClick={() => {
+                    setEditLabel(record);
+                    editForm.setFieldsValue({ name: record.name, color: record.color });
+                  }}
+                >
+                  编辑
+                </Button>
+                <Popconfirm title="删除该标签及其全部绑定？" onConfirm={() => void removeLabel(record)}>
+                  <Button type="link" danger>
+                    删除
+                  </Button>
+                </Popconfirm>
+              </Space>
+            )
+          } as ColumnsType<LabelRecord>[number]
+        ]
+      : [])
   ];
 
   const items = labels.data?.items ?? [];
@@ -173,6 +285,54 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
           </Form.Item>
           <Form.Item label="颜色" name="color" rules={[{ required: true }]}>
             <Input placeholder="#2563eb" />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title="编辑标签"
+        open={editLabel !== null}
+        onCancel={() => setEditLabel(null)}
+        onOk={() => editForm.submit()}
+        destroyOnHidden
+      >
+        <Form form={editForm} layout="vertical" onFinish={(values) => void saveEdit(values)}>
+          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item label="颜色" name="color" rules={[{ required: true }]}>
+            <Input placeholder="#2563eb" />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title={`维护绑定${bindingLabel ? ` · ${bindingLabel.name}` : ''}`}
+        open={bindingLabel !== null}
+        onCancel={() => setBindingLabel(null)}
+        onOk={() => void saveBindings()}
+        okText="保存绑定"
+        confirmLoading={savingBindings}
+        destroyOnHidden
+      >
+        <Form layout="vertical">
+          <Form.Item label="资源类型">
+            <Select
+              aria-label="资源类型"
+              value={bindingType}
+              onChange={(value) => changeBindingType(value as LabelResourceType)}
+              options={LABEL_RESOURCE_OPTIONS}
+            />
+          </Form.Item>
+          <Form.Item label="资源 ID（回车或逗号分隔，按类型整体替换）">
+            <Select
+              mode="tags"
+              aria-label="资源 ID"
+              value={bindingIds}
+              onChange={(values) => setBindingIds(values as string[])}
+              tokenSeparators={[',', ' ']}
+              placeholder={bindingType === 'session' ? '会话 ID' : '数字 ID'}
+              open={false}
+              suffixIcon={null}
+            />
           </Form.Item>
         </Form>
       </Modal>

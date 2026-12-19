@@ -138,7 +138,7 @@ async def test_command_search_route_uses_configured_backend(monkeypatch: pytest.
     response = await search_session_commands(
         query="whoami",
         db=None,  # type: ignore[arg-type]
-        user={"id": "user-1", "tenant_id": "tenant-a", "permissions": ["admin"]},
+        user={"id": "user-1", "tenant_id": "tenant-a", "permissions": ["session-recordings:read"]},
     )
 
     assert response.total == 1

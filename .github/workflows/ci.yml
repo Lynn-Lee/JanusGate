@@ -29,26 +29,57 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    # C-2：真实 PG16 + Redis7 service。镜像 digest 与 docker-compose.yml /
+    # docker-compose.ci.yml 钉扎的一致；凭据/端口与下方 pytest 环境变量对齐。
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        env:
+          POSTGRES_USER: janusgate
+          POSTGRES_PASSWORD: janusgate
+          POSTGRES_DB: janusgate
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U janusgate -d janusgate"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
         with:
+          version: "0.13.1"
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
 
       - name: Install backend system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libldap2-dev libsasl2-dev
 
-      - name: Install backend with dev tools
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+      - name: Check uv.lock is in sync with pyproject
+        run: uv lock --check
+
+      - name: Install backend with dev tools from lockfile
+        # --frozen: 只按 uv.lock 安装，禁止隐式重解析。pip 由 pip-audit 依赖链带入，供其审计环境。
+        run: uv sync --frozen --extra dev
+
+      - name: Expose locked venv tools on PATH
+        run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Validate docs OpenAPI export
         run: cd .. && scripts/export-openapi-json.sh docs/site/openapi.json
@@ -76,12 +107,29 @@ jobs:
       - name: Alembic migration consistency
         run: cd .. && scripts/check-migrations.sh
 
+      - name: Alembic migration consistency on PostgreSQL 16
+        # C-2：对真实 PG16 service 执行 upgrade head → alembic check → downgrade base，
+        # 并校验 GIN 表达式索引/租户列等 PG 专有对象真实建/删（不被方言守卫静默跳过）。
+        env:
+          JANUSGATE_PG_MIGRATION_URL: postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate
+        run: cd .. && scripts/check-migrations.sh
+
       - name: Pytest
         env:
           SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key-32
           DATABASE_URL: postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate
           REDIS_URL: redis://localhost:6379/0
-        run: pytest --cov=app --cov-report=term-missing --cov-fail-under=80
+          # C-2：真实 PG/Redis 集成用例在 CI 必须真实执行；强制开关打开后服务不可用即失败，
+          # 不允许以 skip 通过。Redis 用独立 15 号逻辑库（用例会在其上 FLUSHDB 隔离）。
+          JANUSGATE_REAL_PG_URL: postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate
+          JANUSGATE_REAL_REDIS_URL: redis://localhost:6379/15
+          JANUSGATE_REQUIRE_REAL_SERVICES: "1"
+        run: pytest --cov=app --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=80
+
+      - name: Admin module coverage gate (E-1)
+        # E-1（Q-03）：管理端/协作低覆盖模块的独立行覆盖率门槛，
+        # 消费上一步 pytest 的 coverage.json，不重复跑全量。
+        run: cd .. && scripts/check-admin-coverage.sh backend/coverage.json
 
       - name: Bandit security scan
         run: bandit -q -r app
@@ -95,7 +143,7 @@ jobs:
   frontend-quality:
     name: Frontend quality gates
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: frontend
@@ -122,8 +170,21 @@ jobs:
       - name: Vitest
         run: npm test -- --run
 
+      - name: Vitest coverage thresholds (E-1)
+        # E-1（Q-03）：整体与管理端（src/pages/settings/** 等）覆盖率门槛在
+        # vite.config.ts coverage.thresholds 中强制，低于阈值即失败。
+        run: npm run test:coverage
+
       - name: Production build
         run: npm run build
+
+      - name: Install Playwright chromium (E-1)
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright E2E (E-1)
+        # webServer 以 vite preview 承载生产构建并镜像 nginx 安全头/CSP；
+        # API 由 page.route 契约夹具拦截，不依赖真实后端。
+        run: npm run test:e2e
 
   supply-chain-security:
     name: Phase 5 supply-chain security

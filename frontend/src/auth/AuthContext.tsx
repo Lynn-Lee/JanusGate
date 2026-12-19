@@ -1,8 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiClient } from '../api/client';
 
-const ACCESS_TOKEN_KEY = 'janusgate-access-token';
-const REFRESH_TOKEN_KEY = 'janusgate-refresh-token';
+// C-7（基线 S-08）：access token 只存内存（state + ref），refresh token 由
+// 后端 HttpOnly cookie 承载。本文件不读写 localStorage/sessionStorage 令牌。
+
+export type UserMeOrganization = {
+  id: string;
+  name: string;
+  status: string;
+};
 
 export type UserMe = {
   id: number;
@@ -12,6 +18,10 @@ export type UserMe = {
   is_superuser: boolean;
   totp_enabled: boolean;
   permissions?: string[];
+  menu_permissions?: string[];
+  // E-5d：当前有效激活组织与可访问组织列表（后端 /auth/me 返回）。
+  active_organization_id?: string | null;
+  organizations?: UserMeOrganization[];
 };
 
 type LoginResult = {
@@ -46,6 +56,7 @@ type AuthContextValue = {
   user: UserMe | null;
   api: ApiClient;
   isAuthenticated: boolean;
+  restoring: boolean;
   pendingTwoFa: boolean;
   mfaMethod: string;
   login: (username: string, password: string) => Promise<LoginOutcome>;
@@ -59,47 +70,92 @@ type AuthContextValue = {
   cancelTwoFa: () => void;
   logout: () => Promise<void>;
   setUser: (user: UserMe | null) => void;
+  // E-5d：切换当前激活组织，成功后刷新 /auth/me 更新权限/菜单/当前组织。
+  switchOrganization: (organizationId: string) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState(() => localStorage.getItem(ACCESS_TOKEN_KEY));
+  const [token, setToken] = useState<string | null>(null);
+  const tokenRef = useRef<string | null>(null);
+  const [restoring, setRestoring] = useState(true);
   const [twoFaToken, setTwoFaToken] = useState('');
   const [mfaMethod, setMfaMethod] = useState('totp');
   const [user, setUser] = useState<UserMe | null>(null);
 
+  const saveAccessToken = useCallback((accessToken: string) => {
+    tokenRef.current = accessToken;
+    setToken(accessToken);
+  }, []);
+
+  const clearSession = useCallback(() => {
+    tokenRef.current = null;
+    setToken(null);
+    setTwoFaToken('');
+    setUser(null);
+  }, []);
+
+  const logoutInFlight = useRef<Promise<void> | null>(null);
   const logout = useCallback(() => {
-    const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
+    if (logoutInFlight.current) {
+      return logoutInFlight.current;
+    }
+    const accessToken = tokenRef.current;
     const finish = () => {
-      localStorage.removeItem(ACCESS_TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
-      setToken(null);
-      setTwoFaToken('');
-      setUser(null);
+      clearSession();
+      setMfaMethod('totp');
     };
     if (!accessToken) {
       finish();
       return Promise.resolve();
     }
     const baseUrl = import.meta.env.VITE_API_BASE_URL ?? '';
-    return fetch(`${baseUrl}/api/v1/auth/logout`, {
+    // 后端允许过期 access 登出吊销 sid，并在响应上清 refresh cookie；
+    // 无论成功、失败还是网络异常都清理内存会话。
+    const pending = fetch(`${baseUrl}/api/v1/auth/logout`, {
       method: 'POST',
+      credentials: 'include',
       headers: { Authorization: `Bearer ${accessToken}` }
     })
       .catch(() => undefined)
-      .finally(finish)
+      .finally(() => {
+        finish();
+        logoutInFlight.current = null;
+      })
       .then(() => undefined);
-  }, []);
+    logoutInFlight.current = pending;
+    return pending;
+  }, [clearSession]);
 
   const api = useMemo(
     () =>
       new ApiClient({
-        getToken: () => localStorage.getItem(ACCESS_TOKEN_KEY),
+        getToken: () => tokenRef.current,
+        onTokensRefreshed: (tokens) => {
+          saveAccessToken(tokens.access_token);
+        },
         onUnauthorized: logout
       }),
-    [logout]
+    [logout, saveAccessToken]
   );
+
+  // 初始化：内存没有 access token 时尝试一次 cookie 刷新恢复会话。
+  // restoring 期间路由守卫不跳登录页；失败则回到未登录态。
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .refreshSession()
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setRestoring(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
 
   useEffect(() => {
     if (!token) {
@@ -125,23 +181,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!result.two_fa_token) {
         throw new Error('MFA 登录响应缺少二步验证凭证');
       }
-      localStorage.removeItem(ACCESS_TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
-      setToken(null);
-      setUser(null);
+      clearSession();
       setMfaMethod(result.mfa_method || 'totp');
       setTwoFaToken(result.two_fa_token);
       return { status: 'requires_2fa' };
     }
-    localStorage.setItem(ACCESS_TOKEN_KEY, result.access_token);
-    localStorage.setItem(REFRESH_TOKEN_KEY, result.refresh_token);
     setTwoFaToken('');
     setMfaMethod('totp');
-    setToken(result.access_token);
+    saveAccessToken(result.access_token);
     const currentUser = await api.get<UserMe>('/api/v1/auth/me');
     setUser(currentUser);
     return { status: 'authenticated' };
-  }, [api]);
+  }, [api, clearSession, saveAccessToken]);
 
   const completeExternalTicket = useCallback(async (ticket: string, provider: 'oidc' | 'oauth2' | 'cas' | 'saml'): Promise<LoginOutcome> => {
     const result = await api.post<LoginResult>(`/api/v1/auth/${provider}/exchange`, { ticket });
@@ -149,26 +200,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!result.two_fa_token) {
         throw new Error('无法登录');
       }
-      localStorage.removeItem(ACCESS_TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
-      setToken(null);
-      setUser(null);
+      clearSession();
       setMfaMethod(result.mfa_method || 'totp');
       setTwoFaToken(result.two_fa_token);
       return { status: 'requires_2fa' };
     }
-    if (!result.access_token || !result.refresh_token) {
+    if (!result.access_token) {
       throw new Error('无法登录');
     }
-    localStorage.setItem(ACCESS_TOKEN_KEY, result.access_token);
-    localStorage.setItem(REFRESH_TOKEN_KEY, result.refresh_token);
     setTwoFaToken('');
     setMfaMethod('totp');
-    setToken(result.access_token);
+    saveAccessToken(result.access_token);
     const currentUser = await api.get<UserMe>('/api/v1/auth/me');
     setUser(currentUser);
     return { status: 'authenticated' };
-  }, [api]);
+  }, [api, clearSession, saveAccessToken]);
 
   const completeOidcTicket = useCallback(
     (ticket: string) => completeExternalTicket(ticket, 'oidc'),
@@ -199,14 +245,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         two_fa_token: twoFaToken,
         totp_code: totpCode
       });
-      localStorage.setItem(ACCESS_TOKEN_KEY, result.access_token);
-      localStorage.setItem(REFRESH_TOKEN_KEY, result.refresh_token);
       setTwoFaToken('');
-      setToken(result.access_token);
+      saveAccessToken(result.access_token);
       const currentUser = await api.get<UserMe>('/api/v1/auth/me');
       setUser(currentUser);
     },
-    [api, twoFaToken]
+    [api, twoFaToken, saveAccessToken]
   );
 
   const prepareSecurityKeyLogin = useCallback(async () => {
@@ -227,17 +271,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         two_fa_token: twoFaToken,
         ...assertion
       });
-      if (!result.access_token || !result.refresh_token) {
+      if (!result.access_token) {
         throw new Error('无法登录');
       }
-      localStorage.setItem(ACCESS_TOKEN_KEY, result.access_token);
-      localStorage.setItem(REFRESH_TOKEN_KEY, result.refresh_token);
       setTwoFaToken('');
-      setToken(result.access_token);
+      saveAccessToken(result.access_token);
       const currentUser = await api.get<UserMe>('/api/v1/auth/me');
       setUser(currentUser);
     },
-    [api, twoFaToken]
+    [api, twoFaToken, saveAccessToken]
   );
 
   const cancelTwoFa = useCallback(() => {
@@ -245,12 +287,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMfaMethod('totp');
   }, []);
 
+  const switchOrganization = useCallback(
+    async (organizationId: string) => {
+      await api.post('/api/v1/tenancy/active-organization', { organization_id: organizationId });
+      const currentUser = await api.get<UserMe>('/api/v1/auth/me');
+      setUser(currentUser);
+    },
+    [api]
+  );
+
   const value = useMemo(
     () => ({
       token,
       user,
       api,
       isAuthenticated: Boolean(token),
+      restoring,
       pendingTwoFa: Boolean(twoFaToken),
       mfaMethod,
       login,
@@ -263,9 +315,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeSecurityKeyLogin,
       cancelTwoFa,
       logout,
-      setUser
+      setUser,
+      switchOrganization
     }),
-    [token, user, api, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, completeSamlTicket, verifyTwoFa, prepareSecurityKeyLogin, completeSecurityKeyLogin, cancelTwoFa, logout]
+    [token, user, api, restoring, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, completeSamlTicket, verifyTwoFa, prepareSecurityKeyLogin, completeSecurityKeyLogin, cancelTwoFa, logout, switchOrganization]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

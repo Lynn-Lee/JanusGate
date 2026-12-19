@@ -7,7 +7,10 @@ from urllib.parse import urljoin
 
 import httpx
 
-from app.api.connector_schemas import ConnectorResponse
+from app.api.connector_schemas import (
+    ConnectorEnrollmentTokenResponse,
+    ConnectorResponse,
+)
 from app.connectors.schemas import ConnectorCapability
 
 
@@ -35,9 +38,41 @@ class ConnectorSdkClient:
         self._access_token = access_token
         self._client = http_client or httpx.AsyncClient()
 
-    async def create_connector(
+    async def issue_enrollment_token(
         self,
         *,
+        ttl_seconds: int = 900,
+        connector_name: str | None = None,
+        environment: str | None = None,
+        public_key_fingerprint: str | None = None,
+        mtls_certificate_fingerprint: str | None = None,
+        attestation_nonce: str | None = None,
+        attestation_digest: str | None = None,
+    ) -> ConnectorEnrollmentTokenResponse:
+        """用管理 access_token 签发一次性 enrollment token（明文仅此一次返回）。"""
+        payload: dict[str, Any] = {"ttl_seconds": ttl_seconds}
+        if connector_name is not None:
+            payload["connector_name"] = connector_name
+        if environment is not None:
+            payload["environment"] = environment
+        if public_key_fingerprint is not None:
+            payload["public_key_fingerprint"] = public_key_fingerprint
+        if mtls_certificate_fingerprint is not None:
+            payload["mtls_certificate_fingerprint"] = mtls_certificate_fingerprint
+        if attestation_nonce is not None:
+            payload["attestation_nonce"] = attestation_nonce
+        if attestation_digest is not None:
+            payload["attestation_digest"] = attestation_digest
+
+        response = await self._request(
+            "POST", "/api/v1/connectors/enrollment-tokens", json=payload
+        )
+        return ConnectorEnrollmentTokenResponse.model_validate(response)
+
+    async def enroll(
+        self,
+        *,
+        enrollment_token: str,
         name: str,
         environment: str,
         public_key_fingerprint: str,
@@ -46,7 +81,9 @@ class ConnectorSdkClient:
         attestation_nonce: str | None = None,
         attestation_digest: str | None = None,
     ) -> ConnectorResponse:
+        """凭 enrollment token 注册连接器；不向该路径发送管理 bearer。"""
         payload: dict[str, Any] = {
+            "enrollment_token": enrollment_token,
             "name": name,
             "environment": environment,
             "public_key_fingerprint": public_key_fingerprint,
@@ -59,10 +96,16 @@ class ConnectorSdkClient:
         if attestation_digest is not None:
             payload["attestation_digest"] = attestation_digest
 
-        return await self._request("POST", "/api/v1/connectors/", json=payload)
+        response = await self._request(
+            "POST", "/api/v1/connectors/enroll", json=payload, authenticated=False
+        )
+        return ConnectorResponse.model_validate(response)
 
     async def heartbeat(self, connector_id: int) -> ConnectorResponse:
-        return await self._request("POST", f"/api/v1/connectors/{connector_id}/heartbeat")
+        response = await self._request(
+            "POST", f"/api/v1/connectors/{connector_id}/heartbeat"
+        )
+        return ConnectorResponse.model_validate(response)
 
     async def rotate_key(
         self,
@@ -70,11 +113,12 @@ class ConnectorSdkClient:
         *,
         public_key_fingerprint: str,
     ) -> ConnectorResponse:
-        return await self._request(
+        response = await self._request(
             "POST",
             f"/api/v1/connectors/{connector_id}/rotate-key",
             json={"public_key_fingerprint": public_key_fingerprint},
         )
+        return ConnectorResponse.model_validate(response)
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -85,16 +129,19 @@ class ConnectorSdkClient:
         path: str,
         *,
         json: dict[str, Any] | None = None,
-    ) -> ConnectorResponse:
+        authenticated: bool = True,
+    ) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {self._access_token}"} if authenticated else {}
         response = await self._client.request(
             method,
             self._url(path),
-            headers={"Authorization": f"Bearer {self._access_token}"},
+            headers=headers,
             json=json,
         )
         if response.is_error:
             raise self._error_from_response(response)
-        return ConnectorResponse.model_validate(response.json())
+        parsed: dict[str, Any] = response.json()
+        return parsed
 
     def _url(self, path: str) -> str:
         return urljoin(self._base_url, path.lstrip("/"))

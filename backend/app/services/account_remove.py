@@ -35,7 +35,7 @@ class AccountRemoveTarget:
 
 
 class SecretUnwrapper(Protocol):
-    def unwrap(self, secret_id: str) -> Awaitable[str] | str: ...
+    def unwrap(self, secret_id: str, *, tenant_id: str) -> Awaitable[str] | str: ...
 
 
 class HostKeyApprovalLookup(Protocol):
@@ -154,7 +154,7 @@ class AccountRemoveWorkerHandler:
             )
             if not trusted:
                 raise ValueError("HOST_KEY_UNAPPROVED")
-            plaintext = await _unwrap(self._secrets, target.secret_id)
+            plaintext = await _unwrap(self._secrets, target.secret_id, tenant_id=tenant_id)
             await self._remover.remove(
                 target=target,
                 secret_plaintext=plaintext,
@@ -258,8 +258,8 @@ async def _record_run(
     run.reason = reason
 
 
-async def _unwrap(secrets: SecretUnwrapper, secret_id: str) -> str:
-    value = secrets.unwrap(secret_id)
+async def _unwrap(secrets: SecretUnwrapper, secret_id: str, *, tenant_id: str) -> str:
+    value = secrets.unwrap(secret_id, tenant_id=tenant_id)
     if isinstance(value, str):
         return value
     return await value

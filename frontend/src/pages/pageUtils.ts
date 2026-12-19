@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { App } from 'antd';
 import type { ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { announceStatus } from '../components/LiveRegion';
 
 export function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -35,9 +36,16 @@ export function useApiData<T>(loader: () => Promise<T>, deps: unknown[] = []) {
 
 export function useApiMessage() {
   const { message } = App.useApp();
+  // E-3b：视觉 toast 之外同步播报到全局 aria-live 区，读屏可感知操作反馈。
   return {
-    success: (text: string) => void message.success(text),
-    error: (text: string) => void message.error(text)
+    success: (text: string) => {
+      announceStatus(text);
+      void message.success(text);
+    },
+    error: (text: string) => {
+      announceStatus(text);
+      void message.error(text);
+    }
   };
 }
 

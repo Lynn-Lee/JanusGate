@@ -8,6 +8,8 @@ import { GraphicalReplayView } from '../components/GraphicalReplayView';
 import { ErrorState, LoadingState } from '../components/StatusView';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
 import { GovernanceReportCard } from './settings/GovernancePanels';
+import { SqlReportPanel } from './settings/SqlReportPanel';
+import { canReadReports, canWriteReports } from './settings/permissions';
 import type {
   AuditComplianceReport,
   AuditEvent,
@@ -283,6 +285,8 @@ export function AuditsPage() {
   const navigate = useNavigate();
   const apiMessage = useApiMessage();
   const canRevokeLoginSession = isAuditAdmin(user);
+  const showSqlReports = canReadReports(Boolean(user?.is_superuser), user?.permissions ?? []);
+  const writeSqlReports = canWriteReports(Boolean(user?.is_superuser), user?.permissions ?? []);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
   const [activeTab, setActiveTab] = useState('all');
   const [downloadingCompliance, setDownloadingCompliance] = useState(false);
@@ -500,6 +504,7 @@ export function AuditsPage() {
         </Card>
       </div>
       <GovernanceReportCard />
+      {showSqlReports ? <SqlReportPanel canWrite={writeSqlReports} /> : null}
       <Card>
         <Tabs
           activeKey={activeTab}
@@ -628,13 +633,13 @@ export function AuditsPage() {
         ) : null}
       </Drawer>
       <Modal
-        title={null}
+        title="图形会话重放窗口"
         open={replayRecordingId != null}
         footer={null}
         width="90vw"
         destroyOnHidden
         closable={false}
-        styles={{ body: { padding: 0 } }}
+        styles={{ header: { display: 'none' }, body: { padding: 0 } }}
         onCancel={() => setReplayRecordingId(null)}
       >
         {replayRecordingId != null ? (

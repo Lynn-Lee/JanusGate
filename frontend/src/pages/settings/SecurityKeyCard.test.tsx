@@ -7,7 +7,6 @@ import { WebAuthnFailed } from '../../auth/webauthn';
 import { SecurityKeyCard, registerFailure } from './SecurityKeyCard';
 
 function renderCard() {
-  localStorage.setItem('janusgate-access-token', 'token-1');
   return render(
     <AuthProvider>
       <SecurityKeyCard />

@@ -50,8 +50,11 @@ def test_cas_server_must_be_https_and_username_comes_from_success_xml() -> None:
         "not xml",
         "<cas:serviceResponse xmlns:cas='http://www.yale.edu/tp/cas'><cas:authenticationSuccess>",
         "<?xml version='1.0'?><!DOCTYPE r [<!ENTITY a 'x'>]><r>&a;</r>",
-        # DOCTYPE / 外部 DTD 一律拒绝（字符串预检 + defusedxml 双层）。
+        # DOCTYPE / 外部 DTD 一律拒绝（字符串预检 + defusedxml forbid_dtd 双层）。
         "<?xml version='1.0'?><!DOCTYPE r SYSTEM 'http://evil.test/x.dtd'><r/>",
+        # C-8（第 12 条）：无实体、无外部引用的纯 DOCTYPE 也拒绝（forbid_dtd=True）。
+        "<?xml version='1.0'?><!DOCTYPE r><r/>",
+        "<!DOCTYPE cas:serviceResponse><cas:serviceResponse xmlns:cas='http://www.yale.edu/tp/cas'/>",
     ],
 )
 def test_cas_username_rejects_malformed_or_dtd_xml(body: str) -> None:

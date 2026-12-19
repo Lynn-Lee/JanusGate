@@ -13,6 +13,7 @@ from app.main import app
 from app.models.account import Account
 from app.models.asset import Asset, Platform
 from app.models.tenancy import Organization, Project, Team
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 @pytest.fixture
@@ -56,7 +57,7 @@ def install_user(
         "organization_id": organization_id,
         "team_id": team_id,
         "project_id": project_id,
-        "permissions": permissions,
+        "permissions": list(expand_legacy_admin_permissions(permissions)),
     }
 
 

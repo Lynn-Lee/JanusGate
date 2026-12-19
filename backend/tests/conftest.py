@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 os.environ.setdefault("APP_ENV", "development")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-" + "x" * 48)
+os.environ.setdefault("AUDIT_CHAIN_HMAC_SECRET", "test-audit-chain-hmac-secret-" + "x" * 32)
 os.environ.setdefault(
     "DATABASE_URL",
     "postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate",

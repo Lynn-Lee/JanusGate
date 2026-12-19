@@ -27,7 +27,7 @@
   scripts/phase5-docs-browser-screenshots-smoke.sh
   ```
 
-- capture 模式要求 `frontend/` 环境可解析 Playwright，并会向浏览器 localStorage 注入 `janusgate-access-token` 测试 token 和 `janusgate-doc-screenshot-fixture` 测试数据；前端 dev/test API client 会读取该 fixture 返回脱敏响应，脚本按 `capture_actions` 完成下载报表、加载回放时间线等页面操作，并在截图前校验 `must_show` / `must_not_show`。Playwright 重抓的真实浏览器截图输出到 `docs/site/assets/screenshots/live-screenshots/*.png`，保留现有 SVG 作为静态发布包的脱敏基线证据。
+- capture 模式要求 `frontend/` 环境可解析 Playwright，并会向浏览器 localStorage 注入 `janusgate-doc-screenshot-fixture` 测试数据（含 `/api/v1/auth/token/refresh` 与 `/api/v1/auth/me` 的脱敏响应）；C-7 起不再注入 localStorage 令牌，会话经 fixture 的 cookie 刷新响应在内存中建立。前端 dev/test API client 会读取该 fixture 返回脱敏响应，脚本按 `capture_actions` 完成下载报表、加载回放时间线等页面操作，并在截图前校验 `must_show` / `must_not_show`。Playwright 重抓的真实浏览器截图输出到 `docs/site/assets/screenshots/live-screenshots/*.png`，保留现有 SVG 作为静态发布包的脱敏基线证据。
 - 截图只保留页面状态、列表摘要和安全脱敏结果，不包含 bearer token、license key、signing secret、连接串、私钥或真实客户数据。
 - 每张截图必须能回溯到上表中的 regression source；当 UI 文案或路由变化时，先更新对应测试，再更新本页。
 - 发布包必须包含本页、`assets/screenshots/`、`fixtures/admin-screenshot-data.json` 和 `fixtures/admin-screenshot-archive.json`，使管理员手册、截图证据、OpenAPI、runbook、截图测试数据和真实捕获归档合约可以一起交付。

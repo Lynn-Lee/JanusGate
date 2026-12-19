@@ -12,6 +12,7 @@
 - 控制台内 Guacamole 图形重放：会话/审计列表行「重放」（仅可重放录像显示）。顶栏显示资产·用户·开始时间·协议；底栏播放/暂停、可拖进度、时间、倍速 1x/2x/4x；有审核标记才画刻度。空态「没有可重放的会话」/「暂无可重放内容」；错误「无法重放」。跨租户当不存在（404），不写「没权限」。
 - 相关 API：`GET /api/v1/session-recordings/{id}/graphical-playback`、`graphical-manifest`、`graphical-content`；`GET /api/v1/session-recordings/graphical-replayable`；`GET /api/v1/sessions/{session_id}/graphical-recording`。
 - S3 兼容存储适配器已用 S3Mock 与 MinIO smoke 脚本验证 PUT/GET/hash；认证失败与不可达 fail-closed。
+- 租约保留清理（E-2a）：worker 保留循环只删**终态** `closed/failed/expired` 且 `COALESCE(closed_at, expires_at)` 超窗的 `graphical_session_leases`（默认 30 天 `GRAPHICAL_SESSION_LEASE_RETENTION_SECONDS=2592000`，`0`=禁用），**绝不删** `issued/connecting/active` 非终态租约；分批、多副本幂等、不在启动时扫表。录像元数据 `session_recordings` 属合规/证据表，不默认自动清理。见[操作 Runbook](runbooks.md)「数据保留与容量（E-2a）」。
 
 ## 现场 blocker
 

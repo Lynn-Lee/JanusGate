@@ -35,9 +35,18 @@ services:
       target: runtime
       args:
         BASE_REGISTRY: ${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}
+    # Shared with the one-shot migrate service so both run the same runtime image.
+    image: janusgate-backend:local
     restart: unless-stopped
     env_file: .env
     environment: &janusgate-backend-environment
+      # E-2c（Q-06）：结构化日志默认 text；OTel 默认关闭（endpoint 空=不外发）。
+      # endpoint 是 collector 基地址（非凭据）；生产设置时必须 https://。
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-janusgate}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_TRACES_SAMPLER_RATIO: ${OTEL_TRACES_SAMPLER_RATIO:-1.0}
+      OTEL_TRACES_EXPORT_TIMEOUT_SECONDS: ${OTEL_TRACES_EXPORT_TIMEOUT_SECONDS:-10}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-janusgate}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-janusgate}
       DATABASE_READ_REPLICA_URL: ${DATABASE_READ_REPLICA_URL:-}
       REDIS_URL: redis://redis:6379/0
@@ -84,19 +93,83 @@ services:
       LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:-}
       BREAK_GLASS_TOKEN_STORE: ${BREAK_GLASS_TOKEN_STORE:-memory}
       BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX: ${BREAK_GLASS_TOKEN_REDIS_KEY_PREFIX:-janusgate:break-glass:}
+      # E-2a（Q-07）：三表数据保留清理（worker 进程内循环）。每表保留窗口 0=禁用该表清理；
+      # audit_events/audit_chain_anchors 不自动删除（破坏 hash chain），见 runbooks「数据保留与容量」。
+      RETENTION_CLEANUP_INTERVAL_SECONDS: ${RETENTION_CLEANUP_INTERVAL_SECONDS:-3600}
+      RETENTION_CLEANUP_BATCH_SIZE: ${RETENTION_CLEANUP_BATCH_SIZE:-500}
+      CONNECTOR_ENROLLMENT_TOKEN_RETENTION_SECONDS: ${CONNECTOR_ENROLLMENT_TOKEN_RETENTION_SECONDS:-604800}
+      GRAPHICAL_SESSION_LEASE_RETENTION_SECONDS: ${GRAPHICAL_SESSION_LEASE_RETENTION_SECONDS:-2592000}
+      AUTOMATION_JOB_RUN_RETENTION_SECONDS: ${AUTOMATION_JOB_RUN_RETENTION_SECONDS:-7776000}
     ports:
-      - "8000:8000"
+      # E-2b（Q-06）：默认只发布到回环地址；远程访问显式设置 JANUSGATE_BIND_ADDRESS
+      # 并前置 TLS/反向代理，见 docs/site/install.md「访问入口」。
+      - "${JANUSGATE_BIND_ADDRESS:-127.0.0.1}:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health/ready"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        BASE_REGISTRY: ${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}
+    image: janusgate-frontend:local
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: backend
+      BACKEND_PORT: "8000"
+    ports:
+      - "${JANUSGATE_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  # One-shot schema migration. Runs `alembic upgrade head` on the same runtime
+  # image as backend; backend and worker only start after it exits 0.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+      args:
+        BASE_REGISTRY: ${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}
+    image: janusgate-backend:local
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    env_file: .env
+    environment: *janusgate-backend-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      disable: true
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -125,18 +198,24 @@ services:
       ANSIBLE_RUNTIME_ROOT: /tmp/janusgate-ansible-runtime
       WORKER_HEARTBEAT_FILE: /tmp/janusgate-worker.heartbeat
       WORKER_READY_FILE: /tmp/janusgate-worker.ready
+      # C-8：worker /metrics 默认关闭（WORKER_METRICS_PORT=0）。需要抓取本进程 Prometheus
+      # 计数时显式设置 WORKER_METRICS_PORT（1..65535）并按需发布端口；现场抓取未验收。
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
+      # E-2b：对齐 Helm 探针语义——心跳文件 60s 内存活，就绪文件 45s 内才健康
+      # （Redis 未连上/消费组未就绪时 ready 文件不刷新，容器标记 unhealthy 但不重启）。
       test:
         [
           "CMD",
           "python",
           "-c",
-          "import os,sys,time; p=os.environ['WORKER_HEARTBEAT_FILE']; sys.exit(0 if os.path.isfile(p) and time.time()-os.stat(p).st_mtime<60 else 1)",
+          "import os,sys,time; h=os.environ['WORKER_HEARTBEAT_FILE']; r=os.environ['WORKER_READY_FILE']; ok=lambda p,w: os.path.isfile(p) and time.time()-os.stat(p).st_mtime<w; sys.exit(0 if ok(h,60) and ok(r,45) else 1)",
         ]
       interval: 15s
       timeout: 5s

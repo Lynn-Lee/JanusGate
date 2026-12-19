@@ -17,10 +17,10 @@ from app.models.admin import LicenseConfigurationModel
 from app.models.asset import Asset, Platform
 from app.models.asset_favorite import AssetFavorite
 from app.models.asset_tree import AssetPermissionModel, NodeModel
-from app.models.audit import AuditEventModel
+from app.models.audit import AuditChainAnchor, AuditEventModel
 from app.models.automation import AutomationJobAuditKey, AutomationJobRun
 from app.models.cas import CasProvider
-from app.models.connector import Connector
+from app.models.connector import Connector, ConnectorEnrollmentTokenRecord
 from app.models.endpoint import EndpointModel, EndpointRuleModel
 from app.models.governance import (
     LeakPassword,
@@ -54,6 +54,7 @@ from app.models.webhook import (
     InAppMessage,
     NotificationDelivery,
     NotificationRule,
+    NotificationTemplate,
     SystemMessageSubscription,
     WebhookEndpoint,
 )
@@ -81,6 +82,7 @@ __all__ = [
     "AccountBackup",
     "AccountTemplate",
     "AccountRisk",
+    "AuditChainAnchor",
     "AuditEventModel",
     "CasProvider",
     "AutomationJobAuditKey",
@@ -89,6 +91,7 @@ __all__ = [
     "CommandGroupModel",
     "ConnectMethodAclModel",
     "Connector",
+    "ConnectorEnrollmentTokenRecord",
     "EndpointModel",
     "EndpointRuleModel",
     "DataMaskingRuleModel",
@@ -105,6 +108,7 @@ __all__ = [
     "LoginAclModel",
     "LoginAssetAclModel",
     "NotificationRule",
+    "NotificationTemplate",
     "NodeModel",
     "OidcProvider",
     "OAuth2Provider",

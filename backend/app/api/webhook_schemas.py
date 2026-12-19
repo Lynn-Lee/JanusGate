@@ -1,7 +1,7 @@
 """Schemas for webhook endpoint, notification rule, subscription and inbox APIs."""
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
@@ -113,6 +113,82 @@ class NotificationDeliveryResponse(BaseModel):
 class NotificationDeliveryListResponse(BaseModel):
     items: list[NotificationDeliveryResponse]
     total: int
+
+
+class NotificationTemplateCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=240)
+    event_types: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(min_length=1)
+    channel_types: list[Annotated[str, Field(min_length=1, max_length=32)]] = Field(min_length=1)
+    title_template: str = Field(min_length=1, max_length=240)
+    body_template: str = Field(min_length=1, max_length=4000)
+    status: NotificationRuleStatus = NotificationRuleStatus.ACTIVE
+
+
+class NotificationTemplateUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=240)
+    event_types: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = Field(
+        default=None, min_length=1
+    )
+    channel_types: list[Annotated[str, Field(min_length=1, max_length=32)]] | None = Field(
+        default=None, min_length=1
+    )
+    title_template: str | None = Field(default=None, min_length=1, max_length=240)
+    body_template: str | None = Field(default=None, min_length=1, max_length=4000)
+    status: NotificationRuleStatus | None = None
+
+
+class NotificationTemplateResponse(BaseModel):
+    id: int
+    tenant_id: str
+    name: str
+    description: str
+    event_types: list[str]
+    channel_types: list[str]
+    title_template: str
+    body_template: str
+    status: NotificationRuleStatus
+    created_at: datetime | None
+    updated_at: datetime | None
+
+
+class NotificationTemplateListResponse(BaseModel):
+    items: list[NotificationTemplateResponse]
+    total: int
+
+
+class NotificationTemplatePreviewRequest(BaseModel):
+    title_template: str = Field(min_length=1, max_length=240)
+    body_template: str = Field(min_length=1, max_length=4000)
+    event_type: str = Field(min_length=1, max_length=120)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class NotificationTemplatePreviewResponse(BaseModel):
+    title: str
+    body: str
+
+
+class NotificationDeliveryFailureItem(BaseModel):
+    id: int
+    event_type: str
+    status: NotificationDeliveryStatus
+    attempts: int
+    last_error: str | None
+    updated_at: datetime | None
+
+
+class NotificationDeliveryReportResponse(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    status_counts: dict[str, int]
+    failed_count: int
+    dead_letter_count: int
+    attempts_distribution: dict[str, int]
+    recent_failures: list[NotificationDeliveryFailureItem]
+    items: list[NotificationDeliveryResponse]
 
 
 class SystemMessageSubscriptionCreate(BaseModel):

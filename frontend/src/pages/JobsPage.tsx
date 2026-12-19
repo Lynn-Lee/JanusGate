@@ -171,7 +171,7 @@ export function JobsPage() {
             <Input.TextArea placeholder="---" rows={1} style={{ width: 280 }} />
           </Form.Item>
           <Form.Item>
-            <Button htmlType="submit" type="primary" icon={<PlusOutlined />} loading={creatingPlaybook}>
+            <Button htmlType="submit" type="primary" icon={<PlusOutlined aria-hidden />} loading={creatingPlaybook}>
               创建 Playbook
             </Button>
           </Form.Item>

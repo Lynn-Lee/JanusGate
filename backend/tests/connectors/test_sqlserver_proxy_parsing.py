@@ -459,18 +459,61 @@ def test_tabular_response_maps_rows_info_envchange_and_errors() -> None:
     assert _parse_query_response(error_payload) == ("", "Invalid object name", 1)
     assert _parse_query_response(_done(error=True)) == ("", "", 1)
 
-    # 截断的 LOGINACK / ENVCHANGE / DONE：停止解析，不抛异常。
+    # 截断的 LOGINACK / ENVCHANGE / DONE：显式报 SQLSERVER_PROTOCOL_INVALID，不再静默停止。
     for truncated in (
         bytes([_TOKEN_LOGINACK, 0x01]),
         bytes([_TOKEN_ENVCHANGE, 0x01]),
         bytes([_TOKEN_DONE, 0x00]),
+        # 声明长度越过 payload 边界。
+        bytes([_TOKEN_LOGINACK]) + struct.pack("<H", 99),
+        bytes([_TOKEN_ENVCHANGE]) + struct.pack("<H", 99),
     ):
-        assert _parse_tabular_response(truncated)[:3] == ("", "", 0)
+        with pytest.raises(SqlServerChannelError) as exc:
+            _parse_tabular_response(truncated)
+        assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
 
     for unsupported in (bytes([_TOKEN_NBCROW]), b"\x42"):
         with pytest.raises(SqlServerChannelError) as exc:
             _parse_tabular_response(unsupported)
         assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
+
+
+def test_order_token_is_parsed_not_rejected() -> None:
+    # C-8（第 11 条）：ORDER 令牌（0xA9）按长度跳过，含 ORDER BY 的查询正常返回。
+    from app.connectors.sqlserver_proxy import _TOKEN_ORDER
+
+    order = bytes([_TOKEN_ORDER]) + struct.pack("<H", 2) + struct.pack("<H", 1)
+    payload = (
+        _colmeta(b"\x38")
+        + bytes([_TOKEN_ROW])
+        + struct.pack("<i", 42)
+        + order
+        + _done()
+    )
+    assert _parse_query_response(payload) == ("42", "", 0)
+
+
+def test_order_token_truncation_fails_closed() -> None:
+    from app.connectors.sqlserver_proxy import _TOKEN_ORDER
+
+    for truncated in (
+        bytes([_TOKEN_ORDER, 0x02]),  # 长度字段截断
+        bytes([_TOKEN_ORDER]) + struct.pack("<H", 99),  # 声明长度越界
+        bytes([_TOKEN_ORDER]) + struct.pack("<H", 4) + b"\x01\x00",  # 体不足
+    ):
+        with pytest.raises(SqlServerChannelError) as exc:
+            _parse_tabular_response(truncated)
+        assert _code(exc) == "SQLSERVER_PROTOCOL_INVALID"
+
+
+def test_error_token_short_body_does_not_overread() -> None:
+    # C-8（第 11 条）：ERROR/INFO 体最小 6 字节（number4+state1+class1）；
+    # 4–5 字节畸形体不越界读取，降级为通用消息。
+    for length in (4, 5):
+        body = struct.pack("<H", length) + b"\x00" * length
+        message, end = _parse_error_token(body, 0)
+        assert message == "query failed"
+        assert end == len(body)
 
 
 def test_login_response_requires_loginack_without_errors() -> None:
@@ -616,3 +659,28 @@ async def test_channel_maps_refused_connection_and_runs_script() -> None:
         await channel.close()
     assert [(e.sequence, e.exit_code, e.output_excerpt) for e in events] == [(5, 0, "1")]
     assert sink.events == events
+
+
+@pytest.mark.asyncio
+async def test_channel_order_by_query_returns_rows_with_order_token() -> None:
+    # C-8（第 11 条）：含 ORDER BY 的查询服务器返回 ORDER 令牌，通道正常解析返回行。
+    from app.connectors.sqlserver_proxy import _TOKEN_ORDER
+
+    order = bytes([_TOKEN_ORDER]) + struct.pack("<H", 2) + struct.pack("<H", 1)
+    row = bytes([_TOKEN_ROW]) + struct.pack("<i", 7)
+    replies = [
+        _PRELOGIN_NO_TLS,
+        _pack_tds(_TYPE_TABULAR, _loginack() + _done()),
+        _pack_tds(_TYPE_TABULAR, _colmeta(b"\x38") + row + order + _done()),
+    ]
+    async for port in _scripted_server(replies):
+        channel = await SqlServerQueryChannel.open(
+            SqlServerTarget("127.0.0.1", port, "app", "sa"),
+            SqlServerCredential(password="pw"),
+            policy=_guard(),
+        )
+        sink = _Sink()
+        event = await channel.run_query("SELECT id FROM t ORDER BY id", sink, sequence=0)
+        await channel.close()
+    assert event.exit_code == 0
+    assert event.output_excerpt == "7"

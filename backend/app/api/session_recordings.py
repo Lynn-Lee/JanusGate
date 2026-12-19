@@ -47,6 +47,7 @@ from app.policy.schemas import (
     ResourceRef,
     SubjectRef,
 )
+from app.rbac.permissions import require_permission_or_403
 from app.services.command_search import (
     CommandSearchBackendError,
     ElasticsearchCommandSearchBackend,
@@ -518,10 +519,7 @@ async def _get_active_scoped_connector(
 
 
 def _require_recording_permission(user: dict[str, Any], permission: str) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or permission in permissions:
-        return
-    raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+    require_permission_or_403(user, permission)
 
 
 def _ensure_recording_is_open(recording: SessionRecording) -> None:

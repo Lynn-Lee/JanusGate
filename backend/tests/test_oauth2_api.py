@@ -11,6 +11,7 @@ from app.core.database import get_db, get_read_db
 from app.core.deps import current_user, get_redis
 from app.main import app
 from app.models.user import User
+from app.rbac.permissions import expand_legacy_admin_permissions
 
 
 class ScalarResult:
@@ -100,7 +101,7 @@ def install_admin() -> None:
         "id": 1,
         "username": "admin",
         "tenant_id": "default",
-        "permissions": ["admin"],
+        "permissions": list(expand_legacy_admin_permissions(["admin"])),
     }
 
 

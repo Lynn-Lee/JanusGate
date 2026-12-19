@@ -14,6 +14,21 @@ def test_parse_redis_node_urls_requires_host_and_port() -> None:
     ]
 
 
+def test_create_redis_client_single_sets_socket_timeout() -> None:
+    # C-8（S-13）：单机模式也必须设 socket_timeout，与 sentinel/cluster 一致。
+    settings = Settings(
+        SECRET_KEY="test-secret-key-test-secret-key-32",
+        REDIS_MODE="single",
+        REDIS_URL="redis://localhost:6379/0",
+        REDIS_SOCKET_TIMEOUT_SECONDS=2.5,
+        _env_file=None,
+    )
+    client = create_redis_client(settings=settings)
+    kwargs = client.connection_pool.connection_kwargs
+    assert kwargs["socket_timeout"] == 2.5
+    assert kwargs["decode_responses"] is True
+
+
 def test_create_redis_client_uses_sentinel_master() -> None:
     calls: dict[str, Any] = {}
 

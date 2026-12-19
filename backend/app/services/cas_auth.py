@@ -40,7 +40,7 @@ def parse_cas_username(body: str) -> str:
     if "<!doctype" in lowered or "<!entity" in lowered:
         raise ValueError("CAS_RESPONSE_INVALID")
     try:
-        root = DefusedET.fromstring(text)
+        root = DefusedET.fromstring(text, forbid_dtd=True)
     except (DefusedET.ParseError, DefusedXmlException) as exc:
         raise ValueError("CAS_RESPONSE_INVALID") from exc
     success = root.find("cas:authenticationSuccess", CAS_NS)

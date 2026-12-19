@@ -2,7 +2,9 @@
 
 不建表。会话键 ``login-session:{sid}``，租户索引 ``login-session-index:{tenant}``，
 吊销键 ``jwt:revoked-sid:{sid}``。TTL 与 refresh 寿命相同。刷新成功时把会话键和
-租户索引顺延到新 refresh 的寿命；键已经不在时按用户和租户补登记。
+租户索引顺延到新 refresh 的寿命；键已经不在时按用户和租户补登记。刷新轮换用
+``jwt:blacklist:{jti}`` 的 ``SET NX`` 原子拉黑旧 refresh；重用已拉黑的旧 refresh
+按重用检测吊销整个 ``sid``。
 
 集群模式下会话键和黑名单键不在同一个 slot，列表和吊销检查都按 key 分开 GET，
 不用 MGET。单机模式把黑名单和 sid 吊销合并成一次 pipeline。
@@ -10,6 +12,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -28,6 +31,9 @@ from app.models.user import User
 LOGIN_SESSION_PREFIX = "login-session:"
 LOGIN_SESSION_INDEX_PREFIX = "login-session-index:"
 REVOKED_SID_PREFIX = "jwt:revoked-sid:"
+# TOTP 全局防重放键（C-8）：用户 ID + 验证码摘要，不存明文码。TTL 覆盖 ±1 时间窗。
+TOTP_REPLAY_PREFIX = "totp:used:"
+TOTP_REPLAY_TTL_SECONDS = 90
 ATTEMPTED_USERNAME_LIMIT = 120
 USER_AGENT_LIMIT = 300
 
@@ -299,6 +305,21 @@ async def read_token_block_flags(redis: Redis, *, jti: str, sid: str | None) -> 
     return blacklisted is not None, revoked is not None
 
 
+async def consume_refresh_jti(redis: Redis, *, jti: str) -> bool:
+    """原子拉黑一枚 refresh 的 ``jti``（``SET NX``，TTL 与 refresh 寿命相同）。
+
+    首次消费返回 True；键已存在（已轮换或已拉黑）返回 False，调用方按重用处理。
+    单键写入，集群模式下不跨 slot。Redis 故障抛出 ``LoginSessionUnavailableError``，
+    调用方不得签发新令牌。
+    """
+
+    try:
+        consumed = await redis.set(f"jwt:blacklist:{jti}", "1", ex=session_ttl_seconds(), nx=True)
+    except _REDIS_DOWN as exc:
+        raise LoginSessionUnavailableError from exc
+    return bool(consumed)
+
+
 def _anonymous_actor(*, username: str, tenant_id: str) -> dict[str, Any]:
     return {
         "id": "anonymous",
@@ -435,3 +456,78 @@ async def record_session_revoked(
         message_id=sid,
         job_type="auth.session.revoked",
     )
+
+
+async def record_refresh_reused(*, actor: dict[str, Any], sid: str, ip: str) -> None:
+    """refresh 重用检测审计（activity）。不记令牌原文；审计写失败不影响 401 拒绝。
+
+    ``sid`` 为空（不带 sid 的旧 refresh）时不写 ``session_id``，metadata 的 sid 留空。
+    """
+
+    await write_audit_after_commit(
+        record_typed_event(
+            category=AuditCategory.activity,
+            payload=TypedAuditLogCreate(
+                event_type="auth.refresh.reused",
+                action="auth.refresh.reused",
+                resource_type="user",
+                resource_id=str(actor.get("id") or "anonymous"),
+                session_id=sid or None,
+                severity=AuditSeverity.medium,
+                message="检测到 refresh token 重用",
+                metadata={"sid": sid, "ip": ip, "status": "failed"},
+            ),
+            actor=actor,
+        ),
+        message_id=sid,
+        job_type="auth.refresh.reused",
+    )
+
+
+async def consume_totp_replay(redis: Redis, *, user_id: int, code: str) -> bool:
+    """TOTP 全局防重放（C-8，基线 S-12 第 43 条剩余）。
+
+    仅在数学校验通过后调用：以 ``SET NX EX`` 原子标记「用户 + 验证码摘要」，
+    TTL 覆盖 ±1 时间窗（90 秒）。首次使用返回 True；窗口内重放/并发返回 False。
+    键不含明文验证码。Redis 不可用抛 ``LoginSessionUnavailableError``，调用方
+    fail-closed 不签发/不放行。失败码不调用本函数（可重试）。
+    """
+
+    digest = hashlib.sha256(f"{user_id}:{code}".encode()).hexdigest()
+    key = f"{TOTP_REPLAY_PREFIX}{user_id}:{digest}"
+    try:
+        first = await redis.set(key, "1", ex=TOTP_REPLAY_TTL_SECONDS, nx=True)
+    except _REDIS_DOWN as exc:
+        raise LoginSessionUnavailableError from exc
+    return bool(first)
+
+
+async def revoke_other_user_sessions(
+    redis: Redis, *, user_id: int, tenant_id: str, keep_sid: str
+) -> int:
+    """清理该用户其它登录会话键并从租户索引移除，保留 ``keep_sid``（C-8 第 30 条）。
+
+    只删 ``user_id`` 与 ``tenant_id`` 都匹配的会话，不误删其它用户/租户。仅在 DB
+    提交成功后调用；Redis 失败抛 ``LoginSessionUnavailableError``，由调用方记日志，
+    不破坏截止线与登记成功语义。返回清理掉的会话数。
+    """
+
+    members = await _index_members(redis, tenant_id)
+    removed = 0
+    for sid in members:
+        if sid == keep_sid:
+            continue
+        session = await load_login_session(redis, sid)
+        if session is None:
+            await _index_remove(redis, tenant_id, sid)
+            continue
+        if str(session.get("user_id")) != str(user_id):
+            continue
+        if str(session.get("tenant_id") or "") != tenant_id:
+            continue
+        delete = getattr(redis, "delete", None)
+        if delete is not None:
+            await delete(session_key(sid))
+        await _index_remove(redis, tenant_id, sid)
+        removed += 1
+    return removed

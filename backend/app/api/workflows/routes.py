@@ -34,6 +34,7 @@ from app.core.database import AsyncSessionLocal, get_db, get_read_db
 from app.core.deps import current_user
 from app.policy.decision import PolicyDecisionService
 from app.policy.schemas import PolicyDecisionRequest, PolicyDecisionResponse
+from app.rbac.permissions import require_permission_or_403
 from app.services.http_public_error import CLIENT_PUBLIC_ERROR_CODES, client_public_error
 from app.services.safe_exception import log_redacted_exception
 from app.workflows.audit import WorkflowAuditSink
@@ -480,10 +481,7 @@ def _public_detail(message: str, exc: BaseException) -> str:
 
 
 def _require_workflow_admin_permission(user: dict[str, Any]) -> None:
-    permissions = user.get("permissions", [])
-    if "admin" in permissions or "workflow:admin" in permissions:
-        return
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="缺少权限: workflow:admin")
+    require_permission_or_403(user, "workflow:admin")
 
 
 @router.post(
