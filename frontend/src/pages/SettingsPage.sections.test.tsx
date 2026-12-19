@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { fullPageAsyncTimeout, warmPageModules } from '../test/warmPages';
 
 // E-3b：Settings 分区导航——按权限显隐、键盘可达、aria-controls/aria-current、
 // 滚动定位到分区首卡，且既有卡片渲染不回归。
@@ -71,6 +72,12 @@ const ALL_SECTIONS = [
   '用户组管理',
   '网域与 ACL'
 ];
+
+fullPageAsyncTimeout();
+
+beforeAll(async () => {
+  await warmPageModules();
+}, 30_000);
 
 beforeEach(() => {
   localStorage.clear();

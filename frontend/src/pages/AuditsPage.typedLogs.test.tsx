@@ -1,7 +1,8 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { fullPageAsyncTimeout, warmPageModules } from '../test/warmPages';
 import type { AuditEvent } from './types';
 
 const user = {
@@ -206,6 +207,12 @@ function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; jo
     })
   );
 }
+
+fullPageAsyncTimeout();
+
+beforeAll(async () => {
+  await warmPageModules();
+}, 30_000);
 
 beforeEach(() => {
   localStorage.clear();

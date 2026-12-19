@@ -1,7 +1,8 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { fullPageAsyncTimeout, warmPageModules } from '../test/warmPages';
 
 // E-3b：AssetsPage 管理/连接切换控件可访问名称与当前态，仅图标控件有名称。
 
@@ -53,6 +54,12 @@ function installFetch() {
     })
   );
 }
+
+fullPageAsyncTimeout();
+
+beforeAll(async () => {
+  await warmPageModules();
+}, 30_000);
 
 beforeEach(() => {
   localStorage.clear();

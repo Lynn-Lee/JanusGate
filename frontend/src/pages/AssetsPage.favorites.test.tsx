@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { fullPageAsyncTimeout, warmPageModules } from '../test/warmPages';
 
 const viewer = {
   id: 7,
@@ -78,6 +79,12 @@ function installFetch(options?: {
   });
   return calls;
 }
+
+fullPageAsyncTimeout();
+
+beforeAll(async () => {
+  await warmPageModules();
+}, 30_000);
 
 beforeEach(() => {
   localStorage.clear();

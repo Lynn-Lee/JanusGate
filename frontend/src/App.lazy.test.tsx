@@ -1,6 +1,5 @@
 import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import App from './App';
 
 // E-3a：用受控 Promise 替换页面模块，确定性验证 React.lazy + Suspense 的
 // 可访问 fallback、按路由独立加载（未访问路由不触发模块加载）与解析后渲染。
@@ -12,7 +11,7 @@ const mocks = vi.hoisted(() => {
     });
     return { promise, resolve: (module: Record<string, unknown>) => resolve(module), calls: 0 };
   };
-  return { assets: make(), settings: make() };
+  return { assets: make(), settings: make(), make };
 });
 
 vi.mock('./pages/AssetsPage', () => {
@@ -59,12 +58,19 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.restoreAllMocks();
+  // 每用例重置模块注册表并换新鲜受控 Promise：mock 工厂只在该注册表内首次
+  // 导入时执行，calls 才真实反映「本用例触发了该模块加载」。否则共享注册表下
+  // 工厂早已执行过，calls===0 断言在 shuffle 顺序（/assets 先跑）下变空真。
+  vi.resetModules();
+  mocks.assets = mocks.make();
+  mocks.settings = mocks.make();
 });
 
 describe('路由级懒加载（E-3a）', () => {
   it('/settings 懒加载：可访问 fallback，解析后渲染设置页，且不加载未访问的资产模块', async () => {
     installFetch();
     history.pushState(null, '', '/settings');
+    const { default: App } = await import('./App');
     render(<App />);
 
     const fallback = await screen.findByRole('status');
@@ -84,6 +90,7 @@ describe('路由级懒加载（E-3a）', () => {
   it('/assets 懒加载：fallback 解析后渲染资产页', async () => {
     installFetch();
     history.pushState(null, '', '/assets');
+    const { default: App } = await import('./App');
     render(<App />);
 
     expect(await screen.findByRole('status')).toHaveTextContent('页面加载中…');
@@ -97,6 +104,7 @@ describe('路由级懒加载（E-3a）', () => {
   it('登录页保留入口同步加载，不出现路由懒加载 fallback', async () => {
     installFetch(false);
     history.pushState(null, '', '/login');
+    const { default: App } = await import('./App');
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '登录 JanusGate' })).toBeInTheDocument();

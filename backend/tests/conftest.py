@@ -6,6 +6,7 @@ non-production key so local/unit test runs do not depend on a developer .env fil
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -24,12 +25,12 @@ os.environ.setdefault(
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 
 
+from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from app.api.audits.service import audit_service, repository  # noqa: E402
 from app.core.database import Base  # noqa: E402
@@ -48,21 +49,40 @@ def reset_app_state() -> None:
     app.dependency_overrides.clear()
 
 
+@pytest.fixture(scope="session")
+def audit_schema_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """会话级一次性建好 schema 模板；每测试复制文件远比每测试 create_all 便宜。"""
+    template = tmp_path_factory.mktemp("audit-schema") / "audit-template.db"
+    engine = create_engine(f"sqlite:///{template}")
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        engine.dispose()
+    return template
+
+
 @pytest.fixture(autouse=True)
-async def audit_db() -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
-    """给每个测试一套隔离的内存 sqlite 审计账本（StaticPool 单连接共享）。
+async def audit_db(
+    tmp_path: Path, audit_schema_template: Path
+) -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
+    """给每个测试一套隔离的文件 sqlite 审计账本（每会话独立连接）。
 
     AuditService 自管读写会话，这里把它的读/写 session_factory 都换成本引擎的工厂，
-    从而与各测试自己的 `get_db`/`get_read_db` 覆盖完全解耦——审计读写永远落在本引擎，
-    等价于旧版「随处可用的内存审计仓库」。
+    从而与各测试自己的 `get_db`/`get_read_db` 覆盖完全解耦——审计读写永远落在本引擎。
+
+    不能用 StaticPool 内存库：并发 AsyncSession 共享同一条 DBAPI 连接时，事务状态
+    互相可见，一方 commit 后的 refresh/close（含连接归还 reset ROLLBACK）会抹掉另一
+    方已 flush 未 commit 的写入，令 post-commit refresh 找不到行（偶发
+    InvalidRequestError）。文件库让每个会话拿独立连接，与生产 PG 语义一致；
+    timeout 让并发写按 SQLite 忙等串行化而不是直接报 database is locked。
+    schema 来自会话级模板文件复制，避免每测试重复 create_all 的开销。
     """
+    db_path = tmp_path / "audit-ledger.db"
+    shutil.copyfile(audit_schema_template, db_path)
     engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+        f"sqlite+aiosqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
     )
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     original_write = audit_service._session_factory

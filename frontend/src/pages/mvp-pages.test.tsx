@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { fullPageAsyncTimeout, warmPageModules } from '../test/warmPages';
 
 const user = { id: 1, username: 'admin', display_name: '管理员', email: 'admin@example.com', is_superuser: true, totp_enabled: false, menu_permissions: ['dashboard', 'assets', 'accounts', 'sessions', 'audits', 'workflows', 'tenancy', 'rbac', 'settings'] };
 const asset = { id: 1, name: '生产 SSH 主机', address: '10.0.0.10', platform_id: 1, port: 22, username: 'root', is_active: true, description: '核心主机', created_at: '2026-07-01T00:00:00Z' };
@@ -296,6 +297,12 @@ function installFetch() {
     return Response.json(session);
   });
 }
+
+fullPageAsyncTimeout();
+
+beforeAll(async () => {
+  await warmPageModules();
+}, 30_000);
 
 beforeEach(() => {
   localStorage.clear();

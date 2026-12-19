@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { fullPageAsyncTimeout, warmPageModules } from './test/warmPages';
 
 const ALL_MENUS = ['dashboard', 'assets', 'accounts', 'sessions', 'audits', 'workflows', 'tenancy', 'rbac', 'settings'];
 
@@ -58,6 +59,12 @@ function mockFetch() {
     return Response.json({ detail: `Unhandled ${method} ${url}` }, { status: 404 });
   });
 }
+
+fullPageAsyncTimeout();
+
+beforeAll(async () => {
+  await warmPageModules();
+}, 30_000);
 
 beforeEach(() => {
   localStorage.clear();
