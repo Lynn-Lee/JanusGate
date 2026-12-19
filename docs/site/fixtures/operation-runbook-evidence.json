@@ -22,7 +22,7 @@
         "Helm revision"
       ],
       "secret_handling": [
-        "Do not print SECRET_KEY, DATABASE_URL, Redis password, license key, or signing secret."
+        "Do not print SECRET_KEY, DATABASE_URL, Redis password, or signing secret."
       ]
     },
     {
@@ -112,7 +112,7 @@
         "cleanup confirmation"
       ],
       "secret_handling": [
-        "Do not print SECRET_KEY, DATABASE_URL, DATABASE_READ_REPLICA_URL, Redis passwords, license keys, signing secrets, bearer tokens, private keys, or customer data."
+        "Do not print SECRET_KEY, DATABASE_URL, DATABASE_READ_REPLICA_URL, Redis passwords, signing secrets, bearer tokens, private keys, or customer data."
       ]
     }
   ]

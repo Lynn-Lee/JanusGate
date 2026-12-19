@@ -501,7 +501,7 @@ async def test_real_pg_migrated_schema_has_key_objects(real_env: SimpleNamespace
             ).scalar_one()
             assert anchor_unique == 1
             head = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-            assert head == "e5d1a2b3c4d5"
+            assert head == "e6b1a2b3c4d5"
             sql_text_nullable = (
                 await conn.execute(
                     text(
@@ -901,8 +901,8 @@ async def _field_rotation_scenario(
     assert len(stored_totp) <= column_width
     assert stored_oidc.startswith("v1:beta:")
     assert decrypt_field(stored_oidc) == provider_secret
-    # C-4/C-5 不新增迁移；E-5d 新增 e5d1a2b3c4d5 后唯一 head 为 e5d1a2b3c4d5。
-    assert head == "e5d1a2b3c4d5"
+    # C-4/C-5 不新增迁移；E-6b 新增 e6b1a2b3c4d5（删 license_configurations）后唯一 head 为 e6b1a2b3c4d5。
+    assert head == "e6b1a2b3c4d5"
 
     again = await rotate_field_encryption(factory, batch_size=1)
     assert again.total_rotated == 0

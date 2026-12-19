@@ -16,13 +16,6 @@
   ],
   "evidence": [
     {
-      "id": "admin-settings-license-summary",
-      "route": "/settings",
-      "artifact": "assets/screenshots/admin-settings-license-summary.svg",
-      "live_artifact": "assets/screenshots/live-screenshots/admin-settings-license-summary.png",
-      "regression_source": "frontend/src/pages/mvp-pages.test.tsx"
-    },
-    {
       "id": "admin-audits-soc2-export",
       "route": "/audits",
       "artifact": "assets/screenshots/admin-audits-soc2-export.svg",

@@ -5,11 +5,11 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 ## 导航
 
 - [安装手册](install.md)：本地 Docker Compose、Helm 安装、密钥和回滚入口。
-- [管理员手册](admin.md)：登录后常用管理面、License / Edition 摘要、审计和运行门禁。
-- [管理员截图证据](admin-screenshots.md)：管理控制台关键截图点、脱敏截图文件、脱敏要求、真实截图归档合约和回归测试来源，当前覆盖 License、审计报表、会话回放、Tenancy、账号轮换和 SSH CA。
+- [管理员手册](admin.md)：登录后常用管理面、审计和运行门禁。
+- [管理员截图证据](admin-screenshots.md)：管理控制台关键截图点、脱敏截图文件、脱敏要求、真实截图归档合约和回归测试来源，当前覆盖审计报表、会话回放、Tenancy、账号轮换和 SSH CA。
 - [API 文档](api.md)：稳定 API 分组、OpenAPI 导出和前端/集成方消费方式。
 - [认证安全](auth-security.md)：C-7 令牌存储评审（access 内存 + refresh HttpOnly Cookie）、Cookie 属性与 CSRF、后端 CSP/安全响应头、菜单权限收敛与路由守卫、部署要求与残余风险。
-- [操作 Runbook](runbooks.md)：发布、多副本 smoke、回滚、密钥处理、License 运营和运行时告警演练清单；配套 `fixtures/operation-runbook-evidence.json`、`fixtures/license-operations-evidence.json` 与 `fixtures/runtime-alert-evidence.json` 固定操作证据归档字段。
+- [操作 Runbook](runbooks.md)：发布、多副本 smoke、回滚、密钥处理和运行时告警演练清单；配套 `fixtures/operation-runbook-evidence.json` 与 `fixtures/runtime-alert-evidence.json` 固定操作证据归档字段。
 - [SSH 连接器通道](connectors-ssh.md)：#t69 已合入的 SSH / SFTP / PTY 通道、安全约束（P0#7/15/16/17）和命令事件入库端点。
 - [连接器信任模型](connectors-trust.md)：C-6 一次性 enrollment token 签发/注册强制、摘要存储与原子消费、mTLS 指纹与 attestation 绑定、稳定错误码与 SDK 用法。
 - [K8s 连接器通道](connectors-k8s.md)：#t72 `exec` / 交互 PTY / `attach`（WebSocket `v4.channel.k8s.io`）的 namespace 与容器建连前强制、TLS 强校验、凭据仅内存、会话级审计摘要。
@@ -35,14 +35,14 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 - [SAML2 登录](saml-auth.md)：#t76 的 SAML2 断言验签，IdP 必须 HTTPS，只绑定已有用户。
 - [测试指南](testing.md)：E-1 的 Playwright E2E（契约夹具、CSP 下加载）、前端整体与管理端覆盖率门槛、后端管理端模块覆盖率脚本与 CI wiring。
 - [可观测性](observability.md)：E-2c 的结构化 JSON 日志（LOG_FORMAT/trace 关联）、OpenTelemetry 追踪（OTLP HTTP、默认关闭、低敏属性）、Loki/Promtail 样例与标签/保留/脱敏约定、与 Prometheus 指标的关系。
-- [租户隔离与 RLS 评估](tenant-isolation-rls.md)：E-4c 的应用层租户隔离现状盘点（80 表/72 带 tenant_id）、PostgreSQL RLS 策略草案与连接上下文、sqlite/迁移兼容、灰度回滚与分阶段路线；仅评估未实施，完整 ADR 见 `docs/architecture/14-postgres-rls-tenant-isolation-assessment.md`。
+- [租户隔离与 RLS 评估](tenant-isolation-rls.md)：E-4c 的应用层租户隔离现状盘点（80 表/73 带 tenant_id，E-6b 删 license_configurations 后）、PostgreSQL RLS 策略草案与连接上下文、sqlite/迁移兼容、灰度回滚与分阶段路线；仅评估未实施，完整 ADR 见 `docs/architecture/14-postgres-rls-tenant-isolation-assessment.md`。
 - [交付状态看板](delivery-status.md)：E-6a 的人工可读快照——代码侧完成度与可交付/现场验收完成度双口径、切片状态汇总、功能域等价口径、验证快照与可复现命令、已知边界与现场未验收项；权威状态仍以研发任务书为准。
-- [许可合规与待决策事项](license-compliance.md)：E-6a 的许可现状事实清单（根 LICENSE GPLv3 与 JumpServer 历史、独立重写、#t58 Edition/License 技术能力边界、包元数据缺口、第三方依赖审查待办）与待法务/产品决策事项；不构成法律意见或定案，E-6b blocked。
+- [许可合规与待决策事项](license-compliance.md)：E-6b 的产品负责人书面决策（2026-12-18，直接开源、Apache-2.0、下线 #t58 商业授权）、许可落地事实清单（LICENSE/NOTICE/包元数据/删表迁移）与未完成法务事项（依赖许可审查、JumpServer 历史/商标/版权归属）；不构成法律意见。
 
 ## 版本边界
 
 - 研发路线图仍以 `docs/architecture/10-master-evaluation-and-roadmap.md` 为唯一权威来源。
 - API 契约仍以 `docs/api-contract.md` 为稳定契约来源。
 - OpenAPI JSON 由 `scripts/export-openapi-json.sh` 从 FastAPI 应用导出，避免手写 schema 漂移。
-- 静态站点发布包由 `scripts/build-docs-site.sh dist/docs-site` 生成，包含本目录 Markdown、管理员截图资产、截图 fixture、真实截图归档合约、操作 runbook evidence manifest、license operations evidence manifest、runtime alert evidence manifest、`openapi.json` 和 `manifest.json`。
+- 静态站点发布包由 `scripts/build-docs-site.sh dist/docs-site` 生成，包含本目录 Markdown、管理员截图资产、截图 fixture、真实截图归档合约、操作 runbook evidence manifest、runtime alert evidence manifest、`openapi.json` 和 `manifest.json`。
 - 管理员截图证据由 `scripts/phase5-docs-browser-screenshots-smoke.sh` 做 CI wiring smoke；显式设置 `JANUSGATE_CAPTURE_DOC_SCREENSHOTS=1` 后可在具备 Playwright 的前端环境注入 fixture、执行页面操作、校验截图合约并捕获真实浏览器 PNG 截图到 `docs/site/assets/screenshots/live-screenshots/`。

@@ -45,12 +45,12 @@ PostgreSQL Row-Level Security（RLS）可以把租户边界下沉到数据库，
 ### 2.2 数据库表清单（模型元数据实测）
 
 以 `app.core.database.Base.metadata` 实测（锁定环境导入全部模型枚举）：
-**共 81 张表；73 张带 `tenant_id`，8 张不带**（E-4c 评估时实测 80/72/8；E-5a 新增
-`notification_templates` 后为 81/73/8，本清单已同步）。73 张带 `tenant_id` 的表全部为
+**共 80 张表；73 张带 `tenant_id`，7 张不带**（E-4c 评估时实测 80/72/8；E-5a 新增
+`notification_templates` 后为 81/73/8；E-6b 删除 `license_configurations` 后为 80/73/7，本清单已同步）。73 张带 `tenant_id` 的表全部为
 `String(64) NOT NULL` 且带索引（无 nullable、无缺索引者，脚本实测）。
 迁移链与模型一致性由 `scripts/check-migrations.sh` 门禁保证（sqlite 默认路径 +
-可选真实 PG 路径），唯一 head `e5a1a2b3c4d5`、48 versions（E-4c 评估时为
-`c6v1a2b3c4d5`/47 versions；E-5a 模板迁移接在 c6v1 后）。
+可选真实 PG 路径），当前唯一 head `e6b1a2b3c4d5`、51 versions（E-4c 评估时为
+`c6v1a2b3c4d5`/47 versions；E-6b 删 license_configurations 迁移接在 e5d1 后）。
 
 **带 `tenant_id` 的 73 张表**（按字母序）：
 
@@ -76,14 +76,13 @@ user_groups, user_preferences, users, webhook_endpoints,
 workflow_requests, zone_gateways, zones
 ```
 
-**不带 `tenant_id` 的 8 张表**（逐张分类与证据）：
+**不带 `tenant_id` 的 7 张表**（逐张分类与证据）：
 
 | 表 | 分类 | 处理方式 | 证据 |
 |----|------|----------|------|
 | `platforms` | 全局共享目录（连接平台定义） | 跨租户只读共享，无行归属 | `backend/app/models/asset.py:14` |
 | `protocols` | 全局共享目录（协议定义） | 同上 | `backend/app/models/protocol.py:16` |
 | `platform_protocols` | 全局共享关联（平台↔协议） | 同上 | `backend/app/models/protocol.py:34` |
-| `license_configurations` | 全局部署配置（License） | 部署级单例，平台管理员维护 | `backend/app/models/admin.py:11` |
 | `tenants` | 租户目录本身 | `id` 即 tenant_id 字符串，是隔离的根 | `backend/app/models/tenancy.py:80` |
 | `api_keys` | 用户子表 | 经 `user_id` FK 归属 `users`（users 带 tenant_id），租户边界间接传递 | `backend/app/models/user.py:56`（FK 在 62 行） |
 | `password_history` | 用户子表 | 同上，`user_id` FK CASCADE | `backend/app/models/user.py:75`（FK 在 79 行） |
@@ -200,8 +199,8 @@ COMMENT ON POLICY tenant_isolation ON assets IS
 `sessions` 等敏感表优先。审计链的 `UNIQUE(tenant_id, sequence_number)`
 （`models/audit.py:54`）与 RLS 谓词兼容：唯一性本就按租户隔离。
 
-**B 类：全局共享目录/配置（`platforms`、`protocols`、`platform_protocols`、
-`license_configurations`）**：无行归属。两个选项：
+**B 类：全局共享目录/配置（`platforms`、`protocols`、`platform_protocols`）**：无行归属
+（`license_configurations` 已随 E-6b 商业授权下线删除）。两个选项：
 （a）不开 RLS，维持全局只读共享 + 写权限收敛到平台管理员（现状语义，推荐起步）；
 （b）开 RLS + `FOR SELECT USING (true)`、写策略 `TO janusgate_admin`，把「全局可见、
 仅平台可写」也下沉数据库。`automation_job_audit_keys` 是 worker 去重键，

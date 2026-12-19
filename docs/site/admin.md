@@ -2,7 +2,7 @@
 
 本手册记录当前管理后台和运维侧可依赖的能力边界。更细的 API 字段以 `docs/api-contract.md` 和 OpenAPI 为准。
 
-配套截图证据见 `admin-screenshots.md`，用于确认管理员手册中的 License / Edition、审计报表、会话回放、Tenancy、账号轮换和 SSH CA 说明都能对应到真实控制台状态与回归测试。
+配套截图证据见 `admin-screenshots.md`，用于确认管理员手册中的审计报表、会话回放、Tenancy、账号轮换和 SSH CA 说明都能对应到真实控制台状态与回归测试。
 
 ## 登录与权限
 
@@ -1046,32 +1046,16 @@
 
 详见 [RBAC](rbac.md)「组织切换（E-5d）」与 `docs/api-contract.md`「E-5d 组织切换 API」。
 
-## License / Edition
+## License / Edition（已下线，E-6b）
 
-`GET /api/v1/admin/license-summary` 只允许 `license:manage` 权限（仅 system_admin 持有）读取当前 configured/effective edition、license status、启用能力和禁用能力。若已通过 `POST /api/v1/admin/license-config` 写入持久化配置，摘要优先读取 DB 中的激活配置；否则回退环境变量。
+按产品负责人书面决策（2026-12-18），项目直接开源（Apache-2.0），不走商业版/双许可，`#t58` Edition/License 商业授权功能已整体下线：
 
-前端 Settings 页已提供最小 License lifecycle 表单，可选择 `community` / `enterprise`，以及 `hmac` / `ed25519` / `external-http` verifier，并提交 license key、signing secret 或公钥到 `POST /api/v1/admin/license-config`。`external-http` 模式只通过页面提交 opaque license key；HTTPS validation endpoint 和 service token 仍从环境读取，不通过页面提交或写入 DB。提交后页面只刷新脱敏 `LicenseSummary`，不会展示请求中的 license key、signing secret、公钥或原始 payload。
+- `GET /api/v1/admin/license-summary` 与 `POST /api/v1/admin/license-config` 已移除（访问返回 404）；`license:manage` 权限与 `admin.license_config.updated` 审计事件一并收敛。
+- `JANUSGATE_EDITION` 与全部 `JANUSGATE_LICENSE_*` 配置项已移除，部署不再需要注入任何 license 环境变量。
+- 前端 Settings 页不再渲染 License / Edition 摘要卡与激活表单。
+- `license_configurations` 表经迁移 `e6b1a2b3c4d5` 删除；升级说明见[安装手册](install.md)「E-6b 升级说明」。
 
-External license service evidence 固定在 `docs/site/fixtures/license-operations-evidence.json`。该 manifest 只要求记录 external validation endpoint owner、SLA / support window、timeout budget、fail-closed drill、key custody owner、rotation cadence 和 revocation process；不得记录 license key、signing secret、validation token、私钥或原始授权 payload。
-
-每次成功写入 license 配置都会追加 `admin.license_config.updated` 审计事件，记录 configured/effective edition、license status、verifier、license key / signing material / public key 是否已配置以及启用 feature 列表。审计 metadata 不保存 license key、signing secret、公钥或原始 payload。
-
-版本验签支持两种本地可审计模式和一种外部授权服务模式：
-
-- `JANUSGATE_LICENSE_VERIFIER=hmac`：使用 `JANUSGATE_LICENSE_SIGNING_SECRET` 校验 HMAC-SHA256 license。
-- `JANUSGATE_LICENSE_VERIFIER=ed25519`：使用 `JANUSGATE_LICENSE_PUBLIC_KEY` 校验离线 Ed25519 license，适合不在部署环境保存签名私钥的交付模式。
-- `JANUSGATE_LICENSE_VERIFIER=external-http`：使用 `JANUSGATE_LICENSE_VALIDATION_URL` 调用外部 HTTPS 授权服务，只发送 opaque license key；`JANUSGATE_LICENSE_VALIDATION_TOKEN` 必须通过环境密钥注入，服务不可用或响应无效时 fail-closed 回退 community。
-
-安全边界：
-
-- 响应不返回 license key。
-- 响应不返回 signing secret。
-- 响应不返回 license public key。
-- 响应不返回外部 validation token。
-- 响应不返回原始 license payload。
-- `JANUSGATE_EDITION=enterprise` 但 license 缺失、过期或签名无效时，effective edition fail-closed 回退到 `community`。
-- `POST /api/v1/admin/license-config` 只返回脱敏 `LicenseSummary`，不回显请求中的 license key、signing secret、公钥或原始 payload。
-- `admin.license_config.updated` 审计事件只记录脱敏布尔/状态摘要，不写入商业授权密钥材料。
+所有功能统一按开源版提供，不再有 community/enterprise 功能开关。许可口径与未完成法务事项见[许可合规与待决策事项](license-compliance.md)。
 
 ## 审计与报表
 
@@ -1136,7 +1120,7 @@ External license service evidence 固定在 `docs/site/fixtures/license-operatio
 E-3a（评估基线 Q-04/Q-05 前端部分）把两个巨型页面拆为子模块，并在路由级做 code-splitting。**行为、接口调用、权限判断、DOM 文案与可访问名称零变化**；本节只描述代码组织与构建产物口径。
 
 - 模块布局：
-  - `frontend/src/pages/SettingsPage.tsx` 只保留页面组合、顶栏与权限判定（各面板显隐仍按 `is_superuser`/权限字符串判定，辅助函数在 `pages/settings/permissions.ts`）。子模块位于 `frontend/src/pages/settings/`：`RuntimeSummaryCards.tsx`（运行时/安全/部署摘要卡）、`LicenseSummaryCard.tsx`（License 摘要与配置表单）、`EndpointRoutingPanel.tsx`、`AccountTemplatePanels.tsx`、`ZonePanels.tsx`、`OverlayAclPanels.tsx`（三类 overlay ACL）、`overlayAclShared.ts`（ACL 类型/选项/文案辅助），以及既有的 OIDC/OAuth2/RADIUS/安全密钥/治理/通知/审批流/用户/用户组面板。
+  - `frontend/src/pages/SettingsPage.tsx` 只保留页面组合、顶栏与权限判定（各面板显隐仍按 `is_superuser`/权限字符串判定，辅助函数在 `pages/settings/permissions.ts`）。子模块位于 `frontend/src/pages/settings/`：`RuntimeSummaryCards.tsx`（运行时/安全/部署摘要卡）、`EndpointRoutingPanel.tsx`、`AccountTemplatePanels.tsx`、`ZonePanels.tsx`、`OverlayAclPanels.tsx`（三类 overlay ACL）、`overlayAclShared.ts`（ACL 类型/选项/文案辅助），以及既有的 OIDC/OAuth2/RADIUS/安全密钥/治理/通知/审批流/用户/用户组面板。
   - `frontend/src/pages/AssetsPage.tsx` 只保留页面组合与管理/连接切换、管理权限判定，并继续具名导出 `WIRED_CONNECT_PROTOCOLS`、`isWiredConnectProtocol`、`connectProtocolsForPlatform`、`connectProtocolsForAsset`、`k8sConnectBlockedCopy`（自 `pages/assets/connectProtocols.ts` re-export，兼容既有引用）。子模块位于 `frontend/src/pages/assets/`：`AssetConnectPanel.tsx`（连接视图/收藏/K8s 建连弹层）、`AssetManagePanel.tsx`（树与工作区组合）、`NodeWorkspace.tsx`、`DirectAssetsTab.tsx`、`WhoCanConnectTab.tsx`、`AddGrantModal.tsx`、`CreateNodeButton.tsx`、`connectProtocols.ts`、`treeUtils.ts`（`buildTree`/`impactCopy`）。
 - 路由按需加载：`frontend/src/App.tsx` 对 9 个受保护路由页面用 `React.lazy` + 每路由独立 `Suspense` 边界懒加载，fallback 为 `role="status"` 的可访问加载态（「页面加载中…」），懒加载期间保留 AppShell 导航不整页闪烁。**登录页保留在入口 chunk 同步加载**（未认证首屏即登录页，避免再等一次动态加载）。
 - 构建 chunk 口径：`npm run build` 后入口 JS 约 24 kB（gzip 约 8 kB），各路由页面为独立 chunk（如 `AssetsPage-*.js`、`SettingsPage-*.js`）；vendor 经 `vite.config.ts` `manualChunks` 拆为 `vendor-react`（react/react-dom/router）、`vendor-antd`（antd 及其 rc-*/dayjs 等依赖）、`vendor-guacamole`（图形回放）。`chunkSizeWarningLimit` 按实测最大 vendor chunk 留少量余量设定（当前 1200 kB），不用超大阈值掩盖单 chunk 过大。CSP `script-src 'self'` 下动态 chunk 同源加载，E2E `route-chunks.spec.ts` 断言未访问路由的 chunk 不提前加载、访问后同源 200。
@@ -1148,7 +1132,7 @@ E-3b（评估基线 Q-05）在 E-3a 拆分后的模块结构上补齐控制台�
 
 - Landmark 与键盘：`AppShell` 提供 `<nav aria-label="主导航">` 与 `<main>` landmark（antd `Layout.Content` 本身渲染 `main`，id `jg-main-content`、`tabIndex=-1` 可聚焦）。页首有 skip-to-content 链接「跳到主要内容」（`.jg-skip-link`，平时视觉隐藏、键盘聚焦可见），回车把焦点移入主要内容区。当前路由菜单链接带 `aria-current="page"`。全局 `:focus-visible` 提供可见焦点环（鼠标点击不显示）。路由懒加载 fallback 为 `role="status"`；会话恢复/用户加载态用 `aria-live="polite"` 加可读文案「正在恢复登录状态…」。
 - 仅图标控件与装饰图标：收藏星标按钮带 `aria-label`（收藏/取消收藏），账号托管/SSH CA 等操作按钮带 `aria-label` 或可见文字；按钮内装饰性图标与菜单图标 `aria-hidden`，避免读屏重复播报。资产页管理/连接切换（Segmented）带 `aria-label="资产视图切换"`，当前态由各选项 `aria-checked` 表达。
-- 表单与反馈：登录页表单 label 由 antd Form 正确关联，错误提示 `role="alert"`，提交期间有 `role="status"` 可读状态；加载/空态 `role="status"`（`StatusView`），错误态 `role="alert"`。所有经 `useApiMessage` 的保存/操作 toast（License 保存、SSO 保存、通知渠道等）同步播报到全局 `aria-live="polite"` 区（`components/LiveRegion.tsx`），视觉提示不丢失。弹窗/抽屉均有可访问名称；图形重放弹层用隐藏标题头（`title="图形会话重放窗口"` + `styles.header display:none`）给 `role="dialog"` 命名，外观不变。
+- 表单与反馈：登录页表单 label 由 antd Form 正确关联，错误提示 `role="alert"`，提交期间有 `role="status"` 可读状态；加载/空态 `role="status"`（`StatusView`），错误态 `role="alert"`。所有经 `useApiMessage` 的保存/操作 toast（SSO 保存、通知渠道等）同步播报到全局 `aria-live="polite"` 区（`components/LiveRegion.tsx`），视觉提示不丢失。弹窗/抽屉均有可访问名称；图形重放弹层用隐藏标题头（`title="图形会话重放窗口"` + `styles.header display:none`）给 `role="dialog"` 命名，外观不变。
 - Settings 分区导航：系统设置页顶部新增 `<nav aria-label="设置分区导航">`，分区按钮带 `aria-controls` 指向分区容器、当前分区 `aria-current="true"`；键盘 Tab 聚焦、Enter 激活、左右方向键在分区间移动焦点；激活后滚动定位到分区第一张卡片。分区按既有权限判定过滤显隐（运行摘要/治理策略/部署摘要/通知订阅常显；单点登录、账号模板管理、审批流管理、管理员维护、用户组管理、网域与 ACL 按权限显示）。分区容器 `.jg-settings-section` 用 `display:contents`，卡片仍是原网格布局项，**全部既有卡片渲染顺序、权限过滤与行为不变**。分区 id：`settings-overview`、`settings-sso`、`settings-governance`、`settings-deployment`、`settings-templates`、`settings-tickets`、`settings-notifications`、`settings-admins`、`settings-groups`、`settings-acls`。
 - 已知未做项：不做全站 WCAG 2.1 AA 逐条审计与 axe 类自动扫描（列后续，避免新增依赖与范围膨胀）；屏幕阅读器（NVDA/VoiceOver）真实设备、高对比模式、移动端触控/响应式未现场验收；未做动态对比度/全页面人工无障碍走查。测试口径见 [测试指南](testing.md)「无障碍基线与管理界面分区（E-3b）」。
 
@@ -1162,8 +1146,6 @@ E-3b（评估基线 Q-05）在 E-3a 拆分后的模块结构上补齐控制台�
 
 ## 截图证据
 
-- Settings - License / Edition：确认 configured/effective edition、license status 和 feature 列表可见，且不泄露 license key。
-- Settings - License lifecycle：确认保存 License 配置后只展示脱敏摘要，不回显 license key、signing secret 或公钥。
 - Audits - SOC2 report export：确认报表摘要、下载动作和签名摘要可见，且不展示原始审计 metadata。
 - Sessions - recording command timeline：确认录制命令时间线和脱敏输出可见，且不展示原始 secret。
 - Tenancy - organization inventory：确认 Organization、Team、Project 和租户边界可见，且不出现跨租户或真实客户域名。

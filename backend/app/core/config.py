@@ -148,16 +148,6 @@ class Settings(BaseSettings):
     # 锁 TTL 必须大于一批的最坏耗时（batch_size × timeout），否则批处理中途锁会过期。
     AUDIT_SIEM_DELIVERY_LOCK_TTL_MS: int = 120_000
 
-    # ── Edition / License ──
-    JANUSGATE_EDITION: Literal["community", "enterprise"] = "community"
-    JANUSGATE_LICENSE_VERIFIER: Literal["hmac", "ed25519", "external-http"] = "hmac"
-    JANUSGATE_LICENSE_KEY: str = ""
-    JANUSGATE_LICENSE_SIGNING_SECRET: str = ""
-    JANUSGATE_LICENSE_PUBLIC_KEY: str = ""
-    JANUSGATE_LICENSE_VALIDATION_URL: str = ""
-    JANUSGATE_LICENSE_VALIDATION_TOKEN: str = ""
-    JANUSGATE_LICENSE_VALIDATION_TIMEOUT_SECONDS: float = 5.0
-
     # ── Security ──
     SECRET_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"

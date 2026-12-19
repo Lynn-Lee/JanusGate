@@ -70,7 +70,7 @@
 - Notification Deliveries：`/api/v1/notification-rules/{rule_id}/deliveries` 与 `/api/v1/notification-deliveries/*`（含 E-5a `report` 统计报表），Phase 4 WebHook 可靠投递队列基础；`NotificationDeliveryWorker` 负责到期投递、失败重试和 dead-letter 状态推进；#t75 `ChannelNotificationSender` 按渠道分发 IM / HTTPS 网关 / 站内信，错误不泄露 payload 或下游响应体。
 - In-App Messages：`/api/v1/in-app-messages/`，Phase 6 #t75 当前用户站内信列表。
 - Governance：`/api/v1/governance/*`，Phase 6 #t79 平台治理：资源标签、动态系统配置、用户偏好、泄露密码库与报表目录；动态配置拒绝未知键与密钥类字段，泄露密码库只存 SHA-256，报表运行不返回审计明细。本地密码历史近 5 条 bcrypt（改密复用拒绝文案「不能使用最近用过的密码」），API 永不回显 `password_hash`。
-- Admin：`/api/v1/admin/license-summary` 与 `/api/v1/admin/license-config`，Phase 5 #t58 Edition / License 边界摘要和 admin-only 持久化配置 foundation，不返回 license key、签名 secret、外部 validation token 或任何商业密钥材料。
+- Admin：`/api/v1/admin/users/` 管理员用户目录（`users:manage`）。原 Phase 5 #t58 `license-summary`/`license-config` 商业授权端点已随 E-6b 下线（404），见「Phase 5 Edition / License Boundary（#t58，已下线）」。
 
 ## 资产收藏
 
@@ -82,35 +82,15 @@
 
 无 AssetPermission、资产不存在或跨租户一律 `404`，`message` 与 `detail` 为「资产不存在」。缺少 `assets:read` 仍是 `403`。授权收回后收藏行保留，但列表和详情都不再返回该资产，会话创建仍是 `404`。删除资产时 `asset_favorites.asset_id` 级联删除。
 
-## Phase 5 Edition / License Boundary（#t58）
+## Phase 5 Edition / License Boundary（#t58，已下线）
 
-当前切片提供后端最小 feature flag 与 license 摘要基础。`JANUSGATE_EDITION=community|enterprise` 配置期望版本；默认 `community` 不需要 license，只启用 `core_pam`、`workflow_jit` 和 `audit_reports` 基础能力。`enterprise` 版本只有在 `JANUSGATE_LICENSE_KEY` 通过配置的验签器校验、payload edition 为 `enterprise`、且 `expires_at` 未过期时才生效；缺失、非法、过期或签名不匹配时 fail-closed，`effective_edition` 回退为 `community`，enterprise feature 保持 disabled。当前支持 `JANUSGATE_LICENSE_VERIFIER=hmac` + `JANUSGATE_LICENSE_SIGNING_SECRET` 的 HMAC-SHA256 验签、`JANUSGATE_LICENSE_VERIFIER=ed25519` + `JANUSGATE_LICENSE_PUBLIC_KEY` 的离线公钥验签，以及 `JANUSGATE_LICENSE_VERIFIER=external-http` + `JANUSGATE_LICENSE_VALIDATION_URL` 的外部商业授权服务验证 foundation；Ed25519 模式不要求部署环境保存签名私钥，external-http 模式只向 HTTPS validation endpoint 发送 opaque license key。
+按产品负责人书面决策（2026-12-18，E-6b），项目直接开源（Apache-2.0），不走商业版/双许可，#t58 Edition/License 商业授权契约整体下线：
 
-### GET `/api/v1/admin/license-summary`
+- `GET /api/v1/admin/license-summary` 与 `POST /api/v1/admin/license-config` 已移除，访问返回 404；`LicenseSummary`/`LicenseConfigRequest` schema 不再出现在 `docs/site/openapi.json`。
+- `JANUSGATE_EDITION` 与全部 `JANUSGATE_LICENSE_*` 配置项、`license:manage` 权限、`admin.license_config.updated` 审计事件与 `license_configurations` 表（迁移 `e6b1a2b3c4d5` 删除）一并移除。
+- 所有功能统一按开源版提供，不再有 community/enterprise feature flag；前端 License / Edition 摘要与激活表单已删除。
 
-用途：返回当前激活配置下的版本、license 状态和启用/禁用 feature 列表。若 DB 中存在 admin 持久化配置则优先使用该配置；否则回退到当前进程环境变量。前端 `/settings` 已提供最小 License lifecycle 表单，可调用 `POST /api/v1/admin/license-config` 激活持久化配置，并可选择 `hmac`、`ed25519` 或 `external-http` verifier。
-
-鉴权：需要登录态和 `admin` 权限。
-
-响应 `200`：
-
-```json
-{
-  "configured_edition": "enterprise",
-  "effective_edition": "community",
-  "license_status": "invalid",
-  "enabled_features": ["audit_reports", "core_pam", "workflow_jit"],
-  "disabled_features": ["admin_console", "edition_feature_flags", "license_management"],
-  "expires_at": null
-}
-```
-
-安全语义：
-
-- 响应不返回 `JANUSGATE_LICENSE_KEY`、`JANUSGATE_LICENSE_SIGNING_SECRET`、签名值或原始 license payload。
-- 响应不返回 `JANUSGATE_LICENSE_PUBLIC_KEY`、`JANUSGATE_LICENSE_VALIDATION_TOKEN` 或任何签名私钥材料。
-- `enterprise` 配置没有有效 license 时不能启用 enterprise feature。
-- `POST /api/v1/admin/license-config` 可由 `admin` 持久化当前激活 license 配置，请求字段为 `configured_edition`、`license_verifier`、`license_key`、`license_signing_secret` 与 `license_public_key`；`license_verifier` 支持 `hmac`、`ed25519` 和 `external-http`。响应复用 `LicenseSummary`，不回显 license key、signing secret、公钥、validation token 或原始 payload。成功写入会追加 `admin.license_config.updated` 审计事件，metadata 只包含 configured/effective edition、license status、verifier、license key / signing material / public key 是否已配置和 enabled feature 摘要；external-http 的 validation endpoint 和 service token 仅从环境读取，不写入 license 配置表。
+许可口径与未完成法务事项见 `docs/site/license-compliance.md`。
 
 ## Phase 4 Automation Worker Queue（#t52）
 
@@ -1003,7 +983,7 @@ OAuth2 登录已经接入：租户级 `OAuth2Provider` 持久化配置，`GET/PU
 
 不信任 JWT 中的组织声明，每次认证从 DB 读取有效激活组织。切换递增 `perm_ver`，旧 JWT 下一次请求实时重解析新组织权限（不 401、不沿用旧快照）；refresh 重签新上下文。存在激活组织时认证边界总是按当前组织上下文重解析；JWT 另携带签发时组织快照标记 `org_ctx`（仅作一致性比较，非授权依据），缺声明（升级前旧令牌）或与 DB 有效激活组织不一致（含组织停用/绑定撤销回退 null）即强制重解析。伪造/携带 JWT 组织声明不被采纳，权限与数据仍按 DB。API Key 每次请求实时按当前激活组织解析，但不能调用切换接口（`current_login_user` 拒绝，403）。
 
-迁移 `e5d1a2b3c4d5`（当前唯一 head，接在 `e5b1a2b3c4d5` 后，50 versions）为 `users` 增加可空 `active_organization_id`（`String(64)`），不新增表，存量无需回填。未做项：轻量模型不做任意组织成员邀请/退出/成员管理；不支持跨租户组织切换；无任何可访问组织的既有用户保持现状租户级行为不收紧；仅含组织/团队/项目列的数据模型按激活组织过滤（Asset 等无组织列模型保持租户级）。
+迁移 `e5d1a2b3c4d5`（接在 `e5b1a2b3c4d5` 后，E-5d 当时为唯一 head、50 versions）为 `users` 增加可空 `active_organization_id`（`String(64)`），不新增表，存量无需回填。未做项：轻量模型不做任意组织成员邀请/退出/成员管理；不支持跨租户组织切换；无任何可访问组织的既有用户保持现状租户级行为不收紧；仅含组织/团队/项目列的数据模型按激活组织过滤（Asset 等无组织列模型保持租户级）。
 
 ## Phase 4 Session Recording API（#t46）
 
@@ -2158,7 +2138,7 @@ RBAC API 使用当前用户的 `tenant_id` 做边界，所有读取经过 `scope
 
 `RbacResolver.resolve()` 合并用户与用户组绑定的角色权限与对象级权限。登录与 refresh token 签发时将 `permissions`、`menu_permissions`、`role_ids` 与权限版本 `perm_ver` 写入 JWT。`is_superuser` 用户自动绑定 `system_admin` 内置角色，承接历史超级用户迁移路径；无绑定的普通用户回退到 `assets:read` + `sessions:connect`。B-3 权限即时性：影响权限的角色/绑定/对象权限/用户组变更在同一事务内递增受影响用户的 `users.permissions_version`；JWT 认证时 `perm_ver` 与用户行版本不一致（含缺失声明的旧令牌）则服务端实时重解析权限，授予/收回下一次请求即生效，不返回 401、不触发前端刷新；一致时沿用签发快照。不引入新 Redis 键，Redis 故障仍是既有黑名单检查的 fail-closed 401。
 
-管理 API 需要 `rbac:read` 或 `rbac:manage` 等**显式权限名**。E-4b 起 `admin` 不再是任何守卫的通配符，仅作遗留角色/前端菜单兼容标记：`system_admin` 内置角色持显式完整权限集合（`app/rbac/permissions.py:SYSTEM_ADMIN_PERMISSIONS`，覆盖全部受保护路由与作用域判定）；存量含 `admin` 的角色（含既有租户 `system_admin` 旧行）在 resolver 边界、历史 JWT 快照在认证边界经 `expand_legacy_admin_permissions` 兼容展开为显式完整集合并保留标记，`is_superuser` 全量语义保持，受限角色（org_admin/auditor/user）权限集合不扩张。原仅 `admin` 可访问的路由改用专属显式权限（`governance:manage`/`license:manage`/`users:manage`/`sessions:revoke`/`sessions:manage`/`security-keys:manage`/`auth-providers:manage`/`vault:break-glass`/`tenancy:write`）；`scoped_select` 用显式 `scope:tenant-wide` 跳过组织/团队/项目维度过滤。跨租户管理请求统一按 404 处理。RBAC 不绕过 #t64 资产连接授权判定。
+管理 API 需要 `rbac:read` 或 `rbac:manage` 等**显式权限名**。E-4b 起 `admin` 不再是任何守卫的通配符，仅作遗留角色/前端菜单兼容标记：`system_admin` 内置角色持显式完整权限集合（`app/rbac/permissions.py:SYSTEM_ADMIN_PERMISSIONS`，覆盖全部受保护路由与作用域判定）；存量含 `admin` 的角色（含既有租户 `system_admin` 旧行）在 resolver 边界、历史 JWT 快照在认证边界经 `expand_legacy_admin_permissions` 兼容展开为显式完整集合并保留标记，`is_superuser` 全量语义保持，受限角色（org_admin/auditor/user）权限集合不扩张。原仅 `admin` 可访问的路由改用专属显式权限（`governance:manage`/`users:manage`/`sessions:revoke`/`sessions:manage`/`security-keys:manage`/`auth-providers:manage`/`vault:break-glass`/`tenancy:write`；`license:manage` 已随 E-6b 商业授权下线移除）；`scoped_select` 用显式 `scope:tenant-wide` 跳过组织/团队/项目维度过滤。跨租户管理请求统一按 404 处理。RBAC 不绕过 #t64 资产连接授权判定。
 
 ## Phase 4 Observability Metrics（#t51）
 

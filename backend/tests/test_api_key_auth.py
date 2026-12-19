@@ -141,7 +141,7 @@ async def test_superuser_api_key_gets_admin_permissions_and_admin_route(
     me = api.get("/api/v1/auth/me", headers=_header(key))
     assert me.status_code == 200
     assert "admin" in me.json()["permissions"]
-    assert api.get("/api/v1/admin/license-summary", headers=_header(key)).status_code == 200
+    assert api.get("/api/v1/admin/users/", headers=_header(key)).status_code == 200
 
 
 @pytest.mark.asyncio
@@ -152,7 +152,7 @@ async def test_regular_api_key_is_rejected_on_admin_route(
     user = await _seed_user(session_factory)
     key = await _issue_key(session_factory, user.id)
 
-    response = api.get("/api/v1/admin/license-summary", headers=_header(key))
+    response = api.get("/api/v1/admin/users/", headers=_header(key))
     assert response.status_code == 403
 
 

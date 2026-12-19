@@ -7,7 +7,7 @@ from fastapi.routing import APIRoute
 
 from app.api.accounts import router as accounts_router
 from app.api.acl import router as acl_router
-from app.api.admin import router as admin_router
+from app.api.admin_users import router as admin_users_router
 from app.api.assets import router as assets_router
 from app.api.audits.routes import router as audits_router
 from app.api.auth import router as auth_router
@@ -46,7 +46,7 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/login-asset-acls/{acl_id}"),
     ("GET", "/data-masking-rules/"),
     ("GET", "/data-masking-rules/{rule_id}"),
-    ("GET", "/admin/license-summary"),
+    ("GET", "/admin/users/"),
     ("GET", "/accounts/{account_id}/rotations"),
     ("GET", "/accounts/{account_id}/backups"),
     ("GET", "/assets/"),
@@ -139,7 +139,7 @@ GET_ROUTE_ROUTING_INVENTORY = (
 ROUTERS_WITH_GET_ROUTES = [
     accounts_router,
     acl_router,
-    admin_router,
+    admin_users_router,
     assets_router,
     audits_router,
     auth_router,
@@ -284,18 +284,13 @@ def test_account_write_routes_keep_writer_database_dependency() -> None:
         assert get_read_db not in dependencies
 
 
-def test_admin_license_routes_use_expected_database_dependencies() -> None:
-    read_dependencies = _route_dependency_calls(
-        router=admin_router, method="GET", path="/admin/license-summary"
-    )
-    write_dependencies = _route_dependency_calls(
-        router=admin_router, method="POST", path="/admin/license-config"
+def test_admin_users_read_route_uses_read_database_dependency() -> None:
+    dependencies = _route_dependency_calls(
+        router=admin_users_router, method="GET", path="/admin/users/"
     )
 
-    assert get_read_db in read_dependencies
-    assert get_db not in read_dependencies
-    assert get_db in write_dependencies
-    assert get_read_db not in write_dependencies
+    assert get_read_db in dependencies
+    assert get_db not in dependencies
 
 
 def test_session_recording_read_routes_use_read_database_dependency() -> None:

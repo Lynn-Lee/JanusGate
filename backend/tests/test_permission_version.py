@@ -257,14 +257,14 @@ async def test_high_privilege_revocation_is_immediate(
     version = await _version(session_factory, user.id)
     token = _access(user.id, permissions=["admin"], perm_ver=version)
     _as_user(None)
-    assert api.get("/api/v1/admin/license-summary", headers=_auth(token)).status_code == 200
+    assert api.get("/api/v1/admin/users/", headers=_auth(token)).status_code == 200
 
     _as_admin()
     deleted = api.delete(f"/api/v1/role-bindings/{binding_id}")
     assert deleted.status_code == 204, deleted.text
 
     _as_user(None)
-    assert api.get("/api/v1/admin/license-summary", headers=_auth(token)).status_code == 403
+    assert api.get("/api/v1/admin/users/", headers=_auth(token)).status_code == 403
     assert "admin" not in _me_permissions(api, token)
 
 
@@ -537,7 +537,7 @@ async def test_legacy_token_without_perm_ver_is_reresolved_not_trusted(
     # 旧令牌快照声称 admin，但没有任何绑定：重解析后必须立即降级，不得沿用。
     token = _access(user.id, permissions=["admin"], perm_ver=None)
     _as_user(None)
-    assert api.get("/api/v1/admin/license-summary", headers=_auth(token)).status_code == 403
+    assert api.get("/api/v1/admin/users/", headers=_auth(token)).status_code == 403
     assert "admin" not in _me_permissions(api, token)
 
 
@@ -552,7 +552,7 @@ async def test_wrong_perm_ver_is_reresolved(
     version = await _version(session_factory, user.id)
     token = _access(user.id, permissions=["admin"], perm_ver=version + delta)
     _as_user(None)
-    assert api.get("/api/v1/admin/license-summary", headers=_auth(token)).status_code == 403
+    assert api.get("/api/v1/admin/users/", headers=_auth(token)).status_code == 403
 
 
 @pytest.mark.asyncio
@@ -567,7 +567,7 @@ async def test_matching_version_uses_snapshot_without_reparse(
     # 版本一致时信任签发时的快照（版本一致即代表签发后无权限变更）。
     token = _access(user.id, permissions=["assets:read"], perm_ver=version)
     _as_user(None)
-    assert api.get("/api/v1/admin/license-summary", headers=_auth(token)).status_code == 403
+    assert api.get("/api/v1/admin/users/", headers=_auth(token)).status_code == 403
     assert _me_permissions(api, token) == ["assets:read"]
 
 

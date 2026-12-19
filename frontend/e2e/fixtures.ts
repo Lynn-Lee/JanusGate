@@ -335,14 +335,6 @@ export async function installApiFixtures(page: Page, user: FixtureUser = ADMIN_U
       '/api/v1/roles/': emptyList,
       '/api/v1/users/': { items: [], total: 0, limit: 200, offset: 0 },
       '/api/v1/admin/users/': { items: ADMIN_USER_ROWS, total: ADMIN_USER_ROWS.length, limit: 50, offset: 0 },
-      '/api/v1/admin/license-summary': {
-        configured_edition: 'community',
-        effective_edition: 'community',
-        license_status: 'not_configured',
-        enabled_features: [],
-        disabled_features: [],
-        expires_at: null
-      },
       '/api/v1/webhook-endpoints/': { items: CHANNEL_ROWS, total: CHANNEL_ROWS.length },
       '/api/v1/notification-subscriptions/': emptyList,
       '/api/v1/notification-templates/': emptyList,

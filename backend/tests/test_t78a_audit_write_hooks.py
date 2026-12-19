@@ -723,8 +723,9 @@ def test_slice_does_not_touch_auth_or_add_migrations() -> None:
     # C-6 连接器 enrollment token 表增加 c6v1a2b3c4d5，接在 c3v1 之后，为 47。
     # E-5a 通知模板表与投递报表复合索引增加 e5a1a2b3c4d5，接在 c6v1 之后，为 48。
     # E-5b 自定义 SQL 报表 report_definitions.sql_text 增加 e5b1a2b3c4d5，接在 e5a1 之后，为 49。
-    # E-5d 组织切换 users.active_organization_id 增加 e5d1a2b3c4d5，接在 e5b1 之后，现为 50。
-    assert len(versions) == 50
+    # E-5d 组织切换 users.active_organization_id 增加 e5d1a2b3c4d5，接在 e5b1 之后，为 50。
+    # E-6b 下线商业授权删 license_configurations 增加 e6b1a2b3c4d5，接在 e5d1 之后，现为 51。
+    assert len(versions) == 51
     assert any("t20w1a2b3c4d5" in path.name for path in versions)
     assert any("t76n1a2b3c4d5" in path.name for path in versions)
     assert any("t76w1a2b3c4d5" in path.name for path in versions)
@@ -736,6 +737,7 @@ def test_slice_does_not_touch_auth_or_add_migrations() -> None:
     assert any("e5a1a2b3c4d5" in path.name for path in versions)
     assert any("e5b1a2b3c4d5" in path.name for path in versions)
     assert any("e5d1a2b3c4d5" in path.name for path in versions)
+    assert any("e6b1a2b3c4d5" in path.name for path in versions)
     routes = (BACKEND_ROOT / "app/api/audits/routes.py").read_text(encoding="utf-8")
     # B-6：通用审计写 POST 入口已删除，operate-logs 只剩 GET 列表一处。
     assert routes.count('"/operate-logs"') == 1

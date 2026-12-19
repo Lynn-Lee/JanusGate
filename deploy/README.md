@@ -253,33 +253,7 @@ COMPLIANCE_REPORT_WORM_ARCHIVE_TIMEOUT_SECONDS=5
 
 `COMPLIANCE_REPORT_WORM_ARCHIVE_TOKEN` 必须通过 Secret 注入，不写入 ConfigMap、values 明文或日志。外部 adapter 只发送合规报表摘要、hash chain、签名元数据和 `worm_content_hash`，不发送原始 audit metadata、message、resource_id、session_id、token、secret 或连接串；URL 非 HTTPS、缺 token、外部服务非 2xx 或响应缺少 `record_id` / `sequence_number` 时会 fail-closed。
 
-License / Edition 默认使用 community。Phase 5 #t58 起，enterprise license 支持三种验签模式：
-
-```bash
-# HMAC foundation
-JANUSGATE_EDITION=enterprise
-JANUSGATE_LICENSE_VERIFIER=hmac
-JANUSGATE_LICENSE_KEY=<license-key>
-JANUSGATE_LICENSE_SIGNING_SECRET=<license-signing-secret>
-
-# Offline public-key foundation
-JANUSGATE_EDITION=enterprise
-JANUSGATE_LICENSE_VERIFIER=ed25519
-JANUSGATE_LICENSE_KEY=<license-key>
-JANUSGATE_LICENSE_PUBLIC_KEY=<base64-raw-ed25519-public-key>
-
-# External commercial license service foundation
-JANUSGATE_EDITION=enterprise
-JANUSGATE_LICENSE_VERIFIER=external-http
-JANUSGATE_LICENSE_KEY=<opaque-license-key>
-JANUSGATE_LICENSE_VALIDATION_URL=https://license.example.com/v1/validate
-JANUSGATE_LICENSE_VALIDATION_TOKEN=<service-bearer-token>
-JANUSGATE_LICENSE_VALIDATION_TIMEOUT_SECONDS=5
-```
-
-`JANUSGATE_LICENSE_KEY`、`JANUSGATE_LICENSE_SIGNING_SECRET`、`JANUSGATE_LICENSE_VALIDATION_TOKEN` 和任何签名私钥都不得写入 Git、ConfigMap、values 明文或日志。Ed25519 模式只需要在部署环境注入公钥；签名私钥必须保留在外部授权系统。`external-http` 模式只向 HTTPS validation endpoint 发送 opaque license key，缺少 URL、服务不可用、非 200 或无效 payload 都 fail-closed 回退 community。
-
-管理员也可以通过 `POST /api/v1/admin/license-config` 写入当前激活 license 配置；后续 `GET /api/v1/admin/license-summary` 会优先读取 DB 中的持久化配置，无记录时回退上述环境变量。该接口只返回脱敏摘要，不回显 license key、signing secret、公钥或原始 payload。生产环境仍应把数据库备份、访问控制和审计日志纳入 license 配置保护范围。
+License / Edition 商业授权能力已按产品负责人决策下线（E-6b，2026-12-18）：项目直接开源（Apache-2.0），全部功能统一按开源版提供。`JANUSGATE_EDITION`、`JANUSGATE_LICENSE_*` 配置、`GET /api/v1/admin/license-summary` 与 `POST /api/v1/admin/license-config` 已移除，部署时不再需要注入任何 license 环境变量；升级会经迁移 `e6b1a2b3c4d5` 删除 `license_configurations` 表。许可口径见 `docs/site/license-compliance.md`。
 
 后端 Redis client 支持三种部署形态：
 

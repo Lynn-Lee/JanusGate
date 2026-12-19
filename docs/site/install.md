@@ -1,6 +1,6 @@
 # JanusGate 安装手册
 
-本手册覆盖最小可重复部署路径。生产环境不得把真实密钥、数据库连接串、license signing secret、license validation token 或 license private key 写入 Git、ConfigMap 或普通 values 文件。离线公钥验签模式只在部署环境注入 `JANUSGATE_LICENSE_PUBLIC_KEY`，签名私钥必须保存在授权系统外部；外部授权服务模式只允许通过 Secret 注入 `JANUSGATE_LICENSE_VALIDATION_TOKEN`。
+本手册覆盖最小可重复部署路径。生产环境不得把真实密钥、数据库连接串或任何 signing secret 写入 Git、ConfigMap 或普通 values 文件。项目按 Apache-2.0 直接开源（E-6b），部署不再需要任何 license 环境变量。
 
 ## 本地 Docker Compose
 
@@ -12,8 +12,6 @@
    ```
 
 2. 将生成值写入 `.env` 的 `SECRET_KEY`，并设置 `POSTGRES_PASSWORD`。
-
-   如需本地验证 enterprise license，可设置 `JANUSGATE_EDITION=enterprise`、`JANUSGATE_LICENSE_VERIFIER=hmac|ed25519|external-http`、`JANUSGATE_LICENSE_KEY`，并按验签模式提供 `JANUSGATE_LICENSE_SIGNING_SECRET`、`JANUSGATE_LICENSE_PUBLIC_KEY`，或 `JANUSGATE_LICENSE_VALIDATION_URL` + `JANUSGATE_LICENSE_VALIDATION_TOKEN`；也可由管理员调用 `POST /api/v1/admin/license-config` 写入持久化配置。不要把 license key、signing secret、validation token 或私钥提交到 Git。
 
 3. 启动：
 
@@ -531,7 +529,7 @@ E-5c 升级说明：**不新增迁移**。更多资源类型标签（asset/accou
 （E-5c 当时唯一 head 仍 `e5b1a2b3c4d5`；E-5d 后唯一 head 为 `e5d1a2b3c4d5`）。新增通用绑定接口 `PUT /api/v1/governance/labels/{label_id}/bindings/{resource_type}`，
 旧资产绑定接口与 `asset_ids` 字段含义不变（详见[平台治理](platform-governance.md)「资源标签」）。无需数据库变更，回滚无 schema 影响。
 
-E-5d 升级说明：迁移 `e5d1a2b3c4d5`（当前唯一 head，接在 `e5b1a2b3c4d5` 后，50 versions）为
+E-5d 升级说明：迁移 `e5d1a2b3c4d5`（接在 `e5b1a2b3c4d5` 后，E-5d 当时为唯一 head、50 versions）为
 `users` 增加可空 `active_organization_id` 列（`String(64)`），承载当前租户内用户显式激活的组织上下文，
 不新增表（E-4c 表清单 81/73/8 不变）、不新增权限名/运行时依赖。**存量行无需回填**：认证边界按
 「存储值（仍可访问且 active）→ 用户归属组织（可访问）→ null」解析有效激活组织，未切换过的用户行为不变。
@@ -540,3 +538,13 @@ E-5d 升级说明：迁移 `e5d1a2b3c4d5`（当前唯一 head，接在 `e5b1a2b3
 旧 JWT 下一次请求实时重解析新组织权限。downgrade 仅删除 `active_organization_id` 列（已切换用户的激活组织
 选择随之丢失，归属组织/角色绑定/权限版本不受影响）；回滚到 E-5d 之前后组织切换能力失效，回滚前请评估。
 详见 [RBAC](rbac.md)「组织切换（E-5d）」与[管理员手册](admin.md)「组织切换（E-5d）」。
+
+E-6b 升级说明：迁移 `e6b1a2b3c4d5`（当前唯一 head，接在 `e5d1a2b3c4d5` 后，51 versions）删除
+`license_configurations` 表。按产品负责人书面决策（2026-12-18），项目直接开源（Apache-2.0），
+`#t58` Edition/License 商业授权功能整体下线：`JANUSGATE_EDITION` 与全部 `JANUSGATE_LICENSE_*`
+配置项、`GET /api/v1/admin/license-summary`、`POST /api/v1/admin/license-config`、`license:manage`
+权限与前端 License / Edition 卡片均已移除，所有功能统一按开源版提供。升级前请从 `.env` /
+ConfigMap / Secret 中清理已废弃的 `JANUSGATE_EDITION`、`JANUSGATE_LICENSE_*` 变量（保留不再被读取，
+但应避免残留密钥材料）；表内历史授权配置随删表丢失，如需留档请先备份。downgrade 按 baseline
+重建空的 `license_configurations` 表，不恢复历史数据；回滚到 E-6b 之前后商业授权端点恢复但
+历史配置不恢复，回滚前请评估。许可口径见[许可合规与待决策事项](license-compliance.md)。

@@ -25,8 +25,8 @@ describe('LiveRegion（E-3b）', () => {
     expect(region).toHaveAttribute('aria-atomic', 'true');
     expect(region).toHaveClass('jg-visually-hidden');
 
-    act(() => announceStatus('License 已保存'));
-    expect(region).toHaveTextContent('License 已保存');
+    act(() => announceStatus('配置已保存'));
+    expect(region).toHaveTextContent('配置已保存');
   });
 
   it('卸载后不再接收播报', () => {

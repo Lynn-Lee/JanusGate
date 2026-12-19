@@ -34,7 +34,7 @@
 ### admin 通配符收敛（E-4b）
 
 - **集中判定**：所有端点/服务守卫改用 `app/rbac/permissions.py` 的 `has_permission` / `has_any_permission` / `require_permission_or_403` / `require_any_permission_or_403`，只认显式权限名（`domain:action`），错误口径仍为 `403 缺少权限: <perm>`。`core/deps.py:require_permission` 委托同一实现。
-- **显式完整集合**：`SYSTEM_ADMIN_PERMISSIONS` 枚举 system_admin 的全部显式权限，覆盖所有受保护路由与作用域判定；内置 `system_admin` 角色按该集合种子。原仅 `admin` 可访问的路由改用专属显式权限（`governance:manage`、`license:manage`、`users:manage`、`sessions:revoke`、`sessions:manage`、`security-keys:manage`、`auth-providers:manage`、`vault:break-glass`、`tenancy:write` 等），受限角色不持有这些权限。
+- **显式完整集合**：`SYSTEM_ADMIN_PERMISSIONS` 枚举 system_admin 的全部显式权限，覆盖所有受保护路由与作用域判定；内置 `system_admin` 角色按该集合种子。原仅 `admin` 可访问的路由改用专属显式权限（`governance:manage`、`users:manage`、`sessions:revoke`、`sessions:manage`、`security-keys:manage`、`auth-providers:manage`、`vault:break-glass`、`tenancy:write` 等），受限角色不持有这些权限。`license:manage` 已随 E-6b 商业授权下线从集合中移除。
 - **兼容展开（仅边界）**：存量含 `admin` 的角色（含既有租户 `system_admin` 旧行与自定义角色）在 resolver 边界经 `expand_legacy_admin_permissions` 展开为显式完整集合并保留 `admin` 标记；历史 JWT 快照仅含 `admin` 且 `perm_ver` 一致时，在认证边界（`_jwt_user`）同样展开，旧令牌管理员不失权。`is_superuser` 语义保持全量能力。展开不新增迁移。
 - **作用域**：`scoped_select` 改用显式 `scope:tenant-wide` 权限跳过 organization/team/project 维度过滤；system_admin 与 legacy 展开后含该权限，全租户作用域能力不变，受限角色仍按维度过滤。
 - **受限角色不扩张**：`org_admin` / `auditor` / `user` 的权限集合收敛前后逐项一致，兼容展开只在含 `admin` 时命中，受限角色不获得任何额外权限。

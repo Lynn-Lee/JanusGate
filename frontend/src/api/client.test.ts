@@ -47,13 +47,12 @@ describe('ApiClient docs screenshot fixture', () => {
       JSON.stringify({
         evidence: [
           {
-            id: 'admin-settings-license-summary',
+            id: 'admin-settings-governance',
             route: '/settings',
             api_responses: {
-              '/api/v1/admin/license-summary': {
-                configured_edition: 'enterprise',
-                effective_edition: 'community',
-                license_status: 'invalid'
+              '/api/v1/governance/settings': {
+                password_min_length: 12,
+                mfa_required: true
               }
             }
           }
@@ -63,10 +62,9 @@ describe('ApiClient docs screenshot fixture', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(new ApiClient().get('/api/v1/admin/license-summary')).resolves.toEqual({
-      configured_edition: 'enterprise',
-      effective_edition: 'community',
-      license_status: 'invalid'
+    await expect(new ApiClient().get('/api/v1/governance/settings')).resolves.toEqual({
+      password_min_length: 12,
+      mfa_required: true
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });

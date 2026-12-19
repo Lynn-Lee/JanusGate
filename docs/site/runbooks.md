@@ -6,12 +6,6 @@
 
 可交接的操作证据字段固定在 `docs/site/fixtures/operation-runbook-evidence.json`。该 manifest 把 release、多副本 smoke、rollback 和 secret handling 清单映射到必须记录的命令、结果和密钥边界，随 `scripts/build-docs-site.sh dist/docs-site` 发布到 `fixtures/operation-runbook-evidence.json`，便于审计或外部交付复核。
 
-## License operations evidence manifest
-
-License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operations-evidence.json`，并随 `scripts/build-docs-site.sh dist/docs-site` 发布到 `fixtures/license-operations-evidence.json`。该 manifest 覆盖 external-http 授权服务 SLA、fail-closed drill、timeout budget、目标环境、升级联系人、key custody owner、rotation cadence 和 revocation process。
-
-记录证据时只保存配置状态、负责人和演练结果。不得在 run log、截图、manifest 或 Git 中保存 license key、signing secret、`JANUSGATE_LICENSE_VALIDATION_TOKEN`、私钥、原始授权 payload 或外部授权服务返回的客户数据。
-
 ## Runtime alert evidence manifest
 
 运行时告警证据字段固定在 `docs/site/fixtures/runtime-alert-evidence.json`，并随 `scripts/build-docs-site.sh dist/docs-site` 发布到 `fixtures/runtime-alert-evidence.json`。该 manifest 覆盖 Prometheus 规则校验、Alertmanager 路由演练、接收人 owner、通知结果、升级联系人和敏感字段边界。
@@ -65,7 +59,7 @@ License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operat
 
 管理员文档截图更新必须保留固定 evidence id 和脱敏边界。
 
-1. 先确认前端回归测试仍覆盖 Settings License / Edition、Audits SOC2 export 和 Sessions recording timeline。
+1. 先确认前端回归测试仍覆盖 Audits SOC2 export 和 Sessions recording timeline。
 2. 默认 CI 只执行截图证据 wiring smoke：
 
    ```bash
@@ -80,7 +74,7 @@ License / Edition 运营证据字段固定在 `docs/site/fixtures/license-operat
    scripts/phase5-docs-browser-screenshots-smoke.sh
    ```
 
-4. 捕获后复核 `docs/site/assets/screenshots/live-screenshots/*.png`，不得包含 bearer token、license key、signing secret、连接串、私钥或真实客户数据；根目录 SVG 资产保留为静态发布包脱敏基线证据。
+4. 捕获后复核 `docs/site/assets/screenshots/live-screenshots/*.png`，不得包含 bearer token、连接串、私钥或真实客户数据；根目录 SVG 资产保留为静态发布包脱敏基线证据。
 5. 重新运行 `scripts/build-docs-site.sh dist/docs-site`，确认 manifest 仍包含截图资产和 `screenshotCapture`。
 
 ## Capacity load-test checklist
@@ -1344,7 +1338,7 @@ worker 进程 registry（`WORKER_METRICS_PORT>0` 时经 `GET /metrics` 抓取，
 
 ## Secret handling
 
-- Do not print `SECRET_KEY`、`DATABASE_URL`、`DATABASE_READ_REPLICA_URL`、Redis 密码、license key 或 signing secret。
+- Do not print `SECRET_KEY`、`DATABASE_URL`、`DATABASE_READ_REPLICA_URL`、Redis 密码或任何 signing secret。
 - 不把密钥写入 Git、ConfigMap、普通 values 文件或 run log。
 - Helm 生产部署优先使用 `secret.existingSecret`。
 - smoke 临时 values 文件必须限制为 `0600` 权限，并在脚本退出时清理。

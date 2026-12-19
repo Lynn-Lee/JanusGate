@@ -557,7 +557,7 @@ async def test_provisioned_user_api_shows_ldap_source_and_no_connectable_assets(
     assert directory_items.json()["detail"] == "USERS_NOT_FOUND"
     assert assets.status_code == 200, assets.text
     assert assets.json() == []
-    assert client.get("/api/v1/admin/license-summary", headers=headers).status_code == 403
+    assert client.get("/api/v1/admin/users/", headers=headers).status_code == 403
 
     await _seed(
         factory,

@@ -656,7 +656,7 @@ def test_c4_field_encryption_keyring_config_and_rotation_wiring() -> None:
         assert f'_encrypted_column({model}, "{column}")' in rotation_py
     assert "dry_run" in rotation_py
 
-    # C-4 不新增迁移；C-6 新增 c6v1a2b3c4d5；E-5a 新增 e5a1a2b3c4d5；E-5b 新增 e5b1a2b3c4d5；E-5d 新增 e5d1a2b3c4d5 接在 e5b1 后，唯一 head 改为 e5d1a2b3c4d5。
+    # C-4 不新增迁移；C-6 新增 c6v1a2b3c4d5；E-5a 新增 e5a1a2b3c4d5；E-5b 新增 e5b1a2b3c4d5；E-5d 新增 e5d1a2b3c4d5；E-6b 新增 e6b1a2b3c4d5 接在 e5d1 后，唯一 head 改为 e6b1a2b3c4d5。
     # 不依赖 down_revision 的具体注解写法，也不硬编码版本条数。
     revisions: set[str] = set()
     children: set[str] = set()
@@ -669,7 +669,7 @@ def test_c4_field_encryption_keyring_config_and_rotation_wiring() -> None:
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"e5d1a2b3c4d5"}
+    assert revisions - children == {"e6b1a2b3c4d5"}
 
 
 def test_c5_compliance_guardrails_helm_exposure_and_outbox_transaction_boundary() -> None:
@@ -757,7 +757,7 @@ def test_c5_compliance_guardrails_helm_exposure_and_outbox_transaction_boundary(
             deliver_inside_session = True
     assert not deliver_inside_session, "外部投递不得在数据库事务/行锁持有期间发生"
 
-    # C-5 不新增迁移；E-5d 新增组织切换迁移后唯一 head 为 e5d1a2b3c4d5（接在 e5b1 后）。
+    # C-5 不新增迁移；E-6b 下线商业授权删表迁移后唯一 head 为 e6b1a2b3c4d5（接在 e5d1 后）。
     revisions: set[str] = set()
     children: set[str] = set()
     for path in (REPO_ROOT / "backend/alembic/versions").glob("*.py"):
@@ -769,7 +769,7 @@ def test_c5_compliance_guardrails_helm_exposure_and_outbox_transaction_boundary(
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"e5d1a2b3c4d5"}
+    assert revisions - children == {"e6b1a2b3c4d5"}
 
 
 def test_c6_connector_enrollment_trust_model_security_constraints() -> None:
@@ -1441,7 +1441,6 @@ def test_e3a_page_split_and_route_lazy_loading_wired() -> None:
     settings_modules = [
         "permissions.ts",
         "RuntimeSummaryCards.tsx",
-        "LicenseSummaryCard.tsx",
         "EndpointRoutingPanel.tsx",
         "AccountTemplatePanels.tsx",
         "ZonePanels.tsx",
@@ -2089,7 +2088,6 @@ def test_e4b_admin_wildcard_convergence_wired() -> None:
     # 内置 system_admin 定义含完整显式集合；受限角色不持 admin-only 权限、不含 admin。
     admin_only = {
         "governance:manage",
-        "license:manage",
         "users:manage",
         "sessions:revoke",
         "sessions:manage",
@@ -2135,7 +2133,7 @@ def test_e4c_rls_assessment_invariants() -> None:
     """E-4c（Q-04/多租户）：RLS 仅评估不实施的不变式 + ADR 表清单事实核对。
 
     结构化门禁：运行时/迁移链不得出现 RLS 实施 DDL/GUC 注入（本期仅评估）、
-    迁移唯一 head 保持单一（E-4c 不新增迁移；E-5d 后为 e5d1a2b3c4d5）、ADR 的有/无 tenant_id 表计数与名单和
+    迁移唯一 head 保持单一（E-4c 不新增迁移；E-6b 后为 e6b1a2b3c4d5）、ADR 的有/无 tenant_id 表计数与名单和
     模型定义动态一致（不硬编码统计）。反向注入（迁移/运行时加 RLS、篡改表数）应失败。
     """
     app_root = REPO_ROOT / "backend" / "app"
@@ -2172,7 +2170,7 @@ def test_e4c_rls_assessment_invariants() -> None:
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"e5d1a2b3c4d5"}, "迁移唯一 head 漂移（E-5d 组织切换迁移 e5d1a2b3c4d5 接在 e5b1 后）"
+    assert revisions - children == {"e6b1a2b3c4d5"}, "迁移唯一 head 漂移（E-6b 删 license_configurations 迁移 e6b1a2b3c4d5 接在 e5d1 后）"
 
     # ADR 表清单事实核对：动态解析模型 __tablename__ 与 tenant_id 列。
     models_dir = app_root / "models"
@@ -2240,7 +2238,7 @@ def test_e5a_notification_template_and_report_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"e5d1a2b3c4d5"}
+    assert revisions - children == {"e6b1a2b3c4d5"}
     script = (REPO_ROOT / "scripts/check-migrations.sh").read_text()
     assert "notification_templates" in script
     assert "uq_notification_templates_tenant_name" in script
@@ -2385,7 +2383,7 @@ def test_e5b_sql_report_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"e5d1a2b3c4d5"}
+    assert revisions - children == {"e6b1a2b3c4d5"}
     script = (REPO_ROOT / "scripts/check-migrations.sh").read_text()
     assert "sql_text" in script and "report_definitions" in script
 
@@ -2461,7 +2459,7 @@ def test_e5c_resource_label_invariants() -> None:
     assert "asset_ids: list[int]" in schemas
     assert "class LabelResourceBindingUpdate(BaseModel)" in schemas
 
-    # E-5c 本身不新增迁移（绑定表已通用）；唯一 head 动态解析，E-5d 后为 e5d1a2b3c4d5。
+    # E-5c 本身不新增迁移（绑定表已通用）；唯一 head 动态解析，E-6b 后为 e6b1a2b3c4d5。
     model = (app_root / "models" / "governance.py").read_text()
     assert "resource_type: Mapped[str]" in model and "resource_id: Mapped[str]" in model
     revisions: set[str] = set()
@@ -2474,7 +2472,7 @@ def test_e5c_resource_label_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"e5d1a2b3c4d5"}, "迁移唯一 head 应为 e5d1a2b3c4d5（E-5c 本身不新增迁移）"
+    assert revisions - children == {"e6b1a2b3c4d5"}, "迁移唯一 head 应为 e6b1a2b3c4d5（E-5c 本身不新增迁移）"
 
     # 路由登记：通用绑定写路由走写库依赖。
     routing = (REPO_ROOT / "backend" / "tests" / "test_database_routing.py").read_text()
@@ -2519,7 +2517,7 @@ def test_e5d_organization_switch_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"e5d1a2b3c4d5"}
+    assert revisions - children == {"e6b1a2b3c4d5"}
 
     # 组织上下文服务：可访问集合（active/同租户/组织绑定/system_admin/superuser）与激活组织解析。
     service = (app_root / "services" / "organization_context.py").read_text()
@@ -2617,66 +2615,109 @@ def test_e5d_organization_switch_invariants() -> None:
         assert forbidden not in json.dumps(package), forbidden
 
 
-def test_e6a_license_facts_and_delivery_board_invariants() -> None:
-    """E-6a（Q-10/交付双口径）：根 LICENSE 仍为 GPLv3 完整文本、新文档必备事实与免责声明、
-    禁止越权法律定案/商业授权定案宣称、README/index/build-docs-site wiring、
-    roadmap E-6a/E-6b 状态（E-6b 必须 blocked）。结构化断言，不锁临时审核措辞。
-    反向注入（删免责声明/把待定改成定案/删现场未验收口径/去链接/漏 cp/删 roadmap 行/
-    把 E-6b 写成完成）应失败。"""
+def test_e6b_opensource_license_and_commercial_removal_invariants() -> None:
+    """E-6b（产品负责人 2026-12-18 书面决策）：根 LICENSE 为 Apache-2.0 完整文本、NOTICE 存在、
+    包元数据 license 与仓库一致、商业授权后端/前端/配置/权限/迁移彻底移除、OpenAPI 无 license 契约、
+    许可页记录决策与未完成法务事项、交付看板双口径不回退、README/index/build-docs-site wiring、
+    roadmap E-6b 状态。结构化断言，不锁临时审核措辞。反向注入（残留 license 代码/配置/权限/
+    契约、删 NOTICE/免责声明、虚报法务已完成、删现场未验收口径、漏 cp 行）应失败。"""
     license_text = (REPO_ROOT / "LICENSE").read_text()
+    notice_text = (REPO_ROOT / "NOTICE").read_text()
     readme = (REPO_ROOT / "README.md").read_text()
     license_page = (REPO_ROOT / "docs/site/license-compliance.md").read_text()
     delivery_page = (REPO_ROOT / "docs/site/delivery-status.md").read_text()
 
-    # 根 LICENSE 保持 GPLv3 完整文本（标题/版本日期/前言/条款/附录齐全）。
+    # 根 LICENSE 为 Apache-2.0 完整标准文本（标题/版本日期/条款/附录齐全），GPLv3 不再残留。
     for token in (
-        "GNU GENERAL PUBLIC LICENSE",
-        "Version 3, 29 June 2007",
-        "Preamble",
-        "TERMS AND CONDITIONS",
+        "Apache License",
+        "Version 2.0, January 2004",
+        "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
+        "Grant of Copyright License",
+        "Grant of Patent License",
+        "Redistribution",
+        "Disclaimer of Warranty",
+        "Limitation of Liability",
         "END OF TERMS AND CONDITIONS",
-        "How to Apply These Terms to Your New Programs",
+        "APPENDIX: How to apply the Apache License to your work.",
     ):
-        assert token in license_text, f"根 LICENSE 缺少 GPLv3 组成部分 {token}"
+        assert token in license_text, f"根 LICENSE 缺少 Apache-2.0 组成部分 {token}"
+    assert "GNU GENERAL PUBLIC LICENSE" not in license_text
 
-    # README License 与 LICENSE 一致：GPLv3/E-6、不构成定案、链接许可页。
+    # NOTICE 存在且含项目名与许可说明。
+    assert "JanusGate" in notice_text
+    assert "Apache" in notice_text
+
+    # README License 与 LICENSE 一致：Apache-2.0/E-6/决策日期/不构成法律意见/链接许可页。
     license_section = readme.split("## License", 1)[1].split("\n## ", 1)[0]
-    assert "GPLv3" in license_section
+    assert "Apache License 2.0" in license_section
     assert "E-6" in license_section
-    assert "不构成许可定案" in license_section
+    assert "2026-12-18" in license_section
+    assert "不构成法律意见" in license_section
     assert "docs/site/license-compliance.md" in license_section
 
-    # README 文档导航：两新页链接必须在导航小节（P3-2）。
+    # README 文档导航：两页链接必须在导航小节。
     docs_nav = readme.split("## 文档", 1)[1].split("\n## ", 1)[0]
     assert "[交付状态看板](docs/site/delivery-status.md)" in docs_nav
     assert "[许可合规与待决策事项](docs/site/license-compliance.md)" in docs_nav
 
-    # 许可页免责声明与必备事实；E-6b blocked、待决策状态待定。
-    assert "不构成法律意见" in license_page
-    assert "不构成正式许可定案" in license_page
-    assert "E-6b" in license_page and "blocked" in license_page
-    assert "待定" in license_page
-    assert "JANUSGATE_EDITION" in license_page
-    assert "不等于" in license_page and "商业授权已授予" in license_page
-
-    # 元数据缺口与仓库现状双向动态一致：未声明 license 的包元数据必须在许可页记录缺口；
-    # 已声明 license 的包元数据不得仍被许可页写成缺口（P3-3）。
+    # 包元数据 license 与仓库 Apache-2.0 一致（Helm 无标准字段，按 annotations 惯例）。
     pyproject = tomllib.loads((REPO_ROOT / "backend/pyproject.toml").read_text())
     package = json.loads((REPO_ROOT / "frontend/package.json").read_text())
     chart = yaml.safe_load((REPO_ROOT / "deploy/helm/janusgate/Chart.yaml").read_text())
+    assert pyproject["project"]["license"] == "Apache-2.0"
+    assert package["license"] == "Apache-2.0"
+    assert chart.get("annotations", {}).get("license") == "Apache-2.0"
+    # 许可页不得再把已声明 license 的包元数据写成缺口。
     gap_lines = [line for line in license_page.splitlines() if "未声明 license 字段" in line]
-    for name, declared in (
-        ("pyproject.toml", "license" in pyproject["project"]),
-        ("package.json", "license" in package),
-        ("Chart.yaml", "license" in chart),
-    ):
-        if not declared:
-            assert name in license_page, f"{name} 未声明 license 但许可页未记录缺口"
-        else:
-            assert not any(name in line for line in gap_lines), (
-                f"{name} 已声明 license 但许可页仍记录为缺口"
-            )
+    for name in ("pyproject.toml", "package.json", "Chart.yaml"):
+        assert not any(name in line for line in gap_lines), f"{name} 已声明 license 但仍被写成缺口"
     assert "NOTICE" in license_page and "SPDX" in license_page
+
+    # 商业授权后端彻底移除：模块/路由/模型文件不存在，配置/权限/注册无残留。
+    app_root = REPO_ROOT / "backend" / "app"
+    for rel in ("core/license.py", "api/admin.py", "models/admin.py"):
+        assert not (app_root / rel).exists(), f"商业授权模块残留: {rel}"
+    config_src = (app_root / "core/config.py").read_text()
+    assert "JANUSGATE_EDITION" not in config_src
+    assert "JANUSGATE_LICENSE" not in config_src
+    perm_src = (app_root / "rbac/permissions.py").read_text()
+    assert "license:manage" not in perm_src
+    main_src = (app_root / "main.py").read_text()
+    assert "app.include_router(admin.router" not in main_src
+    models_init = (app_root / "models/__init__.py").read_text()
+    assert "LicenseConfigurationModel" not in models_init
+    env_example = (REPO_ROOT / ".env.example").read_text()
+    assert "JANUSGATE_EDITION" not in env_example
+    assert "JANUSGATE_LICENSE" not in env_example
+
+    # 删表迁移存在且接在 e5d1 后；模型元数据不再含 license_configurations。
+    versions = list((REPO_ROOT / "backend/alembic/versions").glob("*e6b1a2b3c4d5*.py"))
+    assert len(versions) == 1
+    migration = versions[0].read_text()
+    assert 'down_revision: str | None = "e5d1a2b3c4d5"' in migration
+    assert 'op.drop_table("license_configurations")' in migration
+
+    # 前端商业授权卡片移除，Settings 不再渲染。
+    frontend = REPO_ROOT / "frontend"
+    assert not (frontend / "src/pages/settings/LicenseSummaryCard.tsx").exists()
+    settings_page = (frontend / "src/pages/SettingsPage.tsx").read_text()
+    assert "LicenseSummaryCard" not in settings_page
+
+    # OpenAPI 契约无 license 路径/schema；许可端点不得复活。
+    openapi = json.loads((REPO_ROOT / "docs/site/openapi.json").read_text())
+    assert "/api/v1/admin/license-summary" not in openapi["paths"]
+    assert "/api/v1/admin/license-config" not in openapi["paths"]
+    for schema in ("LicenseSummary", "LicenseConfigRequest"):
+        assert schema not in openapi["components"]["schemas"]
+
+    # 许可页：决策记录/免责声明/未完成法务事项，不得虚构法务已完成。
+    assert "## 产品负责人书面决策（2026-12-18）" in license_page
+    assert "不构成法律意见" in license_page
+    assert "直接开源" in license_page and "双许可" in license_page
+    assert "JANUSGATE_EDITION" in license_page
+    assert "未完成" in license_page and "SBOM" in license_page
+    for forbidden in ("法务已确认", "法务审查已完成", "法务审查已通过", "许可合规审查已完成"):
+        assert forbidden not in license_page, forbidden
 
     # 禁止越权法律定案/商业授权定案宣称（README License 节与两个新页）。
     for doc_name, doc in (
@@ -2698,25 +2739,14 @@ def test_e6a_license_facts_and_delivery_board_invariants() -> None:
     # 交付看板：双口径与现场未验收口径不得删除；不得虚报现场验收。
     assert "代码侧完成度" in delivery_page
     assert "现场验收" in delivery_page and "todo" in delivery_page
-    assert "E-6b" in delivery_page and "blocked" in delivery_page
     assert "## 验证快照" in delivery_page
     assert "## 已知边界与现场未验收项" in delivery_page
     for forbidden in ("现场验收已通过", "现场验收已完成", "已全部交付"):
         assert forbidden not in delivery_page, f"交付看板虚报 {forbidden}"
-
-    # 两页 E-6b 状态必须明确 blocked/待决策，不得写成已完成/已定案（P3-1）。
-    for page_name, page_text in (
-        ("license-compliance", license_page),
-        ("delivery-status", delivery_page),
-    ):
-        e6b_lines = [line for line in page_text.splitlines() if "E-6b" in line]
-        assert any("blocked" in line for line in e6b_lines), (
-            f"{page_name} 缺少 E-6b blocked 状态"
-        )
-        for line in e6b_lines:
-            assert "已完成" not in line and "已定案" not in line, (
-                f"{page_name} 把 E-6b 写成已完成/已定案"
-            )
+    e6b_lines = [line for line in delivery_page.splitlines() if line.startswith("| E-6b")]
+    assert e6b_lines, "交付看板缺少 E-6b 行"
+    assert "已落地在工作区" in e6b_lines[0]
+    assert "blocked" not in e6b_lines[0]
 
     # wiring：index 导航、cp 行与 manifest 页面集合动态一致。
     docs_index = (REPO_ROOT / "docs/site/index.md").read_text()
@@ -2735,9 +2765,13 @@ def test_e6a_license_facts_and_delivery_board_invariants() -> None:
         f"manifest 与 docs/site 不一致: 多 {set(manifest_pages) - actual_pages} "
         f"缺 {actual_pages - set(manifest_pages)}"
     )
+    # license 运营证据 fixture 与截图资产已移除，构建/截图脚本不得再引用。
+    assert not (REPO_ROOT / "docs/site/fixtures/license-operations-evidence.json").exists()
+    assert "license-operations-evidence" not in build_script
+    screenshot_script = (REPO_ROOT / "scripts/phase5-docs-browser-screenshots-smoke.sh").read_text()
+    assert "admin-settings-license-summary" not in screenshot_script
 
-    # roadmap：§3.5 E-6a 行存在；E-6b 行状态必须 blocked 且待法务/产品，不得写成完成；
-    # §3.9 拆解与第 4 节第 68/69 条存在（不锁审核措辞）。
+    # roadmap：§3.5 E-6a/E-6b 行、E-6b 状态已实现（工作区待审核）、§3.9 与第 68/69 条。
     roadmap = (
         REPO_ROOT / "docs/architecture/10-master-evaluation-and-roadmap.md"
     ).read_text()
@@ -2745,14 +2779,22 @@ def test_e6a_license_facts_and_delivery_board_invariants() -> None:
     assert e6a_rows, "roadmap §3.5 缺少 E-6a 行"
     e6b_rows = [line for line in roadmap.splitlines() if line.startswith("| E-6b")]
     assert e6b_rows, "roadmap §3.5 缺少 E-6b 行"
-    e6b_status = e6b_rows[0].split("|")[2]
-    assert "blocked" in e6b_status, "E-6b 状态必须保持 blocked"
-    assert "完成" not in e6b_status, "E-6b 不得写成完成"
-    assert "法务" in e6b_rows[0] and "产品" in e6b_rows[0]
+    assert "Apache-2.0" in e6b_rows[0] and "已落地在工作区" in e6b_rows[0]
+    # §5 系统配置行：License 不得再列为当前能力，必须含 E-6b 已下线标注（P2-1）。
+    sysconfig_rows = [line for line in roadmap.splitlines() if line.startswith("| 系统配置 |")]
+    assert sysconfig_rows, "roadmap §5 缺少系统配置行"
+    capability_cell = sysconfig_rows[0].split("|")[2]
+    assert "、License、" not in capability_cell, "§5 系统配置仍把 License 列为当前能力"
+    assert not capability_cell.strip().startswith("环境变量、License"), (
+        "§5 系统配置能力枚举仍以 License 开头"
+    )
+    assert "E-6b" in capability_cell and "已下线" in capability_cell, (
+        "§5 系统配置行缺少 E-6b License 已下线标注"
+    )
     assert "### 3.9" in roadmap
     item68 = [line for line in roadmap.splitlines() if line.startswith("68. ")]
     assert item68, "roadmap 第 4 节缺少第 68 条"
     assert "E-6a" in item68[0]
     item69 = [line for line in roadmap.splitlines() if line.startswith("69. ")]
     assert item69, "roadmap 第 4 节缺少第 69 条"
-    assert "E-6b" in item69[0] and "blocked" in item69[0]
+    assert "E-6b" in item69[0] and "Apache-2.0" in item69[0]

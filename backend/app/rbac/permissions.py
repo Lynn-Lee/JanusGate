@@ -39,7 +39,6 @@ SYSTEM_ADMIN_PERMISSIONS: Final[frozenset[str]] = frozenset(
         "endpoints:read",
         "endpoints:write",
         "governance:manage",
-        "license:manage",
         "notifications:read",
         "notifications:write",
         "rbac:read",

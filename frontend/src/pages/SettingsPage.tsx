@@ -40,7 +40,6 @@ import {
   effectivePermissions
 } from './settings/permissions';
 import { DeploymentSummaryCard, RuntimeStatusCard, SecuritySummaryCard } from './settings/RuntimeSummaryCards';
-import { LicenseSummaryCard } from './settings/LicenseSummaryCard';
 import { EndpointRoutingPanel } from './settings/EndpointRoutingPanel';
 import { AccountTemplatePanels } from './settings/AccountTemplatePanels';
 import { ZonePanels } from './settings/ZonePanels';
@@ -134,7 +133,6 @@ export function SettingsPage() {
           <RuntimeStatusCard />
           <SecurityKeyCard />
           <SecuritySummaryCard />
-          <LicenseSummaryCard />
         </div>
         {showOidc ? (
           <div id="settings-sso" className="jg-settings-section">

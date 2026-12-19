@@ -1,46 +1,55 @@
-# 许可合规与待决策事项（E-6a）
+# 许可合规与待决策事项（E-6b）
 
-> **免责声明**：本页仅整理仓库事实与待决策事项，**不构成法律意见，也不构成正式许可定案**。最终许可口径（维持 GPLv3 / 商业授权 / 双许可 / 其他）由法务与产品书面决策（E-6b，当前 blocked）。许可模式与商业授权是否成立，均以该书面决策为准；任何个人、文档或代码功能都不构成定案或授权依据。
+> **免责声明**：本页记录产品负责人书面决策与仓库事实，**不构成法律意见**。第三方依赖许可合规与 SBOM 法务审查、JumpServer 历史资产/商标/版权归属、CLA/DCO 与对外披露义务等法务事项**仍未完成**，相关结论以后续法务意见为准；本页不虚构任何法务结论。
 
-本页是 E-6a「许可事实统一与交付状态看板」的许可事实清单。权威任务状态见研发任务书 `docs/architecture/10-master-evaluation-and-roadmap.md` 与整改任务台账 `docs/qa/remediation-task-plan.md`「E-6 切片拆解」；交付双口径见 [交付状态看板](delivery-status.md)。
+本页是 E-6b「许可口径落地与商业授权下线」的许可事实清单。权威任务状态见研发任务书 `docs/architecture/10-master-evaluation-and-roadmap.md` 与整改任务台账 `docs/qa/remediation-task-plan.md`「E-6 切片拆解」；交付双口径见 [交付状态看板](delivery-status.md)。
 
-## 许可现状事实清单
+## 产品负责人书面决策（2026-12-18）
 
-以下事实以仓库证据为准，逐条标注文件/历史依据；git 提交号仅为只读证据，不据此臆测法律结论。
+| # | 决策 | 内容 |
+|---|------|------|
+| 1 | 开源模式 | 项目**直接开源**，不走商业版/双许可。 |
+| 2 | 开源许可证 | 改用 **Apache License 2.0**：仓库根 `LICENSE` 已替换为 Apache-2.0 完整标准文本（与 apache.org 官方 `LICENSE-2.0.txt` 逐字节一致）。 |
+| 3 | 商业授权功能下线 | **下线 `#t58` Edition/License 商业授权功能**：移除 `JANUSGATE_EDITION`、`JANUSGATE_LICENSE_*` 配置与 enterprise 验签、`GET /api/v1/admin/license-summary`、`POST /api/v1/admin/license-config`、前端 License / Edition 卡片与激活表单；所有功能统一按开源版提供。 |
 
-| # | 事实 | 证据（文件 / git 只读历史） |
-|---|------|------------------------------|
-| 1 | 仓库根 `LICENSE` 为 GNU General Public License v3.0（GPLv3）完整文本（「GNU GENERAL PUBLIC LICENSE / Version 3, 29 June 2007」，含条款与附录）。仓库保留 JumpServer 历史许可证提交史：`0b2a77fce`（Init project add LICENSE file）、`c92d36391`（chore: change license）、`6b4bc1bdb`（chore: 升级 License 到 GPLv3）、`fe2f54fcf`（chore: upgrade GPL to v3）。 | 根 `LICENSE`；`git log --follow -- LICENSE`（只读） |
-| 2 | 当前代码树为独立重写：自 `0c2e833d2`（feat: JanusGate 项目脚手架 — FastAPI 基础设施）起为 JanusGate 代码；但仓库保留 JumpServer 完整 git 历史（含早期提交如 `cd7675bcc` init the project）。历史保留与资产披露义务属待决策事项，本页不下法律结论。 | `git log`（只读）；`README.md` 项目说明 |
-| 3 | `README.md`「License」节为现状事实陈述：仓库现状 GPLv3（沿用 JumpServer 历史），商业授权 / 双许可最终口径待法务与产品定案，该节不构成许可定案。 | `README.md`「## License」 |
-| 4 | `#t58` Edition/License 技术能力是**软件功能与授权校验实现**：`JANUSGATE_EDITION`（默认 `community`）、`GET /api/v1/admin/license-summary` 与 `POST /api/v1/admin/license-config`（需 `license:manage` 权限，仅内置 system_admin 持有）、HMAC-SHA256 / 离线 Ed25519 公钥验签 / `external-http` 外部授权服务校验；enterprise 配置验签失败或过期时 fail-closed 回退 `community`；响应与审计（`admin.license_config.updated`）脱敏，不回显 license key、签名 secret、公钥、validation token 或原始 payload。**这些能力不等于开源许可变更，也不等于商业授权已授予**；许可模式定案属 E-6b。 | `backend/app/core/config.py`（`JANUSGATE_EDITION`）、`backend/app/core/license.py`（校验与 fail-closed）、`backend/app/api/admin.py`（端点与审计）；`docs/site/admin.md` License / Edition 小节 |
-| 5 | 包元数据缺口（如实记录，E-6a 不擅自补齐）：`backend/pyproject.toml`、`frontend/package.json`、`deploy/helm/janusgate/Chart.yaml` 均未声明 license 字段；仓库未加入 NOTICE 文件；源码未加 SPDX-License-Identifier 文件头。是否补齐、如何补齐待许可模式定案后决策。 | `backend/pyproject.toml`、`frontend/package.json`、`deploy/helm/janusgate/Chart.yaml`（只读核对） |
-| 6 | 第三方依赖许可兼容性与 SBOM/法务审查**未完成**：Python（`uv.lock` 锁定 122 包）、npm、容器基础镜像、Helm chart 的依赖许可兼容性未做法务审查。CI 已有 SPDX SBOM / Cosign 签名 / Trivy 漏洞扫描 wiring（#t56 supply-chain），但那是供应链安全扫描，不是许可合规法务审查；两者不可互相替代。如实列为待办，不虚构已完成。 | `backend/uv.lock`、`frontend/package-lock.json`、`.github/workflows/ci.yml`（#t56 wiring） |
+决策人：产品负责人；决策日期：2026-12-18；执行切片：E-6b（本变更）。E-6a 整理的「待法务/产品决策」中，许可模式与商业授权取舍两项已由本决策关闭；其余法务事项仍待办（见下）。
 
-## 待决策事项清单
+## 许可落地事实清单（E-6b）
 
-每项均为**待定**状态，不下结论；决策前任何文档/代码不得宣称许可已定案。
+以下事实以仓库证据为准，逐条标注文件依据。
 
-| # | 待决策问题 | 所需输入 | 责任方 | 当前状态 |
-|---|------------|----------|--------|----------|
-| 1 | 对外许可模式：维持 GPLv3 / 商业授权或双许可 / 其他？是否需要 CLA/DCO 与版权归属确认？ | 版权归属与贡献者盘点、JumpServer 历史资产分析、法务意见 | 法务 / 产品 | 待定 |
-| 2 | 商业授权条款、交付边界与 Enterprise 技术 edition（`#t58`）的关系如何界定？ | 产品定价与交付范围、enterprise feature 清单、授权条款草案 | 产品 / 法务 / 工程 | 待定 |
-| 3 | JumpServer 历史 / 名称 / 商标与资产披露义务如何处理？ | git 历史资产盘点、商标检索、上游许可义务分析 | 法务 | 待定 |
-| 4 | 第三方依赖（Python/npm/容器/Helm）许可兼容性与 SBOM 法务审查如何开展？ | 全量 SBOM、依赖许可证清单、兼容性矩阵 | 法务 / 工程 | 待定 |
-| 5 | 包元数据 license 字段 / NOTICE / SPDX 文件头是否统一补齐、按何种口径？ | 第 1 项许可模式定案结论 | 工程（法务定案后执行） | 待定 |
-| 6 | 容器镜像分发 / 文档站 / 云端服务的 GPL 触发面如何评估？ | 分发与服务形态盘点（镜像分发、SaaS/托管边界、源码提供义务） | 法务 / 工程 | 待定 |
-| 7 | 法务/产品签字人、决策日期、变更流程与对外文案流程如何固定？ | 决策流程与责任人指定、对外文案审核流程 | 产品 / 法务 | 待定 |
+| # | 事实 | 证据（文件） |
+|---|------|--------------|
+| 1 | 根 `LICENSE` 为 Apache License 2.0 完整标准文本（标题/版本日期/条款 1-9/附录齐全）。历史 GPLv3 文本保留在 git 历史中（`0b2a77fce`、`c92d36391`、`6b4bc1bdb`、`fe2f54fcf` 等提交，只读证据）。 | 根 `LICENSE`；`git log --follow -- LICENSE`（只读） |
+| 2 | 新增根 `NOTICE`（Apache-2.0 标准实践）：项目名、版权行与 JumpServer 历史来源说明。版权行当前为「Copyright 2026 JanusGate contributors」占位口径，**最终版权归属措辞待法务确认**。 | 根 `NOTICE` |
+| 3 | 包元数据 license 字段已补齐并与仓库一致：`backend/pyproject.toml` `license = "Apache-2.0"`（PEP 639 SPDX 表达式）、`frontend/package.json` `"license": "Apache-2.0"`；Helm `Chart.yaml` 无标准 license 字段，按惯例以 `annotations.license: Apache-2.0` 声明。 | `backend/pyproject.toml`、`frontend/package.json`、`deploy/helm/janusgate/Chart.yaml` |
+| 4 | SPDX-License-Identifier 文件头**未做全仓补齐**（最小必要原则，不在 E-6b 做全仓大扫除）；是否统一补齐留后续独立任务。 | 源码树（只读核对） |
+| 5 | 商业授权后端能力已移除：`backend/app/core/license.py`、`backend/app/api/admin.py`（license-summary/license-config 路由与 `admin.license_config.updated` 审计）、`backend/app/models/admin.py`（`LicenseConfigurationModel`）删除；`JANUSGATE_EDITION` 与全部 `JANUSGATE_LICENSE_*` 配置项从 `backend/app/core/config.py` 与 `.env.example` 移除；`license:manage` 权限从 `SYSTEM_ADMIN_PERMISSIONS` 收敛（无其他功能使用）。 | `backend/app/core/config.py`、`backend/app/rbac/permissions.py`、`.env.example` |
+| 6 | `license_configurations` 表经迁移 `e6b1a2b3c4d5` 删除（接在 `e5d1a2b3c4d5` 后，当前唯一 head，51 versions）；downgrade 按 baseline 重建空表，不恢复历史授权数据。 | `backend/alembic/versions/20261218_1800-e6b1a2b3c4d5_drop_license_configurations.py` |
+| 7 | 前端 License / Edition 摘要卡与激活表单已移除：`frontend/src/pages/settings/LicenseSummaryCard.tsx` 删除，Settings 页不再渲染该卡片；相关单测/e2e fixture 同步清理。 | `frontend/src/pages/SettingsPage.tsx`、`frontend/e2e/fixtures.ts` |
+| 8 | `docs/site/openapi.json` 已重新导出，不再含 license-summary/license-config 路径与 LicenseSummary/LicenseConfigRequest schema；`docs/api-contract.md` 与各产品文档同步。 | `docs/site/openapi.json`、`docs/api-contract.md` |
+| 9 | 部署侧不再需要任何 license 环境变量：Helm values/configmap/secret 原本未暴露 `JANUSGATE_LICENSE_*`（只读核对），`deploy/README.md` 的 enterprise 验签配置段落已改为下线说明。 | `deploy/README.md`、`deploy/helm/janusgate/` |
 
-## 与 E-6b 的关系
+## 历史事实（保留，只读证据）
 
-- **E-6b（许可商业/双许可定案）当前 blocked**：待法务与产品书面决策（决策人、日期、选项与对外口径），开发团队不得擅自做法律定案。
-- 解除条件：法务/产品书面确认许可模式与上述全部待决策项后，另立实现/文档变更（更新 LICENSE/元数据/NOTICE/README/docs 与门禁）并独立审核。
-- 在定案前：根 `LICENSE` 保持 GPLv3 完整文本不改；包元数据不擅自填写 license 字段；不新增法律声明 / NOTICE / SPDX 头；README 仅陈述仓库现状与待定事实。
+- 当前代码树为独立重写：自 `0c2e833d2`（feat: JanusGate 项目脚手架 — FastAPI 基础设施）起为 JanusGate 代码；仓库保留 JumpServer 完整 git 历史（含早期提交如 `cd7675bcc` init the project）。
+- 仓库历史 `LICENSE` 曾为 GPLv3（沿用 JumpServer 历史）；E-6b 起根 `LICENSE` 为 Apache-2.0。**历史保留与资产披露义务属法务待办**，本页不下法律结论：历史提交中的 GPLv3 代码与当前 Apache-2.0 树之间的义务边界（含重新许可的版权基础）需法务确认。
+
+## 未完成法务/合规事项（如实列出，不虚构已完成）
+
+| # | 事项 | 所需输入 | 责任方 | 当前状态 |
+|---|------|----------|--------|----------|
+| 1 | 第三方依赖（Python `uv.lock` / npm / 容器基础镜像 / Helm）许可兼容性与 SBOM 法务审查 | 全量 SBOM、依赖许可证清单、与 Apache-2.0 的兼容性矩阵 | 法务 / 工程 | **未完成**。CI 已有 SPDX SBOM / Cosign / Trivy wiring（#t56 supply-chain），但那是供应链安全扫描，不是许可合规法务审查，两者不可互相替代 |
+| 2 | JumpServer 历史 / 名称 / 商标与资产披露义务 | git 历史资产盘点、商标检索、上游许可义务分析 | 法务 | **未完成** |
+| 3 | 版权归属与贡献者盘点、CLA/DCO 是否需要、`NOTICE` 版权行最终措辞 | 贡献者盘点、法务意见 | 法务 / 产品 | **未完成**（NOTICE 当前为占位口径） |
+| 4 | 历史 GPLv3 代码重新许可为 Apache-2.0 的版权基础与 GPL 触发面评估（镜像分发 / 文档站 / 云端服务） | 版权链条确认、分发与服务形态盘点 | 法务 / 工程 | **未完成** |
+| 5 | SPDX 文件头是否全仓统一补齐 | 法务口径确认 | 工程（法务确认后执行） | 待定 |
+| 6 | 对外文案与贡献指南（LICENSE/NOTICE 之外的对外声明流程） | 对外文案审核流程 | 产品 / 法务 | 待定 |
 
 ## 相关链接
 
 - 研发任务书（权威状态）：`docs/architecture/10-master-evaluation-and-roadmap.md`
 - 整改任务台账「E-6 切片拆解」：`docs/qa/remediation-task-plan.md`
 - [交付状态看板](delivery-status.md)
-- [管理员手册 License / Edition 小节](admin.md)
+- [管理员手册](admin.md)
 - [文档站导航](index.md)

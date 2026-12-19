@@ -10,10 +10,11 @@ E-4c 本身不新增迁移、不改 OpenAPI 契约（E-5a 的通知模板迁移�
 
 ## 现状要点
 
-- 81 张模型表中 73 张带 `tenant_id`（全部 NOT NULL 且带索引），8 张不带
-  （E-4c 评估时 80/72；E-5a 新增 `notification_templates` 后同步为 81/73）：
+- 80 张模型表中 73 张带 `tenant_id`（全部 NOT NULL 且带索引），7 张不带
+  （E-4c 评估时 80/72；E-5a 新增 `notification_templates` 后 81/73；E-6b 删除
+  `license_configurations` 后 80/73）：
   全局共享目录（`platforms`、`protocols`、`platform_protocols`）、
-  部署级 License 配置（`license_configurations`）、租户目录本身（`tenants`）、
+  租户目录本身（`tenants`）、
   用户子表（`api_keys`、`password_history`，经 `user_id` 间接归属）、
   worker 去重键（`automation_job_audit_keys`）。
 - 查询隔离入口是 `backend/app/tenancy/scope.py` 的 `scoped_select`：

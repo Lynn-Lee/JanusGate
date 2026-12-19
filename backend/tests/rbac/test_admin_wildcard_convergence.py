@@ -67,7 +67,6 @@ _NON_PERMISSION_COLON_LITERALS = {"cas:user", "cas:authenticationSuccess"}
 ADMIN_ONLY_PERMISSIONS = frozenset(
     {
         "governance:manage",
-        "license:manage",
         "users:manage",
         "sessions:revoke",
         "sessions:manage",
@@ -366,7 +365,6 @@ def _install_actor(permissions: list[str]) -> None:
 # 新增 admin-only 显式权限对应的只读路由矩阵。
 ADMIN_ONLY_ROUTE_MATRIX = [
     ("/api/v1/governance/settings", "governance:manage"),
-    ("/api/v1/admin/license-summary", "license:manage"),
     ("/api/v1/admin/users/", "users:manage"),
     ("/api/v1/auth/oidc/settings", "auth-providers:manage"),
 ]

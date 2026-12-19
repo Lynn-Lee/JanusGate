@@ -54,7 +54,6 @@ mkdir -p "$output_abs/fixtures"
 cp "$repo_root/docs/site/fixtures/admin-screenshot-data.json" "$output_abs/fixtures/admin-screenshot-data.json"
 cp "$repo_root/docs/site/fixtures/admin-screenshot-archive.json" "$output_abs/fixtures/admin-screenshot-archive.json"
 cp "$repo_root/docs/site/fixtures/operation-runbook-evidence.json" "$output_abs/fixtures/operation-runbook-evidence.json"
-cp "$repo_root/docs/site/fixtures/license-operations-evidence.json" "$output_abs/fixtures/license-operations-evidence.json"
 cp "$repo_root/docs/site/fixtures/runtime-alert-evidence.json" "$output_abs/fixtures/runtime-alert-evidence.json"
 cp "$repo_root/docs/site/fixtures/release-drill-evidence.json" "$output_abs/fixtures/release-drill-evidence.json"
 
@@ -65,13 +64,11 @@ cat > "$output_abs/manifest.json" <<'JSON'
   "entry": "index.md",
   "openapi": "openapi.json",
   "assets": [
-    "assets/screenshots/admin-settings-license-summary.svg",
     "assets/screenshots/admin-audits-soc2-export.svg",
     "assets/screenshots/admin-sessions-recording-timeline.svg",
     "assets/screenshots/admin-tenancy-organization-inventory.svg",
     "assets/screenshots/admin-accounts-credential-rotation.svg",
     "assets/screenshots/admin-ssh-ca-trust-bundle.svg",
-    "assets/screenshots/live-screenshots/admin-settings-license-summary.png",
     "assets/screenshots/live-screenshots/admin-audits-soc2-export.png",
     "assets/screenshots/live-screenshots/admin-sessions-recording-timeline.png",
     "assets/screenshots/live-screenshots/admin-tenancy-organization-inventory.png",
@@ -82,7 +79,6 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "fixtures/admin-screenshot-data.json",
     "fixtures/admin-screenshot-archive.json",
     "fixtures/operation-runbook-evidence.json",
-    "fixtures/license-operations-evidence.json",
     "fixtures/runtime-alert-evidence.json",
     "fixtures/release-drill-evidence.json"
   ],
@@ -91,12 +87,6 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "manifest": "docs/site/fixtures/operation-runbook-evidence.json",
     "packagePath": "fixtures/operation-runbook-evidence.json",
     "schemaVersion": "janusgate.docs.operation-runbook-evidence.v1"
-  },
-  "licenseOperationsEvidence": {
-    "source": "docs/site/runbooks.md",
-    "manifest": "docs/site/fixtures/license-operations-evidence.json",
-    "packagePath": "fixtures/license-operations-evidence.json",
-    "schemaVersion": "janusgate.docs.license-operations-evidence.v1"
   },
   "runtimeAlertEvidence": {
     "source": "docs/site/runbooks.md",

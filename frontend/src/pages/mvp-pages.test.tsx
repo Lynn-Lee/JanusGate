@@ -39,14 +39,6 @@ const auditComplianceReport = {
   worm_sequence_number: 1,
   worm_content_hash: 'sha256-report-payload'
 };
-const licenseSummary = {
-  configured_edition: 'enterprise',
-  effective_edition: 'community',
-  license_status: 'invalid',
-  enabled_features: ['audit_reports', 'core_pam', 'workflow_jit'],
-  disabled_features: ['admin_console', 'edition_feature_flags', 'license_management'],
-  expires_at: null
-};
 const session = { id: 'session-1', asset_id: '1', account_id: 'root', connector_id: 'connector-1', protocol: 'ssh', status: 'active', connection_url: 'ssh://10.0.0.10', workflow_request_id: 'req-1', jit_grant_id: 'grant-1', created_at: '2026-07-01T00:03:00Z', updated_at: '2026-07-01T00:03:00Z', closed_at: null, audit_event_ids: [] };
 const sessionCommand = {
   id: 11,
@@ -164,16 +156,6 @@ function installFetch() {
     if (url.endsWith('/api/v1/audits/events')) return Response.json({ items: [audit], total: 1, limit: 50, offset: 0 });
     if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(auditReportSummary);
     if (url.endsWith('/api/v1/audits/reports/compliance?template=soc2-access')) return Response.json(auditComplianceReport);
-    if (url.endsWith('/api/v1/admin/license-summary')) return Response.json(licenseSummary);
-    if (url.endsWith('/api/v1/admin/license-config') && method === 'POST') {
-      return Response.json({
-        ...licenseSummary,
-        effective_edition: 'enterprise',
-        license_status: 'active',
-        enabled_features: ['admin_console', 'audit_reports', 'core_pam', 'license_management', 'workflow_jit'],
-        disabled_features: []
-      });
-    }
     if (url.endsWith('/api/v1/tenancy/organizations')) return Response.json({ items: [organization], total: 1 });
     if (url.endsWith('/api/v1/tenancy/teams')) return Response.json({ items: [team], total: 1 });
     if (url.endsWith('/api/v1/tenancy/projects')) return Response.json({ items: [project], total: 1 });
@@ -575,16 +557,9 @@ describe('MVP pages', () => {
     await waitFor(() => expect(screen.getByText('运行时状态')).toBeInTheDocument());
     expect(screen.getByText('JWT Bearer 访问令牌')).toBeInTheDocument();
     expect(screen.getByText('PostgreSQL / SQLAlchemy async')).toBeInTheDocument();
-    expect(await screen.findByText('License / Edition 边界')).toBeInTheDocument();
-    expect(await screen.findByText('configured: enterprise')).toBeInTheDocument();
-    expect(screen.getByText('effective: community')).toBeInTheDocument();
-    expect(screen.getByText('invalid')).toBeInTheDocument();
-    expect(screen.getByText('audit_reports')).toBeInTheDocument();
-    expect(screen.getByText('license_management')).toBeInTheDocument();
-    expect(screen.queryByText('JANUSGATE_LICENSE_KEY')).not.toBeInTheDocument();
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/license-summary', expect.any(Object))
-    );
+    expect(await screen.findByText('安全配置摘要')).toBeInTheDocument();
+    // E-6b：商业授权下线后 Settings 不再渲染 License / Edition 卡片。
+    expect(screen.queryByText('License / Edition 边界')).not.toBeInTheDocument();
     expect(await screen.findByText('账号模板')).toBeInTheDocument();
     expect(screen.getByText('还没有账号模板')).toBeInTheDocument();
     expect(await screen.findByText('审批流')).toBeInTheDocument();
@@ -679,70 +654,6 @@ describe('MVP pages', () => {
     expect(await screen.findByText('连接方式 ACL')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新增' })).not.toBeInTheDocument();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
-  });
-
-  it('activates a persisted license config without echoing secrets', async () => {
-    const fetchMock = installFetch();
-    vi.stubGlobal('fetch', fetchMock);
-    history.pushState(null, '', '/settings');
-    render(<App />);
-
-    expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: '保存 License 配置' }));
-    await userEvent.type(screen.getByLabelText('License key'), 'signed.enterprise.license');
-    await userEvent.type(screen.getByLabelText('Signing secret'), 'super-secret-signing-key');
-    await userEvent.click(screen.getByRole('button', { name: '激活 License' }));
-
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/admin/license-config',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({
-            configured_edition: 'enterprise',
-            license_verifier: 'hmac',
-            license_key: 'signed.enterprise.license',
-            license_signing_secret: 'super-secret-signing-key',
-            license_public_key: ''
-          })
-        })
-      )
-    );
-    expect(await screen.findByText('active')).toBeInTheDocument();
-    expect(screen.getByText('effective: enterprise')).toBeInTheDocument();
-    expect(screen.queryByText('signed.enterprise.license')).not.toBeInTheDocument();
-    expect(screen.queryByText('super-secret-signing-key')).not.toBeInTheDocument();
-  });
-
-  it('activates an external license verifier without submitting local signing material', async () => {
-    const fetchMock = installFetch();
-    vi.stubGlobal('fetch', fetchMock);
-    history.pushState(null, '', '/settings');
-    render(<App />);
-
-    expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: '保存 License 配置' }));
-    await userEvent.click(screen.getByLabelText('License verifier'));
-    await userEvent.click(await screen.findByText('external-http'));
-    await userEvent.type(screen.getByLabelText('License key'), 'opaque-commercial-license');
-    await userEvent.click(screen.getByRole('button', { name: '激活 License' }));
-
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/admin/license-config',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({
-            configured_edition: 'enterprise',
-            license_verifier: 'external-http',
-            license_key: 'opaque-commercial-license',
-            license_signing_secret: '',
-            license_public_key: ''
-          })
-        })
-      )
-    );
-    expect(screen.queryByText('opaque-commercial-license')).not.toBeInTheDocument();
   });
 
   it('shows Phase 4 tenancy organization, team, and project inventory', async () => {

@@ -36,16 +36,6 @@ function installFetch(user: typeof superuser | typeof limited) {
         return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
       }
       if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
-      if (url.endsWith('/api/v1/admin/license-summary')) {
-        return Response.json({
-          configured_edition: 'community',
-          effective_edition: 'community',
-          license_status: 'not_configured',
-          enabled_features: [],
-          disabled_features: [],
-          expires_at: null
-        });
-      }
       if (url.endsWith('/api/v1/auth/oidc/settings')) {
         return Response.json({ enabled: false, display_name: '', issuer_url: '', client_id: '', client_secret_configured: false, scopes: '', callback_url: '' });
       }
@@ -113,7 +103,7 @@ describe('Settings 分区导航（E-3b）', () => {
 
     // 既有卡片渲染不回归。
     expect(await screen.findByText('运行时状态')).toBeInTheDocument();
-    expect(await screen.findByText('License / Edition 边界')).toBeInTheDocument();
+    expect(await screen.findByText('安全配置摘要')).toBeInTheDocument();
     expect(await screen.findByText('用户组')).toBeInTheDocument();
     expect(await screen.findByText('网域')).toBeInTheDocument();
     // E-5a：通知模板与投递报表面板对管理员可见。

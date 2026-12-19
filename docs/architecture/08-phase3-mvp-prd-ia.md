@@ -15,7 +15,7 @@ Phase 3 当时把控制台收成 6 个页面，用来证明登录、资产、JIT
 | `/ssh-ca` | SSH CA、trust bundle、临时证书 |
 | `/audits` | 审计、分类日志、报表和 SOC2 导出 |
 | `/jobs` | 作业中心 |
-| `/settings` | 设置。含网域、ACL、审批流、通知渠道、认证源、RBAC、标签、License |
+| `/settings` | 设置。含网域、ACL、审批流、通知渠道、认证源、RBAC、标签（Phase 3 历史口径；License 商业授权已随 E-6b 下线，见 `docs/site/license-compliance.md`） |
 
 开发服务把 `/api` 和 `/health` 代理到后端。会话页读 `GET /api/v1/sessions/`。创建会话前先换短期 connection token。图形会话走 `POST /api/v1/sessions/graphical-token`。
 

@@ -16,7 +16,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     screenshot_fixture_path = REPO_ROOT / "docs/site/fixtures/admin-screenshot-data.json"
     screenshot_archive_path = REPO_ROOT / "docs/site/fixtures/admin-screenshot-archive.json"
     runbook_evidence_path = REPO_ROOT / "docs/site/fixtures/operation-runbook-evidence.json"
-    license_evidence_path = REPO_ROOT / "docs/site/fixtures/license-operations-evidence.json"
     runtime_alert_evidence_path = (
         REPO_ROOT / "docs/site/fixtures/runtime-alert-evidence.json"
     )
@@ -39,7 +38,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "connectors-graphical.md" in docs_index
     assert "zones.md" in docs_index
     assert "operation-runbook-evidence.json" in docs_index
-    assert "license-operations-evidence.json" in docs_index
     assert "runtime-alert-evidence.json" in docs_index
     assert "audit-types.md" in docs_index
     assert "job-center.md" in docs_index
@@ -65,17 +63,13 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "http://localhost:8080" in install_guide
     assert "janusgate-frontend" in install_guide
     assert "frontend.enabled" in install_guide
-    assert "License / Edition" in admin_guide
-    assert "/api/v1/admin/license-summary" in admin_guide
-    assert "External license service evidence" in admin_guide
+    assert "License / Edition（已下线，E-6b）" in admin_guide
     assert "截图证据" in admin_guide
-    assert "Settings - License / Edition" in screenshot_guide
     assert "Audits - SOC2 report export" in screenshot_guide
     assert "Sessions - recording command timeline" in screenshot_guide
     assert "Tenancy - organization inventory" in screenshot_guide
     assert "Accounts - credential rotation custody" in screenshot_guide
     assert "SSH CA - trust bundle and certificates" in screenshot_guide
-    assert "assets/screenshots/admin-settings-license-summary.svg" in screenshot_guide
     assert "assets/screenshots/admin-audits-soc2-export.svg" in screenshot_guide
     assert "assets/screenshots/admin-sessions-recording-timeline.svg" in screenshot_guide
     assert "assets/screenshots/admin-tenancy-organization-inventory.svg" in screenshot_guide
@@ -87,7 +81,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "scripts/phase5-docs-browser-screenshots-smoke.sh" in screenshot_guide
     assert "JANUSGATE_CAPTURE_DOC_SCREENSHOTS=1" in screenshot_guide
     screenshot_assets = [
-        REPO_ROOT / "docs/site/assets/screenshots/admin-settings-license-summary.svg",
         REPO_ROOT / "docs/site/assets/screenshots/admin-audits-soc2-export.svg",
         REPO_ROOT / "docs/site/assets/screenshots/admin-sessions-recording-timeline.svg",
         REPO_ROOT / "docs/site/assets/screenshots/admin-tenancy-organization-inventory.svg",
@@ -101,17 +94,15 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "/api/v1/notification-subscriptions/" in api_docs
     assert "通知渠道" in admin_guide
     assert "/api/v1/sessions/" in api_docs
-    assert "/api/v1/admin/license-summary" in api_docs
+    assert "/api/v1/admin/users/" in api_docs
     assert "scripts/export-openapi-json.sh" in api_docs
     assert "Release checklist" in runbooks
     assert "helm rollback" in runbooks
     assert "connection token" in runbooks
     assert "Do not print" in runbooks
     assert "Operation evidence manifest" in runbooks
-    assert "License operations evidence manifest" in runbooks
     assert "Runtime alert evidence manifest" in runbooks
     assert "docs/site/fixtures/operation-runbook-evidence.json" in runbooks
-    assert "docs/site/fixtures/license-operations-evidence.json" in runbooks
     assert "docs/site/fixtures/runtime-alert-evidence.json" in runbooks
     assert "app.main import app" in export_script
     assert "openapi.json" in export_script
@@ -126,7 +117,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "fixtures/admin-screenshot-data.json" in build_script
     assert "fixtures/admin-screenshot-archive.json" in build_script
     assert "fixtures/operation-runbook-evidence.json" in build_script
-    assert "fixtures/license-operations-evidence.json" in build_script
     assert "fixtures/runtime-alert-evidence.json" in build_script
     assert "audit-types.md" in build_script
     assert "job-center.md" in build_script
@@ -140,7 +130,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "passkey-auth.md" in build_script
     assert "security-key.md" in build_script
     assert "saml-auth.md" in build_script
-    assert "assets/screenshots/live-screenshots/admin-settings-license-summary.png" in build_script
     assert "connectors-db.md" in build_script
     assert "connectors-graphical.md" in build_script
     assert "zones.md" in build_script
@@ -151,12 +140,9 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert screenshot_fixture_path.exists()
     assert screenshot_archive_path.exists()
     assert runbook_evidence_path.exists()
-    assert license_evidence_path.exists()
     assert runtime_alert_evidence_path.exists()
     screenshot_fixture = screenshot_fixture_path.read_text()
     screenshot_archive = screenshot_archive_path.read_text()
-    assert "admin-settings-license-summary" in screenshot_fixture
-    assert "configured_edition" in screenshot_fixture
     assert "admin-audits-soc2-export" in screenshot_fixture
     assert "worm_content_hash" in screenshot_fixture
     assert "admin-sessions-recording-timeline" in screenshot_fixture
@@ -184,8 +170,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "live-screenshots" in screenshot_script
     assert "NODE_PATH" in screenshot_script
     assert "replace(/\\.svg$/u, '.png')" in screenshot_script
-    assert "admin-settings-license-summary.svg" in screenshot_script
-    assert "admin-settings-license-summary.png" in screenshot_script
     assert "admin-audits-soc2-export.svg" in screenshot_script
     assert "admin-sessions-recording-timeline.svg" in screenshot_script
     assert "admin-tenancy-organization-inventory.svg" in screenshot_script
@@ -195,8 +179,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "JANUSGATE_FRONTEND_BASE_URL" in screenshot_archive
     assert "live_browser_capture" in screenshot_archive
     assert "live_output_directory" in screenshot_archive
-    assert "assets/screenshots/live-screenshots/admin-settings-license-summary.png" in screenshot_archive
-    assert "admin-settings-license-summary" in screenshot_archive
     assert "admin-ssh-ca-trust-bundle" in screenshot_archive
     runbook_evidence = runbook_evidence_path.read_text()
     assert "janusgate.docs.operation-runbook-evidence.v1" in runbook_evidence
@@ -209,15 +191,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "scripts/phase5-k8s-multi-replica-smoke.sh" in runbook_evidence
     assert "helm rollback" in runbook_evidence
     assert "DATABASE_URL" in runbook_evidence
-    license_evidence = license_evidence_path.read_text()
-    assert "janusgate.docs.license-operations-evidence.v1" in license_evidence
-    assert "external_license_service_sla" in license_evidence
-    assert "JANUSGATE_LICENSE_VALIDATION_URL" in license_evidence
-    assert "JANUSGATE_LICENSE_VALIDATION_TIMEOUT_SECONDS" in license_evidence
-    assert "key_custody_checklist" in license_evidence
-    assert "JANUSGATE_LICENSE_VALIDATION_TOKEN" in license_evidence
-    assert "license key" in license_evidence
-    assert "signing secret" in license_evidence
     runtime_alert_evidence = runtime_alert_evidence_path.read_text()
     assert "janusgate.docs.runtime-alert-evidence.v1" in runtime_alert_evidence
     assert "alertmanager_route_drill" in runtime_alert_evidence
@@ -239,7 +212,6 @@ def test_phase5_docs_site_foundation_is_wired_for_operator_handoff() -> None:
     assert "docs/site/assets/screenshots/live-screenshots/" in roadmap
     assert "真实浏览器 PNG 已完成刷新" in docs_readme
     assert "docs/site/fixtures/operation-runbook-evidence.json" in roadmap
-    assert "docs/site/fixtures/license-operations-evidence.json" in roadmap
     assert "docs/site/fixtures/runtime-alert-evidence.json" in roadmap
     assert "docs/site/fixtures/release-drill-evidence.json" in roadmap
     release_drill_evidence = (
@@ -1179,15 +1151,15 @@ def test_c9_dead_config_cleanup_and_license_docs_are_wired() -> None:
     for doc in (api_docs, admin_guide, install_guide, env_example):
         assert "rateLimitGlobalPerMinute" not in doc
 
-    # README License 如实：仓库 LICENSE 为 GPLv3，最终商业/双许可定案留 E-6。
-    assert "GNU GENERAL PUBLIC LICENSE" in license_text
-    assert "Version 3" in license_text
+    # README License 如实：E-6b 起仓库 LICENSE 为 Apache-2.0（产品负责人 2026-12-18 决策）。
+    assert "Apache License" in license_text
+    assert "Version 2.0, January 2004" in license_text
     license_section = readme.split("## License", 1)[1].split("\n## ", 1)[0]
-    assert "GPLv3" in license_section
+    assert "Apache License 2.0" in license_section
     assert "E-6" in license_section
     assert license_section.strip() != "待定"
 
-    # 任务书：C-9 行存在，License 最终定案仍留 E-6（不硬编码统计条数）。
+    # 任务书：C-9 行存在，许可口径由 E-6 收口（不硬编码统计条数）。
     assert "C-9" in roadmap
     assert "E-6" in roadmap
 
@@ -1745,7 +1717,6 @@ def test_e4b_admin_wildcard_convergence_docs_are_wired() -> None:
 
     # admin/api/api-contract 写明专属显式权限与兼容展开。
     assert "auth-providers:manage" in admin_guide
-    assert "license:manage" in admin_guide
     assert "sessions:revoke" in api_docs
     assert "SYSTEM_ADMIN_PERMISSIONS" in api_contract
     assert "expand_legacy_admin_permissions" in api_contract
@@ -2167,10 +2138,10 @@ def test_e5d_organization_switch_docs_are_wired() -> None:
         assert f'"$output_abs/{page}"' in build_script, f"manifest 页面 {page} 缺 cp 行"
 
 
-def test_e6a_license_facts_and_delivery_status_docs_are_wired() -> None:
-    """E-6a（Q-10/交付双口径）：README License 统一且与 LICENSE 一致、license-compliance
-    事实/待决策/免责声明、delivery-status 双口径/现场未验收/E-6b blocked、index 导航与
-    manifest/cp 同步、roadmap §3.5 E-6a/E-6b 行/§3.9/第 68/69 条。
+def test_e6b_opensource_license_and_delivery_status_docs_are_wired() -> None:
+    """E-6b（产品负责人 2026-12-18 书面决策）：LICENSE 为 Apache-2.0 完整文本、README 一致、
+    license-compliance 记录决策/落地事实/未完成法务事项、delivery-status 双口径不回退、
+    index 导航与 manifest/cp 同步、roadmap §3.5 E-6a/E-6b 行/§3.9/第 68/69 条。
     结构化断言，不硬编码统计条数与临时审核措辞。反向注入漏项应失败。"""
     readme = (REPO_ROOT / "README.md").read_text()
     license_text = (REPO_ROOT / "LICENSE").read_text()
@@ -2182,37 +2153,47 @@ def test_e6a_license_facts_and_delivery_status_docs_are_wired() -> None:
         REPO_ROOT / "docs/architecture/10-master-evaluation-and-roadmap.md"
     ).read_text()
 
-    # README License 节：与根 LICENSE 事实一致，含 GPLv3/E-6、不构成定案与许可页链接。
-    assert "GNU GENERAL PUBLIC LICENSE" in license_text
-    assert "Version 3" in license_text
+    # 根 LICENSE 为 Apache-2.0 完整标准文本（标题/版本日期/条款/附录齐全）。
+    for token in (
+        "Apache License",
+        "Version 2.0, January 2004",
+        "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
+        "END OF TERMS AND CONDITIONS",
+        "APPENDIX: How to apply the Apache License to your work.",
+    ):
+        assert token in license_text, token
+    assert "GNU GENERAL PUBLIC LICENSE" not in license_text
+
+    # README License 节：与根 LICENSE 一致，含 Apache-2.0/E-6/决策日期与许可页链接。
     license_section = readme.split("## License", 1)[1].split("\n## ", 1)[0]
-    assert "GPLv3" in license_section
+    assert "Apache License 2.0" in license_section
     assert "E-6" in license_section
-    assert "不构成许可定案" in license_section
+    assert "2026-12-18" in license_section
+    assert "不构成法律意见" in license_section
     assert "docs/site/license-compliance.md" in license_section
     assert "JumpServer" in license_section
 
-    # README 文档导航：两新页链接必须在导航小节（P3-2）。
+    # README 文档导航：两页链接必须在导航小节。
     docs_nav = readme.split("## 文档", 1)[1].split("\n## ", 1)[0]
     assert "[交付状态看板](docs/site/delivery-status.md)" in docs_nav
     assert "[许可合规与待决策事项](docs/site/license-compliance.md)" in docs_nav
 
-    # 许可页：事实/待决策/免责声明/GPLv3 历史/Edition 技术能力边界/元数据缺口/责任方待定/E-6b blocked。
-    assert "## 许可现状事实清单" in license_page
-    assert "## 待决策事项清单" in license_page
+    # 许可页：决策记录/落地事实/未完成法务事项/免责声明。
+    assert "## 产品负责人书面决策（2026-12-18）" in license_page
+    assert "## 许可落地事实清单（E-6b）" in license_page
+    assert "## 未完成法务/合规事项" in license_page
     assert "不构成法律意见" in license_page
-    assert "不构成正式许可定案" in license_page
     for token in (
-        "GPLv3",
+        "Apache-2.0",
+        "直接开源",
+        "双许可",
         "JumpServer",
         "0c2e833d2",
         "JANUSGATE_EDITION",
         "/api/v1/admin/license-summary",
         "/api/v1/admin/license-config",
-        "fail-closed",
-        "community",
-        "不等于",
-        "商业授权已授予",
+        "license:manage",
+        "e6b1a2b3c4d5",
         "pyproject.toml",
         "package.json",
         "Chart.yaml",
@@ -2220,32 +2201,18 @@ def test_e6a_license_facts_and_delivery_status_docs_are_wired() -> None:
         "SPDX",
         "SBOM",
         "法务",
-        "产品",
-        "工程",
-        "E-6b",
-        "blocked",
+        "未完成",
     ):
         assert token in license_page, token
-    # 待决策清单覆盖七个决策域，每项有责任方与待定状态。
-    decision_section = license_page.split("## 待决策事项清单", 1)[1].split("\n## ", 1)[0]
-    for topic in (
-        "许可模式",
-        "商业授权条款",
-        "商标",
-        "SBOM",
-        "NOTICE",
-        "GPL 触发面",
-        "签字人",
-    ):
-        assert topic in decision_section, topic
-    assert decision_section.count("待定") >= 7
+    # 未完成法务事项不得虚构已完成。
+    for forbidden in ("法务已确认", "法务审查已完成", "法务审查已通过", "许可合规审查已完成"):
+        assert forbidden not in license_page, forbidden
 
-    # 交付看板：双口径/现场验收未完成/E-6b blocked/验证快照/已知边界与链接。
+    # 交付看板：双口径/现场验收未完成/验证快照/已知边界与链接不回退。
     assert "双口径" in delivery_page
     assert "代码侧完成度" in delivery_page and "现场验收" in delivery_page
     assert "todo" in delivery_page
     assert "不得写成" in delivery_page
-    assert "E-6b" in delivery_page and "blocked" in delivery_page
     assert "## 验证快照" in delivery_page
     assert "## 已知边界与现场未验收项" in delivery_page
     assert "0 个功能域等价" in delivery_page and "19 个部分实现" in delivery_page
@@ -2265,20 +2232,13 @@ def test_e6a_license_facts_and_delivery_status_docs_are_wired() -> None:
         "flaky",
     ):
         assert boundary in delivery_page, boundary
-
-    # 两页 E-6b 状态必须明确 blocked/待决策，不得写成已完成/已定案（P3-1）。
-    for page_name, page_text in (
-        ("license-compliance", license_page),
-        ("delivery-status", delivery_page),
-    ):
-        e6b_lines = [line for line in page_text.splitlines() if "E-6b" in line]
-        assert any("blocked" in line for line in e6b_lines), (
-            f"{page_name} 缺少 E-6b blocked 状态"
-        )
-        for line in e6b_lines:
-            assert "已完成" not in line and "已定案" not in line, (
-                f"{page_name} 把 E-6b 写成已完成/已定案"
-            )
+    # E-6b 行必须反映已实现（工作区待审核），不得回退为 blocked。
+    e6b_lines = [line for line in delivery_page.splitlines() if line.startswith("| E-6b")]
+    assert e6b_lines, "交付看板缺少 E-6b 行"
+    assert "已落地在工作区" in e6b_lines[0]
+    assert "blocked" not in e6b_lines[0]
+    for forbidden in ("现场验收已通过", "现场验收已完成", "已全部交付"):
+        assert forbidden not in delivery_page, forbidden
 
     # index 导航与 manifest/cp 同步（动态集合一致，不硬编码页数）。
     assert "delivery-status.md" in docs_index
@@ -2301,7 +2261,7 @@ def test_e6a_license_facts_and_delivery_status_docs_are_wired() -> None:
     assert e6a_rows, "roadmap §3.5 缺少 E-6a 行"
     e6b_rows = [line for line in roadmap.splitlines() if line.startswith("| E-6b")]
     assert e6b_rows, "roadmap §3.5 缺少 E-6b 行"
-    assert "blocked" in e6b_rows[0]
+    assert "Apache-2.0" in e6b_rows[0] and "已落地在工作区" in e6b_rows[0]
     sec39 = roadmap.split("### 3.9", 1)[1].split("\n## ", 1)[0]
     assert "E-6a" in sec39 and "E-6b" in sec39
     item68 = [line for line in roadmap.splitlines() if line.startswith("68. ")]
@@ -2309,4 +2269,4 @@ def test_e6a_license_facts_and_delivery_status_docs_are_wired() -> None:
     assert "E-6a" in item68[0]
     item69 = [line for line in roadmap.splitlines() if line.startswith("69. ")]
     assert item69, "roadmap 第 4 节缺少第 69 条"
-    assert "E-6b" in item69[0] and "blocked" in item69[0]
+    assert "E-6b" in item69[0] and "Apache-2.0" in item69[0]

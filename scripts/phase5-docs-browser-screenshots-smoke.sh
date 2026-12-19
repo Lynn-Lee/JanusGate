@@ -9,7 +9,6 @@ archive_file="$repo_root/docs/site/fixtures/admin-screenshot-archive.json"
 docs_package_dir="${JANUSGATE_DOCS_SITE_DIR:-$repo_root/dist/docs-site}"
 
 required_screenshots=(
-  "admin-settings-license-summary.svg"
   "admin-audits-soc2-export.svg"
   "admin-sessions-recording-timeline.svg"
   "admin-tenancy-organization-inventory.svg"
@@ -17,7 +16,6 @@ required_screenshots=(
   "admin-ssh-ca-trust-bundle.svg"
 )
 required_live_screenshots=(
-  "admin-settings-license-summary.png"
   "admin-audits-soc2-export.png"
   "admin-sessions-recording-timeline.png"
   "admin-tenancy-organization-inventory.png"
@@ -48,7 +46,6 @@ grep -q 'JANUSGATE_CAPTURE_DOC_SCREENSHOTS=1' "$repo_root/docs/site/admin-screen
 grep -q 'scripts/phase5-docs-browser-screenshots-smoke.sh' "$repo_root/docs/site/admin-screenshots.md"
 grep -q 'docs/site/fixtures/admin-screenshot-data.json' "$repo_root/docs/site/admin-screenshots.md"
 grep -q 'docs/site/fixtures/admin-screenshot-archive.json' "$repo_root/docs/site/admin-screenshots.md"
-grep -q 'admin-settings-license-summary' "$fixture_file"
 grep -q 'admin-audits-soc2-export' "$fixture_file"
 grep -q 'admin-sessions-recording-timeline' "$fixture_file"
 grep -q 'admin-tenancy-organization-inventory' "$fixture_file"

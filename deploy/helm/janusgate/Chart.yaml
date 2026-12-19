@@ -10,3 +10,6 @@ keywords:
 maintainers:
   - name: JanusGate maintainers
 type: application
+# Helm Chart.yaml 无标准 license 字段，按惯例用 annotations 声明（E-6b）。
+annotations:
+  license: Apache-2.0

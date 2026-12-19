@@ -18,7 +18,7 @@
         "CI release tag trigger for v*"
       ],
       "secret_handling": [
-        "Do not print SECRET_KEY, DATABASE_URL, Redis passwords, license keys, or signing secrets during version checks."
+        "Do not print SECRET_KEY, DATABASE_URL, Redis passwords, or signing secrets during version checks."
       ]
     },
     {

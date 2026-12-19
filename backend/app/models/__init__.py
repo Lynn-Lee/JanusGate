@@ -13,7 +13,6 @@ from app.models.acl import (
     LoginAclModel,
     LoginAssetAclModel,
 )
-from app.models.admin import LicenseConfigurationModel
 from app.models.asset import Asset, Platform
 from app.models.asset_favorite import AssetFavorite
 from app.models.asset_tree import AssetPermissionModel, NodeModel
@@ -104,7 +103,6 @@ __all__ = [
     "JobPlaybook",
     "JobVariable",
     "LeakPassword",
-    "LicenseConfigurationModel",
     "LoginAclModel",
     "LoginAssetAclModel",
     "NotificationRule",

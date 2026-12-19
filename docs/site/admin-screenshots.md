@@ -6,7 +6,6 @@
 
 | Evidence ID | Screenshot file | Screen | Required visible evidence | Regression source |
 | --- | --- | --- | --- | --- |
-| `admin-settings-license-summary` | `assets/screenshots/admin-settings-license-summary.svg` | Settings - License / Edition | `configured: enterprise`、`effective: community`、`invalid`、enabled/disabled feature 列表；不得出现 `JANUSGATE_LICENSE_KEY`、signing secret 或原始 payload | `frontend/src/pages/mvp-pages.test.tsx` |
 | `admin-audits-soc2-export` | `assets/screenshots/admin-audits-soc2-export.svg` | Audits - SOC2 report export | 报表总事件、高危事件、SIEM failed、SOC2 JSON 下载动作和签名摘要；不得展示原始审计 metadata 或 secret token | `frontend/src/pages/mvp-pages.test.tsx` |
 | `admin-sessions-recording-timeline` | `assets/screenshots/admin-sessions-recording-timeline.svg` | Sessions - recording command timeline | Recording ID 输入、加载回放时间线、命令摘要和 `password=[REDACTED]` 脱敏输出；不得展示原始 secret | `frontend/src/pages/mvp-pages.test.tsx` |
 | `admin-tenancy-organization-inventory` | `assets/screenshots/admin-tenancy-organization-inventory.svg` | Tenancy - organization inventory | Organization、Team、Project 三层边界与租户 ID；不得出现跨租户组织或未脱敏客户域名 | `frontend/src/pages/mvp-pages.test.tsx` |
@@ -28,6 +27,6 @@
   ```
 
 - capture 模式要求 `frontend/` 环境可解析 Playwright，并会向浏览器 localStorage 注入 `janusgate-doc-screenshot-fixture` 测试数据（含 `/api/v1/auth/token/refresh` 与 `/api/v1/auth/me` 的脱敏响应）；C-7 起不再注入 localStorage 令牌，会话经 fixture 的 cookie 刷新响应在内存中建立。前端 dev/test API client 会读取该 fixture 返回脱敏响应，脚本按 `capture_actions` 完成下载报表、加载回放时间线等页面操作，并在截图前校验 `must_show` / `must_not_show`。Playwright 重抓的真实浏览器截图输出到 `docs/site/assets/screenshots/live-screenshots/*.png`，保留现有 SVG 作为静态发布包的脱敏基线证据。
-- 截图只保留页面状态、列表摘要和安全脱敏结果，不包含 bearer token、license key、signing secret、连接串、私钥或真实客户数据。
+- 截图只保留页面状态、列表摘要和安全脱敏结果，不包含 bearer token、连接串、私钥或真实客户数据。
 - 每张截图必须能回溯到上表中的 regression source；当 UI 文案或路由变化时，先更新对应测试，再更新本页。
 - 发布包必须包含本页、`assets/screenshots/`、`fixtures/admin-screenshot-data.json` 和 `fixtures/admin-screenshot-archive.json`，使管理员手册、截图证据、OpenAPI、runbook、截图测试数据和真实捕获归档合约可以一起交付。

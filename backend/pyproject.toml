@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "janusgate-backend"
 version = "0.1.0"
 description = "JanusGate — 策略驱动的 PAM / 零信任访问网关"
+license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",

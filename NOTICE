@@ -1,0 +1,11 @@
+JanusGate
+Copyright 2026 JanusGate contributors
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+The repository git history contains code from the JumpServer project
+(https://github.com/jumpserver/jumpserver), which was historically
+distributed under GPLv3. The current source tree is an independent
+rewrite. Historical asset, trademark and copyright attribution review
+is still pending; see docs/site/license-compliance.md.

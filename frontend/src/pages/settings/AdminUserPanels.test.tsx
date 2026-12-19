@@ -88,16 +88,6 @@ function installFetch(options?: { failClear?: boolean; currentUser?: typeof me }
         offset
       });
     }
-    if (url.includes('/api/v1/admin/license-summary')) {
-      return Response.json({
-        configured_edition: 'community',
-        effective_edition: 'community',
-        license_status: 'not_configured',
-        enabled_features: [],
-        disabled_features: [],
-        expires_at: null
-      });
-    }
     if (url.endsWith('/health')) return Response.json({ status: 'ok', version: '0.1.0' });
     if (url.includes('/api/v1/zones/gateway-candidates/')) return Response.json([]);
     if (url.includes('/api/v1/assets/')) return Response.json([]);

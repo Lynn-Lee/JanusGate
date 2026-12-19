@@ -32,41 +32,6 @@
   },
   "evidence": [
     {
-      "id": "admin-settings-license-summary",
-      "route": "/settings",
-      "screenshot_file": "assets/screenshots/admin-settings-license-summary.svg",
-      "api_responses": {
-        "/api/v1/admin/license-summary": {
-          "configured_edition": "enterprise",
-          "effective_edition": "community",
-          "license_status": "invalid",
-          "enabled_features": [
-            "audit_reports",
-            "core_pam",
-            "workflow_jit"
-          ],
-          "disabled_features": [
-            "admin_console",
-            "edition_feature_flags",
-            "license_management"
-          ],
-          "expires_at": null
-        }
-      },
-      "must_show": [
-        "configured: enterprise",
-        "effective: community",
-        "invalid",
-        "audit_reports",
-        "license_management"
-      ],
-      "must_not_show": [
-        "JANUSGATE_LICENSE_KEY",
-        "JANUSGATE_LICENSE_SIGNING_SECRET",
-        "raw_license_payload"
-      ]
-    },
-    {
       "id": "admin-audits-soc2-export",
       "route": "/audits",
       "screenshot_file": "assets/screenshots/admin-audits-soc2-export.svg",

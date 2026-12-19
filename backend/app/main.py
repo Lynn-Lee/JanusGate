@@ -17,7 +17,6 @@ from app.api import (
     account_templates,
     accounts,
     acl,
-    admin,
     admin_users,
     asset_tree,
     assets,
@@ -126,7 +125,6 @@ app.include_router(accounts.router, prefix="/api/v1")
 app.include_router(account_templates.router, prefix="/api/v1")
 app.include_router(acl.router, prefix="/api/v1")
 app.include_router(zones.router, prefix="/api/v1")
-app.include_router(admin.router, prefix="/api/v1")
 app.include_router(automation.router, prefix="/api/v1")
 app.include_router(assets.router, prefix="/api/v1")
 app.include_router(protocols.router, prefix="/api/v1")
