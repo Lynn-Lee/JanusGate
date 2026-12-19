@@ -547,6 +547,8 @@ describe('MVP pages', () => {
     expect(screen.queryByText('secret-token')).not.toBeInTheDocument();
   });
 
+  // 整页 App + Settings 渲染在 CI 慢机器上可能超过默认 5s；放宽外层超时，
+  // findBy/waitFor 仍自带 1s 超时，真实挂起不会被掩盖。
   it('shows Settings runtime and security summaries', async () => {
     const fetchMock = installFetch();
     vi.stubGlobal('fetch', fetchMock);
@@ -584,7 +586,7 @@ describe('MVP pages', () => {
     expect(await screen.findByText('系统配置')).toBeInTheDocument();
     expect(await screen.findByText('泄露密码库')).toBeInTheDocument();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('hides overlay ACL lists without acl:read', async () => {
     const fetchMock = installFetch();
@@ -621,7 +623,7 @@ describe('MVP pages', () => {
     expect(screen.queryByText('系统消息订阅')).not.toBeInTheDocument();
     expect(await screen.findByText('站内信')).toBeInTheDocument();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('shows overlay ACL lists with acl:read', async () => {
     const fetchMock = installFetch();
@@ -654,7 +656,7 @@ describe('MVP pages', () => {
     expect(await screen.findByText('连接方式 ACL')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新增' })).not.toBeInTheDocument();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('shows Phase 4 tenancy organization, team, and project inventory', async () => {
     history.pushState(null, '', '/tenancy');
@@ -1147,7 +1149,7 @@ describe('#t69 host key overlay and connect list', () => {
     expect(await screen.findByText('命令复核')).toBeInTheDocument();
     expect(screen.getByText('命令复核流')).toBeInTheDocument();
     expect(screen.getByText('类型')).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('shows Workflow command column with truncated command and locked copy strings on reject confirm path', async () => {
     const fetchMock = installFetch();

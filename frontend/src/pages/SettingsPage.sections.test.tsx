@@ -80,6 +80,8 @@ beforeEach(() => {
 });
 
 describe('Settings 分区导航（E-3b）', () => {
+  // 整页 App + Settings 渲染在 CI coverage 步骤实测约 4.7s，贴近默认 5s 上限；
+  // 放宽外层超时，findBy/waitFor 仍自带 1s 超时，真实挂起不会被掩盖。
   it('超级管理员可见全部分区，aria-controls 指向真实分区容器', async () => {
     installFetch(superuser);
     render(<App />);
@@ -109,7 +111,7 @@ describe('Settings 分区导航（E-3b）', () => {
     // E-5a：通知模板与投递报表面板对管理员可见。
     expect(await screen.findByText('通知消息模板')).toBeInTheDocument();
     expect(await screen.findByText('通知投递报表')).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('键盘 Enter 激活分区并滚动定位，aria-current 跟随切换', async () => {
     installFetch(superuser);
@@ -188,5 +190,5 @@ describe('Settings 分区导航（E-3b）', () => {
     const all = screen.getAllByRole('button');
     const named = screen.getAllByRole('button', { name: /./ });
     expect(named.length).toBe(all.length);
-  });
+  }, 20_000);
 });

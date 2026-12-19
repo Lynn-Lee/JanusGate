@@ -103,6 +103,8 @@ beforeEach(() => {
 });
 
 describe('admin user list', () => {
+  // 整页 App + Settings 渲染与 userEvent 在 CI 慢机器上可能超过默认 5s；
+  // 放宽外层超时，findBy/waitFor 仍自带 1s 超时，真实挂起不会被掩盖。
   it('lists users and only offers clearing someone else keys', async () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
@@ -153,7 +155,7 @@ describe('admin user list', () => {
     await userEvent.click(within(bob).getByRole('button', { name: '清除安全密钥' }));
     expect(await screen.findByText('将清除 bob 的 1 把安全密钥。')).toBeInTheDocument();
     expect(screen.getByText('清除后该用户将没有二次验证。')).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('shows an empty search result and a clear failure', async () => {
     const { fetchMock } = installFetch({ failClear: true });
@@ -170,7 +172,7 @@ describe('admin user list', () => {
     await userEvent.click(within(ldap).getByRole('button', { name: '清除安全密钥' }));
     await userEvent.click(await screen.findByRole('button', { name: '清除' }));
     expect(await screen.findByText('清除失败')).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('hides the user list without admin', async () => {
     const { fetchMock } = installFetch({
@@ -192,5 +194,5 @@ describe('admin user list', () => {
     const titles = [...document.querySelectorAll('.ant-card-head-title')].map((node) => node.textContent);
     expect(titles).not.toContain('用户');
     expect(fetchMock.mock.calls.map((call) => String(call[0])).some((url) => url.includes('/api/v1/admin/users/'))).toBe(false);
-  });
+  }, 20_000);
 });
