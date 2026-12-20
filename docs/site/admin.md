@@ -1044,9 +1044,9 @@
 
 ## 组织切换（E-5d）
 
-顶栏个人区域提供组织切换器（`aria-label="切换当前组织"`），在**当前租户内**切换激活组织，采用轻量归属模型（不新增成员表、不做任意成员邀请/退出）：
+桌面端在顶栏、窄屏在侧栏抽屉中提供「切换当前组织」。只能在**当前租户内**切换激活组织。沿用轻量归属模型，不新增成员表，不支持任意邀请成员或退出组织。
 
-- **使用**：切换器显示当前激活组织并列出可访问组织（仅当前租户 `status=active` 且可访问）。选择目标组织后调用 `POST /api/v1/tenancy/active-organization`，成功后刷新 `/api/v1/auth/me` 更新权限/菜单/当前组织，并以激活组织为 key 重挂载内容触发页面数据刷新。单个可访问组织时禁用切换；无可访问组织时不渲染切换器。加载态 `role="status"`、错误 `role="alert"`。
+- 切换器列出当前租户内可访问且 `status=active` 的组织。仅有一个可选组织且已激活时禁用切换，尚未激活时仍可选择。没有可选组织时隐藏切换器。选择后调用 `POST /api/v1/tenancy/active-organization`，成功后刷新 `/api/v1/auth/me` 更新权限、菜单与当前组织。页面按激活组织重新挂载并加载数据。加载态使用 `role="status"`，错误使用 `role="alert"`。
 - **可访问集合**：用户归属组织 ∪ 组织范围角色绑定（本人或启用用户组）对应的 active 组织；superuser 或内置 `system_admin` 系统范围有效绑定（含启用用户组）可见当前租户全部 active 组织。跨租户永不可见，禁用组织不出现。
 - **权限与数据**：组织范围角色绑定与对象权限仅匹配激活组织时生效；含组织/团队/项目列的数据模型（如账号）按激活组织过滤，团队/项目仅保留属于激活组织且同租户的记录。superuser/system_admin 的 `scope:tenant-wide` 租户级数据可见性不因切换收窄。
 - **审计**：每次实际切换写 `tenancy.organization.switched` 审计事件（资源类型 `organization`、资源 ID 为目标组织），metadata 仅 `from_organization_id`/`to_organization_id`，不含权限/凭据等敏感内容；同当前激活组织重复切换幂等，不重复递增版本/写审计。
@@ -1139,8 +1139,8 @@ E-3a（评估基线 Q-04/Q-05 前端部分）把两个巨型页面拆为子模�
 
 E-3b（评估基线 Q-05）在 E-3a 拆分后的模块结构上补齐控制台无障碍基线与管理界面分区体验。**不改后端接口与权限语义**；菜单收敛（C-7）、登录令牌模型与 refresh 行为（B-2）保持不变。
 
-- Landmark 与键盘：`AppShell` 提供 `<nav aria-label="主导航">` 与 `<main>` landmark（antd `Layout.Content` 本身渲染 `main`，id `jg-main-content`、`tabIndex=-1` 可聚焦）。页首有 skip-to-content 链接「跳到主要内容」（`.jg-skip-link`，平时视觉隐藏、键盘聚焦可见），回车把焦点移入主要内容区。当前路由菜单链接带 `aria-current="page"`。全局 `:focus-visible` 提供可见焦点环（鼠标点击不显示）。路由懒加载 fallback 为 `role="status"`；会话恢复/用户加载态用 `aria-live="polite"` 加可读文案「正在恢复登录状态…」。
-- 仅图标控件与装饰图标：收藏星标按钮带 `aria-label`（收藏/取消收藏），账号托管/SSH CA 等操作按钮带 `aria-label` 或可见文字；按钮内装饰性图标与菜单图标 `aria-hidden`，避免读屏重复播报。资产页管理/连接切换（Segmented）带 `aria-label="资产视图切换"`，当前态由各选项 `aria-checked` 表达。
+- `Sidebar` 提供「主导航」，当前链接带 `aria-current="page"`。`AppShell` 的「跳到主要内容」链接（`.jg-skip-link`）在键盘聚焦时可见，回车把焦点移入 `<main id="jg-main-content" tabindex="-1">`。全局 `:focus-visible` 提供可见焦点环。路由加载时使用 `role="status"`，会话恢复时用 `aria-live="polite"` 播报「正在恢复登录状态…」。可访问名称随界面语言切换。
+- 收藏星标按钮带 `aria-label`（收藏/取消收藏），账号托管和 SSH CA 等操作按钮带 `aria-label` 或可见文字。装饰性图标与菜单图标使用 `aria-hidden`，避免读屏重复播报。资产视图切换由侧栏「切换空间」单选组提供，工作台用于连接，控制台用于管理。侧栏折叠时，切换按钮读出目标空间。
 - 表单与反馈：登录页表单 label 由 antd Form 正确关联，错误提示 `role="alert"`，提交期间有 `role="status"` 可读状态；加载/空态 `role="status"`（`StatusView`），错误态 `role="alert"`。所有经 `useApiMessage` 的保存/操作 toast（SSO 保存、通知渠道等）同步播报到全局 `aria-live="polite"` 区（`components/LiveRegion.tsx`），视觉提示不丢失。弹窗/抽屉均有可访问名称；图形重放弹层用隐藏标题头（`title="图形会话重放窗口"` + `styles.header display:none`）给 `role="dialog"` 命名，外观不变。
 - Settings 分区导航：系统设置页顶部新增 `<nav aria-label="设置分区导航">`，分区按钮带 `aria-controls` 指向分区容器、当前分区 `aria-current="true"`；键盘 Tab 聚焦、Enter 激活、左右方向键在分区间移动焦点；激活后滚动定位到分区第一张卡片。分区按既有权限判定过滤显隐（运行摘要/治理策略/部署摘要/通知订阅常显；单点登录、账号模板管理、审批流管理、管理员维护、用户组管理、网域与 ACL 按权限显示）。分区容器 `.jg-settings-section` 用 `display:contents`，卡片仍是原网格布局项，**全部既有卡片渲染顺序、权限过滤与行为不变**。分区 id：`settings-overview`、`settings-sso`、`settings-governance`、`settings-deployment`、`settings-templates`、`settings-tickets`、`settings-notifications`、`settings-admins`、`settings-groups`、`settings-acls`。
 - 已知未做项：不做全站 WCAG 2.1 AA 逐条审计与 axe 类自动扫描（列后续，避免新增依赖与范围膨胀）；屏幕阅读器（NVDA/VoiceOver）真实设备、高对比模式、移动端触控/响应式未现场验收；未做动态对比度/全页面人工无障碍走查。测试口径见 [测试指南](testing.md)「无障碍基线与管理界面分区（E-3b）」。

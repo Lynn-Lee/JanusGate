@@ -14,12 +14,14 @@ E-1（评估基线 Q-03）落地：前端 Playwright E2E、前端整体与管理
   - `permissions.spec.ts`：菜单按 `menu_permissions` 收敛、未授权路由重定向到首个获授菜单、无菜单权限态与退出、获授菜单切换、资产行字段断言（名称/地址/平台列来自 `platform_id`）。
   - `settings.spec.ts`：超级管理员可见用户列表与通知渠道（数据来自管理接口契约）、受限用户看不到管理面板且管理接口不被调用。
   - `security-headers.spec.ts`：文档响应携带安全头/CSP、无 CSP 拦截与致命控制台错误、构建脚本/样式同源加载成功。
+  - `wave-one.spec.ts` 通过 `jg.locale` 与 `jg.theme` 初始化浏览器偏好，验证双语、主题、审计分页、会话布局和错误重试。登录态由 API 夹具提供，禁止向 Web Storage 写入令牌。
 - 产物：`frontend/test-results/`、`frontend/playwright-report/`、`frontend/blob-report/` 均已进 `.gitignore`，不提交。
 
 ## 前端覆盖率（整体 + 管理端）
 
 - 依赖：`@vitest/coverage-v8`（与锁定 vitest 版本匹配）。命令：`npm run test:coverage`（`vitest run --coverage`）。
 - 配置：`vite.config.ts` `test.coverage`。provider `v8`，`include` 为 `src/**/*.{ts,tsx}`。
+- Vitest 在 jsdom 中运行真实主题计算和组件交互，关闭 Ant Design 的 CSS 变量模式，避免整页反复挂载时遍历样式节点。生产构建保留 CSS 变量，由 Playwright 在 Chromium 中验证主题、密度和响应式布局。
 - 排除项：测试自身（`src/**/*.test.{ts,tsx}`）、测试基建（`src/test/**`）、入口 bootstrap（`src/main.tsx`）、纯类型声明（`src/types/**`、`src/pages/types.ts`、`src/**/*.d.ts`）。vitest 运行本身另排除 `e2e/**`（由 Playwright 承载，避免默认 include 误收 `*.spec.ts`）。
 - 管理端范围：`src/pages/settings/**` 加管理导航/面板共用组件 `src/components/AppShell.tsx`、`UserSelect.tsx`、`StatusView.tsx`。`GraphicalReplayView` 属会话回放，不在管理端口径。
 - 阈值（`coverage.thresholds`，按 2026-12-17 实测基线留小余量，防今后降级）：

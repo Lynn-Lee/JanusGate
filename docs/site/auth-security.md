@@ -60,22 +60,23 @@
 ## 4. 菜单权限收敛（Q-05）
 
 - `/auth/me` 新增 `menu_permissions`（`UserMeResponse`），与 JWT `menu_permissions` 同口径：来自当前有效 RBAC 解析（B-3 版本一致用快照，版本不一致或缺菜单声明实时重解析）。API Key 路径同样返回。既有 `permissions` 字段不变。
-- 前端菜单键 → 路由映射（`AppShell.tsx`，导航隐藏**不是** API 安全边界，后端接口仍强制权限）：
+- `components/shell/navConfig.ts` 根据菜单键和权限生成导航，`AppShell.tsx` 用同一份结果检查直达链接与旧书签。后端接口独立校验权限。
 
-| 菜单键 | 路由 |
-|--------|------|
-| dashboard | 无独立路由，仅默认重定向参考 |
-| assets | `/assets` |
-| accounts | `/accounts` |
-| sessions | `/sessions` |
-| workflows | `/workflow`、`/jobs` |
-| tenancy | `/tenancy` |
-| audits | `/audits` |
-| settings | `/settings`、`/ssh-ca` |
-| rbac | `/settings` |
+| 菜单键 | 工作台 | 控制台 |
+|--------|--------|--------|
+| dashboard | 无独立路由 | 无独立路由 |
+| assets | `/workspace/assets` | `/console/assets` 还需超管或 `admin` |
+| accounts | — | `/console/accounts` |
+| sessions | `/workspace/sessions` | `/console/sessions` 还需超管、`admin`、`audits` 菜单或 `audit:read` 权限之一 |
+| workflows | `/workspace/requests` | `/console/approvals`、`/console/jobs` |
+| tenancy | — | `/console/tenancy` |
+| audits | — | `/console/audits` |
+| settings | — | `/console/settings`、`/console/ssh-ca` |
+| rbac | — | `/console/settings` |
 
-- 路由守卫：直接访问未授权路由重定向到首个允许路由；无任何菜单权限显示「没有可访问的功能」与退出登录入口；`/auth/me` 加载中显示等待态，不误重定向。admin/超管按后端返回的全菜单渲染，前端不自行放宽。
-- 内置角色菜单：system_admin 全菜单；org_admin 无 settings（有 rbac，可达 `/settings` 不可达 `/ssh-ca`）；auditor 为 dashboard/audits/sessions；普通用户为 dashboard/assets/sessions。
+- 进入控制台需超管、`admin` 或至少一个 `accounts`、`workflows`、`tenancy`、`audits`、`settings`、`rbac` 菜单。各页面仍需满足表中的条件。
+- `/auth/me` 加载期间显示等待态。未获授权的链接转到当前空间允许的默认页，控制台无可用页面时退回工作台。没有业务菜单时显示「没有可访问的功能」，仍可访问 `/workspace/profile` 或退出登录。
+- system_admin 拥有全菜单。org_admin 有 rbac 菜单，可达 `/console/settings`，无 settings 菜单时不可达 `/console/ssh-ca`。auditor 的菜单为 dashboard/audits/sessions，普通用户为 dashboard/assets/sessions。
 - 移除过时的「Phase 3 MVP」标识（AppShell Tag）与登录页文案。
 
 ## 5. 部署要求与已知边界
