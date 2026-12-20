@@ -1,3 +1,4 @@
+import { translator } from '../../i18n';
 import type { DirectoryUser } from '../../api/directory';
 
 export type OverlayAction = 'accept' | 'reject' | 'review';
@@ -35,25 +36,18 @@ export type ConnectMethodAcl = {
   resource_id: string | null;
 };
 
-export const ACTION_OPTIONS = [
-  { value: 'accept', label: '允许' },
-  { value: 'reject', label: '拒绝' }
-];
-export const LOGIN_OVERLAY_ACTION_OPTIONS = [
-  { value: 'accept', label: '允许' },
-  { value: 'reject', label: '拒绝' },
-  { value: 'review', label: '复核' }
-];
+export const ACTION_OPTIONS = [{ value: 'accept' }, { value: 'reject' }] as const;
+export const LOGIN_OVERLAY_ACTION_OPTIONS = [...ACTION_OPTIONS, { value: 'review' }] as const;
 export const PROTOCOL_OPTIONS = [
   { value: 'ssh', label: 'ssh' },
   { value: 'k8s', label: 'k8s' },
   { value: 'sftp', label: 'sftp' }
 ];
 
-export function actionLabel(action: OverlayAction): string {
-  if (action === 'accept') return '允许';
-  if (action === 'review') return '复核';
-  return '拒绝';
+export function actionLabel(action: OverlayAction, t = translator('zh-CN')): string {
+  if (action === 'accept') return t('console.acl.allow');
+  if (action === 'review') return t('console.acl.review');
+  return t('console.acl.reject');
 }
 
 function looksLikeUuid(value: string): boolean {

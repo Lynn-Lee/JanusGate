@@ -8,6 +8,7 @@ import { useAuth, type SecurityKeyLoginOptions } from '../auth/AuthContext';
 import { requestSecurityKeyAssertion, WebAuthnCancelled } from '../auth/webauthn';
 import { PreferenceControls } from '../components/shell/PreferenceControls';
 import { useI18n, type TranslationKey } from '../i18n';
+import { errorText } from '../i18n/errors';
 import { BrandLogo, RequestId } from '../ui';
 
 const AUTH_ERROR_CODE_MAP = new Map<string, TranslationKey>([
@@ -19,14 +20,14 @@ const providers = ['oidc', 'saml', 'oauth2', 'cas'] as const;
 type Provider = typeof providers[number];
 type LoginOption = { enabled: boolean; display_name: string; provider: Provider };
 type Review = { username: string; token?: string; canApply: boolean; submitted: boolean };
-type Failure = { key?: TranslationKey; message?: string; requestId?: string };
+type Failure = { key?: TranslationKey; apiError?: Partial<ApiError>; requestId?: string };
 
 function loginError(error: unknown): Failure {
   const err = error as Partial<ApiError>;
   const key = err?.status === 429 ? 'errors.auth.rateLimited'
     : err?.code === 'INVALID_CREDENTIALS' ? 'errors.auth.credentials'
     : AUTH_ERROR_CODE_MAP.get(err?.code?.toLowerCase() ?? '');
-  return { key, requestId: err?.requestId, message: err?.status ? err.message : undefined };
+  return { key, requestId: err?.requestId, apiError: err?.status ? err : undefined };
 }
 
 function LoginBrand() {
@@ -54,7 +55,7 @@ function LoginBrand() {
 
 // 当前服务没有公开的 Passkey 启用声明。只有显式能力声明才能开启该入口。
 export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { passkeyEnabled?: boolean } }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {
     api, login, verifyTwoFa, pendingTwoFa, mfaMethod, isAuthenticated, cancelTwoFa,
     prepareSecurityKeyLogin, completeSecurityKeyLogin, completePasskeyLogin,
@@ -189,7 +190,7 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
           {!review && <p>{keyStep ? <><UsbOutlined /> {t('auth.mfa.keyPrompt')}</>
             : pendingTwoFa ? t(`auth.mfa.${method}Prompt`) : t('auth.login.subtitle')}</p>}
           {error && <Alert showIcon role="alert" type="error" className="jg-block"
-            message={error.key ? t(error.key) : error.message || t('errors.auth.failed')}
+            message={error.key ? t(error.key) : error.apiError ? errorText(error.apiError, locale) : t('errors.auth.failed')}
             description={error.requestId && <RequestId value={error.requestId} />} />}
           {busy && <span role="status" className="jg-visually-hidden">{t('auth.login.loading')}</span>}
           {review ? (

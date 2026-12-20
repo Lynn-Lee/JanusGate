@@ -1,8 +1,9 @@
+import { useI18n } from '../../i18n';
 import { Alert, Button, Card, Form, Input, Space, Switch, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiError, useApiMessage } from '../pageUtils';
 
 type OidcSettings = {
   enabled: boolean;
@@ -24,12 +25,13 @@ type OidcFormValues = {
 };
 
 export function OidcSettingsCard() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
   const settings = useApiData(() => api.get<OidcSettings>('/api/v1/auth/oidc/settings'), []);
   const [form] = Form.useForm<OidcFormValues>();
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState('');
+  const [submitError, setSubmitError] = useApiError();
 
   useEffect(() => {
     if (!settings.data) {
@@ -66,9 +68,9 @@ export function OidcSettingsCard() {
         scopes: saved.scopes
       });
       settings.reload();
-      messages.success('OIDC 配置已保存');
+      messages.success(t('console.providers.oidcSaved'));
     } catch (err: unknown) {
-      setSubmitError(getErrorMessage(err));
+      setSubmitError(err);
     } finally {
       setSubmitting(false);
     }
@@ -83,31 +85,31 @@ export function OidcSettingsCard() {
       {!settings.loading && !settings.error ? (
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            用邮箱匹配已有用户；没有对应账号则无法登录
+            {t('console.providers.oidcHint')}
           </Typography.Paragraph>
           {submitError ? <Alert showIcon type="error" message={submitError} /> : null}
           <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
-            <Form.Item label="启用" name="enabled" valuePropName="checked">
+            <Form.Item label={t('console.jobs.enabled')} name="enabled" valuePropName="checked">
               <Switch />
             </Form.Item>
             <Form.Item
-              label="显示名称"
+              label={t('console.providers.name')}
               name="display_name"
-              rules={[{ required: true, message: '请输入显示名称' }]}
+              rules={[{ required: true, message: t('console.providers.nameRequired') }]}
             >
-              <Input placeholder="例如：公司账号" />
+              <Input placeholder={t('console.providers.oidcExample')} />
             </Form.Item>
             <Form.Item
               label="Issuer URL"
               name="issuer_url"
-              rules={[{ required: true, message: '请输入 Issuer URL' }]}
+              rules={[{ required: true, message: t('console.providers.issuer') }]}
             >
               <Input placeholder="https://idp.example.com" />
             </Form.Item>
             <Form.Item
               label="Client ID"
               name="client_id"
-              rules={[{ required: true, message: '请输入 Client ID' }]}
+              rules={[{ required: true, message: t('console.providers.clientId') }]}
             >
               <Input autoComplete="off" />
             </Form.Item>
@@ -115,14 +117,14 @@ export function OidcSettingsCard() {
               <Input.Password
                 autoComplete="new-password"
                 placeholder={
-                  settings.data?.client_secret_configured ? '已保存，输入则更新' : '请输入 Client Secret'
+                  settings.data?.client_secret_configured ? t('console.providers.stored') : t('console.providers.clientSecret')
                 }
               />
             </Form.Item>
-            <Form.Item label="授权范围" name="scopes">
+            <Form.Item label={t('console.providers.scope')} name="scopes">
               <Input placeholder="openid profile email" />
             </Form.Item>
-            <Form.Item label="回调地址">
+            <Form.Item label={t('console.providers.callback')}>
               <Space.Compact style={{ width: '100%' }}>
                 <Input readOnly value={callbackUrl} />
                 <Button
@@ -131,17 +133,17 @@ export function OidcSettingsCard() {
                       return;
                     }
                     void navigator.clipboard.writeText(callbackUrl).then(
-                      () => messages.success('已复制回调地址'),
-                      () => messages.error('复制失败')
+                      () => messages.success(t('console.providers.copied')),
+                      () => messages.error(t('common.actions.copyFailed'))
                     );
                   }}
                 >
-                  复制
+                  {t('console.providers.copy')}
                 </Button>
               </Space.Compact>
             </Form.Item>
             <Button type="primary" htmlType="submit" loading={submitting}>
-              保存 OIDC 配置
+              {t('console.providers.oidcSave')}
             </Button>
           </Form>
         </Space>

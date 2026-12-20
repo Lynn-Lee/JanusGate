@@ -36,7 +36,7 @@ export function SshCaPage() {
     okText: t('common.actions.revoke'),
     onConfirm: async ({ reason }) => {
       await api.post<SshCertificate>(`/api/v1/ssh-certificates/${certificate.id}/revoke`, { reason });
-      toast.success('已撤销临时证书');
+      toast.success(t('console.ca.revoked'));
       certificates.reload();
     }
   });
@@ -55,8 +55,8 @@ export function SshCaPage() {
             columns={[
               { title: t('common.table.name'), dataIndex: 'name' },
               { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="ssh_ca" status={value} /> },
-              { title: '有效期', dataIndex: 'validity_seconds', render: (value: number) => `${value}s` },
-              { title: '公钥', dataIndex: 'public_key', ellipsis: true }
+              { title: t('console.ca.validity'), dataIndex: 'validity_seconds', render: (value: number) => `${value}s` },
+              { title: t('console.ca.key'), dataIndex: 'public_key', ellipsis: true }
             ]}
           />
         </Card>
@@ -68,11 +68,11 @@ export function SshCaPage() {
             columns={[
               { title: 'CA', dataIndex: 'ca_id', render: (value: number) => `CA #${value}` },
               {
-                title: '受信资产',
+                title: t('console.ca.trusted'),
                 dataIndex: 'trusted_asset_ids',
                 render: (ids: number[]) => t('console.ca.assets', { total: ids.length })
               },
-              { title: '公钥', dataIndex: 'public_key', ellipsis: true }
+              { title: t('console.ca.key'), dataIndex: 'public_key', ellipsis: true }
             ]}
           />
         </Card>
@@ -86,14 +86,14 @@ export function SshCaPage() {
               { title: t('console.ca.principal'), dataIndex: 'principal' },
               { title: t('common.table.account'), dataIndex: 'account_id' },
               { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="ssh_cert" status={value} /> },
-              { title: '签发人', dataIndex: 'requested_by' },
-              { title: '有效期至', dataIndex: 'valid_before', render: value => <TimeText value={value} /> },
+              { title: t('console.ca.issuer'), dataIndex: 'requested_by' },
+              { title: t('console.ca.until'), dataIndex: 'valid_before', render: value => <TimeText value={value} /> },
               {
                 title: t('common.table.action'), fixed: 'right',
                 render: (_: unknown, record: SshCertificate) => (
                   <Button
                     type="link" size="small" danger icon={<StopOutlined aria-hidden />}
-                    aria-label={`撤销证书 ${record.serial}`}
+                    aria-label={t('console.ca.revokeSerial', { serial: record.serial })}
                     disabled={record.status !== 'issued'}
                     onClick={() => void revokeCertificate(record)}
                   >

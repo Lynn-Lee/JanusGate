@@ -1,8 +1,9 @@
+import { useI18n } from '../../i18n';
 import { Alert, Button, Card, Form, Input, Space, Switch, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiError, useApiMessage } from '../pageUtils';
 
 type OAuth2Settings = {
   enabled: boolean;
@@ -21,12 +22,13 @@ type OAuth2FormValues = Omit<OAuth2Settings, 'client_secret_configured' | 'callb
 };
 
 export function OAuth2SettingsCard() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
   const settings = useApiData(() => api.get<OAuth2Settings>('/api/v1/auth/oauth2/settings'), []);
   const [form] = Form.useForm<OAuth2FormValues>();
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState('');
+  const [submitError, setSubmitError] = useApiError();
 
   useEffect(() => {
     if (!settings.data) {
@@ -69,9 +71,9 @@ export function OAuth2SettingsCard() {
         scopes: saved.scopes
       });
       settings.reload();
-      messages.success('OAuth2 配置已保存');
+      messages.success(t('console.providers.oauthSaved'));
     } catch (err: unknown) {
-      setSubmitError(getErrorMessage(err));
+      setSubmitError(err);
     } finally {
       setSubmitting(false);
     }
@@ -86,47 +88,47 @@ export function OAuth2SettingsCard() {
       {!settings.loading && !settings.error ? (
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            使用 authorization-code + PKCE，并按邮箱匹配已有用户；不会自动创建账号
+            {t('console.providers.oauthHint')}
           </Typography.Paragraph>
           {submitError ? <Alert showIcon type="error" message={submitError} /> : null}
           <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
-            <Form.Item label="启用" name="enabled" valuePropName="checked"><Switch /></Form.Item>
-            <Form.Item label="显示名称" name="display_name" rules={[{ required: true, message: '请输入显示名称' }]}>
-              <Input placeholder="例如：公司 OAuth2" />
+            <Form.Item label={t('console.jobs.enabled')} name="enabled" valuePropName="checked"><Switch /></Form.Item>
+            <Form.Item label={t('console.providers.name')} name="display_name" rules={[{ required: true, message: t('console.providers.nameRequired') }]}>
+              <Input placeholder={t('console.providers.oauthExample')} />
             </Form.Item>
-            <Form.Item label="Authorization endpoint" name="authorization_endpoint" rules={[{ required: true, message: '请输入授权端点' }]}>
+            <Form.Item label="Authorization endpoint" name="authorization_endpoint" rules={[{ required: true, message: t('console.providers.authorization') }]}>
               <Input placeholder="https://idp.example.com/oauth/authorize" />
             </Form.Item>
-            <Form.Item label="Token endpoint" name="token_endpoint" rules={[{ required: true, message: '请输入 Token 端点' }]}>
+            <Form.Item label="Token endpoint" name="token_endpoint" rules={[{ required: true, message: t('console.providers.token') }]}>
               <Input placeholder="https://idp.example.com/oauth/token" />
             </Form.Item>
-            <Form.Item label="Userinfo endpoint" name="userinfo_endpoint" rules={[{ required: true, message: '请输入 Userinfo 端点' }]}>
+            <Form.Item label="Userinfo endpoint" name="userinfo_endpoint" rules={[{ required: true, message: t('console.providers.userInfo') }]}>
               <Input placeholder="https://idp.example.com/oauth/userinfo" />
             </Form.Item>
-            <Form.Item label="Client ID" name="client_id" rules={[{ required: true, message: '请输入 Client ID' }]}>
+            <Form.Item label="Client ID" name="client_id" rules={[{ required: true, message: t('console.providers.clientId') }]}>
               <Input autoComplete="off" />
             </Form.Item>
             <Form.Item label="Client Secret" name="client_secret">
-              <Input.Password autoComplete="new-password" placeholder={settings.data?.client_secret_configured ? '已保存，输入则更新' : '请输入 Client Secret'} />
+              <Input.Password autoComplete="new-password" placeholder={settings.data?.client_secret_configured ? t('console.providers.stored') : t('console.providers.clientSecret')} />
             </Form.Item>
-            <Form.Item label="授权范围" name="scopes"><Input placeholder="openid profile email" /></Form.Item>
-            <Form.Item label="回调地址">
+            <Form.Item label={t('console.providers.scope')} name="scopes"><Input placeholder="openid profile email" /></Form.Item>
+            <Form.Item label={t('console.providers.callback')}>
               <Space.Compact style={{ width: '100%' }}>
                 <Input readOnly value={callbackUrl} />
                 <Button
                   onClick={() => {
                     if (!callbackUrl) return;
                     void navigator.clipboard.writeText(callbackUrl).then(
-                      () => messages.success('已复制回调地址'),
-                      () => messages.error('复制失败')
+                      () => messages.success(t('console.providers.copied')),
+                      () => messages.error(t('common.actions.copyFailed'))
                     );
                   }}
                 >
-                  复制
+                  {t('console.providers.copy')}
                 </Button>
               </Space.Compact>
             </Form.Item>
-            <Button type="primary" htmlType="submit" loading={submitting}>保存 OAuth2 配置</Button>
+            <Button type="primary" htmlType="submit" loading={submitting}>{t('console.providers.oauthSave')}</Button>
           </Form>
         </Space>
       ) : null}

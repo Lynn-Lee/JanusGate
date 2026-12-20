@@ -136,6 +136,7 @@ test('响应式导航、主题、密度及语言偏好', async ({ page }, testIn
   await page.goto('/login');
   await expect(page.getByRole('heading', { name: '登录 JanusGate' })).toBeVisible();
   await expect(page.locator('.jg-login-card')).toHaveCSS('width', '420px');
+  await expect(page.locator('.jg-login-brand small')).toHaveCSS('color', 'rgb(71, 85, 105)');
   await page.screenshot({ path: testInfo.outputPath('login.png') });
   await page.setViewportSize({ width: 360, height: 740 });
   await expect(page.locator('.jg-login-brand')).toBeHidden();
@@ -150,9 +151,11 @@ test('响应式导航、主题、密度及语言偏好', async ({ page }, testIn
   await expect(page.locator('.jg-topbar')).toHaveCSS('height', '56px');
   await page.getByRole('button', { name: '折叠侧边栏' }).click();
   await expect(page.locator('.jg-sidebar')).toHaveCSS('width', '64px');
+  await expect(page.locator('.jg-sidebar > button')).toHaveCSS('width', '63px');
   const row = page.getByRole('row', { name: /e2e-bastion-01/ });
   await expect(row).toHaveCSS('height', '44px');
-  await page.getByRole('banner').getByRole('button', { name: /界面密度/ }).click();
+  await expect(page.getByRole('banner').getByRole('button', { name: /界面密度/ })).toHaveCount(0);
+  await page.locator('.jg-table-tools').getByRole('button', { name: /界面密度/ }).click();
   await expect(row).toHaveCSS('height', '36px');
   await page.screenshot({ path: testInfo.outputPath('compact-assets.png') });
   await page.getByRole('button', { name: '语言' }).click();

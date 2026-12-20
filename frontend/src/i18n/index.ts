@@ -8,7 +8,7 @@ export type * from './types';
 
 const messages: Record<Locale, typeof zh> = { 'zh-CN': zh, 'en-US': en };
 
-function translator(locale: Locale): Translate {
+export function translator(locale: Locale): Translate {
   return (key, values) => messages[locale][key].replace(/{{(\w+)}}/g, (_, name) => String(values?.[name] ?? ''));
 }
 

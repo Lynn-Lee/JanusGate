@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ApiError } from '../api/client';
 import type { ConfirmOptions } from '../hooks/useConfirm';
 import { useI18n } from '../i18n';
+import { errorText } from '../i18n/errors';
 import { DataState } from './DataState';
 
 export function ConfirmBody({ options, danger, finish, setBusy }: {
@@ -11,7 +12,7 @@ export function ConfirmBody({ options, danger, finish, setBusy }: {
   finish: (confirmed: boolean) => void;
   setBusy: (busy: boolean) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [reason, setReason] = useState('');
   const [match, setMatch] = useState('');
   const [error, setError] = useState<Partial<ApiError>>();
@@ -37,7 +38,7 @@ export function ConfirmBody({ options, danger, finish, setBusy }: {
 
   return (
     <div className="jg-stack-md">
-      {error && <DataState variant="error" message={error.message || t('common.state.error')} requestId={error.requestId} />}
+      {error && <DataState variant="error" message={errorText(error, locale)} requestId={error.requestId} />}
       <div className={danger ? 'jg-impact' : undefined}>
         {options.description}
         {options.impacts?.map((item, i) => <div key={i}>{item}</div>)}

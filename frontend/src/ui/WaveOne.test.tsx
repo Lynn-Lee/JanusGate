@@ -6,11 +6,39 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useConfirm } from '../hooks/useConfirm';
 import { I18nProvider } from '../i18n';
+import en from '../i18n/locales/en-US';
+import zh from '../i18n/locales/zh-CN';
+import { getErrorMessage } from '../pages/pageUtils';
 import { PreferencesProvider } from '../theme/Preferences';
 import { PreferenceControls } from '../components/shell/PreferenceControls';
 import { ConfirmAction, DataState, DataTable, EntityRef, PageHeader, StatusBadge, TimeText } from './index';
 
 beforeEach(() => localStorage.clear());
+
+it('keeps translated arguments and notification placeholders aligned', () => {
+  const placeholders = (text: string) => (text.match(/{{\s*\w+\s*}}/g) ?? []).sort();
+  for (const key of Object.keys(zh) as (keyof typeof zh)[]) {
+    expect(placeholders(en[key]), key).toEqual(placeholders(zh[key]));
+  }
+});
+
+it('maps server errors by code and status and falls back without losing the request ID', () => {
+  const error = Object.assign(new Error('服务暂时不可用'), { requestId: 'req-1', status: 502, code: 'UNKNOWN' });
+  expect(getErrorMessage(error, 'zh-CN')).toBe('服务暂时不可用（请求 req-1）');
+  expect(getErrorMessage(error, 'en-US')).toBe('Service temporarily unavailable. Please try again later. (Request ID: req-1)');
+  error.status = 400;
+  expect(getErrorMessage(error, 'en-US')).toBe('Request failed (Request ID: req-1)');
+  error.code = 'FORBIDDEN';
+  expect(getErrorMessage(error, 'en-US')).toMatch(/permission/);
+});
+
+it('keeps seconds in English datetimes and honors explicit minute precision', () => {
+  localStorage.setItem('jg.locale', 'en-US');
+  const date = new Date(2026, 11, 19, 18, 10, 42);
+  render(<I18nProvider><TimeText value={date} /><TimeText value={date} showSeconds={false} /></I18nProvider>);
+  expect(screen.getByText('2026-12-19 18:10:42')).toHaveAttribute('datetime', date.toISOString());
+  expect(screen.getByText('2026-12-19 18:10')).toBeVisible();
+});
 
 it('switches language, theme and density, then restores the saved preferences', async () => {
   const tree = <I18nProvider><PreferencesProvider><AntApp>
@@ -54,6 +82,7 @@ it('announces loading, provides an empty-state action and copies only the reques
   view.rerender(<DataState variant="loading" layout="card" />);
   expect(view.container.querySelectorAll('.ant-skeleton')).toHaveLength(3);
   view.rerender(<DataState variant="loading" layout="detail" />);
+  expect(view.container.querySelector('[class^="jg-skeleton-"]')).toBeNull();
   expect(view.container.querySelector<HTMLElement>('.ant-skeleton-title')?.style.width).toBe('36%');
   view.rerender(<DataState variant="empty" title="没有记录" description="添加新记录" action={<button onClick={retry}>添加</button>} />);
   await user.click(screen.getByRole('button', { name: '添加' }));

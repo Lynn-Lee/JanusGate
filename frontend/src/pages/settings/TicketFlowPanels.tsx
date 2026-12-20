@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n';
 import { StatusBadge } from '../../ui';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Card, Empty, Form, Input, Modal, Select, Space, Switch, Table, Typography } from 'antd';
@@ -10,6 +11,7 @@ import { useApiData, useApiMessage } from '../pageUtils';
 import type { ListResponse, TicketFlow } from '../types';
 
 export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
+  const { t } = useI18n();
   const { api } = useAuth();
   const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
@@ -50,48 +52,48 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
 
   const confirmDelete = (row: TicketFlow) => {
     void confirmLocal({
-      title: '确定删除这条审批流？',
+      title: t('console.flows.delete'),
       description: row.name,
-      okText: '删除',
+      okText: t('common.actions.delete'),
       onConfirm: async () => {
         await api.delete(`/api/v1/workflows/ticket-flows/${row.id}`);
-        messages.success('已删除');
+        messages.success(t('console.settings.deleted'));
         flows.reload();
       }
     });
   };
 
   const flowTypeLabel = (flowType: string) => {
-    if (flowType === 'command_review') return '命令复核';
-    if (flowType === 'login_request') return '登录申请';
-    if (flowType === 'asset_login_review') return '资产登录复核';
-    return '资产授权';
+    if (flowType === 'command_review') return t('workspace.requests.commandReview');
+    if (flowType === 'login_request') return t('workspace.requests.login');
+    if (flowType === 'asset_login_review') return t('workspace.requests.assetLogin');
+    return t('workspace.requests.assetGrant');
   };
 
   const columns: ColumnsType<TicketFlow> = [
-    { title: '名称', dataIndex: 'name' },
+    { title: t('common.table.name'), dataIndex: 'name' },
     {
-      title: '类型',
+      title: t('common.table.type'),
       dataIndex: 'flow_type',
       render: (flowType: string) => flowTypeLabel(flowType)
     },
-    { title: '级数', dataIndex: 'level_count', render: (count: number) => `${count} 级` },
+    { title: t('console.flows.levels'), dataIndex: 'level_count', render: (count: number) => t('console.flows.levelCount', { count }) },
     {
-      title: '状态',
+      title: t('common.table.status'),
       dataIndex: 'enabled',
       render: (enabled: boolean) => (<StatusBadge status={enabled ? 'on' : 'off'} />)
     },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: TicketFlow) => (
               <Space>
                 <Button type="link" onClick={() => openEdit(record)}>
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
                 <Button type="link" danger onClick={() => confirmDelete(record)}>
-                  删除
+                  {t('common.actions.delete')}
                 </Button>
               </Space>
             )
@@ -118,7 +120,7 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
       levels.length > 3 ||
       levels.some((level) => level.approver_user_ids.length < 1 || level.approver_user_ids.length > 3)
     ) {
-      messages.error('请配置 1–3 级审批，且每级 1–3 名用户');
+      messages.error(t('console.flows.invalid'));
       return;
     }
     const flowType = editing?.flow_type || values.flow_type || 'asset_grant';
@@ -142,17 +144,17 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
         await api.post('/api/v1/workflows/ticket-flows', payload);
       }
       setOpen(false);
-      messages.success('已保存');
+      messages.success(t('console.settings.saved'));
       flows.reload();
     };
     if (editing?.enabled && !payload.enabled) {
-      void confirmLocal({ title: '停用审批流', description: editing.name, onConfirm: doSave });
+      void confirmLocal({ title: t('console.flows.disable'), description: editing.name, onConfirm: doSave });
       return;
     }
     if (payload.enabled && enabledOther) {
       void confirmLocal({
-        title: '将停用当前启用的同类型审批流',
-        okText: '继续',
+        title: t('console.flows.impact'),
+        okText: t('console.flows.continue'),
         description: enabledOther.name,
         onConfirm: doSave
       });
@@ -164,11 +166,11 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
   return (
     <>
       <Card
-        title="审批流"
+        title={t('console.flows.title')}
         extra={
           canWrite ? (
             <Button type="primary" onClick={openCreate}>
-              创建审批流
+              {t('console.flows.create')}
             </Button>
           ) : null
         }
@@ -176,10 +178,10 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
         {flows.loading ? <LoadingState /> : null}
         {flows.error ? <ErrorState message={flows.error} requestId={flows.requestId} onRetry={flows.reload} /> : null}
         {!flows.loading && !flows.error && items.length === 0 ? (
-          <Empty description="还没有审批流">
+          <Empty description={t('console.flows.none')}>
             {canWrite ? (
               <Button type="primary" onClick={openCreate}>
-                创建审批流
+                {t('console.flows.create')}
               </Button>
             ) : null}
           </Empty>
@@ -190,7 +192,7 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
       </Card>
 
       <Modal
-        title={editing ? '编辑审批流' : '创建审批流'}
+        title={editing ? t('console.flows.edit') : t('console.flows.create')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
@@ -198,30 +200,30 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
         width={640}
       >
         <Form form={form} layout="vertical" onFinish={(values) => void saveFlow(values)}>
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input />
           </Form.Item>
           <Form.Item
-            label="类型"
+            label={t('common.table.type')}
             name="flow_type"
-            rules={[{ required: true, message: '请选择类型' }]}
+            rules={[{ required: true, message: t('console.flows.type') }]}
             initialValue="asset_grant"
           >
             <Select
               disabled={Boolean(editing)}
               options={[
-                { value: 'asset_grant', label: '资产授权' },
-                { value: 'command_review', label: '命令复核' },
-                { value: 'login_request', label: '登录申请' },
-                { value: 'asset_login_review', label: '资产登录复核' }
+                { value: 'asset_grant', label: t('workspace.requests.assetGrant') },
+                { value: 'command_review', label: t('workspace.requests.commandReview') },
+                { value: 'login_request', label: t('workspace.requests.login') },
+                { value: 'asset_login_review', label: t('workspace.requests.assetLogin') }
               ]}
             />
           </Form.Item>
-          <Form.Item label="启用" name="enabled" valuePropName="checked">
+          <Form.Item label={t('console.jobs.enabled')} name="enabled" valuePropName="checked">
             <Switch />
           </Form.Item>
           <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-            任一级拒绝整单拒，全过才签发。
+            {t('console.flows.hint')}
           </Typography.Paragraph>
           <Form.List name="levels">
             {(fields, { add, remove }) => (
@@ -230,22 +232,22 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
                   <Space key={key} align="baseline" style={{ display: 'flex', marginBottom: 8 }}>
                     <Form.Item
                       {...field}
-                      label={`第 ${index + 1} 级审批人`}
+                      label={t('console.flows.approvers', { level: index + 1 })}
                       name={[field.name, 'approver_user_ids']}
-                      rules={[{ required: true, message: '请选择审批人' }]}
+                      rules={[{ required: true, message: t('console.flows.required') }]}
                     >
-                      <UserSelect mode="multiple" maxCount={3} placeholder="每级 1–3 名用户" />
+                      <UserSelect mode="multiple" maxCount={3} placeholder={t('console.flows.users')} />
                     </Form.Item>
                     {fields.length > 1 ? (
                       <Button type="link" danger onClick={() => remove(field.name)}>
-                        删除本级
+                        {t('console.flows.remove')}
                       </Button>
                     ) : null}
                   </Space>
                 ))}
                 {fields.length < 3 ? (
                   <Button type="dashed" onClick={() => add({ approver_user_ids: [] })} block>
-                    添加一级
+                    {t('console.flows.add')}
                   </Button>
                 ) : null}
               </>

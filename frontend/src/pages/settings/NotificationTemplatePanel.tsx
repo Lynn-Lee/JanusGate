@@ -1,3 +1,5 @@
+import { notificationChannels } from './notificationChannels';
+import { useI18n } from '../../i18n';
 import { StatusBadge } from '../../ui';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Alert, Button, Card, Empty, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
@@ -5,7 +7,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiError, useApiMessage } from '../pageUtils';
 import type { ListResponse } from '../types';
 
 type NotificationTemplate = {
@@ -30,22 +32,9 @@ type TemplateFormValues = {
   preview_resource_name?: string;
 };
 
-const CHANNEL_OPTIONS = [
-  { value: '*', label: '全部渠道（*）' },
-  { value: 'webhook', label: '通用 WebHook' },
-  { value: 'dingtalk', label: '钉钉' },
-  { value: 'feishu', label: '飞书' },
-  { value: 'lark', label: 'Lark' },
-  { value: 'wecom', label: '企业微信' },
-  { value: 'slack', label: 'Slack' },
-  { value: 'sms', label: '短信网关' },
-  { value: 'email', label: '邮件网关' },
-  { value: 'inbox', label: '站内信' }
-];
-
-const VARIABLE_HINT = '只允许白名单变量：{{ event_type }}、{{ tenant_id }}、{{ resource_name }}、{{ resource_id }}、{{ actor_username }}；缺失变量渲染为空串，其它占位符会被拒绝。';
-
 export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
+  const { t } = useI18n();
+  const channelOptions = [{ value: '*', label: t('console.templates.all') }, ...notificationChannels(t).options];
   const { api } = useAuth();
   const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
@@ -56,7 +45,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<NotificationTemplate | null>(null);
   const [preview, setPreview] = useState<{ title: string; body: string } | null>(null);
-  const [previewError, setPreviewError] = useState('');
+  const [previewError, setPreviewError] = useApiError();
   const [form] = Form.useForm<TemplateFormValues>();
 
   const openCreate = () => {
@@ -70,7 +59,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
       event_types: ['audit.event.created'],
       channel_types: ['*'],
       title_template: '[{{ event_type }}] {{ resource_name }}',
-      body_template: '事件 {{ event_type }}，资源 {{ resource_name }}（{{ resource_id }}）。',
+      body_template: t('console.templates.draft'),
       preview_event_type: 'audit.event.created',
       preview_resource_name: 'bastion'
     });
@@ -96,12 +85,12 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
 
   const confirmDelete = (row: NotificationTemplate) => {
     void confirmLocal({
-      title: '确定删除这个通知模板？',
+      title: t('console.templates.delete'),
       description: row.name,
-      okText: '删除',
+      okText: t('common.actions.delete'),
       onConfirm: async () => {
         await api.delete(`/api/v1/notification-templates/${row.id}`);
-        messages.success('已删除');
+        messages.success(t('console.settings.deleted'));
         templates.reload();
       }
     });
@@ -112,11 +101,11 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
       await api.patch(`/api/v1/notification-templates/${row.id}`, {
         status: row.status === 'active' ? 'disabled' : 'active'
       });
-      messages.success(row.status === 'active' ? '已停用' : '已启用');
+      messages.success(row.status === 'active' ? t('status.job.disabled') : t('status.job.enabled'));
       templates.reload();
     } catch (err) {
       if (row.status === 'active') throw err;
-      messages.error(getErrorMessage(err));
+      messages.error(err);
     }
   };
 
@@ -133,47 +122,47 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
       });
       setPreview(result);
     } catch (err) {
-      setPreviewError(getErrorMessage(err));
+      setPreviewError(err);
     }
   };
 
   const columns: ColumnsType<NotificationTemplate> = [
-    { title: '名称', dataIndex: 'name' },
+    { title: t('common.table.name'), dataIndex: 'name' },
     {
-      title: '事件',
+      title: t('console.audit.event'),
       dataIndex: 'event_types',
-      render: (types: string[]) => (types ?? []).join('、')
+      render: (types: string[]) => (types ?? []).join(t('common.table.separator'))
     },
     {
-      title: '渠道',
+      title: t('console.channels.channel'),
       dataIndex: 'channel_types',
       render: (types: string[]) =>
-        (types ?? []).map((item) => CHANNEL_OPTIONS.find((option) => option.value === item)?.label ?? item).join('、')
+        (types ?? []).map((item) => channelOptions.find((option) => option.value === item)?.label ?? item).join(t('common.table.separator'))
     },
     {
-      title: '状态',
+      title: t('common.table.status'),
       dataIndex: 'status',
       render: (status: string) => (<StatusBadge status={status === 'active' ? 'on' : 'off'} />)
     },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: NotificationTemplate) => (
               <Space>
                 <Button type="link" onClick={() => openEdit(record)}>
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
                 <Button type="link" onClick={() => {
                     if (record.status === 'active') void confirmLocal({
-                      title: '停用通知模板', description: record.name, onConfirm: () => toggleStatus(record)
+                      title: t('console.templates.disable'), description: record.name, onConfirm: () => toggleStatus(record)
                     });
                     else void toggleStatus(record);
                   }}>
-                  {record.status === 'active' ? '停用' : '启用'}
+                  {record.status === 'active' ? t('common.actions.disable') : t('common.actions.enable')}
                 </Button>
                 <Button type="link" danger onClick={() => confirmDelete(record)}>
-                  删除
+                  {t('common.actions.delete')}
                 </Button>
               </Space>
             )
@@ -187,25 +176,25 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
   return (
     <>
       <Card
-        title="通知消息模板"
+        title={t('console.templates.title')}
         extra={
           canWrite ? (
             <Button type="primary" onClick={openCreate}>
-              创建模板
+              {t('console.settings.newTemplate')}
             </Button>
           ) : null
         }
       >
         <Typography.Paragraph type="secondary">
-          按事件类型与渠道匹配（多个命中取最早创建）；命中后渲染标题/正文随投递发送，未命中保持原有内容。{VARIABLE_HINT}
+          {t('console.templates.hint')}{t('console.templates.variables')}
         </Typography.Paragraph>
         {templates.loading ? <LoadingState /> : null}
         {templates.error ? <ErrorState message={templates.error} requestId={templates.requestId} onRetry={templates.reload} /> : null}
         {!templates.loading && !templates.error && items.length === 0 ? (
-          <Empty description="还没有通知消息模板">
+          <Empty description={t('console.templates.empty')}>
             {canWrite ? (
               <Button type="primary" onClick={openCreate}>
-                创建模板
+                {t('console.settings.newTemplate')}
               </Button>
             ) : null}
           </Empty>
@@ -216,7 +205,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
       </Card>
 
       <Modal
-        title={editing ? '编辑通知模板' : '创建通知模板'}
+        title={editing ? t('console.templates.edit') : t('console.templates.create')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
@@ -242,49 +231,49 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
                 await api.post('/api/v1/notification-templates/', payload);
               }
               setOpen(false);
-              messages.success('已保存');
+              messages.success(t('console.settings.saved'));
               templates.reload();
             } catch (err) {
-              messages.error(getErrorMessage(err));
+              messages.error(err);
             }
           }}
         >
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input maxLength={120} />
           </Form.Item>
-          <Form.Item label="描述" name="description">
+          <Form.Item label={t('common.table.description')} name="description">
             <Input maxLength={240} />
           </Form.Item>
-          <Form.Item label="事件类型" name="event_types" rules={[{ required: true, message: '请输入事件类型' }]}>
-            <Select mode="tags" tokenSeparators={[',']} placeholder="例如 audit.event.created，* 表示全部" />
+          <Form.Item label={t('console.audit.type')} name="event_types" rules={[{ required: true, message: t('console.channels.required') }]}>
+            <Select mode="tags" tokenSeparators={[',']} placeholder={t('console.templates.example')} />
           </Form.Item>
-          <Form.Item label="适用渠道" name="channel_types" rules={[{ required: true, message: '请选择渠道' }]}>
-            <Select mode="multiple" options={CHANNEL_OPTIONS} />
+          <Form.Item label={t('console.templates.channels')} name="channel_types" rules={[{ required: true, message: t('console.channels.select') }]}>
+            <Select mode="multiple" options={channelOptions} />
           </Form.Item>
           <Form.Item
-            label="标题模板"
+            label={t('console.templates.subject')}
             name="title_template"
-            rules={[{ required: true, message: '请输入标题模板' }]}
+            rules={[{ required: true, message: t('console.templates.subjectRequired') }]}
           >
             <Input maxLength={240} placeholder="[{{ event_type }}] {{ resource_name }}" />
           </Form.Item>
           <Form.Item
-            label="正文模板"
+            label={t('console.templates.body')}
             name="body_template"
-            rules={[{ required: true, message: '请输入正文模板' }]}
-            extra={VARIABLE_HINT}
+            rules={[{ required: true, message: t('console.templates.bodyRequired') }]}
+            extra={t('console.templates.variables')}
           >
             <Input.TextArea rows={3} maxLength={4000} />
           </Form.Item>
           <Space>
-            <Form.Item label="预览事件类型" name="preview_event_type">
+            <Form.Item label={t('console.templates.event')} name="preview_event_type">
               <Input style={{ width: 220 }} />
             </Form.Item>
-            <Form.Item label="预览资源名" name="preview_resource_name">
+            <Form.Item label={t('console.templates.resource')} name="preview_resource_name">
               <Input style={{ width: 180 }} />
             </Form.Item>
           </Space>
-          <Button onClick={() => void runPreview()}>渲染预览</Button>
+          <Button onClick={() => void runPreview()}>{t('console.templates.preview')}</Button>
           {preview ? (
             <Alert
               style={{ marginTop: 12 }}

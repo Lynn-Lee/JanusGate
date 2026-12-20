@@ -1,3 +1,4 @@
+import { translator } from '../../i18n';
 import type { Asset, Platform } from '../types';
 
 /** 已接线可建连通道（与 backend WIRED_CONNECT_PROTOCOLS 对齐）。未接线灰显「尚未支持」。 */
@@ -45,14 +46,14 @@ export function isK8sProtocol(protocol: string): boolean {
   return value === 'k8s' || value === 'kubernetes';
 }
 
-export function k8sConnectBlockedCopy(asset: Asset): string | null {
+export function k8sConnectBlockedCopy(asset: Asset, t = translator('zh-CN')): string | null {
   const address = (asset.address || '').trim();
   const lowered = address.toLowerCase();
   if (!address || lowered.startsWith('http://') || !asset.has_server_ca) {
-    return '无法连接（需要 HTTPS 和 CA）';
+    return t('workspace.assets.requireTls');
   }
   if (!(asset.namespace || '').trim()) {
-    return '无法连接';
+    return t('workspace.assets.blocked');
   }
   return null;
 }

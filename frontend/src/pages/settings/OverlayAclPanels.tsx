@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Card, Form, Input, Modal, Select, Space, Table, TimePicker, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -22,6 +23,8 @@ import {
 } from './overlayAclShared';
 
 export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
+  const { t } = useI18n();
+  const actionOption = ({ value }: { value: OverlayAction }) => ({ value, label: actionLabel(value, t) });
   const { api } = useAuth();
   const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
@@ -52,9 +55,9 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
 
   const confirmDelete = (name: string, onOk: () => Promise<void>) => {
     void confirmLocal({
-      title: '确定删除这条？',
+      title: t('console.acl.delete'),
       description: name,
-      okText: '删除',
+      okText: t('common.actions.delete'),
       onConfirm: onOk
     });
   };
@@ -62,22 +65,22 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
   const writeButtons = (onAdd: () => void) =>
     canWrite ? (
       <Button type="primary" onClick={onAdd}>
-        新增
+        {t('console.acl.add')}
       </Button>
     ) : null;
 
   const loginColumns: ColumnsType<LoginAcl> = [
-    { title: '名称', dataIndex: 'name' },
+    { title: t('common.table.name'), dataIndex: 'name' },
     {
-      title: '用户',
+      title: t('common.table.user'),
       render: (_: unknown, record: LoginAcl) => loginAclUserLabel(record, directoryUsers.data?.items ?? [])
     },
-    { title: '优先级', dataIndex: 'priority', width: 90 },
-    { title: '动作', dataIndex: 'action', render: (value: OverlayAction) => actionLabel(value) },
+    { title: t('console.acl.priority'), dataIndex: 'priority', width: 90 },
+    { title: t('console.audit.action'), dataIndex: 'action', render: (value: OverlayAction) => actionLabel(value, t) },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: LoginAcl) => (
               <Space>
                 <Button
@@ -88,7 +91,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                     setLoginOpen(true);
                   }}
                 >
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
                 <Button
                   type="link"
@@ -96,12 +99,12 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   onClick={() =>
                     confirmDelete(String(record.id), async () => {
                       await api.delete(`/api/v1/login-acls/${record.id}`);
-                      messages.success('已删除');
+                      messages.success(t('console.settings.deleted'));
                       loginAcls.reload();
                     })
                   }
                 >
-                  删除
+                  {t('common.actions.delete')}
                 </Button>
               </Space>
             )
@@ -111,20 +114,20 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
   ];
 
   const assetColumns: ColumnsType<LoginAssetAcl> = [
-    { title: '名称', dataIndex: 'name' },
-    { title: '作用对象', render: (_: unknown, record: LoginAssetAcl) => `${record.resource_type}:${record.resource_id}` },
-    { title: 'CIDR', dataIndex: 'ip_cidr', render: (value: string | null) => value || '任意 IP' },
+    { title: t('common.table.name'), dataIndex: 'name' },
+    { title: t('console.acl.target'), render: (_: unknown, record: LoginAssetAcl) => `${record.resource_type}:${record.resource_id}` },
+    { title: 'CIDR', dataIndex: 'ip_cidr', render: (value: string | null) => value || t('console.acl.any') },
     {
-      title: '时段',
+      title: t('console.acl.time'),
       render: (_: unknown, record: LoginAssetAcl) =>
-        record.time_start && record.time_end ? `${record.time_start}-${record.time_end}` : '全天'
+        record.time_start && record.time_end ? `${record.time_start}-${record.time_end}` : t('console.acl.allDay')
     },
-    { title: '优先级', dataIndex: 'priority', width: 90 },
-    { title: '动作', dataIndex: 'action', render: (value: OverlayAction) => actionLabel(value) },
+    { title: t('console.acl.priority'), dataIndex: 'priority', width: 90 },
+    { title: t('console.audit.action'), dataIndex: 'action', render: (value: OverlayAction) => actionLabel(value, t) },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: LoginAssetAcl) => (
               <Space>
                 <Button
@@ -141,7 +144,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                     setAssetOpen(true);
                   }}
                 >
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
                 <Button
                   type="link"
@@ -149,12 +152,12 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   onClick={() =>
                     confirmDelete(String(record.id), async () => {
                       await api.delete(`/api/v1/login-asset-acls/${record.id}`);
-                      messages.success('已删除');
+                      messages.success(t('console.settings.deleted'));
                       loginAssetAcls.reload();
                     })
                   }
                 >
-                  删除
+                  {t('common.actions.delete')}
                 </Button>
               </Space>
             )
@@ -164,19 +167,19 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
   ];
 
   const methodColumns: ColumnsType<ConnectMethodAcl> = [
-    { title: '名称', dataIndex: 'name' },
-    { title: '协议', dataIndex: 'protocol' },
+    { title: t('common.table.name'), dataIndex: 'name' },
+    { title: t('common.table.protocol'), dataIndex: 'protocol' },
     {
-      title: '作用对象',
+      title: t('console.acl.target'),
       render: (_: unknown, record: ConnectMethodAcl) =>
-        record.resource_type && record.resource_id ? `${record.resource_type}:${record.resource_id}` : '全部资产'
+        record.resource_type && record.resource_id ? `${record.resource_type}:${record.resource_id}` : t('console.acl.all')
     },
-    { title: '优先级', dataIndex: 'priority', width: 90 },
-    { title: '动作', dataIndex: 'action', render: (value: OverlayAction) => actionLabel(value) },
+    { title: t('console.acl.priority'), dataIndex: 'priority', width: 90 },
+    { title: t('console.audit.action'), dataIndex: 'action', render: (value: OverlayAction) => actionLabel(value, t) },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: ConnectMethodAcl) => (
               <Space>
                 <Button
@@ -190,7 +193,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                     setMethodOpen(true);
                   }}
                 >
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
                 <Button
                   type="link"
@@ -198,12 +201,12 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   onClick={() =>
                     confirmDelete(String(record.id), async () => {
                       await api.delete(`/api/v1/connect-method-acls/${record.id}`);
-                      messages.success('已删除');
+                      messages.success(t('console.settings.deleted'));
                       connectMethodAcls.reload();
                     })
                   }
                 >
-                  删除
+                  {t('common.actions.delete')}
                 </Button>
               </Space>
             )
@@ -215,7 +218,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
   return (
     <>
       <Card
-        title="登录 ACL"
+        title={t('console.acl.login')}
         extra={writeButtons(() => {
           setLoginEditing(null);
           loginForm.resetFields();
@@ -223,14 +226,14 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
         })}
       >
         <Typography.Paragraph type="secondary">
-          只限制从网页或客户端登录，用 API Key 访问不受影响。
+          {t('console.acl.hint')}
         </Typography.Paragraph>
         {loginAcls.loading ? <LoadingState /> : null}
         {loginAcls.error ? <ErrorState message={loginAcls.error} requestId={loginAcls.requestId} onRetry={loginAcls.reload} /> : null}
         <Table rowKey="id" pagination={false} dataSource={loginAcls.data?.items ?? []} columns={loginColumns} />
       </Card>
       <Card
-        title="资产登录 ACL"
+        title={t('console.acl.asset')}
         extra={writeButtons(() => {
           setAssetEditing(null);
           assetForm.resetFields();
@@ -242,7 +245,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
         <Table rowKey="id" pagination={false} dataSource={loginAssetAcls.data?.items ?? []} columns={assetColumns} />
       </Card>
       <Card
-        title="连接方式 ACL"
+        title={t('console.acl.method')}
         extra={writeButtons(() => {
           setMethodEditing(null);
           methodForm.resetFields();
@@ -255,7 +258,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
       </Card>
 
       <Modal
-        title={loginEditing ? '编辑登录 ACL' : '新增登录 ACL'}
+        title={loginEditing ? t('console.acl.editLogin') : t('console.acl.addLogin')}
         open={loginOpen}
         onCancel={() => setLoginOpen(false)}
         onOk={() => loginForm.submit()}
@@ -279,27 +282,27 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               await api.post('/api/v1/login-acls/', payload);
             }
             setLoginOpen(false);
-            messages.success('已保存');
+            messages.success(t('console.settings.saved'));
             loginAcls.reload();
           }}
         >
-          <Form.Item label="名称" name="name">
+          <Form.Item label={t('common.table.name')} name="name">
             <Input />
           </Form.Item>
-          <Form.Item label="用户" name="subject_id" rules={[{ required: true, message: '请选择用户' }]}>
+          <Form.Item label={t('common.table.user')} name="subject_id" rules={[{ required: true, message: t('common.form.user') }]}>
             <UserSelect />
           </Form.Item>
-          <Form.Item label="优先级" name="priority" rules={[{ required: true }]}>
+          <Form.Item label={t('console.acl.priority')} name="priority" rules={[{ required: true }]}>
             <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
           </Form.Item>
-          <Form.Item label="动作" name="action" rules={[{ required: true }]}>
-            <Select options={LOGIN_OVERLAY_ACTION_OPTIONS} />
+          <Form.Item label={t('console.audit.action')} name="action" rules={[{ required: true }]}>
+            <Select options={LOGIN_OVERLAY_ACTION_OPTIONS.map(actionOption)} />
           </Form.Item>
           <Form.Item noStyle shouldUpdate={(prev, cur) => prev.action !== cur.action}>
             {() =>
               loginForm.getFieldValue('action') === 'review' ? (
-                <Form.Item label="复核人" name="reviewer_subject_ids">
-                  <UserSelect mode="multiple" placeholder="无 flow 时单步复核；空则仅管理员" />
+                <Form.Item label={t('console.acl.reviewer')} name="reviewer_subject_ids">
+                  <UserSelect mode="multiple" placeholder={t('console.acl.reviewHint')} />
                 </Form.Item>
               ) : null
             }
@@ -308,7 +311,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
       </Modal>
 
       <Modal
-        title={assetEditing ? '编辑资产登录 ACL' : '新增资产登录 ACL'}
+        title={assetEditing ? t('console.acl.editAsset') : t('console.acl.addAsset')}
         open={assetOpen}
         onCancel={() => setAssetOpen(false)}
         onOk={() => assetForm.submit()}
@@ -332,7 +335,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               reviewer_subject_ids: values.action === 'review' ? values.reviewer_subject_ids || [] : []
             };
             if (payload.time_start && payload.time_end && payload.time_start > payload.time_end) {
-              messages.error('时间窗口不能跨午夜');
+              messages.error(t('console.acl.midnight'));
               return;
             }
             if (assetEditing) {
@@ -341,40 +344,40 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               await api.post('/api/v1/login-asset-acls/', payload);
             }
             setAssetOpen(false);
-            messages.success('已保存');
+            messages.success(t('console.settings.saved'));
             loginAssetAcls.reload();
           }}
         >
-          <Form.Item label="名称" name="name">
+          <Form.Item label={t('common.table.name')} name="name">
             <Input />
           </Form.Item>
-          <Form.Item label="作用对象类型" name="resource_type" rules={[{ required: true }]}>
-            <Select options={[{ value: 'node', label: '节点' }, { value: 'asset', label: '资产' }]} />
+          <Form.Item label={t('console.acl.type')} name="resource_type" rules={[{ required: true }]}>
+            <Select options={[{ value: 'node', label: t('console.acl.node') }, { value: 'asset', label: t('common.table.asset') }]} />
           </Form.Item>
           <Form.Item noStyle shouldUpdate={(prev, next) => prev.resource_type !== next.resource_type}>
             {({ getFieldValue }) => (
-              <Form.Item label="作用对象" name="resource_id" rules={[{ required: true, message: '请选择节点或资产' }]}>
+              <Form.Item label={t('console.acl.target')} name="resource_id" rules={[{ required: true, message: t('console.acl.select') }]}>
                 <Select options={getFieldValue('resource_type') === 'node' ? nodeOptions : assetOptions} showSearch optionFilterProp="label" />
               </Form.Item>
             )}
           </Form.Item>
-          <Form.Item label="源 IP CIDR（可选）" name="ip_cidr">
-            <Input placeholder="例如 10.0.0.0/8，空表示任意 IP" />
+          <Form.Item label={t('console.acl.cidr')} name="ip_cidr">
+            <Input placeholder={t('console.acl.example')} />
           </Form.Item>
-          <Form.Item label="每日时段（可选，不跨午夜）" name="time_window">
+          <Form.Item label={t('console.acl.daily')} name="time_window">
             <TimePicker.RangePicker format="HH:mm" />
           </Form.Item>
-          <Form.Item label="优先级" name="priority" rules={[{ required: true }]}>
+          <Form.Item label={t('console.acl.priority')} name="priority" rules={[{ required: true }]}>
             <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
           </Form.Item>
-          <Form.Item label="动作" name="action" rules={[{ required: true }]}>
-            <Select options={LOGIN_OVERLAY_ACTION_OPTIONS} />
+          <Form.Item label={t('console.audit.action')} name="action" rules={[{ required: true }]}>
+            <Select options={LOGIN_OVERLAY_ACTION_OPTIONS.map(actionOption)} />
           </Form.Item>
           <Form.Item noStyle shouldUpdate={(prev, cur) => prev.action !== cur.action}>
             {() =>
               assetForm.getFieldValue('action') === 'review' ? (
-                <Form.Item label="复核人" name="reviewer_subject_ids">
-                  <UserSelect mode="multiple" placeholder="无 flow 时单步复核；空则仅管理员" />
+                <Form.Item label={t('console.acl.reviewer')} name="reviewer_subject_ids">
+                  <UserSelect mode="multiple" placeholder={t('console.acl.reviewHint')} />
                 </Form.Item>
               ) : null
             }
@@ -383,7 +386,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
       </Modal>
 
       <Modal
-        title={methodEditing ? '编辑连接方式 ACL' : '新增连接方式 ACL'}
+        title={methodEditing ? t('console.acl.editMethod') : t('console.acl.addMethod')}
         open={methodOpen}
         onCancel={() => setMethodOpen(false)}
         onOk={() => methodForm.submit()}
@@ -409,39 +412,39 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               await api.post('/api/v1/connect-method-acls/', payload);
             }
             setMethodOpen(false);
-            messages.success('已保存');
+            messages.success(t('console.settings.saved'));
             connectMethodAcls.reload();
           }}
         >
-          <Form.Item label="名称" name="name">
+          <Form.Item label={t('common.table.name')} name="name">
             <Input />
           </Form.Item>
-          <Form.Item label="协议" name="protocol" rules={[{ required: true }]}>
+          <Form.Item label={t('common.table.protocol')} name="protocol" rules={[{ required: true }]}>
             <Select options={PROTOCOL_OPTIONS} />
           </Form.Item>
-          <Form.Item label="作用对象" name="apply_to" rules={[{ required: true }]}>
+          <Form.Item label={t('console.acl.target')} name="apply_to" rules={[{ required: true }]}>
             <Select
               options={[
-                { value: 'all', label: '全部资产' },
-                { value: 'node', label: '节点' },
-                { value: 'asset', label: '资产' }
+                { value: 'all', label: t('console.acl.all') },
+                { value: 'node', label: t('console.acl.node') },
+                { value: 'asset', label: t('common.table.asset') }
               ]}
             />
           </Form.Item>
           <Form.Item noStyle shouldUpdate={(prev, next) => prev.apply_to !== next.apply_to}>
             {({ getFieldValue }) =>
               getFieldValue('apply_to') === 'all' ? null : (
-                <Form.Item label="节点或资产" name="resource_id" rules={[{ required: true }]}>
+                <Form.Item label={t('console.acl.targetHint')} name="resource_id" rules={[{ required: true }]}>
                   <Select options={getFieldValue('apply_to') === 'node' ? nodeOptions : assetOptions} showSearch optionFilterProp="label" />
                 </Form.Item>
               )
             }
           </Form.Item>
-          <Form.Item label="优先级" name="priority" rules={[{ required: true }]}>
+          <Form.Item label={t('console.acl.priority')} name="priority" rules={[{ required: true }]}>
             <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
           </Form.Item>
-          <Form.Item label="动作" name="action" rules={[{ required: true }]}>
-            <Select options={ACTION_OPTIONS} />
+          <Form.Item label={t('console.audit.action')} name="action" rules={[{ required: true }]}>
+            <Select options={ACTION_OPTIONS.map(actionOption)} />
           </Form.Item>
         </Form>
       </Modal>

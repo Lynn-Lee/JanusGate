@@ -3,7 +3,7 @@ import { Button, Empty, Select, Slider, Space, Typography } from 'antd';
 import Guacamole from 'guacamole-common-js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { getErrorMessage } from '../pages/pageUtils';
+import { useI18n } from '../i18n';
 import type { GraphicalPlaybackSession } from '../pages/types';
 
 type Speed = 1 | 2 | 4;
@@ -21,6 +21,7 @@ function formatClock(ms: number): string {
 }
 
 export function GraphicalReplayView({ recordingId, onClose }: Props) {
+  const { t } = useI18n();
   const { api } = useAuth();
   const displayHostRef = useRef<HTMLDivElement | null>(null);
   const recordingRef = useRef<Guacamole.SessionRecording | null>(null);
@@ -28,7 +29,7 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
   const tickTimerRef = useRef<number | null>(null);
   const [session, setSession] = useState<GraphicalPlaybackSession | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [positionMs, setPositionMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
@@ -60,7 +61,7 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
 
     const load = async () => {
       setLoading(true);
-      setError('');
+      setError(false);
       setSession(null);
       try {
         const playback = await api.get<GraphicalPlaybackSession>(
@@ -100,9 +101,9 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
             }
           }
         }, 200);
-      } catch (err) {
+      } catch {
         if (!cancelled) {
-          setError(getErrorMessage(err) || '无法重放');
+          setError(true);
           setSession(null);
         }
       } finally {
@@ -151,7 +152,7 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
     : [];
 
   return (
-    <section className="jg-replay" aria-label="图形会话重放">
+    <section className="jg-replay" aria-label={t('workspace.sessions.graphical')}>
       <header className="jg-replay-top">
         <div className="jg-replay-meta">
           {session ? (
@@ -159,33 +160,33 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
               {headerBits.filter(Boolean).join(' · ')} · <TimeText value={session.started_at} />
             </Typography.Text>
           ) : (
-            <Typography.Text type="secondary">图形会话重放</Typography.Text>
+            <Typography.Text type="secondary">{t('workspace.sessions.graphical')}</Typography.Text>
           )}
         </div>
-        <Button onClick={onClose}>关闭</Button>
+        <Button onClick={onClose}>{t('common.actions.dismiss')}</Button>
       </header>
 
       <div className="jg-replay-main">
-        {loading ? <Typography.Text type="secondary">加载中…</Typography.Text> : null}
+        {loading ? <Typography.Text type="secondary">{t('workspace.sessions.loading')}</Typography.Text> : null}
         {!loading && error ? (
-          <Empty description="无法重放" />
+          <Empty description={t('workspace.sessions.unavailable')} />
         ) : null}
         {!loading && !error && !session ? (
-          <Empty description="暂无可重放内容" />
+          <Empty description={t('workspace.sessions.emptyReplay')} />
         ) : null}
-        <div ref={displayHostRef} className="jg-replay-canvas" hidden={Boolean(error) || !session} />
+        <div ref={displayHostRef} className="jg-replay-canvas" hidden={error || !session} />
       </div>
 
       <footer className="jg-replay-bottom">
         <Space wrap>
-          <Button onClick={togglePlay} disabled={!session || Boolean(error)}>
-            {playing ? '暂停' : '播放'}
+          <Button onClick={togglePlay} disabled={!session || error}>
+            {playing ? t('workspace.sessions.pause') : t('workspace.sessions.play')}
           </Button>
           <Typography.Text>
             {formatClock(positionMs)} / {formatClock(durationMs)}
           </Typography.Text>
           <Select
-            aria-label="重放倍速"
+            aria-label={t('workspace.sessions.speed')}
             value={speed}
             style={{ width: 88 }}
             options={[
@@ -194,7 +195,7 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
               { value: 4, label: '4x' }
             ]}
             onChange={(value: Speed) => setSpeed(value)}
-            disabled={!session || Boolean(error)}
+            disabled={!session || error}
           />
         </Space>
         <Slider
@@ -205,7 +206,7 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
           marks={marks}
           value={durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0}
           onChange={onScrub}
-          disabled={!session || Boolean(error) || durationMs <= 0}
+          disabled={!session || error || durationMs <= 0}
         />
       </footer>
     </section>

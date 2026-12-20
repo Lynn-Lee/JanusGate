@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Card, Empty, Form, Input, Modal, Space, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -8,6 +9,7 @@ import { useApiData, useApiMessage } from '../pageUtils';
 import type { AccountTemplate, ListResponse } from '../types';
 
 export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
+  const { t } = useI18n();
   const { api } = useAuth();
   const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
@@ -31,32 +33,32 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
 
   const confirmDelete = (row: AccountTemplate) => {
     void confirmLocal({
-      title: '确定删除这个模板？',
+      title: t('console.settings.deleteTemplate'),
       description: row.name,
-      okText: '删除',
+      okText: t('common.actions.delete'),
       onConfirm: async () => {
         await api.delete(`/api/v1/account-templates/${row.id}`);
-        messages.success('已删除');
+        messages.success(t('console.settings.deleted'));
         templates.reload();
       }
     });
   };
 
   const columns: ColumnsType<AccountTemplate> = [
-    { title: '名称', dataIndex: 'name' },
-    { title: '协议', dataIndex: 'protocol' },
-    { title: '默认用户名', dataIndex: 'default_username' },
+    { title: t('common.table.name'), dataIndex: 'name' },
+    { title: t('common.table.protocol'), dataIndex: 'protocol' },
+    { title: t('console.settings.defaultUser'), dataIndex: 'default_username' },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: AccountTemplate) => (
               <Space>
                 <Button type="link" onClick={() => openEdit(record)}>
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
                 <Button type="link" danger onClick={() => confirmDelete(record)}>
-                  删除
+                  {t('common.actions.delete')}
                 </Button>
               </Space>
             )
@@ -70,11 +72,11 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
   return (
     <>
       <Card
-        title="账号模板"
+        title={t('console.accounts.template')}
         extra={
           canWrite ? (
             <Button type="primary" onClick={openCreate}>
-              创建模板
+              {t('console.settings.newTemplate')}
             </Button>
           ) : null
         }
@@ -82,10 +84,10 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
         {templates.loading ? <LoadingState /> : null}
         {templates.error ? <ErrorState message={templates.error} requestId={templates.requestId} onRetry={templates.reload} /> : null}
         {!templates.loading && !templates.error && items.length === 0 ? (
-          <Empty description="还没有账号模板">
+          <Empty description={t('console.settings.noTemplates')}>
             {canWrite ? (
               <Button type="primary" onClick={openCreate}>
-                创建模板
+                {t('console.settings.newTemplate')}
               </Button>
             ) : null}
           </Empty>
@@ -96,7 +98,7 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
       </Card>
 
       <Modal
-        title={editing ? '编辑账号模板' : '创建账号模板'}
+        title={editing ? t('console.settings.editTemplate') : t('console.settings.createTemplate')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
@@ -116,20 +118,20 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
               await api.post('/api/v1/account-templates/', payload);
             }
             setOpen(false);
-            messages.success('已保存');
+            messages.success(t('console.settings.saved'));
             templates.reload();
           }}
         >
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="协议">
+          <Form.Item label={t('common.table.protocol')}>
             <Input value="ssh" disabled />
           </Form.Item>
           <Form.Item
-            label="默认用户名"
+            label={t('console.settings.defaultUser')}
             name="default_username"
-            rules={[{ required: true, message: '请输入默认用户名' }]}
+            rules={[{ required: true, message: t('console.settings.defaultRequired') }]}
           >
             <Input />
           </Form.Item>

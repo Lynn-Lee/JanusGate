@@ -19,6 +19,7 @@
 .jg-login-brand li { display: flex; align-items: center; gap: 12px; font-weight: 500; }
 .jg-login-brand .anticon { color: var(--jg-brand-text); font-size: 18px; }
 .jg-login-page small { color: var(--jg-text-tertiary); font-size: 12px; }
+.jg-login-brand small { color: var(--jg-text-secondary); }
 .jg-login-panel { position: relative; display: grid; place-items: center; padding: 88px 16px; }
 .jg-login-controls { position: absolute; top: 24px; right: 24px; left: 24px; justify-content: flex-end; }
 .jg-login-controls .jg-brand { display: none; margin-right: auto; }

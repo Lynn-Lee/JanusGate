@@ -1,10 +1,11 @@
+import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Alert, Button, Card, Empty, Form, Input, Modal, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiMessage } from '../pageUtils';
 
 type ReportRecord = {
   id: number | null;
@@ -26,10 +27,8 @@ type SqlRunResult = {
 type ReportRun = { template_key: string; result: SqlRunResult };
 type SqlFormValues = { name: string; description?: string; sql: string };
 
-const SQL_HINT =
-  '只读 SELECT 单表查询；仅白名单表 assets/accounts/sessions/audit_events 与白名单列；必须包含 tenant_id = :tenant_id；仅 COUNT/SUM/MIN/MAX/AVG 聚合；行数上限 1000。禁止 JOIN/子查询/UNION/多语句/注释/DML/DDL。';
-
 export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
+  const { t } = useI18n();
   const { api } = useAuth();
   const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
@@ -59,26 +58,26 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
     try {
       if (editing && editing.id != null) {
         await api.patch(`/api/v1/governance/reports/${editing.id}`, values);
-        messages.success('已更新报表');
+        messages.success(t('console.reports.updated'));
       } else {
         await api.post('/api/v1/governance/reports/sql', values);
-        messages.success('已创建报表');
+        messages.success(t('console.reports.created'));
       }
       setOpen(false);
       reports.reload();
     } catch (error) {
-      messages.error(getErrorMessage(error));
+      messages.error(error);
     }
   };
 
   const confirmDelete = (row: ReportRecord) => {
     void confirmLocal({
-      title: '确定删除这个 SQL 报表？',
+      title: t('console.reports.delete'),
       description: row.name,
-      okText: '删除',
+      okText: t('common.actions.delete'),
       onConfirm: async () => {
         await api.delete(`/api/v1/governance/reports/${row.id}`);
-        messages.success('已删除报表');
+        messages.success(t('console.reports.deleted'));
         reports.reload();
       }
     });
@@ -90,33 +89,33 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
     try {
       const result = await api.post<ReportRun>('/api/v1/governance/reports/run', { report_id: row.id });
       setLastRun({ name: row.name, result: result.result });
-      messages.success('报表已生成');
+      messages.success(t('console.reports.generated'));
     } catch (error) {
-      messages.error(getErrorMessage(error));
+      messages.error(error);
     } finally {
       setRunningId(null);
     }
   };
 
   const columns: ColumnsType<ReportRecord> = [
-    { title: '名称', dataIndex: 'name' },
-    { title: '描述', dataIndex: 'description' },
-    { title: '创建者', dataIndex: 'created_by', render: (value: string | null) => value ?? '-' },
+    { title: t('common.table.name'), dataIndex: 'name' },
+    { title: t('common.table.description'), dataIndex: 'description' },
+    { title: t('console.reports.creator'), dataIndex: 'created_by', render: (value: string | null) => value ?? '-' },
     {
-      title: '操作',
+      title: t('common.table.action'),
       render: (_: unknown, record: ReportRecord) => (
         <Space>
           <Button type="link" loading={runningId === record.id} onClick={() => void run(record)}>
-            运行
+            {t('console.reports.run')}
           </Button>
           {canWrite ? (
             <Button type="link" onClick={() => openEdit(record)}>
-              编辑
+              {t('common.actions.edit')}
             </Button>
           ) : null}
           {canWrite ? (
             <Button type="link" danger onClick={() => confirmDelete(record)}>
-              删除
+              {t('common.actions.delete')}
             </Button>
           ) : null}
         </Space>
@@ -139,23 +138,23 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
 
   return (
     <Card
-      title="自定义 SQL 报表"
+      title={t('console.reports.sql')}
       extra={
         canWrite ? (
           <Button type="primary" onClick={openCreate}>
-            创建 SQL 报表
+            {t('console.reports.create')}
           </Button>
         ) : null
       }
     >
-      <Alert type="info" showIcon style={{ marginBottom: 12 }} message="保守只读安全边界" description={SQL_HINT} />
+      <Alert type="info" showIcon style={{ marginBottom: 12 }} message={t('console.reports.rules')} description={t('console.reports.sqlHint')} />
       {reports.loading ? <LoadingState /> : null}
       {reports.error ? <ErrorState message={reports.error} requestId={reports.requestId} onRetry={reports.reload} /> : null}
       {!reports.loading && !reports.error && items.length === 0 ? (
-        <Empty description="还没有自定义 SQL 报表">
+        <Empty description={t('console.reports.empty')}>
           {canWrite ? (
             <Button type="primary" onClick={openCreate}>
-              创建 SQL 报表
+              {t('console.reports.create')}
             </Button>
           ) : null}
         </Empty>
@@ -167,8 +166,8 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
         <div style={{ marginTop: 16 }}>
           <Space style={{ marginBottom: 8 }}>
             <Typography.Text strong>{lastRun.name}</Typography.Text>
-            <Tag>{lastRun.result.row_count} 行</Tag>
-            {lastRun.result.truncated ? <Tag color="warning">已截断（上限 1000 行）</Tag> : null}
+            <Tag>{t('console.reports.rows', { count: lastRun.result.row_count })}</Tag>
+            {lastRun.result.truncated ? <Tag color="warning">{t('console.reports.truncated')}</Tag> : null}
           </Space>
           <Table
             rowKey="__key"
@@ -181,7 +180,7 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
         </div>
       ) : null}
       <Modal
-        title={editing ? '编辑 SQL 报表' : '创建 SQL 报表'}
+        title={editing ? t('console.reports.edit') : t('console.reports.create')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
@@ -189,13 +188,13 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
         width={640}
       >
         <Form form={form} layout="vertical" onFinish={(values) => void submit(values)}>
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="描述" name="description">
+          <Form.Item label={t('common.table.description')} name="description">
             <Input />
           </Form.Item>
-          <Form.Item label="只读 SQL" name="sql" rules={[{ required: true, message: '请输入 SQL' }]}>
+          <Form.Item label={t('console.reports.readOnly')} name="sql" rules={[{ required: true, message: t('console.reports.required') }]}>
             <Input.TextArea rows={5} placeholder="SELECT id, name FROM assets WHERE tenant_id = :tenant_id" />
           </Form.Item>
         </Form>

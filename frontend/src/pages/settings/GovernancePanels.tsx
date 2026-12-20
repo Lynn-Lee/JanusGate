@@ -7,7 +7,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiMessage } from '../pageUtils';
 
 type SettingItem = { key: string; value: boolean | number | string };
 type SettingList = { items: SettingItem[] };
@@ -15,11 +15,6 @@ type LabelBinding = { resource_type: string; resource_id: string };
 type LabelRecord = { id: number; name: string; color: string; asset_ids: number[]; bindings?: LabelBinding[] };
 type LabelList = { items: LabelRecord[]; total: number };
 type LabelResourceType = 'asset' | 'account' | 'session';
-const LABEL_RESOURCE_OPTIONS: { value: LabelResourceType; label: string }[] = [
-  { value: 'asset', label: '资产' },
-  { value: 'account', label: '账号' },
-  { value: 'session', label: '会话' }
-];
 type LeakRecord = { id: number; sha256: string; created_at: string };
 type LeakList = { items: LeakRecord[]; total: number; builtin_count: number };
 type ReportRecord = {
@@ -31,12 +26,6 @@ type ReportRecord = {
 };
 type ReportList = { items: ReportRecord[]; total: number };
 type ReportRun = { template_key: string; result: Record<string, unknown> };
-
-const SETTING_LABELS: Record<string, string> = {
-  session_idle_timeout_minutes: '会话空闲超时（分钟）',
-  password_min_length: '密码最小长度',
-  weak_password_check_enabled: '启用泄露密码检查',
-};
 
 function settingValue(items: SettingItem[] | undefined, key: string): boolean | number | string | undefined {
   return items?.find((item) => item.key === key)?.value;
@@ -80,6 +69,7 @@ function labelCountForType(record: LabelRecord, type: LabelResourceType): number
 }
 
 export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
+  const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
   const { confirmLocal } = useConfirm();
@@ -116,11 +106,11 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
           resource_ids: bindingIds
         });
       }
-      messages.success('已保存绑定');
+      messages.success(t('console.governance.bindingsSaved'));
       setBindingLabel(null);
       labels.reload();
     } catch (error) {
-      messages.error(getErrorMessage(error));
+      messages.error(error);
     } finally {
       setSavingBindings(false);
     }
@@ -130,41 +120,41 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
     if (!editLabel) return;
     try {
       await api.patch(`/api/v1/governance/labels/${editLabel.id}`, values);
-      messages.success('已更新标签');
+      messages.success(t('console.governance.updated'));
       setEditLabel(null);
       labels.reload();
     } catch (error) {
-      messages.error(getErrorMessage(error));
+      messages.error(error);
     }
   };
 
   const removeLabel = (record: LabelRecord) => confirmLocal({
-    title: '删除该标签及其全部绑定？', description: record.name, okText: '删除',
+    title: t('console.governance.delete'), description: record.name, okText: t('common.actions.delete'),
     onConfirm: async () => {
       await api.delete(`/api/v1/governance/labels/${record.id}`);
-      messages.success('已删除标签');
+      messages.success(t('console.governance.deleted'));
       labels.reload();
     }
   });
 
   const columns: ColumnsType<LabelRecord> = [
-    { title: '名称', dataIndex: 'name' },
+    { title: t('common.table.name'), dataIndex: 'name' },
     {
-      title: '颜色',
+      title: t('console.governance.color'),
       dataIndex: 'color',
       render: (color: string) => <Tag color={color}>{color}</Tag>
     },
-    { title: '资产数', render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'asset') },
-    { title: '账号数', render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'account') },
-    { title: '会话数', render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'session') },
+    { title: t('console.governance.assets'), render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'asset') },
+    { title: t('console.governance.accounts'), render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'account') },
+    { title: t('console.governance.sessions'), render: (_: unknown, record: LabelRecord) => labelCountForType(record, 'session') },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: LabelRecord) => (
               <Space>
                 <Button type="link" onClick={() => openBindings(record)}>
-                  绑定
+                  {t('console.governance.bind')}
                 </Button>
                 <Button
                   type="link"
@@ -173,9 +163,9 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
                     editForm.setFieldsValue({ name: record.name, color: record.color });
                   }}
                 >
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
-                <Button type="link" danger onClick={() => void removeLabel(record)}>删除</Button>
+                <Button type="link" danger onClick={() => void removeLabel(record)}>{t('common.actions.delete')}</Button>
               </Space>
             )
           } as ColumnsType<LabelRecord>[number]
@@ -188,11 +178,11 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
   return (
     <>
       <Card
-        title="资源标签"
+        title={t('console.governance.labels')}
         extra={
           canWrite ? (
             <Button type="primary" onClick={() => setOpen(true)}>
-              创建标签
+              {t('console.governance.create')}
             </Button>
           ) : null
         }
@@ -200,10 +190,10 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
         {labels.loading ? <LoadingState /> : null}
         {labels.error ? <ErrorState message={labels.error} requestId={labels.requestId} onRetry={labels.reload} /> : null}
         {!labels.loading && !labels.error && items.length === 0 ? (
-          <Empty description="还没有资源标签">
+          <Empty description={t('console.governance.empty')}>
             {canWrite ? (
               <Button type="primary" onClick={() => setOpen(true)}>
-                创建标签
+                {t('console.governance.create')}
               </Button>
             ) : null}
           </Empty>
@@ -213,7 +203,7 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
         ) : null}
       </Card>
       <Modal
-        title="创建标签"
+        title={t('console.governance.create')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
@@ -225,61 +215,65 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
           initialValues={{ name: '', color: '#2563eb' }}
           onFinish={async (values) => {
             await api.post('/api/v1/governance/labels/', values);
-            messages.success('已创建标签');
+            messages.success(t('console.governance.created'));
             setOpen(false);
             labels.reload();
           }}
         >
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="颜色" name="color" rules={[{ required: true }]}>
+          <Form.Item label={t('console.governance.color')} name="color" rules={[{ required: true }]}>
             <Input placeholder="#2563eb" />
           </Form.Item>
         </Form>
       </Modal>
       <Modal
-        title="编辑标签"
+        title={t('console.governance.edit')}
         open={editLabel !== null}
         onCancel={() => setEditLabel(null)}
         onOk={() => editForm.submit()}
         destroyOnHidden
       >
         <Form form={editForm} layout="vertical" onFinish={(values) => void saveEdit(values)}>
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="颜色" name="color" rules={[{ required: true }]}>
+          <Form.Item label={t('console.governance.color')} name="color" rules={[{ required: true }]}>
             <Input placeholder="#2563eb" />
           </Form.Item>
         </Form>
       </Modal>
       <Modal
-        title={`维护绑定${bindingLabel ? ` · ${bindingLabel.name}` : ''}`}
+        title={`${t('console.governance.bindings')}${bindingLabel ? ` · ${bindingLabel.name}` : ''}`}
         open={bindingLabel !== null}
         onCancel={() => setBindingLabel(null)}
         onOk={() => void saveBindings()}
-        okText="保存绑定"
+        okText={t('console.governance.saveBindings')}
         confirmLoading={savingBindings}
         destroyOnHidden
       >
         <Form layout="vertical">
-          <Form.Item label="资源类型">
+          <Form.Item label={t('console.governance.resource')}>
             <Select
-              aria-label="资源类型"
+              aria-label={t('console.governance.resource')}
               value={bindingType}
               onChange={(value) => changeBindingType(value as LabelResourceType)}
-              options={LABEL_RESOURCE_OPTIONS}
+              options={[
+                { value: 'asset', label: t('common.table.asset') },
+                { value: 'account', label: t('common.table.account') },
+                { value: 'session', label: t('console.audit.session') }
+              ]}
             />
           </Form.Item>
-          <Form.Item label="资源 ID（回车或逗号分隔，按类型整体替换）">
+          <Form.Item label={t('console.governance.ids')}>
             <Select
               mode="tags"
-              aria-label="资源 ID"
+              aria-label={t('console.governance.id')}
               value={bindingIds}
               onChange={(values) => setBindingIds(values as string[])}
               tokenSeparators={[',', ' ']}
-              placeholder={bindingType === 'session' ? '会话 ID' : '数字 ID'}
+              placeholder={bindingType === 'session' ? t('common.table.sessionId') : t('console.governance.number')}
               open={false}
               suffixIcon={null}
             />
@@ -291,6 +285,7 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
 }
 
 export function GovernanceSettingCard() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
   const settings = useApiData(() => api.get<SettingList>('/api/v1/governance/settings'), []);
@@ -311,17 +306,17 @@ export function GovernanceSettingCard() {
           { key: 'weak_password_check_enabled', value: values.weak_password_check_enabled },
         ]
       });
-      messages.success('已保存系统配置');
+      messages.success(t('console.governance.saved'));
       settings.reload();
     } catch (error) {
-      messages.error(getErrorMessage(error));
+      messages.error(error);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Card title="系统配置">
+    <Card title={t('console.governance.system')}>
       {settings.loading ? <LoadingState /> : null}
       {settings.error ? <ErrorState message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
       {!settings.loading && !settings.error ? (
@@ -343,17 +338,17 @@ export function GovernanceSettingCard() {
             )
           }
         >
-          <Form.Item label={SETTING_LABELS.session_idle_timeout_minutes} name="session_idle_timeout_minutes">
+          <Form.Item label={t('console.governance.timeout')} name="session_idle_timeout_minutes">
             <InputNumber min={1} max={1440} />
           </Form.Item>
-          <Form.Item label={SETTING_LABELS.password_min_length} name="password_min_length">
+          <Form.Item label={t('console.governance.minLength')} name="password_min_length">
             <InputNumber min={8} max={128} />
           </Form.Item>
-          <Form.Item label={SETTING_LABELS.weak_password_check_enabled} name="weak_password_check_enabled" valuePropName="checked">
+          <Form.Item label={t('console.governance.check')} name="weak_password_check_enabled" valuePropName="checked">
             <Switch />
           </Form.Item>
           <Button type="primary" htmlType="submit" loading={saving}>
-            保存系统配置
+            {t('console.governance.save')}
           </Button>
         </Form>
       ) : null}
@@ -362,6 +357,7 @@ export function GovernanceSettingCard() {
 }
 
 export function GovernanceLeakPasswordCard() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
   const leaks = useApiData(() => api.get<LeakList>('/api/v1/governance/leak-passwords'), []);
@@ -372,19 +368,19 @@ export function GovernanceLeakPasswordCard() {
   return (
     <>
       <Card
-        title="泄露密码库"
+        title={t('console.governance.breached')}
         extra={
           <Space>
-            <Typography.Text type="secondary">内置 {leaks.data?.builtin_count ?? 0} 条</Typography.Text>
+            <Typography.Text type="secondary">{t('console.governance.builtin', { count: leaks.data?.builtin_count ?? 0 })}</Typography.Text>
             <Button type="primary" onClick={() => setOpen(true)}>
-              添加哈希
+              {t('console.governance.add')}
             </Button>
           </Space>
         }
       >
         {leaks.loading ? <LoadingState /> : null}
         {leaks.error ? <ErrorState message={leaks.error} requestId={leaks.requestId} onRetry={leaks.reload} /> : null}
-        {!leaks.loading && !leaks.error && items.length === 0 ? <Empty description="还没有租户哈希" /> : null}
+        {!leaks.loading && !leaks.error && items.length === 0 ? <Empty description={t('console.governance.noHashes')} /> : null}
         {!leaks.loading && !leaks.error && items.length > 0 ? (
           <Table
             rowKey="id"
@@ -392,13 +388,13 @@ export function GovernanceLeakPasswordCard() {
             dataSource={items}
             columns={[
               { title: 'SHA-256', dataIndex: 'sha256' },
-              { title: '添加时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> }
+              { title: t('console.governance.added'), dataIndex: 'created_at', render: value => <TimeText value={value} /> }
             ]}
           />
         ) : null}
       </Card>
       <Modal
-        title="添加泄露密码哈希"
+        title={t('console.governance.addHash')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
@@ -409,16 +405,16 @@ export function GovernanceLeakPasswordCard() {
           layout="vertical"
           onFinish={async (values) => {
             await api.post('/api/v1/governance/leak-passwords', values);
-            messages.success('已写入哈希，未保存明文');
+            messages.success(t('console.governance.hashSaved'));
             setOpen(false);
             form.resetFields();
             leaks.reload();
           }}
         >
-          <Form.Item label="明文（仅用于计算哈希，不会回显）" name="password">
+          <Form.Item label={t('console.governance.password')} name="password">
             <Input.Password autoComplete="off" />
           </Form.Item>
-          <Form.Item label="或直接填写 SHA-256" name="sha256">
+          <Form.Item label={t('console.governance.sha')} name="sha256">
             <Input />
           </Form.Item>
         </Form>
@@ -428,6 +424,7 @@ export function GovernanceLeakPasswordCard() {
 }
 
 export function GovernanceReportCard() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
   const reports = useApiData(() => api.get<ReportList>('/api/v1/governance/reports'), []);
@@ -437,14 +434,14 @@ export function GovernanceReportCard() {
 
   const columns = useMemo<ColumnsType<ReportRecord>>(
     () => [
-      { title: '名称', dataIndex: 'name' },
-      { title: '模板', dataIndex: 'template_key' },
+      { title: t('common.table.name'), dataIndex: 'name' },
+      { title: t('console.reports.template'), dataIndex: 'template_key' },
       {
-        title: '类型',
-        render: (_: unknown, record: ReportRecord) => (record.builtin ? '内置' : '已保存')
+        title: t('common.table.type'),
+        render: (_: unknown, record: ReportRecord) => (record.builtin ? t('console.reports.builtin') : t('console.reports.saved'))
       },
       {
-        title: '操作',
+        title: t('common.table.action'),
         render: (_: unknown, record: ReportRecord) => (
           <Button
             type="link"
@@ -457,22 +454,22 @@ export function GovernanceReportCard() {
                 .post<ReportRun>('/api/v1/governance/reports/run', body)
                 .then((result) => {
                   setLastRun(result);
-                  messages.success('报表已生成');
+                  messages.success(t('console.reports.generated'));
                 })
-                .catch((error: unknown) => messages.error(getErrorMessage(error)))
+                .catch((error: unknown) => messages.error(error))
                 .finally(() => setRunningKey(null));
             }}
           >
-            运行
+            {t('console.reports.run')}
           </Button>
         )
       }
     ],
-    [api, messages, runningKey]
+    [api, messages, runningKey, t]
   );
 
   return (
-    <Card title="报表中心">
+    <Card title={t('console.reports.title')}>
       {reports.loading ? <LoadingState /> : null}
       {reports.error ? <ErrorState message={reports.error} requestId={reports.requestId} onRetry={reports.reload} /> : null}
       {!reports.loading && !reports.error ? (

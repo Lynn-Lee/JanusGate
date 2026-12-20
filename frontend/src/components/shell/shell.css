@@ -34,7 +34,7 @@
 .jg-sidebar .ant-menu.ant-menu-root { width: 100%; border-inline-end: none; }
 .jg-sidebar .ant-menu-item-group-title { font: 500 12px/18px var(--jg-font-sans); letter-spacing: 0.01em; padding: 16px 16px 4px; }
 .jg-sidebar .ant-menu-item-selected { font-weight: 600; }
-.jg-sidebar > button.ant-btn { height: 44px; flex: none; border-radius: 0; border-top: 1px solid var(--jg-border-subtle); color: var(--jg-text-secondary); }
+.jg-sidebar > button.ant-btn { width: 100%; height: 44px; flex: none; justify-content: center; border-radius: 0; border-top: 1px solid var(--jg-border-subtle); color: var(--jg-text-secondary); }
 .jg-sidebar[data-collapsed='true'] :is(.jg-logo, .jg-space) { display: flex; justify-content: center; padding-inline: 0; }
 .jg-sidebar .jg-space button.ant-btn { height: 36px; width: 36px; }
 .jg-sidebar .ant-menu-inline-collapsed > .ant-menu-item { padding-inline: 16px; }

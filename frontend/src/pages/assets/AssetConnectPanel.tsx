@@ -19,7 +19,7 @@ import {
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import type { ApiError } from '../../api/client';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiError, useApiMessage } from '../pageUtils';
 import type { Asset, Platform } from '../types';
 import {
   connectProtocolsForAsset,
@@ -34,7 +34,7 @@ type K8sPodList = { namespace: string; items: K8sPodItem[]; total: number };
 export function AssetConnectPanel() {
   const { confirm } = useConfirm();
   const { api, user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const message = useApiMessage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -83,11 +83,11 @@ export function AssetConnectPanel() {
       favorites.reload();
     } catch {
       setPendingFavorites((current) => ({ ...current, [asset.id]: previous }));
-      message.error('操作失败');
+      message.error(t('workspace.assets.failed'));
     }
   };
 
-  const [connectError, setConnectError] = useState('');
+  const [connectError, setConnectError] = useApiError();
   const [assetLoginReview, setAssetLoginReview] = useState<{
     assetId: string;
     accountId: string;
@@ -107,7 +107,7 @@ export function AssetConnectPanel() {
   const openK8sModal = async (asset: Asset, protocol: string) => {
     setConnectError('');
     setAssetLoginReview(null);
-    const blocked = k8sConnectBlockedCopy(asset);
+    const blocked = k8sConnectBlockedCopy(asset, t);
     if (blocked) {
       setConnectError(blocked);
       setK8sOpen(false);
@@ -139,7 +139,7 @@ export function AssetConnectPanel() {
         setConnectError(
           (detail && typeof detail === 'object' && detail !== null && 'message' in detail
             ? String((detail as { message?: string }).message || '')
-            : '') || '资产登录待复核'
+            : '') || t('workspace.assets.pending')
         );
         setAssetLoginReview({
           assetId: String(asset.id),
@@ -147,7 +147,7 @@ export function AssetConnectPanel() {
           protocol
         });
       } else {
-        setConnectError(getErrorMessage(err));
+        setConnectError(err);
         setAssetLoginReview(null);
       }
       setK8sOpen(false);
@@ -182,7 +182,7 @@ export function AssetConnectPanel() {
         <Alert
           type={assetLoginReview ? 'warning' : 'error'}
           showIcon
-          message={connectError}
+          message={assetLoginReview && locale === 'en-US' ? t('workspace.assets.pending') : connectError}
           style={{ marginBottom: 16 }}
           action={
             assetLoginReview ? (
@@ -191,7 +191,7 @@ export function AssetConnectPanel() {
                 type="primary"
                 loading={assetApplyLoading}
                 onClick={() => void confirm({
-                  title: '申请资产登录复核', description: assetLoginReview.assetId,
+                  title: t('workspace.assets.review'), description: assetLoginReview.assetId,
                   reasonMode: 'required',
                   onConfirm: async ({ reason }) => {
                     setAssetApplyLoading(true);
@@ -205,14 +205,14 @@ export function AssetConnectPanel() {
                         requested_ttl_seconds: 28800,
                         metadata: {}
                       });
-                      setConnectError('资产登录待复核');
+                      setConnectError(t('workspace.assets.pending'));
                     } finally {
                       setAssetApplyLoading(false);
                     }
                   }
                 })}
               >
-                申请资产登录复核
+                {t('workspace.assets.review')}
               </Button>
             ) : undefined
           }
@@ -286,7 +286,7 @@ export function AssetConnectPanel() {
           {
             title: t('workspace.assets.platform'),
             dataIndex: 'platform_id',
-            render: (id: number) => platformMap.get(id)?.name ?? `平台 #${id}`
+            render: (id: number) => platformMap.get(id)?.name ?? t('workspace.assets.platformId', { id })
           },
           { title: t('workspace.assets.port'), dataIndex: 'port' },
           {
@@ -307,7 +307,7 @@ export function AssetConnectPanel() {
                     const label = t('workspace.assets.connect') + (protocols.length > 1 ? ' ' + protocol : '');
                     if (!isWiredConnectProtocol(protocol)) {
                       return (
-                        <Tooltip key={protocol} title="尚未支持">
+                        <Tooltip key={protocol} title={t('workspace.assets.unsupported')}>
                           <Button type="link" disabled>
                             {label}
                           </Button>
@@ -347,28 +347,28 @@ export function AssetConnectPanel() {
         ]}
       />
       <Modal
-        title="连接"
+        title={t('workspace.assets.connect')}
         open={k8sOpen}
         onOk={confirmK8s}
         onCancel={() => setK8sOpen(false)}
-        okText="连接"
-        cancelText="取消"
+        okText={t('workspace.assets.connect')}
+        cancelText={t('common.actions.cancel')}
         okButtonProps={{ disabled: !pod, autoInsertSpace: false }}
         cancelButtonProps={{ autoInsertSpace: false }}
         destroyOnHidden
       >
         <Form layout="vertical">
-          <Form.Item label="方式" htmlFor="k8s-connect-mode">
+          <Form.Item label={t('common.table.method')} htmlFor="k8s-connect-mode">
             <Radio.Group
               id="k8s-connect-mode"
-              aria-label="方式"
+              aria-label={t('common.table.method')}
               value={k8sStreamMode}
               onChange={(event) => setK8sStreamMode(event.target.value)}
               optionType="button"
               buttonStyle="solid"
               options={[
-                { label: '交互终端', value: 'pty' },
-                { label: '附加到容器', value: 'attach' }
+                { label: t('workspace.assets.terminal'), value: 'pty' },
+                { label: t('workspace.assets.attach'), value: 'attach' }
               ]}
             />
           </Form.Item>
@@ -379,21 +379,21 @@ export function AssetConnectPanel() {
             <Select
               id="k8s-connect-pod"
               value={pod}
-              placeholder="选择 Pod"
+              placeholder={t('workspace.assets.pod')}
               onChange={(value) => {
                 setPod(value);
                 setContainer(undefined);
               }}
-              notFoundContent="没有可执行的 Pod"
+              notFoundContent={t('workspace.assets.noPods')}
               options={k8sPods.map((item) => ({ label: item.name, value: item.name }))}
             />
           </Form.Item>
-          <Form.Item label="容器" htmlFor="k8s-connect-container">
+          <Form.Item label={t('workspace.assets.container')} htmlFor="k8s-connect-container">
             <Select
               id="k8s-connect-container"
               allowClear
               value={container}
-              placeholder="默认容器"
+              placeholder={t('workspace.assets.defaultContainer')}
               onChange={(value) => setContainer(value)}
               options={containerOptions.map((name) => ({ label: name, value: name }))}
             />

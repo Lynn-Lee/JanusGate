@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Card, Empty, Form, Input, Modal, Select, Space, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -8,6 +9,7 @@ import { useApiData, useApiMessage } from '../pageUtils';
 import type { GatewayCandidate, ListResponse, Zone } from '../types';
 
 export function ZonePanels({ canWrite }: { canWrite: boolean }) {
+  const { t } = useI18n();
   const { api } = useAuth();
   const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
@@ -38,35 +40,35 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
 
   const confirmDelete = (zone: Zone) => {
     void confirmLocal({
-      title: '确定删除这个网域？资产上的所属网域会清空。',
+      title: t('console.zones.delete'),
       description: zone.name,
-      okText: '删除',
+      okText: t('common.actions.delete'),
       onConfirm: async () => {
         await api.delete(`/api/v1/zones/${zone.id}`);
-        messages.success('已删除');
+        messages.success(t('console.settings.deleted'));
         zones.reload();
       }
     });
   };
 
   const columns: ColumnsType<Zone> = [
-    { title: '名称', dataIndex: 'name' },
+    { title: t('common.table.name'), dataIndex: 'name' },
     {
-      title: '网关',
+      title: t('console.zones.gateway'),
       dataIndex: 'gateway_count',
-      render: (count: number) => `${count} 台`
+      render: (count: number) => t('console.zones.count', { count })
     },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: Zone) => (
               <Space>
                 <Button type="link" onClick={() => openEdit(record)}>
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
                 <Button type="link" danger onClick={() => confirmDelete(record)}>
-                  删除
+                  {t('common.actions.delete')}
                 </Button>
               </Space>
             )
@@ -80,11 +82,11 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
   return (
     <>
       <Card
-        title="网域"
+        title={t('console.zones.zone')}
         extra={
           canWrite ? (
             <Button type="primary" onClick={openCreate}>
-              创建网域
+              {t('console.zones.create')}
             </Button>
           ) : null
         }
@@ -92,10 +94,10 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
         {zones.loading ? <LoadingState /> : null}
         {zones.error ? <ErrorState message={zones.error} requestId={zones.requestId} onRetry={zones.reload} /> : null}
         {!zones.loading && !zones.error && items.length === 0 ? (
-          <Empty description="还没有网域">
+          <Empty description={t('console.zones.none')}>
             {canWrite ? (
               <Button type="primary" onClick={openCreate}>
-                创建网域
+                {t('console.zones.create')}
               </Button>
             ) : null}
           </Empty>
@@ -106,7 +108,7 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
       </Card>
 
       <Modal
-        title={editing ? '编辑网域' : '创建网域'}
+        title={editing ? t('console.zones.edit') : t('console.zones.create')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
@@ -126,18 +128,18 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
               await api.post('/api/v1/zones/', payload);
             }
             setOpen(false);
-            messages.success('已保存');
+            messages.success(t('console.settings.saved'));
             zones.reload();
           }}
         >
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="网关成员" name="gateway_asset_ids">
+          <Form.Item label={t('console.zones.members')} name="gateway_asset_ids">
             <Select
               mode="multiple"
               allowClear
-              placeholder="选择 host-class 资产（可为空）"
+              placeholder={t('console.zones.hosts')}
               options={(candidates.data ?? []).map((item) => ({
                 value: item.id,
                 label: `${item.name}（${item.address}）`

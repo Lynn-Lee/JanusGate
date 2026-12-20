@@ -57,7 +57,7 @@ export function DataState(props: DataStateProps) {
   return (
     <div role="status" aria-live="polite">
       <span className="jg-visually-hidden">{srLabel ?? t('common.state.loading')}</span>
-      <div className={'jg-skeleton-' + layout} aria-hidden>
+      <div className={layout === 'detail' ? undefined : 'jg-skeleton-' + layout} aria-hidden>
         {layout === 'table' ? Array.from({ length: 1 + (rows ?? 5) }, (_, row) => (
           <div key={row}>{[0, 1, 2, 3].map(i => <Skeleton.Input active block size="small" key={i} />)}</div>
         )) : Array.from({ length: layout === 'card' ? 3 : 1 }, (_, i) => (

@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { Select } from 'antd';
 import { fetchAllDirectoryUsers, type DirectoryUser } from '../api/directory';
 import { useAuth } from '../auth/AuthContext';
@@ -21,10 +22,11 @@ export function UserSelect({
   value,
   onChange,
   disabled,
-  placeholder = '请选择用户',
+  placeholder,
   mode,
   maxCount
 }: UserSelectProps) {
+  const { t } = useI18n();
   const { api } = useAuth();
   const users = useApiData(() => fetchAllDirectoryUsers(api), []);
   const options = (users.data?.items ?? []).map((item) => ({
@@ -39,7 +41,7 @@ export function UserSelect({
       value={value}
       onChange={onChange}
       disabled={disabled}
-      placeholder={placeholder}
+      placeholder={placeholder ?? t('common.form.user')}
       loading={users.loading}
       options={options}
       maxCount={maxCount}

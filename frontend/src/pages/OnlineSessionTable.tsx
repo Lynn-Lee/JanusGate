@@ -17,7 +17,7 @@ export function OnlineSessionTable({ source }: { source: ReturnType<typeof useAp
         { title: t('common.table.protocol'), dataIndex: 'protocol' },
         { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="session" status={value} /> },
         { title: t('console.audit.ip'), dataIndex: 'client_ip' },
-        { title: t('console.audit.rangeStart'), dataIndex: 'created_at', render: value => <TimeText value={value} /> }
+        { title: t('common.table.startedAt'), dataIndex: 'created_at', render: value => <TimeText value={value} /> }
       ]}
     />
   );

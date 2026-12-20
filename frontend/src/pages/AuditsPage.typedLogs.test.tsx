@@ -175,8 +175,10 @@ const unmappedJob = event({
   metadata: { job_type: 'account.verify', status: 'completed' }
 });
 
-function list(items: AuditEvent[]) {
-  return { items, total: items.length, limit: 50, offset: 0 };
+function list(items: AuditEvent[], params: URLSearchParams) {
+  const offset = Number(params.get('offset'));
+  const limit = Number(params.get('limit') ?? 50);
+  return { items: items.slice(offset, offset + limit), total: items.length, limit, offset };
 }
 
 function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; job: AuditEvent[] }, events: AuditEvent[] = []) {
@@ -194,12 +196,13 @@ function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; jo
       }
       if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
       if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(summary);
-      if (url.includes('/api/v1/audits/events')) return Response.json(list(events));
-      if (url.endsWith('/api/v1/audits/operate-logs')) return Response.json(list(typed.operate));
-      if (new URL(url, 'http://localhost').pathname === '/api/v1/audits/activity-logs') return Response.json(list([]));
-      if (url.endsWith('/api/v1/audits/file-transfers')) return Response.json(list([]));
-      if (url.endsWith('/api/v1/audits/password-changes')) return Response.json(list(typed.password));
-      if (url.endsWith('/api/v1/audits/job-logs')) return Response.json(list(typed.job));
+      const { pathname, searchParams } = new URL(url, 'http://localhost');
+      if (pathname === '/api/v1/audits/events') return Response.json(list(events, searchParams));
+      if (pathname === '/api/v1/audits/operate-logs') return Response.json(list(typed.operate, searchParams));
+      if (pathname === '/api/v1/audits/activity-logs') return Response.json(list([], searchParams));
+      if (pathname === '/api/v1/audits/file-transfers') return Response.json(list([], searchParams));
+      if (pathname === '/api/v1/audits/password-changes') return Response.json(list(typed.password, searchParams));
+      if (pathname === '/api/v1/audits/job-logs') return Response.json(list(typed.job, searchParams));
       if (url.endsWith('/api/v1/audits/online-sessions')) return Response.json({ items: [], total: 0 });
       if (url.includes('/api/v1/session-recordings/graphical-replayable')) return Response.json({ items: {} });
       if (url.endsWith('/api/v1/governance/reports')) return Response.json({ items: [], total: 0 });
@@ -289,6 +292,20 @@ describe('AuditsPage typed logs', () => {
     expect(screen.getByRole('link', { name: '审计日志' })).toBeInTheDocument();
   });
 
+  it('pages typed logs on the server without subdividing the first 50 rows', async () => {
+    const operate = Array.from({ length: 51 }, (_, i) => event({ id: String(i), actor_username: 'actor-' + i }));
+    installFetch({ operate, password: [], job: [] });
+    history.pushState(null, '', '/audits');
+    render(<App />);
+    await userEvent.click(await screen.findByRole('tab', { name: '操作日志' }));
+    const panel = within(screen.getByRole('tabpanel', { name: '操作日志' }));
+    expect(await panel.findAllByText(/^actor-/)).toHaveLength(50);
+    await userEvent.click(panel.getByTitle('2'));
+    expect(await panel.findByText('actor-50')).toBeVisible();
+    expect(panel.queryByText('actor-0')).toBeNull();
+    expect(fetch).toHaveBeenCalledWith('/api/v1/audits/operate-logs?limit=50&offset=50', expect.anything());
+  });
+
   it('uses the same empty state on the three tabs', async () => {
     installFetch({ operate: [], password: [], job: [] });
     history.pushState(null, '', '/audits');
@@ -302,6 +319,37 @@ describe('AuditsPage typed logs', () => {
     expect(await screen.findByText('还没有记录')).toBeInTheDocument();
   });
 });
+
+it('shows the full server page and keeps pagination available on zero page matches', async () => {
+  installFetch(undefined, Array.from({ length: 51 }, (_, i) => event({ id: String(i), actor_username: 'user-' + i })));
+  history.pushState(null, '', '/audits');
+  render(<App />);
+  expect(await screen.findByText('user-0')).toBeVisible();
+  expect(screen.getAllByText(/^user-/)).toHaveLength(50);
+  const panel = screen.getByRole('tabpanel', { name: '全部事件' });
+  expect(panel.querySelectorAll('.ant-pagination')).toHaveLength(1);
+  await userEvent.type(within(panel).getByRole('searchbox'), 'user-50');
+  expect(within(panel).getByText('本页匹配 0 / 50 条（仅筛选当前服务端页）')).toBeVisible();
+  expect(within(panel).getByText('共 51 条（页内筛选前）')).toBeVisible();
+  expect(within(panel).getByText('筛选只作用于当前页。请尝试翻页或调整筛选条件。')).toBeVisible();
+  await userEvent.click(within(panel).getByTitle('2'));
+  expect(await within(panel).findByText('user-50')).toBeVisible();
+  expect(within(panel).getByText('本页匹配 1 / 1 条（仅筛选当前服务端页）')).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith('/api/v1/audits/events?offset=50', expect.anything());
+}, 15000);
+
+it.each(['result=failed', 'from=2026-10-09T08:00:00Z&to=2026-10-09T09:00:00Z'])(
+  'explains page filters on a single server page for %s', async query => {
+    localStorage.setItem('jg.locale', 'en-US');
+    installFetch(undefined, [event({ event_type: 'auth.login.failed' }),
+      event({ id: 'older', created_at: '2026-10-09T07:59:59Z' })]);
+    history.pushState(null, '', '/audits?' + query);
+    render(<App />);
+    expect(await screen.findByText('Filtered 1 of 2 rows on this page (filters apply to the current page only)')).toBeVisible();
+    expect(screen.getByText('Total 2 records (before page filters)')).toBeVisible();
+    expect(screen.queryByText('asset.create')).toBeNull();
+  }
+);
 
 it('filters all events by actor, resource, category and result and persists filters in the URL', async () => {
   installFetch(undefined, [

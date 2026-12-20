@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Input, Select, Space, Tabs, Typography } from 'antd';
 import { useAuth } from '../../auth/AuthContext';
@@ -26,6 +27,7 @@ export function NodeWorkspace({
   onTreeChanged: () => void;
 }) {
   const { confirm, confirmLocal } = useConfirm();
+  const { t } = useI18n();
   const { api } = useAuth();
   const assets = useApiData(
     () => api.get<{ items: TreeAsset[] }>(`/api/v1/asset-nodes/${node.id}/assets`),
@@ -40,10 +42,10 @@ export function NodeWorkspace({
   const rename = () => {
     let name = node.name;
     void confirm({
-      title: '重命名',
+      title: t('console.assets.rename'),
       description: <Input defaultValue={node.name} onChange={(event) => { name = event.target.value; }} />,
       onConfirm: async () => {
-        if (!name.trim()) throw new Error('请填写名称');
+        if (!name.trim()) throw new Error(t('console.assets.nameRequired'));
         await api.patch(`/api/v1/asset-nodes/${node.id}`, { name: name.trim() });
         onTreeChanged();
       }
@@ -56,7 +58,7 @@ export function NodeWorkspace({
       .map((item) => ({ value: item.id, label: item.name }));
     let parentId = options[0]?.value as string | undefined;
     void confirm({
-      title: '移动到…',
+      title: t('console.assets.move'),
       description: (
         <Select
           style={{ width: '100%' }}
@@ -75,8 +77,8 @@ export function NodeWorkspace({
           `/api/v1/asset-nodes/${node.id}/move-impact?parent_id=${encodeURIComponent(parentId)}`
         );
         void confirmLocal({
-          title: '确认移动',
-          description: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact)}</pre>,
+          title: t('console.assets.confirmMove'),
+          description: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact, t)}</pre>,
           onConfirm: async () => {
             await api.post(`/api/v1/asset-nodes/${node.id}/move`, { parent_id: parentId });
             onTreeChanged();
@@ -87,8 +89,8 @@ export function NodeWorkspace({
   };
 
   const removeNode = () => confirmLocal({
-    title: '删除节点', severity: 'critical', requireMatchText: node.name,
-    description: `将删除资产目录节点「${node.name}」，此操作无法撤销。`, okText: '删除',
+    title: t('console.assets.delete'), severity: 'critical', requireMatchText: node.name,
+    description: t('console.assets.deleteImpact', { name: node.name }), okText: t('common.actions.delete'),
     onConfirm: async () => {
       await api.delete(`/api/v1/asset-nodes/${node.id}`);
       onTreeChanged();
@@ -101,11 +103,11 @@ export function NodeWorkspace({
         <Typography.Title level={4} style={{ margin: 0 }}>
           {node.name}
         </Typography.Title>
-        <CreateNodeButton parentId={node.id} onDone={onTreeChanged} label="创建子节点" />
-        <Button onClick={rename}>重命名</Button>
-        <Button onClick={moveTo}>移动到…</Button>
+        <CreateNodeButton parentId={node.id} onDone={onTreeChanged} label={t('console.assets.child')} />
+        <Button onClick={rename}>{t('console.assets.rename')}</Button>
+        <Button onClick={moveTo}>{t('console.assets.move')}</Button>
         <Button danger onClick={() => void removeNode()}>
-          删除
+          {t('common.actions.delete')}
         </Button>
       </Space>
       <Tabs
@@ -119,7 +121,7 @@ export function NodeWorkspace({
         items={[
           {
             key: 'assets',
-            label: '直属资产',
+            label: t('console.assets.direct'),
             children: (
               <DirectAssetsTab
                 node={node}
@@ -140,7 +142,7 @@ export function NodeWorkspace({
           },
           {
             key: 'grants',
-            label: '谁能连',
+            label: t('console.assets.access'),
             children: (
               <WhoCanConnectTab
                 node={node}

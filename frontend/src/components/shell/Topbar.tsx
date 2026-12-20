@@ -3,7 +3,6 @@ import { Breadcrumb, Button } from 'antd';
 import type { UserMe } from '../../auth/AuthContext';
 import { useI18n, type TranslationKey } from '../../i18n';
 import { BrandLogo } from '../../ui/BrandLogo';
-import { DensityToggle } from '../../ui/DataTable';
 import { OrganizationSwitcher } from '../OrganizationSwitcher';
 import { PreferenceControls } from './PreferenceControls';
 import { UserMenu } from './UserMenu';
@@ -24,7 +23,6 @@ export function Topbar({ user, space, current, onOpen }: {
       <div className="jg-top-controls">
         {!onOpen && <OrganizationSwitcher />}
         <PreferenceControls />
-        <DensityToggle />
         <UserMenu user={user} />
       </div>
     </header>

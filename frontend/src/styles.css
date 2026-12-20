@@ -95,6 +95,19 @@
 .jg-page .ant-space-vertical, .jg-page .ant-space-item { min-width: 0; max-width: 100%; }
 .jg-page .ant-space-horizontal { flex-wrap: wrap; }
 
+.jg-sessions .ant-table .ant-table-cell { padding-inline: 6px; font-size: 13px; }
+.jg-sessions .jg-entity { gap: 4px; }
+.jg-sessions .jg-session-actions { white-space: nowrap; }
+.jg-sessions .jg-session-actions .jg-row { flex-wrap: nowrap; gap: 4px; }
+.jg-session-actions .ant-btn.ant-btn-link { padding-inline: 2px; font-size: 13px; }
+.jg-command-count.ant-tag {
+  color: var(--jg-info-fg);
+  background: var(--jg-info-bg);
+  border-color: var(--jg-info-border);
+}
+.jg-replay-prompt { color: var(--jg-text-secondary); }
+.jg-jobs .ant-switch:not(.ant-switch-checked):enabled { background: var(--jg-border-strong); }
+
 .jg-asset-layout {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);

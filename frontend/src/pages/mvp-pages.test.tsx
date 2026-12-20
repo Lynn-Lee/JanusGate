@@ -141,6 +141,7 @@ function installFetch() {
       return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
     }
     if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
+    if (url.startsWith('/api/v1/job-center/') && method === 'GET') return Response.json({ items: [], total: 0 });
     if (url.endsWith('/api/v1/assets/') && method === 'GET') return Response.json([asset]);
     if (url.endsWith('/api/v1/assets/platforms')) return Response.json([platform]);
     if (url.endsWith('/api/v1/asset-nodes/') && method === 'GET') {
@@ -308,6 +309,28 @@ beforeEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
   vi.stubGlobal('fetch', installFetch());
+});
+
+describe('Wave 1 English business pages', () => {
+  it.each([
+    { path: '/workspace/sessions', labels: ['Create Share', 'Observe a Shared Session'],
+      headers: ['Session ID', 'Started At', 'Closed At', 'Output Summary'] },
+    { path: '/console/assets', labels: ['Create Node', 'Asset Tree',
+      'The root node only organizes the tree. Add assets and grant access on child nodes.'], headers: [] },
+    { path: '/workspace/requests', labels: ['Create Session', 'Reason for Access', 'Temporary Access'],
+      headers: ['Request ID', 'Approval Progress', 'Host Key'] },
+    { path: '/console/jobs', labels: ['Create Playbook', 'Job Variables', 'No executions'],
+      headers: ['Filename', 'Job ID', 'Error Code'] },
+    { path: '/console/accounts', labels: ['Create Account', 'Verification Tasks', 'Public Key Push Tasks'],
+      headers: ['Rotation Policy'] },
+    { path: '/console/ssh-ca', labels: ['Trust Bundle'], headers: ['Trusted Assets', 'Principal', 'Valid Until', 'Issued By'] }
+  ])('translates $path with populated and empty sections', async ({ path, labels, headers }) => {
+    localStorage.setItem('jg.locale', 'en-US');
+    history.pushState(null, '', path);
+    render(<App />);
+    for (const label of labels) expect(await screen.findByText(label)).toBeVisible();
+    for (const name of headers) expect(await screen.findByRole('columnheader', { name })).toBeVisible();
+  });
 });
 
 describe('MVP pages', () => {
