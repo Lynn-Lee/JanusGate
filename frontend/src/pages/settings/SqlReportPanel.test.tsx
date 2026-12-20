@@ -151,6 +151,7 @@ describe('SqlReportPanel', () => {
     const rowAgain = await screen.findByRole('row', { name: /资产清单/ });
     await userEvent.click(within(rowAgain).getByRole('button', { name: '删除' }));
     const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('操作理由'), '不再使用');
     await userEvent.click(within(dialog).getByRole('button', { name: /删\s*除/ }));
     await waitFor(() =>
       expect(calls.some((call) => call.method === 'DELETE' && call.url.includes('/api/v1/governance/reports/7'))).toBe(true)

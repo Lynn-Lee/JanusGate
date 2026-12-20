@@ -11,6 +11,7 @@ test.describe('管理设置页关键视图', () => {
     await loginThroughUi(page);
     await expect(page).toHaveURL(/\/assets$/);
 
+    await page.getByRole('radiogroup').getByText('控制台', { exact: true }).click();
     await page.getByRole('menuitem', { name: '系统设置' }).click();
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole('heading', { name: '系统设置' })).toBeVisible();

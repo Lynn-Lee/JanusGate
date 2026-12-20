@@ -15,7 +15,16 @@
 - **令牌存储**：浏览器 access token 只存内存，refresh token 由 HttpOnly cookie（`janusgate_refresh`，SameSite=Strict，Path=/api/v1/auth，生产 Secure）承载，不落 localStorage/sessionStorage。页面刷新经 cookie 静默恢复会话；登出或刷新失败时服务端清 cookie。非浏览器 API 客户端仍可用 JSON body `refresh_token` 刷新。评审与残余风险见[认证安全](auth-security.md)。
 - **部署要求**：生产必须 HTTPS（Secure cookie + HSTS）；前端与 API 需同站部署（nginx/Ingress 同域代理），跨站 cookie 不生效。跨源开发需目标源在 `CORS_ORIGINS` 白名单且允许 credentials。
 - **安全响应头**：后端统一下发 nosniff、X-Frame-Options DENY、Referrer-Policy、保守 CSP（API `default-src 'none'`）；生产加 HSTS；auth 响应 `Cache-Control: no-store`。开发态 Swagger UI 豁免 CSP，生产无 docs 路由。
-- **菜单收敛**：`/auth/me` 返回 `menu_permissions`，控制台按菜单键过滤导航并守卫路由（未授权路由重定向到首个允许路由；无菜单权限显示「没有可访问的功能」）。映射：assets→/assets、accounts→/accounts、sessions→/sessions、workflows→/workflow 与 /jobs、tenancy→/tenancy、audits→/audits、settings→/settings 与 /ssh-ca、rbac→/settings；dashboard 无独立路由。导航隐藏不是 API 安全边界，后端接口仍强制权限。已移除过时的「Phase 3 MVP」标识。
+- **菜单收敛**：`/auth/me` 返回 `menu_permissions`。导航和路由共用权限判断，后端接口仍强制校验。没有业务菜单的账号可进入个人安全与偏好或退出登录。
+
+### 工作台与控制台（UI Wave 1）
+
+- 工作台提供我的资产、我的申请、我的会话和个人安全与偏好。旧书签 `/assets`、`/workflow`、`/sessions` 分别转到 `/workspace/assets`、`/workspace/requests`、`/workspace/sessions`，保留查询参数与应用内传入的申请信息。
+- 有管理、审批或审计菜单时，可在侧栏切换控制台。资产管理还需资产菜单和超管或 `admin`。工单审批入口为 `/console/approvals`，会话监控展示租户在线会话。原 `/accounts`、`/ssh-ca`、`/jobs`、`/audits`、`/tenancy`、`/settings` 保留，转到同名 `/console/*` 路径。无控制台权限时退回获授的工作台页面。
+- 顶栏可切换中英文和主题（浅色、深色、跟随系统）。在用户菜单或表格工具栏切换默认或紧凑密度。偏好、侧栏折叠和上次空间保存在当前浏览器。首次使用按浏览器语言选择中英文。界面翻译保留资源名称、命令和审计原文。业务时间按本地时区显示，日期时间默认精确到秒。窄屏点左上角菜单切换组织和空间，可在会话表内横向滑动查看操作和回放时间线各列。
+- 审计日志的「全部事件」、各分类日志和登录会话按服务端分页，每页最多 50 条。「全部事件」按事件分类查询服务端，关键词匹配操作人、资源、会话和事件等字段。**关键词、时间和结果只筛选当前服务端页**。页内筛选时，「本页匹配」显示匹配条数和本页原有条数，分页总数是当前分类在页内筛选前的记录数。当前页没有匹配项时，仍可翻页查找。翻页保留 URL 中的条件并对新页重新筛选，切换分类或重置会回到第一页。
+- 审批、拒绝、撤销授权、吊销证书、关闭会话和调度凭据轮换需要输入理由。只支持本地确认的操作（如删除目录节点、立即执行作业）会在弹窗内说明服务端不记录理由。删除节点和管理员清除安全密钥还需输入目标名称。请求失败时可复制请求 ID 排查。
+- 当前服务没有向前端声明启用通行密钥登录，入口默认隐藏。即使声明启用，也需要浏览器支持 WebAuthn。硬件安全密钥二次验证仍可使用。
 
 ### 权限即时生效（B-3）
 
@@ -160,7 +169,7 @@
 
 ## 资产、账号与会话
 
-- 资产页面用于查看平台、资产和 JIT 申请入口。`/assets` 的「连接」视图在每一行最左边放星标：未收藏是灰色空心，已收藏是琥珀色实心。点星标只切换收藏，不发起连接。「管理」视图没有星标。工具栏开关「只看收藏」把状态写进 `?favorite=1`。没有可连接资产时仍显示「没有可连接的资产」；有可连接资产但没有收藏时显示「还没有收藏的资产」和「在资产行点星标即可收藏」。收藏不授予连接权，授权收回后该资产从收藏列表消失。
+- 工作台「我的资产」用于查看资产和申请临时访问。`/workspace/assets`在每一行最左边放星标：未收藏是灰色空心，已收藏是琥珀色实心。点星标只切换收藏，不发起连接。控制台「资产管理」没有星标。工具栏开关「只看收藏」把状态写进 `?favorite=1`。没有可连接资产时仍显示「没有可连接的资产」；有可连接资产但没有收藏时显示「还没有收藏的资产」和「在资产行点星标即可收藏」。收藏不授予连接权，授权收回后该资产从收藏列表消失。
 - 资产连通性探测的 `error` 没有独立数据列，由 `POST /api/v1/assets/test-connection` 返回。私网地址返回白名单句 `SSRF protection: private/internal IP blocked`，其它失败只返回异常类名。因此没有连通性错误列的清洗 SQL。
 - 账号托管页面只展示 Vault `secret_id` 引用，不展示凭据明文。
 - 凭据轮换、账号作业（push / verify / backup / gather / remove / gateway verify）以及 playbook、adhoc 失败时，`credential_rotations.error_code` 和 `automation_job_runs.error_code` 只保存白名单中的精确错误码；不在白名单里的异常只保存异常类名，并截断到 120，与 `varchar(120)` 一致。不用正则，也不用 `isupper()`。全大写口令、带前缀的伪造码（例如 `ACCOUNT_SUP3RS3CRET`）、私钥片段和自定义 `__str__` 都不会原样落库。同一次 `credential.rotate` / `account.change_secret` 写入两列时使用同一个值。`GET /api/v1/automation/jobs/runs` 返回作业运行上的这个字段。本修复之前的历史行仍可能含有原始异常文本。可选清理示例见[操作 Runbook](runbooks.md) 的「错误码历史值」；不随版本做数据库迁移。下面的语句只改不在白名单里的值，`CONNECTOR_ROTATION_FAILED` 这类枚举会保留。语句幂等：白名单值不会被改写；已经写成 `LEGACY_ROTATION_ERROR` 的行再次执行仍是同一个值。
@@ -1121,8 +1130,8 @@ E-3a（评估基线 Q-04/Q-05 前端部分）把两个巨型页面拆为子模�
 
 - 模块布局：
   - `frontend/src/pages/SettingsPage.tsx` 只保留页面组合、顶栏与权限判定（各面板显隐仍按 `is_superuser`/权限字符串判定，辅助函数在 `pages/settings/permissions.ts`）。子模块位于 `frontend/src/pages/settings/`：`RuntimeSummaryCards.tsx`（运行时/安全/部署摘要卡）、`EndpointRoutingPanel.tsx`、`AccountTemplatePanels.tsx`、`ZonePanels.tsx`、`OverlayAclPanels.tsx`（三类 overlay ACL）、`overlayAclShared.ts`（ACL 类型/选项/文案辅助），以及既有的 OIDC/OAuth2/RADIUS/安全密钥/治理/通知/审批流/用户/用户组面板。
-  - `frontend/src/pages/AssetsPage.tsx` 只保留页面组合与管理/连接切换、管理权限判定，并继续具名导出 `WIRED_CONNECT_PROTOCOLS`、`isWiredConnectProtocol`、`connectProtocolsForPlatform`、`connectProtocolsForAsset`、`k8sConnectBlockedCopy`（自 `pages/assets/connectProtocols.ts` re-export，兼容既有引用）。子模块位于 `frontend/src/pages/assets/`：`AssetConnectPanel.tsx`（连接视图/收藏/K8s 建连弹层）、`AssetManagePanel.tsx`（树与工作区组合）、`NodeWorkspace.tsx`、`DirectAssetsTab.tsx`、`WhoCanConnectTab.tsx`、`AddGrantModal.tsx`、`CreateNodeButton.tsx`、`connectProtocols.ts`、`treeUtils.ts`（`buildTree`/`impactCopy`）。
-- 路由按需加载：`frontend/src/App.tsx` 对 9 个受保护路由页面用 `React.lazy` + 每路由独立 `Suspense` 边界懒加载，fallback 为 `role="status"` 的可访问加载态（「页面加载中…」），懒加载期间保留 AppShell 导航不整页闪烁。**登录页保留在入口 chunk 同步加载**（未认证首屏即登录页，避免再等一次动态加载）。
+  - `frontend/src/pages/AssetsPage.tsx` 按空间路由组合管理或连接面板，管理权限由 `components/shell/navConfig.ts` 与 `AppShell` 判定，并继续具名导出 `WIRED_CONNECT_PROTOCOLS`、`isWiredConnectProtocol`、`connectProtocolsForPlatform`、`connectProtocolsForAsset`、`k8sConnectBlockedCopy`（自 `pages/assets/connectProtocols.ts` re-export，兼容既有引用）。子模块位于 `frontend/src/pages/assets/`：`AssetConnectPanel.tsx`（连接视图/收藏/K8s 建连弹层）、`AssetManagePanel.tsx`（树与工作区组合）、`NodeWorkspace.tsx`、`DirectAssetsTab.tsx`、`WhoCanConnectTab.tsx`、`AddGrantModal.tsx`、`CreateNodeButton.tsx`、`connectProtocols.ts`、`treeUtils.ts`（`buildTree`/`impactCopy`）。
+- 路由按需加载：`frontend/src/App.tsx` 对受保护的业务页面与个人偏好页用 `React.lazy` + 每路由独立 `Suspense` 边界懒加载，fallback 为 `role="status"` 的可访问加载态（「页面加载中…」），懒加载期间保留 AppShell 导航不整页闪烁。**登录页保留在入口 chunk 同步加载**（未认证首屏即登录页，避免再等一次动态加载）。
 - 构建 chunk 口径：`npm run build` 后入口 JS 约 24 kB（gzip 约 8 kB），各路由页面为独立 chunk（如 `AssetsPage-*.js`、`SettingsPage-*.js`）；vendor 经 `vite.config.ts` `manualChunks` 拆为 `vendor-react`（react/react-dom/router）、`vendor-antd`（antd 及其 rc-*/dayjs 等依赖）、`vendor-guacamole`（图形回放）。`chunkSizeWarningLimit` 按实测最大 vendor chunk 留少量余量设定（当前 1200 kB），不用超大阈值掩盖单 chunk 过大。CSP `script-src 'self'` 下动态 chunk 同源加载，E2E `route-chunks.spec.ts` 断言未访问路由的 chunk 不提前加载、访问后同源 200。
 - 未做项：不做视觉回归/截图基线、不做移动端响应式重设计、不做 vendor 以外精细打包调优；真实生产 nginx/HTTP2/弱网下动态 chunk 首屏与缓存未现场验收。无障碍基线与管理界面分区体验属 E-3b。
 
@@ -1155,4 +1164,4 @@ E-3b（评估基线 Q-05）在 E-3a 拆分后的模块结构上补齐控制台�
 
 ## 登录申请与资产登录复核
 
-控制台「审批流」可配置类型「登录申请」「资产登录复核」（同类型最多一启用，只绑用户）。登录 ACL / 资产登录 ACL 动作可选「复核」。登录页命中复核显示「登录待复核」并可「申请登录」；资产连接拦截显示「资产登录待复核」并可「申请资产登录复核」。通过后需在 8 小时内自行重新登录/重新连接（不代登代连）。「申请登录」与口令登录共用用户名和 IP 限额；被限流时显示「尝试过于频繁，请稍后再试」。
+控制台「审批流」可配置「登录申请」和「资产登录复核」，同一类型最多启用一条，只绑定用户。登录或资产登录 ACL 可选择「复核」。登录页提示「当前登录需要管理员复核」时，可提交登录复核申请。前端不在复核状态中保存密码。服务端返回短期 `review_token` 时仅提交令牌，现有服务要求重新输入密码。已有待审申请时显示已提交状态。资产连接受限时可填写理由申请资产登录复核。通过后需在 8 小时内自行重新登录或连接。申请和口令登录共用用户名与 IP 限额。

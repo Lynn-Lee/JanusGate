@@ -1,4 +1,7 @@
-import { Button, Card, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import { useI18n, type Translate } from '../../i18n';
+import { StatusBadge } from '../../ui';
+import { useConfirm } from '../../hooks/useConfirm';
+import { Button, Card, Input, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -43,45 +46,47 @@ function nowrapCell() {
   return { style: { whiteSpace: 'nowrap' as const } };
 }
 
-function sourceLabel(authType: string) {
+function sourceLabel(authType: string, t: Translate) {
   if (authType === 'local') {
-    return '本地';
+    return t('console.users.local');
   }
   return <Tag>{SOURCE_LABEL[authType] ?? authType}</Tag>;
 }
 
 /** 只展示接口给出的当前方式，不在浏览器里重算优先级。 */
-function mfaLabel(user: AdminUser): string {
+function mfaLabel(user: AdminUser, t: Translate): string {
   if (user.mfa_method === 'security_key') {
-    return `安全密钥 ×${user.security_key_count}`;
+    return t('console.users.keys', { count: user.security_key_count });
   }
   if (user.mfa_method === 'totp') {
     return 'TOTP';
   }
   if (user.mfa_method === 'sms') {
-    return '短信';
+    return t('console.audit.sms');
   }
   if (user.mfa_method === 'email') {
-    return '邮件';
+    return t('console.audit.email');
   }
   return '—';
 }
 
-function fallbackSentence(method: string | null): string {
+function fallbackSentence(method: string | null, t: Translate): string {
   if (method === 'totp') {
-    return '清除后，该用户登录将改用 TOTP 验证。';
+    return t('console.users.totp');
   }
   if (method === 'sms') {
-    return '清除后，该用户登录将改用短信验证。';
+    return t('console.users.sms');
   }
   if (method === 'email') {
-    return '清除后，该用户登录将改用邮件验证。';
+    return t('console.users.email');
   }
-  return '清除后该用户将没有二次验证。';
+  return t('console.users.noMfa');
 }
 
 export function AdminUserPanels() {
+  const { t } = useI18n();
   const { api, user } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const [page, setPage] = useState(1);
   const [draft, setDraft] = useState('');
@@ -101,29 +106,26 @@ export function AdminUserPanels() {
   );
 
   const confirmClear = (record: AdminUser) => {
-    Modal.confirm({
-      title: '清除安全密钥',
-      content: (
+    void confirmLocal({
+      title: t('console.users.clearKeys'),
+      severity: 'critical', requireMatchText: record.username,
+      description: (
         <div>
           <div>
-            将清除 {record.username} 的 {record.security_key_count} 把安全密钥。
+            {t('console.users.clearHint', { name: record.username, count: record.security_key_count })}
           </div>
-          <div>{fallbackSentence(record.mfa_method_after_security_key_clear)}</div>
-          <Typography.Text type="secondary">请先确认对方身份。</Typography.Text>
+          <div>{fallbackSentence(record.mfa_method_after_security_key_clear, t)}</div>
+          <Typography.Text type="secondary">{t('console.users.identity')}</Typography.Text>
         </div>
       ),
-      okText: '清除',
-      okType: 'danger',
-      okButtonProps: { autoInsertSpace: false },
-      cancelText: '取消',
-      cancelButtonProps: { autoInsertSpace: false },
-      onOk: async () => {
+      okText: t('console.users.clear'),
+      onConfirm: async () => {
         try {
           await api.post(`/api/v1/admin/users/${record.id}/security-keys/clear`, { confirm: true });
-          messages.success('已清除');
+          messages.success(t('console.users.cleared'));
           users.reload();
         } catch {
-          messages.error('清除失败');
+          throw new Error(t('console.users.failed'));
         }
       }
     });
@@ -131,72 +133,72 @@ export function AdminUserPanels() {
 
   const columns: ColumnsType<AdminUser> = [
     {
-      title: '用户名',
+      title: t('common.table.username'),
       dataIndex: 'username',
       onHeaderCell: nowrapCell,
       onCell: nowrapCell,
       render: (username: string, record) => (
         <Space size={4}>
           <span>{username}</span>
-          {user?.id === record.id ? <Typography.Text type="secondary">（你）</Typography.Text> : null}
+          {user?.id === record.id ? <Typography.Text type="secondary">{t('console.users.self')}</Typography.Text> : null}
         </Space>
       )
     },
     {
-      title: '显示名',
+      title: t('console.users.display'),
       dataIndex: 'display_name',
       onHeaderCell: nowrapCell,
       onCell: nowrapCell,
       render: (value: string) => blank(value)
     },
     {
-      title: '邮箱',
+      title: t('console.users.mail'),
       dataIndex: 'email',
       onHeaderCell: nowrapCell,
       onCell: nowrapCell,
       render: (value: string) => blank(value)
     },
     {
-      title: '来源',
+      title: t('console.assets.source'),
       dataIndex: 'auth_type',
       onHeaderCell: nowrapCell,
       onCell: nowrapCell,
-      render: (value: string) => sourceLabel(value)
+      render: (value: string) => sourceLabel(value, t)
     },
     {
-      title: '状态',
+      title: t('common.table.status'),
       dataIndex: 'is_active',
       onHeaderCell: nowrapCell,
       onCell: nowrapCell,
-      render: (active: boolean) => (active ? <Tag color="green">启用中</Tag> : <Tag>已停用</Tag>)
+      render: (active: boolean) => (<StatusBadge status={active ? 'in_use' : 'disabled'} />)
     },
     {
-      title: '二次验证',
+      title: t('console.audit.secondFactor'),
       onHeaderCell: nowrapCell,
       onCell: nowrapCell,
-      render: (_: unknown, record) => mfaLabel(record)
+      render: (_: unknown, record) => mfaLabel(record, t)
     },
     {
-      title: '操作',
+      title: t('common.table.action'),
       onHeaderCell: nowrapCell,
       onCell: nowrapCell,
       render: (_: unknown, record) =>
         record.security_key_count >= 1 && user?.id !== record.id ? (
           <Button type="link" danger onClick={() => confirmClear(record)}>
-            清除安全密钥
+            {t('console.users.clearKeys')}
           </Button>
         ) : null
     }
   ];
 
   const items = users.data?.items ?? [];
-  const emptyText = q ? '没有匹配的用户' : '还没有用户';
+  const emptyText = q ? t('console.users.noMatches') : t('console.users.none');
 
   return (
-    <Card title="用户" className="jg-span-grid">
+    <Card title={t('common.table.user')} className="jg-span-grid">
       <Input.Search
         allowClear
-        placeholder="搜索用户名、显示名或邮箱"
+        placeholder={t('console.users.search')}
         value={draft}
         onChange={(event) => {
           const next = event.target.value;
@@ -213,7 +215,7 @@ export function AdminUserPanels() {
         style={{ maxWidth: 360, marginBottom: 16 }}
       />
       {users.loading ? <LoadingState /> : null}
-      {users.error ? <ErrorState message={users.error} onRetry={users.reload} /> : null}
+      {users.error ? <ErrorState message={users.error} requestId={users.requestId} onRetry={users.reload} /> : null}
       {!users.loading && !users.error ? (
         <Table
           rowKey="id"

@@ -1,14 +1,12 @@
-import { Card, Space, Table, Tag, Typography } from 'antd';
+import { DataTable, PageHeader, StatusBadge } from '../ui';
+import { useI18n } from '../i18n';
+import { Card, Tag } from 'antd';
 import { useAuth } from '../auth/AuthContext';
-import { ErrorState, LoadingState } from '../components/StatusView';
 import { useApiData } from './pageUtils';
 import type { ListResponse, Organization, Project, Team } from './types';
 
-function statusTag(status: string) {
-  return <Tag color={status === 'active' ? 'green' : 'default'}>{status}</Tag>;
-}
-
 export function TenancyPage() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const organizations = useApiData(
     () => api.get<ListResponse<Organization>>('/api/v1/tenancy/organizations'),
@@ -16,72 +14,50 @@ export function TenancyPage() {
   );
   const teams = useApiData(() => api.get<ListResponse<Team>>('/api/v1/tenancy/teams'), []);
   const projects = useApiData(() => api.get<ListResponse<Project>>('/api/v1/tenancy/projects'), []);
-  const loading = organizations.loading || teams.loading || projects.loading;
-
   return (
     <section className="jg-page">
-      <div className="jg-page-header">
-        <div>
-          <Typography.Title level={2}>多租户组织结构</Typography.Title>
-          <Typography.Text type="secondary">
-            查看当前登录用户可见的 Organization、Team 与 Project 边界。
-          </Typography.Text>
-        </div>
-        <Space>
-          <Tag color="blue">{organizations.data?.total ?? 0} Organizations</Tag>
-          <Tag color="cyan">{teams.data?.total ?? 0} Teams</Tag>
-          <Tag color="purple">{projects.data?.total ?? 0} Projects</Tag>
-        </Space>
-      </div>
-
-      {loading ? <LoadingState /> : null}
-      {organizations.error ? <ErrorState message={organizations.error} onRetry={organizations.reload} /> : null}
-      {teams.error ? <ErrorState message={teams.error} onRetry={teams.reload} /> : null}
-      {projects.error ? <ErrorState message={projects.error} onRetry={projects.reload} /> : null}
-
+      <PageHeader title={t('nav.menu.tenancy')} subtitle={t('console.tenancy.subtitle')} tags={<>
+        <Tag>{t('console.tenancy.org')} {organizations.data?.total ?? 0}</Tag>
+        <Tag>{t('console.tenancy.team')} {teams.data?.total ?? 0}</Tag>
+        <Tag>{t('console.tenancy.project')} {projects.data?.total ?? 0}</Tag>
+      </>} />
       <div className="jg-card-grid">
-        <Card title="Organizations">
-          <Table
-            rowKey="id"
-            dataSource={organizations.data?.items ?? []}
-            pagination={false}
-            size="small"
+        <Card title={t('console.tenancy.org')}>
+          <DataTable
+            rowKey="id" dataSource={organizations.data?.items ?? []}
+            loading={organizations.loading} error={organizations.error} errorRequestId={organizations.requestId} onRefresh={organizations.reload}
             columns={[
-              { title: '名称', dataIndex: 'name' },
+              { title: t('common.table.name'), dataIndex: 'name' },
               { title: 'ID', dataIndex: 'id' },
-              { title: '租户', dataIndex: 'tenant_id' },
-              { title: '状态', dataIndex: 'status', render: statusTag }
+              { title: t('common.table.tenant'), dataIndex: 'tenant_id' },
+              { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="tenancy" status={value} /> }
             ]}
           />
         </Card>
 
-        <Card title="Teams">
-          <Table
-            rowKey="id"
-            dataSource={teams.data?.items ?? []}
-            pagination={false}
-            size="small"
+        <Card title={t('console.tenancy.team')}>
+          <DataTable
+            rowKey="id" dataSource={teams.data?.items ?? []}
+            loading={teams.loading} error={teams.error} errorRequestId={teams.requestId} onRefresh={teams.reload}
             columns={[
-              { title: '名称', dataIndex: 'name' },
+              { title: t('common.table.name'), dataIndex: 'name' },
               { title: 'ID', dataIndex: 'id' },
-              { title: 'Organization', dataIndex: 'organization_id' },
-              { title: '租户', dataIndex: 'tenant_id' }
+              { title: t('console.tenancy.org'), dataIndex: 'organization_id' },
+              { title: t('common.table.tenant'), dataIndex: 'tenant_id' }
             ]}
           />
         </Card>
 
-        <Card title="Projects">
-          <Table
-            rowKey="id"
-            dataSource={projects.data?.items ?? []}
-            pagination={false}
-            size="small"
+        <Card title={t('console.tenancy.project')}>
+          <DataTable
+            rowKey="id" dataSource={projects.data?.items ?? []}
+            loading={projects.loading} error={projects.error} errorRequestId={projects.requestId} onRefresh={projects.reload}
             columns={[
-              { title: '名称', dataIndex: 'name' },
+              { title: t('common.table.name'), dataIndex: 'name' },
               { title: 'ID', dataIndex: 'id' },
-              { title: 'Organization', dataIndex: 'organization_id' },
-              { title: 'Team', dataIndex: 'team_id', render: (value: string | null) => value ?? '未绑定' },
-              { title: '状态', dataIndex: 'status', render: statusTag }
+              { title: t('console.tenancy.org'), dataIndex: 'organization_id' },
+              { title: t('console.tenancy.team'), dataIndex: 'team_id', render: (value: string | null) => value ?? t('common.table.unbound') },
+              { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="tenancy" status={value} /> }
             ]}
           />
         </Card>

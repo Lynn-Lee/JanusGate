@@ -1,7 +1,8 @@
+import { useI18n } from '../../i18n';
 import { DatePicker, Form, Input, Modal, Select } from 'antd';
 import { useAuth } from '../../auth/AuthContext';
 import { UserSelect } from '../../components/UserSelect';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiMessage } from '../pageUtils';
 import type { ListResponse, UserGroup } from '../types';
 
 export function AddGrantModal({
@@ -17,6 +18,7 @@ export function AddGrantModal({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const { t } = useI18n();
   const { api } = useAuth();
   const notify = useApiMessage();
   const [form] = Form.useForm();
@@ -25,12 +27,12 @@ export function AddGrantModal({
     .filter((group) => group.enabled)
     .map((group) => ({
       value: group.id,
-      label: `组 ${group.name}`
+      label: t('console.assets.groupName', { name: group.name })
     }));
 
   return (
     <Modal
-      title="谁能连接"
+      title={t('console.assets.addGrant')}
       open={open}
       onCancel={onClose}
       onOk={() => {
@@ -61,37 +63,37 @@ export function AddGrantModal({
             form.resetFields();
             onDone();
           } catch (error) {
-            notify.error(getErrorMessage(error));
+            notify.error(error);
           }
         }}
       >
-        <Form.Item name="subject_type" label="主体" initialValue="user">
-          <Select options={[{ value: 'user', label: '用户' }, { value: 'user_group', label: '用户组' }]} />
+        <Form.Item name="subject_type" label={t('console.audit.subject')} initialValue="user">
+          <Select options={[{ value: 'user', label: t('common.table.user') }, { value: 'user_group', label: t('console.assets.group') }]} />
         </Form.Item>
         <Form.Item noStyle shouldUpdate={(prev, next) => prev.subject_type !== next.subject_type}>
           {({ getFieldValue }) =>
             getFieldValue('subject_type') === 'user_group' ? (
-              <Form.Item name="subject_id" label="用户组" rules={[{ required: true, message: '请选择用户组' }]}>
+              <Form.Item name="subject_id" label={t('console.assets.group')} rules={[{ required: true, message: t('console.assets.selectGroup') }]}>
                 <Select
                   showSearch
                   optionFilterProp="label"
-                  placeholder="只列启用组"
+                  placeholder={t('console.assets.enabledGroups')}
                   options={enabledOptions}
                   loading={allGroups.loading}
                 />
               </Form.Item>
             ) : (
-              <Form.Item name="subject_id" label="用户" rules={[{ required: true, message: '请选择用户' }]}>
+              <Form.Item name="subject_id" label={t('common.table.user')} rules={[{ required: true, message: t('common.form.user') }]}>
                 <UserSelect />
               </Form.Item>
             )
           }
         </Form.Item>
-        <Form.Item name="expires_at" label="到期">
-          <DatePicker showTime placeholder="长期" style={{ width: '100%' }} />
+        <Form.Item name="expires_at" label={t('console.assets.expires')}>
+          <DatePicker showTime placeholder={t('console.assets.permanent')} style={{ width: '100%' }} />
         </Form.Item>
-        <Form.Item name="from_ticket" label="来源工单">
-          <Input placeholder="可选，例如 ticket-64" />
+        <Form.Item name="from_ticket" label={t('console.assets.ticket')}>
+          <Input placeholder={t('console.assets.optional')} />
         </Form.Item>
       </Form>
     </Modal>

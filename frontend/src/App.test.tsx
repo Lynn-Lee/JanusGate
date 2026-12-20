@@ -94,8 +94,7 @@ describe('JanusGate console app', () => {
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
-    expect(await screen.findByRole('heading', { name: '资产列表' })).toBeInTheDocument();
-    await userEvent.click(await screen.findByText('连接'));
+    expect(await screen.findByRole('heading', { name: '我的资产' })).toBeInTheDocument();
     expect(await screen.findByText('堡垒机资产')).toBeInTheDocument();
     expect(localStorage.getItem('janusgate-access-token')).toBeNull();
     expect(localStorage.getItem('janusgate-refresh-token')).toBeNull();
@@ -150,12 +149,11 @@ describe('JanusGate console app', () => {
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
-    expect(await screen.findByRole('heading', { name: '输入 MFA 验证码' })).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('6 位 TOTP 验证码'), '123456');
+    expect(await screen.findByRole('heading', { name: '两步验证' })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('动态验证码'), '123456');
     await userEvent.click(screen.getByRole('button', { name: '验证并登录' }));
 
-    expect(await screen.findByRole('heading', { name: '资产列表' })).toBeInTheDocument();
-    await userEvent.click(await screen.findByText('连接'));
+    expect(await screen.findByRole('heading', { name: '我的资产' })).toBeInTheDocument();
     expect(await screen.findByText('MFA 资产')).toBeInTheDocument();
     // C-7：令牌只存内存，不落 web storage。
     expect(localStorage.getItem('janusgate-access-token')).toBeNull();
@@ -192,8 +190,8 @@ describe('JanusGate console app', () => {
     await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'admin');
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    expect(await screen.findByText('账号已完成密码校验，请输入刚刚发到邮箱的 6 位验证码。')).toBeInTheDocument();
-    expect(screen.getByLabelText('6 位邮件验证码')).toBeInTheDocument();
+    expect(await screen.findByText('我们已向您的绑定邮箱发送了 6 位验证码。')).toBeInTheDocument();
+    expect(screen.getByLabelText('邮件验证码')).toBeInTheDocument();
     expect(screen.queryByText('654321')).not.toBeInTheDocument();
   });
 
@@ -225,21 +223,23 @@ describe('JanusGate console app', () => {
     await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'admin');
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    expect(await screen.findByText('账号已完成密码校验，请输入刚刚发到手机的 6 位验证码。')).toBeInTheDocument();
-    expect(screen.getByLabelText('6 位短信验证码')).toBeInTheDocument();
+    expect(await screen.findByText('我们已向您的绑定手机发送了 6 位验证码。')).toBeInTheDocument();
+    expect(screen.getByLabelText('短信验证码')).toBeInTheDocument();
   });
 
   it('restores the session from cookie and renders the full admin navigation', async () => {
     history.pushState(null, '', '/assets');
     render(<App />);
 
-    await waitFor(() => expect(screen.getByText('JanusGate 控制台')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument());
     expect(await screen.findByRole('menuitem', { name: /资产/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /账号托管/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: '控制台' }));
+    expect(localStorage.getItem('jg.lastSpace')).toBe('console');
+    expect(screen.getByRole('menuitem', { name: /账号与凭据/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /会话/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /Workflow/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /工单审批中心/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /多租户/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /SSH CA/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /SSH 证书管理/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /审计日志/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /作业中心/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /系统设置/ })).toBeInTheDocument();
@@ -277,15 +277,15 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     history.pushState(null, '', '/settings');
     render(<App />);
 
-    await waitFor(() => expect(screen.getByText('JanusGate 控制台')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument());
     expect(await screen.findByRole('menuitem', { name: /资产/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /会话/ })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /系统设置/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /审计日志/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /多租户/ })).not.toBeInTheDocument();
     // 直接访问未授权路由：重定向到首个允许路由 /assets。
-    await waitFor(() => expect(screen.getByRole('heading', { name: '资产列表' })).toBeInTheDocument());
-    expect(window.location.pathname).toBe('/assets');
+    await waitFor(() => expect(screen.getByRole('heading', { name: '我的资产' })).toBeInTheDocument());
+    expect(window.location.pathname).toBe('/workspace/assets');
   });
 
   it('auditor sees audits/sessions and lands on the first allowed route', async () => {
@@ -304,13 +304,14 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     history.pushState(null, '', '/assets');
     render(<App />);
 
-    await waitFor(() => expect(screen.getByText('JanusGate 控制台')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument());
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/sessions'));
+    await userEvent.click(screen.getByRole('radio', { name: '控制台' }));
     expect(await screen.findByRole('menuitem', { name: /审计日志/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /会话/ })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /资产/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /系统设置/ })).not.toBeInTheDocument();
-    // navItems 顺序里首个允许路由是 /sessions。
-    await waitFor(() => expect(window.location.pathname).toBe('/sessions'));
+    await waitFor(() => expect(window.location.pathname).toBe('/console/audits'));
   });
 
   it('org_admin with rbac menu reaches settings but not ssh-ca', async () => {
@@ -329,10 +330,10 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     history.pushState(null, '', '/ssh-ca');
     render(<App />);
 
-    await waitFor(() => expect(screen.getByText('JanusGate 控制台')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument());
     expect(await screen.findByRole('menuitem', { name: /系统设置/ })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /SSH CA/ })).not.toBeInTheDocument();
-    await waitFor(() => expect(window.location.pathname).toBe('/assets'));
+    expect(screen.queryByRole('menuitem', { name: /SSH 证书管理/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe('/console/approvals'));
   });
 
   it('shows an explicit no-permission state when no menus are granted', async () => {
@@ -353,6 +354,23 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
 
     expect(await screen.findByText('没有可访问的功能')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '退出登录' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+    expect(screen.getByRole('link', { name: '个人安全与偏好' })).toBeInTheDocument();
   });
+});
+it('downgrades a direct console link without mounting admin content', async () => {
+  const fetcher = mockFetch();
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith('/auth/me')
+      ? Response.json(adminMe({ is_superuser: false, menu_permissions: ['assets'] }))
+      : fetcher(input, init)
+  ));
+  localStorage.setItem('jg.lastSpace', 'console');
+  localStorage.setItem('jg.locale', 'zh-CN');
+  history.pushState(null, '', '/console/audits');
+  render(<App />);
+  expect(await screen.findByRole('heading', { name: '我的资产' })).toBeVisible();
+  expect(location.pathname).toBe('/workspace/assets');
+  expect(screen.queryByText('控制台')).toBeNull();
+  expect(fetcher.mock.calls.some(([url]) => String(url).includes('/audits/'))).toBe(false);
 });

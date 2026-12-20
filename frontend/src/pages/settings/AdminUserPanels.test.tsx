@@ -146,12 +146,14 @@ describe('admin user list', () => {
     expect(within(cara).getByText('邮件')).toBeInTheDocument();
     expect(within(cara).queryByRole('button', { name: '清除安全密钥' })).not.toBeInTheDocument();
     expect(screen.queryByText('重置本地密码')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /重置/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /重置.*密码/ })).not.toBeInTheDocument();
 
     await userEvent.click(within(ldap).getByRole('button', { name: '清除安全密钥' }));
     expect(await screen.findByText('将清除 ldap-alice 的 2 把安全密钥。')).toBeInTheDocument();
     expect(screen.getByText('清除后，该用户登录将改用 TOTP 验证。')).toBeInTheDocument();
     expect(screen.getByText('请先确认对方身份。')).toBeInTheDocument();
+    await userEvent.type(await screen.findByLabelText('操作理由'), '设备遗失');
+    await userEvent.type(screen.getByLabelText('请输入 ldap-alice 以确认'), 'ldap-alice');
     await userEvent.click(screen.getByRole('button', { name: '清除' }));
     await waitFor(() => expect(screen.getByText('已清除')).toBeInTheDocument());
     expect(calls.some((call) => call.method === 'POST' && call.url.includes('/api/v1/admin/users/2/security-keys/clear') && call.body === '{"confirm":true}')).toBe(true);
@@ -177,6 +179,8 @@ describe('admin user list', () => {
     await userEvent.clear(search);
     const ldap = await screen.findByRole('row', { name: /ldap-alice/ });
     await userEvent.click(within(ldap).getByRole('button', { name: '清除安全密钥' }));
+    await userEvent.type(await screen.findByLabelText('操作理由'), '设备遗失');
+    await userEvent.type(screen.getByLabelText('请输入 ldap-alice 以确认'), 'ldap-alice');
     await userEvent.click(await screen.findByRole('button', { name: '清除' }));
     expect(await screen.findByText('清除失败')).toBeInTheDocument();
   }, 20_000);

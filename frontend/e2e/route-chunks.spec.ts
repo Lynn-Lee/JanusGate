@@ -23,7 +23,7 @@ test.describe('E-3a 路由按需加载', () => {
     await installApiFixtures(page);
     await page.goto('/login');
     await loginThroughUi(page);
-    await expect(page.getByRole('heading', { name: '资产列表' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 
     // 登录后只加载了入口与资产路由 chunk，设置/审计 chunk 未提前加载。
     expect(jsResponses.some(({ url }) => url.includes('SettingsPage'))).toBe(false);
@@ -31,6 +31,7 @@ test.describe('E-3a 路由按需加载', () => {
     const loadedAfterAssets = new Set(jsResponses.map(({ url }) => url)).size;
     expect(loadedAfterAssets).toBeGreaterThan(1);
 
+    await page.getByRole('radiogroup').getByText('控制台', { exact: true }).click();
     await page.getByRole('menuitem', { name: '系统设置' }).click();
     await expect(page.getByRole('heading', { name: '系统设置' })).toBeVisible();
     expect(jsResponses.some(({ url }) => url.includes('SettingsPage'))).toBe(true);
@@ -60,7 +61,7 @@ test.describe('E-3a 路由按需加载', () => {
     await installApiFixtures(page);
     await page.goto('/login');
     await loginThroughUi(page);
-    await expect(page.getByRole('heading', { name: '资产列表' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 
     await page.goto('/settings');
     await expect(page.getByRole('heading', { name: '系统设置' })).toBeVisible();

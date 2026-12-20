@@ -134,7 +134,7 @@ describe('AssetManagePanel / NodeWorkspace', () => {
     await userEvent.click(screen.getByRole('button', { name: '创建节点' }));
     const dialog = await confirmDialog('创建节点');
     await userEvent.type(within(dialog).getByPlaceholderText('节点名称'), '新节点');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/asset-nodes/') && call.method === 'POST');
       expect(post).toBeTruthy();
@@ -163,7 +163,7 @@ describe('AssetManagePanel / NodeWorkspace', () => {
     const input = within(dialog).getByDisplayValue('生产节点');
     await userEvent.clear(input);
     await userEvent.type(input, '改名节点');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       const patch = calls.find((call) => call.url.endsWith('/api/v1/asset-nodes/n-1') && call.method === 'PATCH');
       expect(patch).toBeTruthy();
@@ -182,11 +182,12 @@ describe('AssetManagePanel / NodeWorkspace', () => {
     expect(await screen.findByText('根', { selector: '.ant-select-item-option-content' })).toBeInTheDocument();
     expect(screen.queryByText('数据库节点', { selector: '.ant-select-item-option-content' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('根', { selector: '.ant-select-item-option-content' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /确\s*认/ }));
 
     const confirm = await confirmDialog('确认移动');
     expect(within(confirm).getByText('3 将无法连接 直连主机')).toBeInTheDocument();
-    await userEvent.click(within(confirm).getByRole('button', { name: 'OK' }));
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '资源调整');
+    await userEvent.click(within(confirm).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/asset-nodes/n-1/move') && call.method === 'POST');
       expect(post).toBeTruthy();
@@ -200,6 +201,13 @@ describe('AssetManagePanel / NodeWorkspace', () => {
     renderPanel();
     await selectNode('生产节点');
     await userEvent.click(await screen.findByRole('button', { name: /删\s*除/ }));
+    const dialog = await confirmDialog('删除节点');
+    const submit = within(dialog).getByRole('button', { name: /删\s*除/ });
+    expect(submit).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText('操作理由'), '节点退役');
+    expect(submit).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText('请输入 生产节点 以确认'), '生产节点');
+    await userEvent.click(submit);
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/asset-nodes/n-1') && call.method === 'DELETE')).toBe(true);
     });
@@ -211,6 +219,13 @@ describe('AssetManagePanel / NodeWorkspace', () => {
     renderPanel();
     await selectNode('生产节点');
     await userEvent.click(await screen.findByRole('button', { name: /删\s*除/ }));
+    const dialog = await confirmDialog('删除节点');
+    const submit = within(dialog).getByRole('button', { name: /删\s*除/ });
+    expect(submit).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText('操作理由'), '节点退役');
+    expect(submit).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText('请输入 生产节点 以确认'), '生产节点');
+    await userEvent.click(submit);
     expect(await screen.findByText('节点删除失败')).toBeInTheDocument();
   });
 
@@ -222,7 +237,7 @@ describe('AssetManagePanel / NodeWorkspace', () => {
     await userEvent.click(await screen.findByRole('button', { name: '创建子节点' }));
     const dialog = await confirmDialog('创建子节点');
     await userEvent.type(within(dialog).getByPlaceholderText('节点名称'), '子节点');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/asset-nodes/') && call.method === 'POST');
       expect(post).toBeTruthy();
@@ -240,10 +255,10 @@ describe('DirectAssetsTab', () => {
     await userEvent.click(await screen.findByRole('button', { name: '挂已有资产' }));
     const picker = await confirmDialog('挂已有资产');
     expect(within(picker).getByText('待挂资产（机房D）')).toBeInTheDocument();
-    await userEvent.click(within(picker).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(picker).getByRole('button', { name: /确\s*认/ }));
     const confirm = await confirmDialog('确认挂载');
     expect(within(confirm).getByText('没有人会因此失去连接。')).toBeInTheDocument();
-    await userEvent.click(within(confirm).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(confirm).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/asset-nodes/n-1/assets') && call.method === 'POST');
       expect(post).toBeTruthy();
@@ -260,7 +275,8 @@ describe('DirectAssetsTab', () => {
     await userEvent.click(within(row).getByRole('button', { name: '移出' }));
     const confirm = await confirmDialog('移出');
     expect(within(confirm).getByText('2 将无法连接 核心主机')).toBeInTheDocument();
-    await userEvent.click(within(confirm).getByRole('button', { name: 'OK' }));
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '资源调整');
+    await userEvent.click(within(confirm).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/asset-nodes/ungroup') && call.method === 'POST');
       expect(post).toBeTruthy();
@@ -330,19 +346,23 @@ describe('WhoCanConnectTab / AddGrantModal', () => {
     expect(screen.getByText('来自节点 根')).toBeInTheDocument();
     expect(screen.getByText('已过期')).toBeInTheDocument();
     expect(screen.getByText('长期')).toBeInTheDocument();
-    expect(screen.getByText('2027-01-01T00:00:00Z')).toBeInTheDocument();
+    expect(document.querySelector('time[datetime="2027-01-01T00:00:00Z"]')).toBeInTheDocument();
     expect(screen.getAllByText('直接授权').length).toBe(2);
     // 继承行没有移出入口。
     const inheritedRow = screen.getByText('来自节点 根').closest('tr') as HTMLElement;
     expect(within(inheritedRow).queryByRole('button', { name: '移出' })).not.toBeInTheDocument();
   });
 
-  it('removes a user grant directly and a group grant after confirm', async () => {
+  it('confirms both user and group grant removal', async () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
     await openGrantsTab();
     const userRow = (await screen.findByText('用户 alice（爱丽丝）')).closest('tr') as HTMLElement;
     await userEvent.click(within(userRow).getByRole('button', { name: '移出' }));
+    expect(calls.some(call => call.method === 'DELETE')).toBe(false);
+    const userConfirm = await screen.findByRole('dialog');
+    await userEvent.type(within(userConfirm).getByLabelText('操作理由'), '授权到期');
+    await userEvent.click(within(userConfirm).getByRole('button', { name: /移\s*出/ }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/asset-permissions/g-1') && call.method === 'DELETE')).toBe(true);
     });
@@ -350,6 +370,7 @@ describe('WhoCanConnectTab / AddGrantModal', () => {
     const groupRow = screen.getByText('组 运维组').closest('tr') as HTMLElement;
     await userEvent.click(within(groupRow).getByRole('button', { name: '移出' }));
     const confirm = await confirmDialog('确定移出 组 运维组（2 人）？');
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '授权到期');
     await userEvent.click(within(confirm).getByRole('button', { name: /移\s*出/ }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/asset-permissions/g-2') && call.method === 'DELETE')).toBe(true);

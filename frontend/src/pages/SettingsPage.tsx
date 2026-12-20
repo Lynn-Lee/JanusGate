@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Typography } from 'antd';
+import { PageHeader } from '../ui';
+import { useI18n } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { OidcSettingsCard } from './settings/OidcSettingsCard';
 import { SecurityKeyCard } from './settings/SecurityKeyCard';
@@ -46,6 +47,7 @@ import { ZonePanels } from './settings/ZonePanels';
 import { OverlayAclPanels } from './settings/OverlayAclPanels';
 
 export function SettingsPage() {
+  const { t } = useI18n();
   const { user, token } = useAuth();
   const permissions = effectivePermissions(user?.permissions, token);
   const showOverlayAcls = canReadAcls(Boolean(user?.is_superuser), permissions);
@@ -69,16 +71,16 @@ export function SettingsPage() {
   // E-3b：分区导航只聚合既有卡片，不改变卡片渲染顺序与权限过滤；
   // 分区容器 display:contents（styles.css），卡片仍是网格直接布局项。
   const sections = [
-    { id: 'settings-overview', label: '运行摘要', visible: true },
-    { id: 'settings-sso', label: '单点登录', visible: showOidc },
-    { id: 'settings-governance', label: '治理策略', visible: true },
-    { id: 'settings-deployment', label: '部署摘要', visible: true },
-    { id: 'settings-templates', label: '账号模板管理', visible: showAccountTemplates },
-    { id: 'settings-tickets', label: '审批流管理', visible: showTicketFlows },
-    { id: 'settings-notifications', label: '通知订阅', visible: true },
-    { id: 'settings-admins', label: '管理员维护', visible: showAdminUsers },
-    { id: 'settings-groups', label: '用户组管理', visible: showUserGroups },
-    { id: 'settings-acls', label: '网域与 ACL', visible: showOverlayAcls }
+    { id: 'settings-overview', label: t('console.settings.overview'), visible: true },
+    { id: 'settings-sso', label: t('console.settings.sso'), visible: showOidc },
+    { id: 'settings-governance', label: t('console.settings.governance'), visible: true },
+    { id: 'settings-deployment', label: t('console.settings.deployment'), visible: true },
+    { id: 'settings-templates', label: t('console.settings.templates'), visible: showAccountTemplates },
+    { id: 'settings-tickets', label: t('console.settings.flows'), visible: showTicketFlows },
+    { id: 'settings-notifications', label: t('console.settings.notifications'), visible: true },
+    { id: 'settings-admins', label: t('console.settings.admins'), visible: showAdminUsers },
+    { id: 'settings-groups', label: t('console.settings.groups'), visible: showUserGroups },
+    { id: 'settings-acls', label: t('console.settings.acl'), visible: showOverlayAcls }
   ].filter((section) => section.visible);
   const [pickedSection, setPickedSection] = useState('');
   const activeSection = sections.some((section) => section.id === pickedSection)
@@ -95,14 +97,9 @@ export function SettingsPage() {
   };
 
   return (
-    <section className="jg-page">
-      <div className="jg-page-header">
-        <div>
-          <Typography.Title level={2}>系统设置</Typography.Title>
-          <Typography.Text type="secondary">展示运行时和安全配置摘要；当前不提供密钥在线编辑。</Typography.Text>
-        </div>
-      </div>
-      <nav aria-label="设置分区导航" className="jg-settings-nav">
+    <section className="jg-page jg-form-page">
+      <PageHeader title={t('nav.menu.settings')} subtitle={t('console.settings.subtitle')} />
+      <nav aria-label={t('console.settings.sections')} className="jg-settings-nav">
         {sections.map((section) => (
           <button
             key={section.id}

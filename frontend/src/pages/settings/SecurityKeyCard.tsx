@@ -1,3 +1,5 @@
+import { translator, useI18n } from '../../i18n';
+import { useConfirm } from '../../hooks/useConfirm';
 import { Alert, Button, Card, Form, Input, Modal, Space, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import type { ApiError } from '../../api/client';
@@ -34,16 +36,12 @@ type RegisterOptions = {
 
 type ModalMode = 'register' | 'delete';
 
-const VERIFY_FAIL = '验证失败';
-const REGISTER_FAIL = '登记失败';
-const ALREADY = '这把安全密钥已登记';
-
-function formatRegisteredAt(value: string): string {
+function formatRegisteredAt(value: string, locale: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return date.toLocaleString('zh-CN', { hour12: false });
+  return date.toLocaleString(locale, { hour12: false });
 }
 
 function isHttpError(err: unknown): err is ApiError {
@@ -54,24 +52,26 @@ function isBrowserCeremonyError(err: unknown): boolean {
   return err instanceof DOMException || err instanceof WebAuthnFailed || err instanceof WebAuthnCancelled;
 }
 
-export function registerFailure(err: unknown): string {
+export function registerFailure(err: unknown, t = translator('zh-CN')): string {
   if (isBrowserCeremonyError(err) || !isHttpError(err)) {
     return '';
   }
-  if (err.message.includes(ALREADY)) {
-    return ALREADY;
+  if (err.message.includes(translator('zh-CN')('workspace.security.duplicate'))) {
+    return t('workspace.security.duplicate');
   }
-  return REGISTER_FAIL;
+  return t('workspace.security.registerFailed');
 }
 
 export function SecurityKeyCard() {
+  const { t, locale } = useI18n();
   const { api } = useAuth();
   const [items, setItems] = useState<SecurityKeyItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState(false);
+  const { confirmLocal } = useConfirm();
   const [mode, setMode] = useState<ModalMode>('register');
   const [target, setTarget] = useState<SecurityKeyItem | null>(null);
-  const [step, setStep] = useState<'verify' | 'name' | 'confirm'>('verify');
+  const [step, setStep] = useState<'verify' | 'name'>('verify');
   const [method, setMethod] = useState('none');
   const [stepUpToken, setStepUpToken] = useState('');
   const [verifyError, setVerifyError] = useState('');
@@ -133,14 +133,14 @@ export function SecurityKeyCard() {
         setStepUpToken(issued.step_up_token);
         setStep('name');
       } else if (next.method === 'security_key') {
-        setPrompt('请插入已登记的 UKey 并按提示操作');
+        setPrompt(t('workspace.security.registeredPrompt'));
         setStep('verify');
       } else {
         setPrompt('');
         setStep('verify');
       }
     } catch {
-      setVerifyError(VERIFY_FAIL);
+      setVerifyError(t('workspace.security.verifyFailed'));
       setStep('verify');
     } finally {
       setBusy(false);
@@ -151,7 +151,18 @@ export function SecurityKeyCard() {
     setStepUpToken(token);
     setVerifyError('');
     setPrompt('');
-    setStep(mode === 'register' ? 'name' : 'confirm');
+    if (mode === 'register') {
+      setStep('name');
+    } else if (target) {
+      closeModal();
+      void confirmLocal({
+        title: t('workspace.security.delete'), description: deleteCopy, impacts: [target.name], okText: t('common.actions.delete'),
+        onConfirm: async () => {
+          await api.post(`/api/v1/auth/security-keys/${target.id}/delete`, { step_up_token: token });
+          await reload();
+        }
+      });
+    }
   };
 
   const submitCode = async () => {
@@ -164,7 +175,7 @@ export function SecurityKeyCard() {
       });
       finishVerified(issued.step_up_token);
     } catch {
-      setVerifyError(VERIFY_FAIL);
+      setVerifyError(t('workspace.security.verifyFailed'));
     } finally {
       setBusy(false);
     }
@@ -176,7 +187,7 @@ export function SecurityKeyCard() {
     try {
       await api.post('/api/v1/auth/security-keys/step-up/send', {});
     } catch {
-      setVerifyError(VERIFY_FAIL);
+      setVerifyError(t('workspace.security.verifyFailed'));
     } finally {
       setBusy(false);
     }
@@ -184,12 +195,12 @@ export function SecurityKeyCard() {
 
   const verifyExistingKey = async () => {
     if (!options?.challenge || !options.challenge_id || !options.rp_id) {
-      setVerifyError(VERIFY_FAIL);
+      setVerifyError(t('workspace.security.verifyFailed'));
       return;
     }
     setBusy(true);
     setVerifyError('');
-    setPrompt('请插入已登记的 UKey 并按提示操作');
+    setPrompt(t('workspace.security.registeredPrompt'));
     try {
       const assertion = await requestSecurityKeyAssertion({
         challenge: options.challenge,
@@ -205,10 +216,10 @@ export function SecurityKeyCard() {
       finishVerified(issued.step_up_token);
     } catch (err) {
       if (err instanceof WebAuthnCancelled) {
-        setVerifyError(VERIFY_FAIL);
+        setVerifyError(t('workspace.security.verifyFailed'));
         return;
       }
-      setVerifyError(VERIFY_FAIL);
+      setVerifyError(t('workspace.security.verifyFailed'));
     } finally {
       setBusy(false);
     }
@@ -221,7 +232,7 @@ export function SecurityKeyCard() {
     }
     setBusy(true);
     setRegisterError('');
-    setPrompt('请插入 UKey 并按提示操作');
+    setPrompt(t('workspace.security.prompt'));
     try {
       const createdOptions = await api.post<RegisterOptions>('/api/v1/auth/security-keys/register/options', {
         step_up_token: stepUpToken
@@ -252,28 +263,11 @@ export function SecurityKeyCard() {
         closeModal();
         return;
       }
-      const failure = registerFailure(err);
+      const failure = registerFailure(err, t);
       if (failure) {
         setRegisterError(failure);
       }
-      setPrompt('请插入 UKey 并按提示操作');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const confirmDelete = async () => {
-    if (!target || !stepUpToken) {
-      setVerifyError(VERIFY_FAIL);
-      return;
-    }
-    setBusy(true);
-    try {
-      await api.post(`/api/v1/auth/security-keys/${target.id}/delete`, { step_up_token: stepUpToken });
-      closeModal();
-      await reload();
-    } catch {
-      setVerifyError(VERIFY_FAIL);
+      setPrompt(t('workspace.security.prompt'));
     } finally {
       setBusy(false);
     }
@@ -281,29 +275,29 @@ export function SecurityKeyCard() {
 
   const lastKey = items.length === 1;
   const deleteCopy = lastKey
-    ? '删除后，登录二次验证将改用你已配置的其他方式；没有其他方式时将不再要求二次验证。'
-    : '删除后，登录将不再要求这把安全密钥。';
+    ? t('workspace.security.fallback')
+    : t('workspace.security.removed');
 
   return (
-    <Card title="安全密钥">
+    <Card title={t('console.audit.key')}>
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
         <Typography.Paragraph style={{ marginBottom: 0 }}>
-          登记安全密钥后，登录时的二次验证只用安全密钥，不再询问 TOTP、短信或邮件。
+          {t('workspace.security.hint')}
         </Typography.Paragraph>
         <Typography.Paragraph style={{ marginBottom: 0 }}>
-          丢失 UKey 只能由管理员清除，建议登记两把。
+          {t('workspace.security.backup')}
         </Typography.Paragraph>
         {loaded && items.length === 0 ? (
           <Space>
-            <Typography.Text>还没有安全密钥</Typography.Text>
+            <Typography.Text>{t('workspace.security.none')}</Typography.Text>
             <Button type="primary" onClick={() => void openModal('register')}>
-              登记安全密钥
+              {t('workspace.security.register')}
             </Button>
           </Space>
         ) : null}
         {loaded && items.length > 0 ? (
           <Button type="primary" onClick={() => void openModal('register')}>
-            登记安全密钥
+            {t('workspace.security.register')}
           </Button>
         ) : null}
         {loaded && items.length > 0
@@ -311,16 +305,16 @@ export function SecurityKeyCard() {
             <Space key={item.id} style={{ width: '100%', justifyContent: 'space-between' }}>
               <span>
                 {item.name}
-                <Typography.Text type="secondary"> {formatRegisteredAt(item.created_at)}</Typography.Text>
+                <Typography.Text type="secondary"> {formatRegisteredAt(item.created_at, locale)}</Typography.Text>
               </span>
-              <Button autoInsertSpace={false} onClick={() => void openModal('delete', item)}>删除</Button>
+              <Button autoInsertSpace={false} onClick={() => void openModal('delete', item)}>{t('common.actions.delete')}</Button>
             </Space>
           ))
           : null}
       </Space>
       <Modal
         open={open}
-        title={mode === 'register' ? '登记安全密钥' : '删除安全密钥'}
+        title={mode === 'register' ? t('workspace.security.register') : t('workspace.security.delete')}
         onCancel={closeModal}
         footer={null}
         destroyOnHidden
@@ -331,7 +325,7 @@ export function SecurityKeyCard() {
             {verifyError ? <Alert type="error" message={verifyError} /> : null}
             {method === 'security_key' ? (
               <Button autoInsertSpace={false} type="primary" loading={busy} onClick={() => void verifyExistingKey()}>
-                验证
+                {t('workspace.security.verify')}
               </Button>
             ) : null}
             {method === 'totp' || method === 'sms' || method === 'email' ? (
@@ -343,11 +337,11 @@ export function SecurityKeyCard() {
               >
                 {method === 'sms' || method === 'email' ? (
                   <Button onClick={() => void sendCode()} loading={busy}>
-                    发送验证码
+                    {t('workspace.security.send')}
                   </Button>
                 ) : null}
                 <Form.Item required>
-                  <label htmlFor="security-key-code">{method === 'totp' ? '6 位验证码' : '验证码'}</label>
+                  <label htmlFor="security-key-code">{method === 'totp' ? t('workspace.security.sixDigits') : t('workspace.security.code')}</label>
                   <Input
                     id="security-key-code"
                     value={code}
@@ -356,11 +350,11 @@ export function SecurityKeyCard() {
                   />
                 </Form.Item>
                 <Button autoInsertSpace={false} type="primary" htmlType="submit" loading={busy}>
-                  验证
+                  {t('workspace.security.verify')}
                 </Button>
               </Form>
             ) : null}
-            <Button autoInsertSpace={false} onClick={closeModal}>取消</Button>
+            <Button autoInsertSpace={false} onClick={closeModal}>{t('common.actions.cancel')}</Button>
           </Space>
         ) : null}
         {step === 'name' ? (
@@ -374,7 +368,7 @@ export function SecurityKeyCard() {
               }}
             >
               <Form.Item required>
-                <label htmlFor="security-key-name">名称</label>
+                <label htmlFor="security-key-name">{t('common.table.name')}</label>
                 <Input
                   id="security-key-name"
                   value={name}
@@ -383,24 +377,12 @@ export function SecurityKeyCard() {
                 />
               </Form.Item>
               <Space>
-                <Button autoInsertSpace={false} onClick={closeModal}>取消</Button>
+                <Button autoInsertSpace={false} onClick={closeModal}>{t('common.actions.cancel')}</Button>
                 <Button autoInsertSpace={false} type="primary" htmlType="submit" loading={busy} disabled={!name.trim()}>
-                  登记
+                  {t('workspace.security.submit')}
                 </Button>
               </Space>
             </Form>
-          </Space>
-        ) : null}
-        {step === 'confirm' ? (
-          <Space direction="vertical" style={{ width: '100%' }}>
-            <Typography.Paragraph>{deleteCopy}</Typography.Paragraph>
-            {verifyError ? <Alert type="error" message={verifyError} /> : null}
-            <Space>
-              <Button autoInsertSpace={false} onClick={closeModal}>取消</Button>
-              <Button autoInsertSpace={false} danger type="primary" loading={busy} onClick={() => void confirmDelete()}>
-                删除
-              </Button>
-            </Space>
           </Space>
         ) : null}
       </Modal>

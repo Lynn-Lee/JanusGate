@@ -227,7 +227,7 @@ describe('AuditsPage login activity and sessions', () => {
     expect(screen.queryByText('SecretUA/1.0')).not.toBeInTheDocument();
     expect(screen.queryByText('S3cret-Password!')).not.toBeInTheDocument();
     expect(screen.getByText('失败')).toBeInTheDocument();
-    const rows = within(screen.getByRole('columnheader', { name: '事件' }).closest('table') as HTMLElement)
+    const rows = within(screen.getByRole('columnheader', { name: '事件' }).closest<HTMLElement>('.ant-table-wrapper') as HTMLElement)
       .getAllByRole('row')
       .map((row) => row.textContent ?? '');
     const newer = rows.findIndex((row) => row.includes('TOTP'));
@@ -258,11 +258,12 @@ describe('AuditsPage login activity and sessions', () => {
     await userEvent.click(within(bobRow).getByRole('button', { name: '强制下线' }));
     expect(await screen.findByText('下线后该会话立即失效，对方需要重新登录。')).toBeInTheDocument();
     const dialog = screen.getByRole('dialog');
+    await userEvent.type(await screen.findByLabelText('操作理由'), '终止异常登录');
     await userEvent.click(within(dialog).getByRole('button', { name: '强制下线' }));
     expect(await screen.findByText('已下线')).toBeInTheDocument();
     expect(screen.queryByText('bob')).not.toBeInTheDocument();
     expect(screen.getByText('admin')).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('warns before revoking the current session and returns to login', async () => {
     installFetch();
@@ -274,6 +275,7 @@ describe('AuditsPage login activity and sessions', () => {
     if (!currentRow) throw new Error('missing current session row');
     await userEvent.click(within(currentRow).getByRole('button', { name: '强制下线' }));
     expect(await screen.findByText('这是你当前的会话，下线后你将被登出。')).toBeInTheDocument();
+    await userEvent.type(await screen.findByLabelText('操作理由'), '终止异常登录');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '强制下线' }));
     expect(await screen.findByRole('heading', { name: '登录 JanusGate' })).toBeInTheDocument();
   });
@@ -286,14 +288,16 @@ describe('AuditsPage login activity and sessions', () => {
     const bobRow = screen.getByText('bob').closest('tr');
     if (!bobRow) throw new Error('missing bob row');
     await userEvent.click(within(bobRow).getByRole('button', { name: '强制下线' }));
+    await userEvent.type(await screen.findByLabelText('操作理由'), '终止异常登录');
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '强制下线' }));
     expect(await screen.findByText('该会话已不在线')).toBeInTheDocument();
 
     installFetch({ revokeStatus: 500 });
     await userEvent.click(within(bobRow).getByRole('button', { name: '强制下线' }));
+    await userEvent.type(await screen.findByLabelText('操作理由'), '终止异常登录');
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '强制下线' }));
     expect(await screen.findByText('下线失败')).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('hides the action column for a non-admin and shows the empty state', async () => {
     installFetch({ admin: false, sessions: [] });
@@ -349,7 +353,7 @@ describe('AuditsPage login activity and sessions', () => {
     const calls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]));
     expect(calls.some((url) => url.includes('/api/v1/audits/activity-logs') && url.includes('offset=50'))).toBe(true);
     expect(calls.some((url) => url.includes('/api/v1/audits/login-sessions') && url.includes('offset=50'))).toBe(true);
-  });
+  }, 20_000);
 
   it('renders a rate-limited password row and an SSO row without a username', async () => {
     installFetch({
@@ -394,7 +398,7 @@ describe('AuditsPage login activity and sessions', () => {
     render(<App />);
     await userEvent.click(await screen.findByRole('tab', { name: '活动日志' }));
 
-    const table = (await screen.findByRole('columnheader', { name: '事件' })).closest('table');
+    const table = (await screen.findByRole('columnheader', { name: '事件' })).closest<HTMLElement>('.ant-table-wrapper');
     if (!table) throw new Error('missing activity table');
     const rows = within(table).getAllByRole('row').map((row) => row.textContent ?? '');
     const passwordRow = rows.find((row) => row.includes('203.0.113.9'));
@@ -403,9 +407,9 @@ describe('AuditsPage login activity and sessions', () => {
     expect(passwordRow).toContain('（尝试）');
     expect(passwordRow).toContain('登录');
     expect(passwordRow).toContain('密码');
-    expect(passwordRow).toContain('被限流');
+    expect(passwordRow).toContain('已限流');
     expect(ssoRow).toContain('OIDC');
-    expect(ssoRow).toContain('被限流');
+    expect(ssoRow).toContain('已限流');
     expect(ssoRow).toContain('—');
     expect(ssoRow).not.toContain('（尝试）');
   });

@@ -1,0 +1,9 @@
+import common from './common';
+import nav from './nav';
+import auth from './auth';
+import errors from './errors';
+import workspace from './workspace';
+import console from './console';
+import status from './status';
+
+export default { ...common, ...nav, ...auth, ...errors, ...workspace, ...console, ...status };

@@ -1,8 +1,10 @@
-import { Button, Card, Space, Table, Tag, Typography } from 'antd';
+import { DataTable, PageHeader, StatusBadge, TimeText } from '../ui';
+import { useI18n } from '../i18n';
+import { useConfirm } from '../hooks/useConfirm';
+import { Button, Card, Tag } from 'antd';
 import { StopOutlined } from '@ant-design/icons';
 import { useAuth } from '../auth/AuthContext';
-import { ErrorState, LoadingState } from '../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
+import { useApiData, useApiMessage } from './pageUtils';
 import type {
   ListResponse,
   SshCertificate,
@@ -10,12 +12,8 @@ import type {
   SshCertificateAuthorityTrustBundle
 } from './types';
 
-function statusTag(status: string) {
-  const color = status === 'active' || status === 'issued' ? 'green' : status === 'revoked' ? 'red' : 'blue';
-  return <Tag color={color}>{status}</Tag>;
-}
-
 export function SshCaPage() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const toast = useApiMessage();
   const authorities = useApiData(
@@ -31,97 +29,75 @@ export function SshCaPage() {
     []
   );
 
-  const revokeCertificate = async (certificate: SshCertificate) => {
-    try {
-      await api.post<SshCertificate>(`/api/v1/ssh-certificates/${certificate.id}/revoke`, {
-        reason: 'console revoked'
-      });
-      toast.success('已撤销临时证书');
+  const { confirm } = useConfirm();
+  const revokeCertificate = (certificate: SshCertificate) => confirm({
+    title: t('console.ca.revoke'), description: t('console.ca.impact'),
+    severity: 'danger', reasonMode: 'required', impacts: [String(certificate.serial), certificate.principal],
+    okText: t('common.actions.revoke'),
+    onConfirm: async ({ reason }) => {
+      await api.post<SshCertificate>(`/api/v1/ssh-certificates/${certificate.id}/revoke`, { reason });
+      toast.success(t('console.ca.revoked'));
       certificates.reload();
-    } catch (error) {
-      toast.error(getErrorMessage(error));
     }
-  };
-
-  const loading = authorities.loading || trustBundle.loading || certificates.loading;
+  });
 
   return (
     <section className="jg-page">
-      <div className="jg-page-header">
-        <div>
-          <Typography.Title level={2}>SSH CA 与临时证书</Typography.Title>
-          <Typography.Text type="secondary">
-            查看当前租户 SSH CA、公钥信任分发与已签发临时证书；控制台不展示 CA 私钥或 Vault 私钥引用。
-          </Typography.Text>
-        </div>
-        <Space>
-          <Tag color="blue">{authorities.data?.total ?? 0} CAs</Tag>
-          <Tag color="cyan">{certificates.data?.total ?? 0} Certificates</Tag>
-        </Space>
-      </div>
-
-      {loading ? <LoadingState /> : null}
-      {authorities.error ? <ErrorState message={authorities.error} onRetry={authorities.reload} /> : null}
-      {trustBundle.error ? <ErrorState message={trustBundle.error} onRetry={trustBundle.reload} /> : null}
-      {certificates.error ? <ErrorState message={certificates.error} onRetry={certificates.reload} /> : null}
-
+      <PageHeader title={t('nav.menu.ca')} tags={<>
+        <Tag>{t('console.ca.count', { total: authorities.data?.total ?? 0 })}</Tag>
+        <Tag>{t('console.ca.certCount', { total: certificates.data?.total ?? 0 })}</Tag>
+      </>} />
       <div className="jg-card-grid">
-        <Card title="Certificate authorities">
-          <Table
-            rowKey="id"
-            dataSource={authorities.data?.items ?? []}
-            pagination={false}
-            size="small"
+        <Card title={t('console.ca.title')}>
+          <DataTable
+            rowKey="id" dataSource={authorities.data?.items ?? []}
+            loading={authorities.loading} error={authorities.error} errorRequestId={authorities.requestId} onRefresh={authorities.reload}
             columns={[
-              { title: '名称', dataIndex: 'name' },
-              { title: '状态', dataIndex: 'status', render: statusTag },
-              { title: '有效期', dataIndex: 'validity_seconds', render: (value: number) => `${value}s` },
-              { title: '公钥', dataIndex: 'public_key', ellipsis: true }
+              { title: t('common.table.name'), dataIndex: 'name' },
+              { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="ssh_ca" status={value} /> },
+              { title: t('console.ca.validity'), dataIndex: 'validity_seconds', render: (value: number) => `${value}s` },
+              { title: t('console.ca.key'), dataIndex: 'public_key', ellipsis: true }
             ]}
           />
         </Card>
 
-        <Card title="Trust bundle">
-          <Table
-            rowKey="ca_id"
-            dataSource={trustBundle.data?.items ?? []}
-            pagination={false}
-            size="small"
+        <Card title={t('console.ca.bundle')}>
+          <DataTable
+            rowKey="ca_id" dataSource={trustBundle.data?.items ?? []}
+            loading={trustBundle.loading} error={trustBundle.error} errorRequestId={trustBundle.requestId} onRefresh={trustBundle.reload}
             columns={[
               { title: 'CA', dataIndex: 'ca_id', render: (value: number) => `CA #${value}` },
               {
-                title: '受信资产',
+                title: t('console.ca.trusted'),
                 dataIndex: 'trusted_asset_ids',
-                render: (ids: number[]) => `${ids.length} trusted assets`
+                render: (ids: number[]) => t('console.ca.assets', { total: ids.length })
               },
-              { title: '公钥', dataIndex: 'public_key', ellipsis: true }
+              { title: t('console.ca.key'), dataIndex: 'public_key', ellipsis: true }
             ]}
           />
         </Card>
 
-        <Card title="Temporary certificates">
-          <Table
-            rowKey="id"
-            dataSource={certificates.data?.items ?? []}
-            pagination={false}
-            size="small"
+        <Card title={t('console.ca.certs')}>
+          <DataTable
+            rowKey="id" dataSource={certificates.data?.items ?? []}
+            loading={certificates.loading} error={certificates.error} errorRequestId={certificates.requestId} onRefresh={certificates.reload}
             columns={[
-              { title: 'Serial', dataIndex: 'serial' },
-              { title: 'Principal', dataIndex: 'principal' },
-              { title: '账号', dataIndex: 'account_id' },
-              { title: '状态', dataIndex: 'status', render: statusTag },
-              { title: '签发人', dataIndex: 'requested_by' },
-              { title: '有效期至', dataIndex: 'valid_before' },
+              { title: t('console.ca.serial'), dataIndex: 'serial' },
+              { title: t('console.ca.principal'), dataIndex: 'principal' },
+              { title: t('common.table.account'), dataIndex: 'account_id' },
+              { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="ssh_cert" status={value} /> },
+              { title: t('console.ca.issuer'), dataIndex: 'requested_by' },
+              { title: t('console.ca.until'), dataIndex: 'valid_before', render: value => <TimeText value={value} /> },
               {
-                title: '操作',
+                title: t('common.table.action'), fixed: 'right',
                 render: (_: unknown, record: SshCertificate) => (
                   <Button
-                    icon={<StopOutlined aria-hidden />}
-                    aria-label={`撤销证书 ${record.serial}`}
+                    type="link" size="small" danger icon={<StopOutlined aria-hidden />}
+                    aria-label={t('console.ca.revokeSerial', { serial: record.serial })}
                     disabled={record.status !== 'issued'}
                     onClick={() => void revokeCertificate(record)}
                   >
-                    撤销
+                    {t('common.actions.revoke')}
                   </Button>
                 )
               }

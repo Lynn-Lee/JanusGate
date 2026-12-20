@@ -49,7 +49,7 @@ describe('LoginPage 无障碍基线（E-3b）', () => {
     installFetch(() => Response.json({ detail: 'unused' }, { status: 500 }));
     renderLogin();
 
-    expect(await screen.findByRole('heading', { level: 2, name: '登录 JanusGate' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: '登录 JanusGate' })).toBeInTheDocument();
     const username = screen.getByLabelText('用户名 / 邮箱');
     const password = screen.getByLabelText('密码');
     expect(username.tagName).toBe('INPUT');
@@ -92,4 +92,36 @@ describe('LoginPage 无障碍基线（E-3b）', () => {
     await screen.findByRole('alert');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
+});
+it('hides disabled passkey login and never displays arbitrary callback errors', async () => {
+  vi.stubGlobal('PublicKeyCredential', class {});
+  installFetch(() => Response.json({}));
+  render(<MemoryRouter initialEntries={['/login?error=untrusted-message']}>
+    <AuthProvider><LoginPage /></AuthProvider>
+  </MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('登录失败，请重试。');
+  expect(screen.queryByText('untrusted-message')).toBeNull();
+  expect(screen.queryByRole('button', { name: /通行密钥/ })).toBeNull();
+  vi.unstubAllGlobals();
+});
+
+it('uses the short-lived review token without resending a password when offered', async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    if (input === '/api/v1/auth/login') return Response.json({
+      detail: { code: 'LOGIN_REVIEW_REQUIRED', review_token: 'one-time', can_apply: true }
+    }, { status: 403 });
+    if (input === '/api/v1/auth/login-requests') return Response.json({ reused: false });
+    return Response.json({}, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  renderLogin();
+  await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'alice');
+  await userEvent.type(screen.getByLabelText('密码'), 'sensitive');
+  await userEvent.click(screen.getByRole('button', { name: '登录' }));
+  await userEvent.click(await screen.findByRole('button', { name: '提交登录复核申请' }));
+  expect(await screen.findByText(/复核申请已提交/)).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/login-requests',
+    expect.objectContaining({ body: JSON.stringify({ review_token: 'one-time' }) }));
+  await userEvent.click(screen.getByRole('button', { name: '返回登录' }));
+  expect(screen.getByLabelText('密码')).toHaveValue('');
 });

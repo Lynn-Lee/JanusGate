@@ -1,8 +1,9 @@
+import { useI18n } from '../../i18n';
 import { Alert, Button, Card, Form, Input, InputNumber, Space, Switch, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiError, useApiMessage } from '../pageUtils';
 
 type RadiusSettings = {
   enabled: boolean;
@@ -18,12 +19,13 @@ type RadiusFormValues = Omit<RadiusSettings, 'secret_configured'> & {
 };
 
 export function RadiusSettingsCard() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
   const settings = useApiData(() => api.get<RadiusSettings>('/api/v1/auth/radius/settings'), []);
   const [form] = Form.useForm<RadiusFormValues>();
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState('');
+  const [submitError, setSubmitError] = useApiError();
 
   useEffect(() => {
     if (!settings.data) return;
@@ -50,35 +52,35 @@ export function RadiusSettingsCard() {
         shared_secret: values.shared_secret || null
       });
       form.setFieldValue('shared_secret', '');
-      messages.success('RADIUS 配置已保存');
+      messages.success(t('console.providers.radiusSaved'));
       settings.reload();
     } catch (error) {
-      setSubmitError(getErrorMessage(error));
+      setSubmitError(error);
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <Card title="RADIUS 认证源">
+    <Card title={t('console.providers.radius')}>
       <Typography.Paragraph type="secondary">
-        本地口令失败后，用 RADIUS 校验已有用户。共享密钥只加密保存，页面不回显。
+        {t('console.providers.radiusHint')}
       </Typography.Paragraph>
       {settings.loading ? <LoadingState /> : null}
-      {settings.error ? <ErrorState message={settings.error} onRetry={settings.reload} /> : null}
+      {settings.error ? <ErrorState message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
       {submitError ? <Alert type="error" message={submitError} showIcon /> : null}
       <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
-        <Form.Item label="启用" name="enabled" valuePropName="checked">
+        <Form.Item label={t('console.jobs.enabled')} name="enabled" valuePropName="checked">
           <Switch />
         </Form.Item>
-        <Form.Item label="服务器" name="host">
+        <Form.Item label={t('console.providers.server')} name="host">
           <Input autoComplete="off" placeholder="radius.example.test" />
         </Form.Item>
         <Space>
-          <Form.Item label="端口" name="port">
+          <Form.Item label={t('console.providers.port')} name="port">
             <InputNumber min={1} max={65535} />
           </Form.Item>
-          <Form.Item label="超时（秒）" name="timeout_seconds">
+          <Form.Item label={t('console.providers.timeout')} name="timeout_seconds">
             <InputNumber min={1} max={30} />
           </Form.Item>
         </Space>
@@ -86,13 +88,13 @@ export function RadiusSettingsCard() {
           <Input autoComplete="off" />
         </Form.Item>
         <Form.Item
-          label={settings.data?.secret_configured ? '共享密钥（已配置，留空则不修改）' : '共享密钥'}
+          label={settings.data?.secret_configured ? t('console.providers.configured') : t('console.providers.shared')}
           name="shared_secret"
         >
           <Input.Password autoComplete="off" />
         </Form.Item>
         <Button type="primary" htmlType="submit" loading={submitting}>
-          保存 RADIUS
+          {t('console.providers.radiusSave')}
         </Button>
       </Form>
     </Card>

@@ -1,12 +1,13 @@
+import { translator } from '../../i18n';
 import type { DataNode } from 'antd/es/tree';
 import type { AssetNode, ConnectImpact } from '../types';
 
-export function impactCopy(impact: ConnectImpact): string {
+export function impactCopy(impact: ConnectImpact, t = translator('zh-CN')): string {
   if (!impact.lost.length) {
-    return '没有人会因此失去连接。';
+    return t('console.assets.noImpact');
   }
   return impact.lost
-    .map((row) => `${row.subject_id} 将无法连接 ${row.asset_name}`)
+    .map((row) => t('console.assets.loseAccess', { subject: row.subject_id, asset: row.asset_name }))
     .join('\n');
 }
 

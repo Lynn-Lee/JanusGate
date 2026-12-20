@@ -1,8 +1,10 @@
+import { useI18n } from '../../i18n';
+import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Empty, Form, Modal, Select, Space, Table } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiMessage } from '../pageUtils';
 import type { AssetNode, ConnectImpact, TreeAsset, Zone } from '../types';
 import { impactCopy } from './treeUtils';
 
@@ -11,6 +13,7 @@ export function DirectAssetsTab({
   items,
   loading,
   error,
+  requestId,
   onReload,
   onWhoCanConnect
 }: {
@@ -18,9 +21,12 @@ export function DirectAssetsTab({
   items: TreeAsset[];
   loading: boolean;
   error: string;
+  requestId?: string;
   onReload: () => void;
   onWhoCanConnect: (assetId: number) => void;
 }) {
+  const { confirm, confirmLocal } = useConfirm();
+  const { t } = useI18n();
   const { api } = useAuth();
   const notify = useApiMessage();
   const zones = useApiData(() => api.get<{ items: Zone[]; total: number }>('/api/v1/zones/'), []);
@@ -34,9 +40,9 @@ export function DirectAssetsTab({
       .filter((item) => item.node_id !== node.id)
       .map((item) => ({ value: item.id, label: `${item.name}（${item.location_label}）` }));
     let assetId = options[0]?.value as number | undefined;
-    Modal.confirm({
-      title: '挂已有资产',
-      content: (
+    void confirm({
+      title: t('console.assets.assign'),
+      description: (
         <Select
           style={{ width: '100%' }}
           defaultValue={assetId}
@@ -46,25 +52,21 @@ export function DirectAssetsTab({
           }}
         />
       ),
-      onOk: async () => {
+      onConfirm: async () => {
         if (assetId == null) {
           return;
         }
         const impact = await api.get<ConnectImpact>(
           `/api/v1/asset-nodes/${node.id}/hang-impact?asset_id=${assetId}`
         );
-        await new Promise<void>((resolve, reject) => {
-          Modal.confirm({
-            title: '确认挂载',
-            content: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact)}</pre>,
-            onOk: async () => {
-              await api.post(`/api/v1/asset-nodes/${node.id}/assets`, { asset_id: assetId });
-              onReload();
-              resolve();
-            },
-            onCancel: () => reject(new Error('cancelled'))
-          });
-        }).catch(() => undefined);
+        void confirm({
+          title: t('console.assets.confirmAssign'),
+          description: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact, t)}</pre>,
+          onConfirm: async () => {
+            await api.post(`/api/v1/asset-nodes/${node.id}/assets`, { asset_id: assetId });
+            onReload();
+          }
+        });
       }
     });
   };
@@ -73,10 +75,10 @@ export function DirectAssetsTab({
     const impact = await api.get<ConnectImpact>(
       `/api/v1/asset-nodes/ungroup-impact?asset_id=${assetId}`
     );
-    Modal.confirm({
-      title: '移出',
-      content: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact)}</pre>,
-      onOk: async () => {
+    void confirmLocal({
+      title: t('common.actions.remove'), impacts: [String(assetId)],
+      description: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact, t)}</pre>,
+      onConfirm: async () => {
         await api.post('/api/v1/asset-nodes/ungroup', { asset_id: assetId });
         onReload();
       }
@@ -93,47 +95,47 @@ export function DirectAssetsTab({
 
   const zoneName = (zoneId: number | null | undefined) => {
     if (zoneId == null) {
-      return '直连';
+      return t('console.assets.directConnection');
     }
     const match = (zones.data?.items ?? []).find((item) => item.id === zoneId);
-    return match?.name ?? `网域 #${zoneId}`;
+    return match?.name ?? t('console.assets.zoneId', { id: zoneId });
   };
 
   if (loading) {
     return <LoadingState />;
   }
   if (error) {
-    return <ErrorState message={error} onRetry={onReload} />;
+    return <ErrorState message={error} requestId={requestId} onRetry={onReload} />;
   }
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
-      <Button onClick={() => void hang()}>挂已有资产</Button>
+      <Button onClick={() => void hang().catch(err => notify.error(err))}>{t('console.assets.assign')}</Button>
       {items.length === 0 ? (
-        <Empty description="这个节点下还没有资产" />
+        <Empty description={t('console.assets.noAssets')} />
       ) : (
         <Table
           rowKey="id"
           dataSource={items}
           pagination={false}
           columns={[
-            { title: '资产', dataIndex: 'name' },
-            { title: '地址', dataIndex: 'address' },
+            { title: t('common.table.asset'), dataIndex: 'name' },
+            { title: t('workspace.assets.address'), dataIndex: 'address' },
             {
-              title: '所属网域',
+              title: t('console.assets.zone'),
               render: (_: unknown, record: TreeAsset) => zoneName(record.zone_id)
             },
             {
-              title: '操作',
+              title: t('common.table.action'),
               render: (_: unknown, record: TreeAsset) => (
                 <Space>
                   <Button type="link" onClick={() => openEdit(record)}>
-                    编辑
+                    {t('common.actions.edit')}
                   </Button>
                   <Button type="link" onClick={() => onWhoCanConnect(record.id)}>
-                    谁能连
+                    {t('console.assets.access')}
                   </Button>
-                  <Button type="link" onClick={() => void ungroup(record.id)}>
-                    移出
+                  <Button type="link" onClick={() => void ungroup(record.id).catch(err => notify.error(err))}>
+                    {t('common.actions.remove')}
                   </Button>
                 </Space>
               )
@@ -142,7 +144,7 @@ export function DirectAssetsTab({
         />
       )}
       <Modal
-        title="编辑资产"
+        title={t('console.assets.edit')}
         open={editOpen}
         onCancel={() => setEditOpen(false)}
         onOk={() => editForm.submit()}
@@ -159,18 +161,18 @@ export function DirectAssetsTab({
               await api.patch(`/api/v1/assets/${editing.id}`, {
                 zone_id: values.zone_id ?? null
               });
-              notify.success('已保存');
+              notify.success(t('console.assets.saved'));
               setEditOpen(false);
               onReload();
             } catch (err) {
-              notify.error(getErrorMessage(err));
+              notify.error(err);
             }
           }}
         >
-          <Form.Item label="所属网域" name="zone_id">
+          <Form.Item label={t('console.assets.zone')} name="zone_id">
             <Select
               allowClear
-              placeholder="直连"
+              placeholder={t('console.assets.directConnection')}
               options={(zones.data?.items ?? []).map((item) => ({
                 value: item.id,
                 label: item.name

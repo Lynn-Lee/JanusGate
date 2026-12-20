@@ -105,6 +105,7 @@ describe('ZonePanels', () => {
     await userEvent.click(within(row).getByRole('button', { name: '删除' }));
     const confirmTexts = await screen.findAllByText('确定删除这个网域？资产上的所属网域会清空。');
     const confirm = confirmTexts[confirmTexts.length - 1].closest('.ant-modal') as HTMLElement;
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '不再使用');
     await userEvent.click(within(confirm).getByRole('button', { name: /删\s*除/ }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/zones/8') && call.method === 'DELETE')).toBe(true);

@@ -1,466 +1,266 @@
-import { LockOutlined, UserOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Form, Input, Space, Typography } from 'antd';
+import { AuditOutlined, KeyOutlined, LockOutlined, SafetyCertificateOutlined, SafetyOutlined, UsbOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, Button, Divider, Form, Input } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { version } from '../../package.json';
 import type { ApiError } from '../api/client';
-import { useEffect, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { useAuth, type SecurityKeyAssertion, type SecurityKeyLoginOptions } from '../auth/AuthContext';
-import { requestSecurityKeyAssertion } from '../auth/webauthn';
+import { useAuth, type SecurityKeyLoginOptions } from '../auth/AuthContext';
+import { requestSecurityKeyAssertion, WebAuthnCancelled } from '../auth/webauthn';
+import { PreferenceControls } from '../components/shell/PreferenceControls';
+import { useI18n, type TranslationKey } from '../i18n';
+import { errorText } from '../i18n/errors';
+import { BrandLogo, RequestId } from '../ui';
 
-type OidcLoginOption = {
-  enabled: boolean;
-  display_name: string;
-};
+const AUTH_ERROR_CODE_MAP = new Map<string, TranslationKey>([
+  ['sso_failed', 'errors.auth.ssoFailed'], ['sso_cancelled', 'errors.auth.ssoCancelled'],
+  ['account_disabled', 'errors.auth.disabled'], ['rate_limited', 'errors.auth.rateLimited'],
+  ['session_expired', 'errors.auth.expired']
+]);
+const providers = ['oidc', 'saml', 'oauth2', 'cas'] as const;
+type Provider = typeof providers[number];
+type LoginOption = { enabled: boolean; display_name: string; provider: Provider };
+type Review = { username: string; token?: string; canApply: boolean; submitted: boolean };
+type Failure = { key?: TranslationKey; apiError?: Partial<ApiError>; requestId?: string };
 
-type OAuth2LoginOption = OidcLoginOption;
-
-const LOGIN_RATE_LIMIT_MESSAGE = '尝试过于频繁，请稍后再试';
-
-function loginRateLimitMessage(err: unknown): string | null {
-  const apiErr = err as ApiError;
-  if (apiErr?.status === 429) return LOGIN_RATE_LIMIT_MESSAGE;
-  return null;
+function loginError(error: unknown): Failure {
+  const err = error as Partial<ApiError>;
+  const key = err?.status === 429 ? 'errors.auth.rateLimited'
+    : err?.code === 'INVALID_CREDENTIALS' ? 'errors.auth.credentials'
+    : AUTH_ERROR_CODE_MAP.get(err?.code?.toLowerCase() ?? '');
+  return { key, requestId: err?.requestId, apiError: err?.status ? err : undefined };
 }
 
-export function LoginPage() {
-  const {
-    login,
-    verifyTwoFa,
-    prepareSecurityKeyLogin,
-    completeSecurityKeyLogin,
-    cancelTwoFa,
-    completeOidcTicket,
-    completeOAuth2Ticket,
-    completeCasTicket,
-    completeSamlTicket,
-    pendingTwoFa,
-    mfaMethod,
-    isAuthenticated,
-    api
-  } = useAuth();
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [error, setError] = useState('');
-  const [loginReview, setLoginReview] = useState<{
-    message: string;
-    subtitle?: string;
-    canApply: boolean;
-    username: string;
-    password: string;
-  } | null>(null);
-  const [applyLoading, setApplyLoading] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [oidcOption, setOidcOption] = useState<OidcLoginOption | null>(null);
-  const [oauth2Option, setOauth2Option] = useState<OAuth2LoginOption | null>(null);
-  const [casOption, setCasOption] = useState<OAuth2LoginOption | null>(null);
-  const [samlOption, setSamlOption] = useState<OAuth2LoginOption | null>(null);
-  const [form] = Form.useForm();
-
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([
-      api.get<OidcLoginOption>('/api/v1/auth/oidc/login-options').catch(() => ({ enabled: false, display_name: '' })),
-      api.get<OAuth2LoginOption>('/api/v1/auth/oauth2/login-options').catch(() => ({ enabled: false, display_name: '' })),
-      api.get<OAuth2LoginOption>('/api/v1/auth/cas/login-options').catch(() => ({ enabled: false, display_name: '' })),
-      api.get<OAuth2LoginOption>('/api/v1/auth/saml/login-options').catch(() => ({ enabled: false, display_name: '' }))
-    ]).then(([oidc, oauth2, cas, saml]) => {
-      if (!cancelled) {
-        setOidcOption(oidc);
-        setOauth2Option(oauth2);
-        setCasOption(cas);
-        setSamlOption(saml);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [api]);
-
-  useEffect(() => {
-    const ticket = searchParams.get('ticket');
-    const authError = searchParams.get('error');
-    if (authError) {
-      setError(authError);
-      setSearchParams({}, { replace: true });
-      return;
-    }
-    if (!ticket || isAuthenticated || pendingTwoFa) {
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setError('');
-    const providerParam = searchParams.get('provider');
-    const completeTicket =
-      providerParam === 'oauth2'
-        ? completeOAuth2Ticket
-        : providerParam === 'cas'
-          ? completeCasTicket
-          : providerParam === 'saml'
-            ? completeSamlTicket
-            : completeOidcTicket;
-    completeTicket(ticket)
-      .then((result) => {
-        if (cancelled) {
-          return;
-        }
-        setSearchParams({}, { replace: true });
-        if (result.status === 'authenticated') {
-          navigate('/assets');
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : '无法登录');
-          setSearchParams({}, { replace: true });
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [completeCasTicket, completeOAuth2Ticket, completeOidcTicket, completeSamlTicket, isAuthenticated, navigate, pendingTwoFa, searchParams, setSearchParams]);
-
-  if (isAuthenticated) {
-    return <Navigate to="/assets" replace />;
-  }
-
-  const showOidcButton = Boolean(oidcOption?.enabled && oidcOption.display_name);
-  const showOAuth2Button = Boolean(oauth2Option?.enabled && oauth2Option.display_name);
-  const showCasButton = Boolean(casOption?.enabled && casOption.display_name);
-  const showSamlButton = Boolean(samlOption?.enabled && samlOption.display_name);
-
+function LoginBrand() {
+  const { t } = useI18n();
   return (
-    <main className="jg-login-page">
-      <Card className="jg-login-card">
-        <Typography.Title level={2}>登录 JanusGate</Typography.Title>
-        {pendingTwoFa && mfaMethod === 'security_key' ? null : (
-          <Typography.Paragraph type="secondary">
-            {pendingTwoFa
-              ? mfaMethod === 'email'
-                ? '账号已完成密码校验，请输入刚刚发到邮箱的 6 位验证码。'
-                : mfaMethod === 'sms'
-                  ? '账号已完成密码校验，请输入刚刚发到手机的 6 位验证码。'
-                  : '账号已完成密码校验，请输入认证器中的 6 位动态验证码。'
-              : '进入 JanusGate 控制台，完成 JIT 申请、审批、会话和审计闭环。'}
-          </Typography.Paragraph>
-        )}
-        {error ? <Alert showIcon role="alert" type="error" message={error} className="jg-block" /> : null}
-        {loading ? (
-          <div role="status" className="jg-visually-hidden">
-            正在登录…
-          </div>
-        ) : null}
-        {loginReview ? (
-          <Alert
-            showIcon
-            type="warning"
-            className="jg-block"
-            message={loginReview.message}
-            description={
-              <Space direction="vertical" style={{ width: '100%' }}>
-                {loginReview.subtitle ? <span>{loginReview.subtitle}</span> : null}
-                {loginReview.canApply ? (
-                  <Button
-                    type="primary"
-                    loading={applyLoading}
-                    onClick={async () => {
-                      setApplyLoading(true);
-                      try {
-                        const result = await api.post<{
-                          message?: string;
-                          subtitle?: string;
-                          reused?: boolean;
-                        }>('/api/v1/auth/login-requests', {
-                          username: loginReview.username,
-                          password: loginReview.password
-                        });
-                        setLoginReview({
-                          ...loginReview,
-                          message: result.message || '登录待复核',
-                          subtitle: result.subtitle || (result.reused ? '已有待审申请' : '')
-                        });
-                      } catch (err) {
-                        setError(loginRateLimitMessage(err) ?? (err instanceof Error ? err.message : '申请失败'));
-                      } finally {
-                        setApplyLoading(false);
-                      }
-                    }}
-                  >
-                    申请登录
-                  </Button>
-                ) : null}
-              </Space>
-            }
-          />
-        ) : null}
-        {pendingTwoFa && mfaMethod === 'security_key' ? (
-          <SecurityKeyLoginStep
-            prepare={prepareSecurityKeyLogin}
-            complete={completeSecurityKeyLogin}
-            onBack={() => {
-              cancelTwoFa();
-              setError('');
-            }}
-            onSuccess={() => navigate('/assets')}
-          />
-        ) : pendingTwoFa ? (
-          <Form
-            layout="vertical"
-            onFinish={async (values: { totpCode: string }) => {
-              setError('');
-              setLoading(true);
-              try {
-                await verifyTwoFa(values.totpCode);
-                navigate('/assets');
-              } catch (err) {
-                setError(loginRateLimitMessage(err) ?? (err instanceof Error ? err.message : 'MFA 验证失败'));
-              } finally {
-                setLoading(false);
-              }
-            }}
-          >
-            <Typography.Title level={3}>输入 MFA 验证码</Typography.Title>
-            <Form.Item
-              label={
-                mfaMethod === 'email' ? '6 位邮件验证码' : mfaMethod === 'sms' ? '6 位短信验证码' : '6 位 TOTP 验证码'
-              }
-              name="totpCode"
-              rules={[
-                { required: true, message: '请输入 6 位 TOTP 验证码' },
-                { pattern: /^\d{6}$/, message: '验证码必须为 6 位数字' }
-              ]}
-            >
-              <Input prefix={<LockOutlined aria-hidden />} autoComplete="one-time-code" inputMode="numeric" maxLength={6} />
-            </Form.Item>
-            <div className="jg-login-actions">
-              <Button
-                block
-                onClick={() => {
-                  cancelTwoFa();
-                  setError('');
-                }}
-                disabled={loading}
-              >
-                返回账号密码登录
-              </Button>
-              <Button block type="primary" htmlType="submit" size="large" loading={loading} aria-label="验证并登录">
-                验证并登录
-              </Button>
-            </div>
-          </Form>
-        ) : (
-          <>
-            <Form
-              form={form}
-              layout="vertical"
-              onFinish={async (values: { username: string; password: string }) => {
-                setError('');
-                setLoginReview(null);
-                setLoading(true);
-                try {
-                  const result = await login(values.username, values.password);
-                  if (result.status === 'authenticated') {
-                    navigate('/assets');
-                  }
-                } catch (err) {
-                  const apiErr = err as ApiError;
-                  const detail = apiErr?.detail;
-                  const code =
-                    apiErr?.code ||
-                    (detail && typeof detail === 'object' && detail !== null && 'code' in detail
-                      ? String((detail as { code?: string }).code || '')
-                      : '');
-                  if (code === 'LOGIN_REVIEW_REQUIRED') {
-                    const message =
-                      (detail && typeof detail === 'object' && detail !== null && 'message' in detail
-                        ? String((detail as { message?: string }).message || '')
-                        : '') ||
-                      apiErr.message ||
-                      '登录待复核';
-                    const reused =
-                      detail && typeof detail === 'object' && detail !== null && 'reused' in detail
-                        ? Boolean((detail as { reused?: boolean }).reused)
-                        : false;
-                    setLoginReview({
-                      message,
-                      subtitle: reused ? '已有待审申请' : '',
-                      canApply: true,
-                      username: values.username,
-                      password: values.password
-                    });
-                    setError('');
-                  } else {
-                    setError(loginRateLimitMessage(err) ?? (err instanceof Error ? err.message : '登录失败'));
-                  }
-                } finally {
-                  setLoading(false);
-                }
-              }}
-            >
-              <Form.Item label="用户名 / 邮箱" name="username" rules={[{ required: true, message: '请输入用户名或邮箱' }]}>
-                <Input prefix={<UserOutlined aria-hidden />} autoComplete="username" />
-              </Form.Item>
-              <Form.Item label="密码" name="password" rules={[{ required: true, message: '请输入密码' }]}>
-                <Input.Password prefix={<LockOutlined aria-hidden />} autoComplete="current-password" />
-              </Form.Item>
-              <Button block type="primary" htmlType="submit" size="large" loading={loading} aria-label="登录">
-                登录
-              </Button>
-            </Form>
-            {showOidcButton ? (
-              <Button
-                block
-                size="large"
-                className="jg-block"
-                style={{ marginTop: 16 }}
-                loading={loading}
-                aria-label={`用 ${oidcOption?.display_name} 登录`}
-                onClick={() => {
-                  window.location.assign('/api/v1/auth/oidc/start?next=/assets');
-                }}
-              >
-                {`用 ${oidcOption?.display_name} 登录`}
-              </Button>
-            ) : null}
-            <Button
-              block
-              size="large"
-              className="jg-block"
-              style={{ marginTop: 16 }}
-              loading={loading}
-              aria-label="使用通行密钥"
-              onClick={() => {
-                const username = String(form.getFieldValue('username') || '');
-                if (!username) {
-                  setError('请先输入用户名');
-                  return;
-                }
-                if (!('PublicKeyCredential' in window)) {
-                  setError('当前浏览器不能使用通行密钥');
-                  return;
-                }
-                setError('请在支持通行密钥的浏览器中完成验证');
-              }}
-            >
-              使用通行密钥
-            </Button>
-            {showCasButton ? (
-              <Button
-                block
-                size="large"
-                className="jg-block"
-                style={{ marginTop: 16 }}
-                loading={loading}
-                aria-label={`用 ${casOption?.display_name} 登录`}
-                onClick={() => {
-                  window.location.assign('/api/v1/auth/cas/start?next=/assets');
-                }}
-              >
-                {`用 ${casOption?.display_name} 登录`}
-              </Button>
-            ) : null}
-            {showSamlButton ? (
-              <Button
-                block
-                size="large"
-                className="jg-block"
-                style={{ marginTop: 16 }}
-                loading={loading}
-                aria-label={`用 ${samlOption?.display_name} 登录`}
-                onClick={() => {
-                  window.location.assign('/api/v1/auth/saml/start?next=/assets');
-                }}
-              >
-                {`用 ${samlOption?.display_name} 登录`}
-              </Button>
-            ) : null}
-            {showOAuth2Button ? (
-              <Button
-                block
-                size="large"
-                className="jg-block"
-                style={{ marginTop: 16 }}
-                loading={loading}
-                aria-label={`用 ${oauth2Option?.display_name} 登录`}
-                onClick={() => {
-                  window.location.assign('/api/v1/auth/oauth2/start?next=/assets');
-                }}
-              >
-                {`用 ${oauth2Option?.display_name} 登录`}
-              </Button>
-            ) : null}
-          </>
-        )}
-      </Card>
-    </main>
+    <aside className="jg-login-brand">
+      <BrandLogo size={36} />
+      <div>
+        <h2>{t('auth.brand.title')}</h2>
+        <p>{t('auth.brand.description')}</p>
+        <ul>
+          <li><SafetyCertificateOutlined />{t('auth.brand.approval')}</li>
+          <li><KeyOutlined />{t('auth.brand.vault')}</li>
+          <li><AuditOutlined />{t('auth.brand.audit')}</li>
+        </ul>
+      </div>
+      <small>© {new Date().getFullYear()} JanusGate · v{version}</small>
+      <svg viewBox="0 0 400 460" fill="none" stroke="currentColor" aria-hidden>
+        {[0, 1, 2, 3, 4, 5, 6].map(i => <path key={i}
+          d={`M${20 + i * 16} 460V200a${180 - i * 16} ${180 - i * 16} 0 1 1 ${360 - i * 32} 0v260`} />)}
+      </svg>
+    </aside>
   );
 }
 
-function SecurityKeyLoginStep({
-  prepare,
-  complete,
-  onBack,
-  onSuccess
-}: {
-  prepare: () => Promise<SecurityKeyLoginOptions>;
-  complete: (assertion: SecurityKeyAssertion) => Promise<void>;
-  onBack: () => void;
-  onSuccess: () => void;
-}) {
-  const [failed, setFailed] = useState(false);
-  const [failureMessage, setFailureMessage] = useState('无法登录');
+// 当前服务没有公开的 Passkey 启用声明。只有显式能力声明才能开启该入口。
+export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { passkeyEnabled?: boolean } }) {
+  const { t, locale } = useI18n();
+  const {
+    api, login, verifyTwoFa, pendingTwoFa, mfaMethod, isAuthenticated, cancelTwoFa,
+    prepareSecurityKeyLogin, completeSecurityKeyLogin, completePasskeyLogin,
+    completeOidcTicket, completeOAuth2Ticket, completeCasTicket, completeSamlTicket
+  } = useAuth();
+  const { state } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const [options, setOptions] = useState<LoginOption[]>([]);
+  const [error, setError] = useState<Failure>();
+  const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
+  const [passkey, setPasskey] = useState<'idle' | 'challenging' | 'verifying' | 'cancelled'>('idle');
+  const [form] = Form.useForm<{ username: string; password: string }>();
+  const ticketUsed = useRef<string | null>(null);
+  const next = params.get('next') ?? '/';
+  const destination = /^\/(?![\\/])/.test(next) && !/^\/login(?:[/?#]|$)/.test(next) ? next : '/';
+  const method = mfaMethod === 'email' || mfaMethod === 'sms' ? mfaMethod : 'totp';
+  const keyStep = pendingTwoFa && mfaMethod === 'security_key';
+  const canShowPasskey = authCapabilities.passkeyEnabled === true &&
+    typeof window !== 'undefined' && Boolean(window.PublicKeyCredential);
 
-  const start = async () => {
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all(providers.map(async provider => {
+      try {
+        const data = await api.get<Omit<LoginOption, 'provider'>>(`/api/v1/auth/${provider}/login-options`);
+        return { ...data, provider };
+      } catch {
+        return { enabled: false, display_name: '', provider };
+      }
+    })).then(items => {
+      if (!cancelled) setOptions(items.filter(item => item.enabled && item.display_name));
+    });
+    return () => { cancelled = true; };
+  }, [api]);
+
+  useEffect(() => {
+    const code = params.get('error');
+    const ticket = params.get('ticket');
+    if (code === null && !ticket) return;
+    const clean = () => setParams(destination === '/' ? {} : { next: destination }, { replace: true, state });
+    if (code !== null) {
+      setError({ key: AUTH_ERROR_CODE_MAP.get(code) ?? 'errors.auth.failed' });
+      clean();
+      return;
+    }
+    if (!ticket || ticketUsed.current === ticket || isAuthenticated || pendingTwoFa) return;
+    ticketUsed.current = ticket;
+    const provider = params.get('provider');
+    const exchange = provider === 'saml' ? completeSamlTicket : provider === 'oauth2'
+      ? completeOAuth2Ticket : provider === 'cas' ? completeCasTicket : completeOidcTicket;
+    clean();
     setBusy(true);
-    setFailed(false);
-    setFailureMessage('无法登录');
+    void exchange(ticket).catch(err => setError(loginError(err))).finally(() => setBusy(false));
+  }, [params, setParams, destination, state, completeSamlTicket, completeOAuth2Ticket, completeCasTicket,
+    completeOidcTicket, pendingTwoFa, isAuthenticated]);
+
+  if (isAuthenticated) return <Navigate to={destination} state={state} replace />;
+
+  const run = async (action: () => Promise<unknown>) => {
+    if (busy) return;
+    setError(undefined);
+    setBusy(true);
     try {
-      const options = await prepare();
-      const assertion = await requestSecurityKeyAssertion({
-        challenge: options.challenge,
-        rpId: options.rp_id,
-        allowCredentials: options.allow_credentials,
-        timeoutMs: options.timeout_ms
-      });
-      await complete({
-        challenge_id: options.challenge_id,
-        credential_id: assertion.credential_id,
-        client_data_json: assertion.client_data_json,
-        authenticator_data: assertion.authenticator_data,
-        signature: assertion.signature
-      });
-      onSuccess();
+      await action();
     } catch (err) {
-      setFailureMessage(loginRateLimitMessage(err) ?? '无法登录');
-      setFailed(true);
+      setError(loginError(err));
     } finally {
       setBusy(false);
     }
   };
 
+  const signIn = (values: { username: string; password: string }) => run(async () => {
+    try {
+      await login(values.username, values.password);
+    } catch (err) {
+      const apiError = err as ApiError;
+      const detail = apiError.detail as { code?: string; can_apply?: boolean; review_token?: string; reused?: boolean } | undefined;
+      if (apiError.code !== 'LOGIN_REVIEW_REQUIRED' && detail?.code !== 'LOGIN_REVIEW_REQUIRED') throw err;
+      form.resetFields(['password']);
+      setReview({ username: values.username, token: detail?.review_token,
+        canApply: detail?.can_apply !== false, submitted: detail?.reused === true });
+    }
+  });
+
+  const challenge = (isPasskey: boolean) => run(async () => {
+    const username = form.getFieldValue('username')?.trim();
+    if (isPasskey && !username) {
+      form.setFields([{ name: 'username', errors: [t('auth.passkey.username')] }]);
+      form.getFieldInstance('username')?.focus();
+      return;
+    }
+    if (isPasskey) setPasskey('challenging');
+    try {
+      const options = isPasskey
+        ? await api.post<SecurityKeyLoginOptions>('/api/v1/auth/passkeys/login/options', { username })
+        : await prepareSecurityKeyLogin();
+      const assertion = await requestSecurityKeyAssertion({
+        challenge: options.challenge, rpId: options.rp_id, allowCredentials: options.allow_credentials ?? [],
+        timeoutMs: options.timeout_ms ?? 60000, userVerification: isPasskey ? 'required' : 'discouraged'
+      });
+      const payload = { challenge_id: options.challenge_id, ...assertion };
+      if (isPasskey) {
+        setPasskey('verifying');
+        await completePasskeyLogin(payload);
+        setPasskey('idle');
+      } else await completeSecurityKeyLogin(payload);
+    } catch (err) {
+      if (isPasskey && err instanceof WebAuthnCancelled) {
+        setPasskey('cancelled');
+        return;
+      }
+      setPasskey('idle');
+      throw err;
+    }
+  });
+
+  const back = () => {
+    cancelTwoFa();
+    setReview(undefined);
+    setError(undefined);
+    setPasskey('idle');
+  };
+
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      {failed ? (
-        <>
-          <Alert showIcon role="alert" type="error" message={failureMessage} />
-          <Button autoInsertSpace={false} block onClick={onBack}>
-            返回登录
-          </Button>
-        </>
-      ) : (
-        <>
-          <Typography.Paragraph style={{ marginBottom: 0 }}>请插入 UKey 并按提示操作</Typography.Paragraph>
-          <Button autoInsertSpace={false} block type="primary" size="large" loading={busy} onClick={() => void start()}>
-            验证
-          </Button>
-        </>
-      )}
-      <Typography.Text type="secondary">UKey 丢失？请联系管理员清除后再登录。</Typography.Text>
-    </Space>
+    <main className="jg-login-page">
+      <LoginBrand />
+      <section className="jg-login-panel">
+        <div className="jg-login-controls"><BrandLogo /><PreferenceControls /></div>
+        <div className="jg-login-card">
+          <h1>{keyStep ? t('auth.mfa.keyTitle') : pendingTwoFa ? t(`auth.mfa.${method}Title`) : t('auth.login.title')}</h1>
+          {!review && <p>{keyStep ? <><UsbOutlined /> {t('auth.mfa.keyPrompt')}</>
+            : pendingTwoFa ? t(`auth.mfa.${method}Prompt`) : t('auth.login.subtitle')}</p>}
+          {error && <Alert showIcon role="alert" type="error" className="jg-block"
+            message={error.key ? t(error.key) : error.apiError ? errorText(error.apiError, locale) : t('errors.auth.failed')}
+            description={error.requestId && <RequestId value={error.requestId} />} />}
+          {busy && <span role="status" className="jg-visually-hidden">{t('auth.login.loading')}</span>}
+          {review ? (
+            <div className="jg-stack-md">
+              <Alert showIcon type={review.submitted ? 'info' : 'warning'}
+                message={t(review.submitted ? 'auth.review.submitted' : 'auth.review.title')} />
+              {!review.submitted && review.canApply && (
+                <Form layout="vertical" size="large" disabled={busy} clearOnDestroy
+                  onFinish={({ password }) => run(async () => {
+                    await api.post('/api/v1/auth/login-requests', review.token
+                      ? { review_token: review.token } : { username: review.username, password });
+                    setReview({ ...review, token: undefined, submitted: true });
+                  })}>
+                  {!review.token && <Form.Item name="password" label={t('auth.review.password')}
+                    rules={[{ required: true, message: t('auth.login.enterPassword') }]}>
+                    <Input.Password autoComplete="current-password" />
+                  </Form.Item>}
+                  <Button block type="primary" htmlType="submit" loading={busy}>{t('auth.review.submit')}</Button>
+                </Form>
+              )}
+              <Button size="large" disabled={busy} onClick={back}>{t('auth.review.back')}</Button>
+            </div>
+          ) : keyStep ? (
+            <div className="jg-stack-md">
+              <Button size="large" type="primary" loading={busy} onClick={() => challenge(false)}>{t('auth.mfa.keyStart')}</Button>
+              <Button size="large" disabled={busy} onClick={back}>{t('auth.login.back')}</Button>
+              <small>{t('auth.mfa.keyHelp')}</small>
+            </div>
+          ) : pendingTwoFa ? (
+            <Form key="mfa" layout="vertical" size="large" disabled={busy}
+              onFinish={({ code }) => run(() => verifyTwoFa(code))}>
+              <Form.Item label={t(`auth.mfa.${method}Label`)} name="code"
+                rules={[{ required: true, pattern: /^\d{6}$/, message: t(`auth.mfa.${method}Error`) }]}>
+                <Input prefix={<LockOutlined aria-hidden />} autoComplete="one-time-code" inputMode="numeric" maxLength={6} />
+              </Form.Item>
+              <div className="jg-stack-sm">
+                <Button type="primary" htmlType="submit" loading={busy}>{t('auth.login.verify')}</Button>
+                <Button onClick={back}>{t('auth.login.back')}</Button>
+              </div>
+            </Form>
+          ) : (
+            <>
+              <Form key="login" form={form} clearOnDestroy layout="vertical" size="large" disabled={busy} onFinish={signIn}>
+                <Form.Item label={t('auth.login.username')} name="username" rules={[{ required: true, message: t('auth.login.enterUsername') }]}>
+                  <Input prefix={<UserOutlined aria-hidden />} autoComplete="username" />
+                </Form.Item>
+                <Form.Item label={t('auth.login.password')} name="password" rules={[{ required: true, message: t('auth.login.enterPassword') }]}>
+                  <Input.Password prefix={<LockOutlined aria-hidden />} autoComplete="current-password" />
+                </Form.Item>
+                <Button block type="primary" htmlType="submit" loading={busy && passkey !== 'challenging' && passkey !== 'verifying'}
+                  aria-label={t('auth.login.submit')}>{t('auth.login.submit')}</Button>
+              </Form>
+              {!!options.length && <Divider plain>{t('auth.login.sso')}</Divider>}
+              <div className="jg-sso">
+                {canShowPasskey && <Button size="large" block icon={<KeyOutlined />} disabled={busy}
+                  loading={passkey === 'challenging' || passkey === 'verifying'}
+                  onClick={() => challenge(true)}>{t('auth.passkey.submit')}</Button>}
+                {passkey === 'cancelled' && <small>{t('auth.passkey.cancelled')}</small>}
+                {options.map(({ provider, display_name }) => (
+                  <Button size="large" block key={provider} icon={<SafetyOutlined aria-hidden />} disabled={busy}
+                    onClick={() => window.location.assign(`/api/v1/auth/${provider}/start?next=${encodeURIComponent(destination)}`)}>
+                    {t('auth.login.provider', { name: display_name })}
+                  </Button>
+                ))}
+                {authCapabilities.passkeyEnabled === true && !canShowPasskey && <small>{t('auth.passkey.unsupported')}</small>}
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+    </main>
   );
 }

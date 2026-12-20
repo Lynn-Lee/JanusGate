@@ -1,10 +1,13 @@
-import { Button, Card, Empty, Form, Input, Modal, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { useI18n } from '../../i18n';
+import { StatusBadge } from '../../ui';
+import { useConfirm } from '../../hooks/useConfirm';
+import { Button, Card, Empty, Form, Input, Modal, Select, Space, Switch, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { UserSelect } from '../../components/UserSelect';
 import { ErrorState, LoadingState } from '../../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiMessage } from '../pageUtils';
 import type { ListResponse, UserGroup } from '../types';
 
 type RoleOption = {
@@ -21,7 +24,9 @@ type FormValues = {
 };
 
 export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
+  const { t } = useI18n();
   const { api } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const groups = useApiData(() => api.get<ListResponse<UserGroup>>('/api/v1/user-groups/'), []);
   const roles = useApiData(() => api.get<ListResponse<RoleOption>>('/api/v1/roles/'), []);
@@ -48,14 +53,13 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (group: UserGroup) => {
-    Modal.confirm({
-      title: '确定删除这个用户组？该组上的资产授权将移除；成员账号保留。',
-      okText: '删除',
-      okType: 'danger',
-      cancelText: '取消',
-      onOk: async () => {
+    void confirmLocal({
+      title: t('console.users.deleteGroup'),
+      description: group.name,
+      okText: t('common.actions.delete'),
+      onConfirm: async () => {
         await api.delete(`/api/v1/user-groups/${group.id}`);
-        messages.success('已删除');
+        messages.success(t('console.settings.deleted'));
         groups.reload();
       }
     });
@@ -63,39 +67,39 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
 
   const roleSummary = (group: UserGroup): string => {
     if (!group.roles?.length) {
-      return '未绑角色';
+      return t('console.users.noRole');
     }
-    return group.roles.map((role) => role.display_name || role.name).join('、');
+    return group.roles.map((role) => role.display_name || role.name).join(t('common.table.separator'));
   };
 
   const columns: ColumnsType<UserGroup> = [
-    { title: '名称', dataIndex: 'name' },
+    { title: t('common.table.name'), dataIndex: 'name' },
     {
-      title: '成员',
+      title: t('console.users.members'),
       dataIndex: 'member_count',
       render: (count: number) => `${count}`
     },
     {
-      title: '角色',
+      title: t('console.users.role'),
       render: (_: unknown, record: UserGroup) => roleSummary(record)
     },
     {
-      title: '状态',
+      title: t('common.table.status'),
       dataIndex: 'enabled',
       render: (enabled: boolean) =>
-        enabled ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>
+        <StatusBadge status={enabled ? 'on' : 'off'} />
     },
     ...(canWrite
       ? [
           {
-            title: '操作',
+            title: t('common.table.action'),
             render: (_: unknown, record: UserGroup) => (
               <Space>
                 <Button type="link" onClick={() => openEdit(record)}>
-                  编辑
+                  {t('common.actions.edit')}
                 </Button>
                 <Button type="link" danger onClick={() => confirmDelete(record)}>
-                  删除
+                  {t('common.actions.delete')}
                 </Button>
               </Space>
             )
@@ -109,25 +113,25 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
   return (
     <>
       <Card
-        title="用户组"
+        title={t('console.assets.group')}
         extra={
           canWrite ? (
             <Button type="primary" onClick={openCreate}>
-              创建用户组
+              {t('console.users.createGroup')}
             </Button>
           ) : null
         }
       >
         <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-          组内用户经由组获得绑定角色与资产授权；停用后授权保留但立即无效。
+          {t('console.users.groupHint')}
         </Typography.Paragraph>
         {groups.loading ? <LoadingState /> : null}
-        {groups.error ? <ErrorState message={groups.error} onRetry={groups.reload} /> : null}
+        {groups.error ? <ErrorState message={groups.error} requestId={groups.requestId} onRetry={groups.reload} /> : null}
         {!groups.loading && !groups.error && items.length === 0 ? (
-          <Empty description="还没有用户组">
+          <Empty description={t('console.users.noGroups')}>
             {canWrite ? (
               <Button type="primary" onClick={openCreate}>
-                创建用户组
+                {t('console.users.createGroup')}
               </Button>
             ) : null}
           </Empty>
@@ -138,7 +142,7 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
       </Card>
 
       <Modal
-        title={editing ? '编辑用户组' : '创建用户组'}
+        title={editing ? t('console.users.editGroup') : t('console.users.createGroup')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
@@ -155,38 +159,48 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
               member_ids: (values.member_ids ?? []).map((id) => Number(id)),
               role_ids: values.role_ids ?? []
             };
-            try {
+            const save = async () => {
               if (editing) {
                 await api.patch(`/api/v1/user-groups/${editing.id}`, payload);
               } else {
                 await api.post('/api/v1/user-groups/', payload);
               }
               setOpen(false);
-              messages.success('已保存');
+              messages.success(t('console.settings.saved'));
               groups.reload();
+            };
+            if (editing && ((editing.enabled && !payload.enabled) ||
+              editing.member_ids?.some(id => !payload.member_ids.includes(Number(id))) ||
+              editing.role_ids?.some(id => !payload.role_ids.includes(id)))) {
+              void confirmLocal({ title: t('console.users.changeGroup'), description: editing.name,
+                impacts: [t('console.users.impact')], onConfirm: save });
+              return;
+            }
+            try {
+              await save();
             } catch (error) {
-              messages.error(getErrorMessage(error));
+              messages.error(error);
             }
           }}
         >
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
-            <Input placeholder="用户组名称" />
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
+            <Input placeholder={t('console.users.groupName')} />
           </Form.Item>
-          <Form.Item label="启用" name="enabled" valuePropName="checked" initialValue={true}>
-            <Switch checkedChildren="启用" unCheckedChildren="停用" />
+          <Form.Item label={t('console.jobs.enabled')} name="enabled" valuePropName="checked" initialValue={true}>
+            <Switch checkedChildren={t('console.jobs.enabled')} unCheckedChildren={t('console.jobs.disabled')} />
           </Form.Item>
-          <Form.Item label="成员" name="member_ids">
-            <UserSelect mode="multiple" placeholder="可空，多选成员" />
+          <Form.Item label={t('console.users.members')} name="member_ids">
+            <UserSelect mode="multiple" placeholder={t('console.users.selectMembers')} />
           </Form.Item>
           <Form.Item
-            label="角色"
+            label={t('console.users.role')}
             name="role_ids"
-            extra="组内用户经由组获得这些角色"
+            extra={t('console.users.roleHint')}
           >
             <Select
               mode="multiple"
               allowClear
-              placeholder="可空，多选角色"
+              placeholder={t('console.users.selectRoles')}
               options={(roles.data?.items ?? []).map((role) => ({
                 value: role.id,
                 label: role.display_name || role.name

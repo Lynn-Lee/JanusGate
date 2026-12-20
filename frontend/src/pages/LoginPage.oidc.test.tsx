@@ -32,7 +32,7 @@ describe('LoginPage OIDC button', () => {
       })
     );
     renderLogin();
-    expect(await screen.findByRole('button', { name: '用 公司 IdP 登录' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '使用 公司 IdP 登录' })).toBeInTheDocument();
   });
 
   it('hides OIDC button when incomplete / disabled', async () => {
@@ -49,7 +49,7 @@ describe('LoginPage OIDC button', () => {
     renderLogin();
     expect(await screen.findByRole('heading', { name: '登录 JanusGate' })).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /用 .+ 登录/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /使用 .+ 登录/ })).not.toBeInTheDocument();
     });
   });
 });

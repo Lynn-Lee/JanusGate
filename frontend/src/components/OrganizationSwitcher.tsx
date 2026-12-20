@@ -1,3 +1,5 @@
+import { ApartmentOutlined } from '@ant-design/icons';
+import { useI18n } from '../i18n';
 import { Select, Typography } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
@@ -7,6 +9,7 @@ import { useAuth } from '../auth/AuthContext';
 // 重挂载内容触发页面数据刷新。单个组织时禁用切换，无可访问组织时不渲染。
 // 错误 role="alert"、加载 role="status"，切换器可访问名称 aria-label="切换当前组织"。
 export function OrganizationSwitcher() {
+  const { t } = useI18n();
   const { user, switchOrganization } = useAuth();
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState('');
@@ -28,7 +31,7 @@ export function OrganizationSwitcher() {
     setError('');
     switchOrganization(value)
       .catch(() => {
-        setError('组织切换失败，请稍后重试');
+        setError(t('nav.org.failed'));
       })
       .finally(() => {
         setSwitching(false);
@@ -38,21 +41,21 @@ export function OrganizationSwitcher() {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
       <Select
-        aria-label="切换当前组织"
-        size="small"
-        style={{ minWidth: 160 }}
+        aria-label={t('nav.org.switch')}
+        prefix={<ApartmentOutlined />}
+        className="jg-org"
         value={active ?? undefined}
         options={options}
         loading={switching}
         // 单组织且已激活该组织时禁用；单组织但无激活组织（如仅绑定可达、归属为空）
         // 仍允许选择切换到该组织；多组织始终可切换。
         disabled={switching || (organizations.length <= 1 && active !== null)}
-        placeholder="无激活组织"
+        placeholder={t('nav.org.none')}
         onChange={handleChange}
       />
       {switching && (
         <span role="status" className="jg-visually-hidden">
-          正在切换组织…
+          {t('nav.org.switching')}
         </span>
       )}
       {error && (

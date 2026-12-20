@@ -37,7 +37,7 @@ test.describe('C-7 安全头/CSP 下的静态资源加载', () => {
     expect(backgroundColor).not.toBe('');
 
     await loginThroughUi(page);
-    await expect(page.getByRole('heading', { name: '资产列表' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 
     // 脚本/CSS 等静态资源全部加载，且无 CSP 拦截或致命 JS 错误。
     // 未登录时初始 cookie 刷新按契约返回 401，属于预期 API 应答而非静态资源故障。

@@ -26,6 +26,7 @@ export type RegistrationPayload = AssertionPayload & {
 };
 
 type AssertionOptions = {
+  userVerification?: UserVerificationRequirement;
   challenge: string;
   rpId: string;
   allowCredentials: PublicKeyDescriptor[];
@@ -82,7 +83,7 @@ export async function requestSecurityKeyAssertion(options: AssertionOptions): Pr
           type: 'public-key',
           id: b64urlToBuffer(item.id)
         })),
-        userVerification: 'discouraged',
+        userVerification: options.userVerification ?? 'discouraged',
         timeout: options.timeoutMs
       },
       signal: options.signal

@@ -1,6 +1,8 @@
-import { Button, Input, Modal, Select, Space, Tabs, Typography } from 'antd';
+import { useI18n } from '../../i18n';
+import { useConfirm } from '../../hooks/useConfirm';
+import { Button, Input, Select, Space, Tabs, Typography } from 'antd';
 import { useAuth } from '../../auth/AuthContext';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData } from '../pageUtils';
 import type { AssetGrant, AssetNode, ConnectImpact, TreeAsset } from '../types';
 import { impactCopy } from './treeUtils';
 import { CreateNodeButton } from './CreateNodeButton';
@@ -24,8 +26,9 @@ export function NodeWorkspace({
   onFocusAsset: (id: number | null) => void;
   onTreeChanged: () => void;
 }) {
+  const { confirm, confirmLocal } = useConfirm();
+  const { t } = useI18n();
   const { api } = useAuth();
-  const notify = useApiMessage();
   const assets = useApiData(
     () => api.get<{ items: TreeAsset[] }>(`/api/v1/asset-nodes/${node.id}/assets`),
     [node.id]
@@ -38,11 +41,12 @@ export function NodeWorkspace({
 
   const rename = () => {
     let name = node.name;
-    Modal.confirm({
-      title: '重命名',
-      content: <Input defaultValue={node.name} onChange={(event) => { name = event.target.value; }} />,
-      onOk: async () => {
-        await api.patch(`/api/v1/asset-nodes/${node.id}`, { name });
+    void confirm({
+      title: t('console.assets.rename'),
+      description: <Input defaultValue={node.name} onChange={(event) => { name = event.target.value; }} />,
+      onConfirm: async () => {
+        if (!name.trim()) throw new Error(t('console.assets.nameRequired'));
+        await api.patch(`/api/v1/asset-nodes/${node.id}`, { name: name.trim() });
         onTreeChanged();
       }
     });
@@ -53,9 +57,9 @@ export function NodeWorkspace({
       .filter((item) => item.id !== node.id && !item.ancestor_ids.includes(node.id))
       .map((item) => ({ value: item.id, label: item.name }));
     let parentId = options[0]?.value as string | undefined;
-    Modal.confirm({
-      title: '移动到…',
-      content: (
+    void confirm({
+      title: t('console.assets.move'),
+      description: (
         <Select
           style={{ width: '100%' }}
           defaultValue={parentId}
@@ -65,37 +69,33 @@ export function NodeWorkspace({
           }}
         />
       ),
-      onOk: async () => {
+      onConfirm: async () => {
         if (!parentId) {
           return;
         }
         const impact = await api.get<ConnectImpact>(
           `/api/v1/asset-nodes/${node.id}/move-impact?parent_id=${encodeURIComponent(parentId)}`
         );
-        await new Promise<void>((resolve, reject) => {
-          Modal.confirm({
-            title: '确认移动',
-            content: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact)}</pre>,
-            onOk: async () => {
-              await api.post(`/api/v1/asset-nodes/${node.id}/move`, { parent_id: parentId });
-              onTreeChanged();
-              resolve();
-            },
-            onCancel: () => reject(new Error('cancelled'))
-          });
-        }).catch(() => undefined);
+        void confirmLocal({
+          title: t('console.assets.confirmMove'),
+          description: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact, t)}</pre>,
+          onConfirm: async () => {
+            await api.post(`/api/v1/asset-nodes/${node.id}/move`, { parent_id: parentId });
+            onTreeChanged();
+          }
+        });
       }
     });
   };
 
-  const removeNode = async () => {
-    try {
+  const removeNode = () => confirmLocal({
+    title: t('console.assets.delete'), severity: 'critical', requireMatchText: node.name,
+    description: t('console.assets.deleteImpact', { name: node.name }), okText: t('common.actions.delete'),
+    onConfirm: async () => {
       await api.delete(`/api/v1/asset-nodes/${node.id}`);
       onTreeChanged();
-    } catch (error) {
-      notify.error(getErrorMessage(error));
     }
-  };
+  });
 
   return (
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
@@ -103,11 +103,11 @@ export function NodeWorkspace({
         <Typography.Title level={4} style={{ margin: 0 }}>
           {node.name}
         </Typography.Title>
-        <CreateNodeButton parentId={node.id} onDone={onTreeChanged} label="创建子节点" />
-        <Button onClick={rename}>重命名</Button>
-        <Button onClick={moveTo}>移动到…</Button>
+        <CreateNodeButton parentId={node.id} onDone={onTreeChanged} label={t('console.assets.child')} />
+        <Button onClick={rename}>{t('console.assets.rename')}</Button>
+        <Button onClick={moveTo}>{t('console.assets.move')}</Button>
         <Button danger onClick={() => void removeNode()}>
-          删除
+          {t('common.actions.delete')}
         </Button>
       </Space>
       <Tabs
@@ -121,13 +121,14 @@ export function NodeWorkspace({
         items={[
           {
             key: 'assets',
-            label: '直属资产',
+            label: t('console.assets.direct'),
             children: (
               <DirectAssetsTab
                 node={node}
                 items={assets.data?.items ?? []}
                 loading={assets.loading}
                 error={assets.error}
+                requestId={assets.requestId}
                 onReload={() => {
                   assets.reload();
                   onTreeChanged();
@@ -141,7 +142,7 @@ export function NodeWorkspace({
           },
           {
             key: 'grants',
-            label: '谁能连',
+            label: t('console.assets.access'),
             children: (
               <WhoCanConnectTab
                 node={node}
@@ -149,6 +150,7 @@ export function NodeWorkspace({
                 items={grants.data?.items ?? []}
                 loading={grants.loading}
                 error={grants.error}
+                requestId={grants.requestId}
                 onReload={grants.reload}
               />
             )

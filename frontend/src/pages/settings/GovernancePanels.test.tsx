@@ -1,3 +1,5 @@
+import { PreferencesProvider } from '../../theme/Preferences';
+import { I18nProvider } from '../../i18n';
 import { App as AntApp } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -126,25 +128,14 @@ beforeEach(() => {
 });
 
 describe('GovernancePreferenceCard', () => {
-  it('loads persisted preferences and saves updates via PUT', async () => {
-    const { fetchMock, calls } = installFetch();
-    vi.stubGlobal('fetch', fetchMock);
-    renderWith(<GovernancePreferenceCard />);
-
-    expect(await screen.findByText('深色')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '保存偏好' }));
-
-    await waitFor(() =>
-      expect(
-        calls.some(
-          (call) =>
-            call.method === 'PUT' &&
-            call.url.endsWith('/api/v1/governance/preferences') &&
-            JSON.parse(call.body ?? '{}').items.some((item: { key: string }) => item.key === 'page_size')
-        )
-      ).toBe(true)
-    );
-    expect(await screen.findByText('已保存偏好')).toBeInTheDocument();
+  it('applies local preferences immediately and hides unsupported options', async () => {
+    vi.stubGlobal('fetch', installFetch().fetchMock);
+    renderWith(<I18nProvider><PreferencesProvider><GovernancePreferenceCard /></PreferencesProvider></I18nProvider>);
+    expect(screen.queryByText('每页条数')).toBeNull();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '主题' }));
+    await userEvent.click(await screen.findByText('深色', { selector: '.ant-select-item-option-content' }));
+    expect(localStorage.getItem('jg.theme')).toBe('dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
   });
 });
 
@@ -154,7 +145,8 @@ describe('GovernanceSettingCard', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderWith(<GovernanceSettingCard />);
 
-    expect(await screen.findByDisplayValue('Asia/Shanghai')).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('15')).toBeInTheDocument();
+    expect(screen.queryByText('界面时区')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: '保存系统配置' }));
 
     await waitFor(() =>
@@ -317,7 +309,8 @@ describe('GovernanceLabelPanels', () => {
 
     const row = await screen.findByRole('row', { name: /生产/ });
     await userEvent.click(within(row).getByRole('button', { name: '删除' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    await userEvent.type(await screen.findByLabelText('操作理由'), '不再使用');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /删\s*除/ }));
 
     await waitFor(() =>
       expect(
@@ -347,7 +340,8 @@ describe('GovernanceLabelPanels', () => {
 
     const row = await screen.findByRole('row', { name: /生产/ });
     await userEvent.click(within(row).getByRole('button', { name: '删除' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    await userEvent.type(await screen.findByLabelText('操作理由'), '不再使用');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /删\s*除/ }));
 
     expect(await screen.findByText('LABEL_NOT_FOUND')).toBeInTheDocument();
   });

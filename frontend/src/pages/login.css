@@ -1,0 +1,48 @@
+.jg-login-page { display: grid; grid-template-columns: clamp(420px, 44%, 560px) 1fr; min-height: 100vh; }
+.jg-login-brand {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 48px clamp(40px, 5vw, 72px);
+  border-right: 1px solid var(--jg-border-default);
+  background: #EEF3FA;
+}
+[data-theme='dark'] .jg-login-brand { background: #0E1525; }
+.jg-login-brand > svg { position: absolute; width: 120%; right: -50%; bottom: -15%; color: var(--jg-brand-text); opacity: 0.06; z-index: -1; }
+.jg-login-brand h2, .jg-login-card h1 { margin: 0; font: 600 24px/32px var(--jg-font-sans); letter-spacing: -0.02em; }
+.jg-login-page p { margin: 8px 0 24px; color: var(--jg-text-secondary); }
+.jg-login-brand p { margin-top: 16px; font-size: 15px; line-height: 24px; }
+.jg-login-brand ul { display: grid; gap: 20px; padding: 0; margin: 40px 0; }
+.jg-login-brand li { display: flex; align-items: center; gap: 12px; font-weight: 500; }
+.jg-login-brand .anticon { color: var(--jg-brand-text); font-size: 18px; }
+.jg-login-page small { color: var(--jg-text-tertiary); font-size: 12px; }
+.jg-login-brand small { color: var(--jg-text-secondary); }
+.jg-login-panel { position: relative; display: grid; place-items: center; padding: 88px 16px; }
+.jg-login-controls { position: absolute; top: 24px; right: 24px; left: 24px; justify-content: flex-end; }
+.jg-login-controls .jg-brand { display: none; margin-right: auto; }
+.jg-login-card {
+  width: min(420px, calc(100vw - 32px));
+  padding: 32px;
+  border-radius: var(--jg-radius-lg);
+  background: var(--jg-bg-surface);
+  border: 1px solid var(--jg-border-default);
+  box-shadow: var(--jg-shadow-md);
+}
+.jg-login-card .ant-btn, .jg-login-card .ant-input-affix-wrapper { min-height: 40px; border-radius: 6px; font-size: 14px; }
+.jg-login-card .ant-input-prefix { margin-right: 8px; color: var(--jg-text-tertiary); }
+.jg-login-card .ant-form-item-label > label { font-size: 14px; }
+.jg-sso { display: grid; gap: 10px; }
+.jg-sso .ant-btn { white-space: normal; height: auto; overflow-wrap: anywhere; }
+.jg-login-card form + .jg-sso:not(:empty) { margin-top: 16px; }
+@media (max-width: 1023px) {
+  .jg-login-page { grid-template-columns: minmax(0, 1fr); }
+  .jg-login-brand { display: none; }
+  .jg-login-controls .jg-brand { display: inline-flex; }
+}
+@media (max-width: 420px) {
+  .jg-login-card { padding: 24px; }
+  .jg-login-controls { left: 16px; right: 16px; }
+}

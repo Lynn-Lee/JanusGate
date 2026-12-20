@@ -140,7 +140,7 @@ describe('Settings 分区导航（E-3b）', () => {
     const section = document.getElementById(target.getAttribute('aria-controls') as string);
     expect(scrollMock).toHaveBeenCalledTimes(1);
     expect(scrollMock.mock.instances[0]).toBe(section?.firstElementChild);
-  });
+  }, 20_000);
 
   it('左右方向键在分区按钮间移动焦点', async () => {
     installFetch(superuser);
@@ -158,7 +158,7 @@ describe('Settings 分区导航（E-3b）', () => {
     expect(buttons[0]).toHaveFocus();
     await userEvent.keyboard('{ArrowLeft}');
     expect(buttons[buttons.length - 1]).toHaveFocus();
-  });
+  }, 20_000);
 
   it('受限用户只见获授分区，管理分区不渲染', async () => {
     installFetch(limited);

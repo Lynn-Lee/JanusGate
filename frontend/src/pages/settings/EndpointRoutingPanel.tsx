@@ -1,3 +1,5 @@
+import { useI18n } from '../../i18n';
+import { StatusBadge } from '../../ui';
 import { Button, Card, Form, Input, InputNumber, Modal, Select, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -5,6 +7,7 @@ import { useApiData, useApiMessage } from '../pageUtils';
 import type { ConnectorSummary, Endpoint, EndpointRule, ListResponse } from '../types';
 
 export function EndpointRoutingPanel() {
+  const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
   const endpoints = useApiData(() => api.get<ListResponse<Endpoint>>('/api/v1/endpoints/'), []);
@@ -22,16 +25,16 @@ export function EndpointRoutingPanel() {
 
   return (
     <Card
-      title="连接端点路由"
+      title={t('console.zones.routing')}
       extra={
         <Space>
-          <Button onClick={() => { endpointForm.resetFields(); setEndpointOpen(true); }}>新增端点</Button>
-          <Button type="primary" onClick={() => { ruleForm.resetFields(); setRuleOpen(true); }}>新增路由规则</Button>
+          <Button onClick={() => { endpointForm.resetFields(); setEndpointOpen(true); }}>{t('console.zones.add')}</Button>
+          <Button type="primary" onClick={() => { ruleForm.resetFields(); setRuleOpen(true); }}>{t('console.zones.rule')}</Button>
         </Space>
       }
     >
       <Typography.Paragraph type="secondary">
-        规则按优先级匹配协议、资产和网域；命中但 Connector 不可用时会 fail-closed，不回退到默认连接器。
+        {t('console.zones.hint')}
       </Typography.Paragraph>
       <Table
         rowKey="id"
@@ -40,36 +43,36 @@ export function EndpointRoutingPanel() {
         loading={endpoints.loading || rules.loading}
         dataSource={endpoints.data?.items ?? []}
         columns={[
-          { title: '端点', dataIndex: 'name' },
-          { title: '协议', dataIndex: 'protocol', render: (value: string) => value || '全部' },
+          { title: t('console.zones.endpoint'), dataIndex: 'name' },
+          { title: t('common.table.protocol'), dataIndex: 'protocol', render: (value: string) => value || t('console.zones.all') },
           { title: 'Connector', dataIndex: 'connector_id' },
-          { title: '状态', dataIndex: 'status' },
+          { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="tenancy" status={value} /> },
           {
-            title: '路由规则',
+            title: t('console.zones.rules'),
             render: (_: unknown, endpoint: Endpoint) =>
-              (rules.data?.items ?? []).filter((rule) => rule.endpoint_id === endpoint.id).map((rule) => `${rule.name} (P${rule.priority})`).join('、') || '-'
+              (rules.data?.items ?? []).filter((rule) => rule.endpoint_id === endpoint.id).map((rule) => `${rule.name} (P${rule.priority})`).join(t('common.table.separator')) || '-'
           }
         ]}
       />
-      <Modal title="新增连接端点" open={endpointOpen} onCancel={() => setEndpointOpen(false)} onOk={() => endpointForm.submit()} destroyOnHidden>
+      <Modal title={t('console.zones.newEndpoint')} open={endpointOpen} onCancel={() => setEndpointOpen(false)} onOk={() => endpointForm.submit()} destroyOnHidden>
         <Form
           form={endpointForm}
           layout="vertical"
           onFinish={async (values) => {
             await api.post('/api/v1/endpoints/', values);
             setEndpointOpen(false);
-            messages.success('端点已创建');
+            messages.success(t('console.zones.created'));
             refresh();
           }}
         >
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}><Input /></Form.Item>
-          <Form.Item label="Connector" name="connector_id" rules={[{ required: true, message: '请选择 Connector' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}><Input /></Form.Item>
+          <Form.Item label="Connector" name="connector_id" rules={[{ required: true, message: t('console.zones.connector') }]}>
             <Select options={(connectors.data?.items ?? []).filter((item) => item.status === 'active').map((item) => ({ value: item.id, label: `${item.name}（${item.environment}）` }))} />
           </Form.Item>
-          <Form.Item label="默认协议" name="protocol"><Input placeholder="留空表示全部协议" /></Form.Item>
+          <Form.Item label={t('console.zones.default')} name="protocol"><Input placeholder={t('console.zones.any')} /></Form.Item>
         </Form>
       </Modal>
-      <Modal title="新增端点路由规则" open={ruleOpen} onCancel={() => setRuleOpen(false)} onOk={() => ruleForm.submit()} destroyOnHidden>
+      <Modal title={t('console.zones.newRule')} open={ruleOpen} onCancel={() => setRuleOpen(false)} onOk={() => ruleForm.submit()} destroyOnHidden>
         <Form
           form={ruleForm}
           layout="vertical"
@@ -82,18 +85,18 @@ export function EndpointRoutingPanel() {
               zone_ids: parseIds(values.zone_ids)
             });
             setRuleOpen(false);
-            messages.success('路由规则已创建');
+            messages.success(t('console.zones.ruleCreated'));
             refresh();
           }}
         >
-          <Form.Item label="名称" name="name" rules={[{ required: true, message: '请输入名称' }]}><Input /></Form.Item>
-          <Form.Item label="端点" name="endpoint_id" rules={[{ required: true, message: '请选择端点' }]}>
+          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}><Input /></Form.Item>
+          <Form.Item label={t('console.zones.endpoint')} name="endpoint_id" rules={[{ required: true, message: t('console.zones.select') }]}>
             <Select options={(endpoints.data?.items ?? []).map((item) => ({ value: item.id, label: item.name }))} />
           </Form.Item>
-          <Form.Item label="优先级（小者优先）" name="priority" initialValue={100}><InputNumber min={1} max={1000} /></Form.Item>
-          <Form.Item label="协议" name="protocol"><Input placeholder="留空表示全部协议" /></Form.Item>
-          <Form.Item label="资产 ID（逗号分隔）" name="asset_ids"><Input placeholder="例如：10,11；留空表示不限制" /></Form.Item>
-          <Form.Item label="网域 ID（逗号分隔）" name="zone_ids"><Input placeholder="例如：7；留空表示不限制" /></Form.Item>
+          <Form.Item label={t('console.zones.priority')} name="priority" initialValue={100}><InputNumber min={1} max={1000} /></Form.Item>
+          <Form.Item label={t('common.table.protocol')} name="protocol"><Input placeholder={t('console.zones.any')} /></Form.Item>
+          <Form.Item label={t('console.zones.assetIds')} name="asset_ids"><Input placeholder={t('console.zones.example')} /></Form.Item>
+          <Form.Item label={t('console.zones.ids')} name="zone_ids"><Input placeholder={t('console.zones.zoneExample')} /></Form.Item>
         </Form>
       </Modal>
     </Card>

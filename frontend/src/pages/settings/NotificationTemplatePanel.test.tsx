@@ -173,6 +173,8 @@ describe('NotificationTemplatePanel', () => {
 
     const row = await screen.findByRole('row', { name: /运维模板/ });
     await userEvent.click(within(row).getByRole('button', { name: '停用' }));
+    await userEvent.type(await screen.findByLabelText('操作理由'), '模板停用');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() =>
       expect(
         calls.some(
@@ -186,6 +188,7 @@ describe('NotificationTemplatePanel', () => {
 
     await userEvent.click(within(row).getByRole('button', { name: '删除' }));
     const confirm = await screen.findByRole('dialog', { name: /确定删除这个通知模板/ });
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '不再使用');
     await userEvent.click(within(confirm).getByRole('button', { name: /删\s*除/ }));
     await waitFor(() =>
       expect(

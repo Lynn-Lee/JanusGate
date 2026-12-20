@@ -122,6 +122,7 @@ describe('TicketFlowPanels', () => {
     await userEvent.click(within(modal).getByRole('button', { name: 'OK' }));
 
     expect((await screen.findAllByText('将停用当前启用的同类型审批流')).length).toBeGreaterThan(0);
+    await userEvent.type(screen.getByLabelText('操作理由'), '审批流调整');
     await userEvent.click(screen.getByRole('button', { name: /继\s*续/ }));
 
     await waitFor(() =>
@@ -164,6 +165,7 @@ describe('TicketFlowPanels', () => {
     await userEvent.click(within(row).getByRole('button', { name: '删除' }));
     expect((await screen.findAllByText('确定删除这条审批流？')).length).toBeGreaterThan(0);
     const confirm = screen.getByRole('dialog');
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '不再使用');
     await userEvent.click(within(confirm).getByRole('button', { name: /删\s*除/ }));
 
     await waitFor(() =>

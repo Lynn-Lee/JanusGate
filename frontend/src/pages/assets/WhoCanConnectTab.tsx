@@ -1,4 +1,7 @@
-import { Button, Empty, Modal, Space, Table, Tag } from 'antd';
+import { useI18n } from '../../i18n';
+import { useConfirm } from '../../hooks/useConfirm';
+import { TimeText, StatusBadge } from '../../ui';
+import { Button, Empty, Space, Table } from 'antd';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
@@ -13,6 +16,7 @@ export function WhoCanConnectTab({
   items,
   loading,
   error,
+  requestId,
   onReload
 }: {
   node: AssetNode;
@@ -20,8 +24,11 @@ export function WhoCanConnectTab({
   items: AssetGrant[];
   loading: boolean;
   error: string;
+  requestId?: string;
   onReload: () => void;
 }) {
+  const { confirmLocal } = useConfirm();
+  const { t } = useI18n();
   const { api } = useAuth();
   const [open, setOpen] = useState(false);
   const groups = useApiData(() => api.get<ListResponse<UserGroup>>('/api/v1/user-groups/'), []);
@@ -49,49 +56,41 @@ export function WhoCanConnectTab({
       return {
         text: (
           <Space>
-            <span style={disabled ? { color: 'rgba(0,0,0,0.45)' } : undefined}>{`组 ${name}`}</span>
-            {disabled ? <Tag>已停用</Tag> : null}
+            <span style={disabled ? { color: 'var(--jg-text-disabled)' } : undefined}>{t('console.assets.groupName', { name })}</span>
+            {disabled ? <StatusBadge status="disabled" /> : null}
           </Space>
         ),
         disabled
       };
     }
     const label = userById.get(record.subject_id) ?? record.subject_id;
-    return { text: `用户 ${label}`, disabled: false };
+    return { text: t('console.assets.userName', { name: label }), disabled: false };
   };
 
-  const remove = async (grant: AssetGrant) => {
-    if (grant.inherited) {
-      return;
-    }
-    if (grant.subject_type === 'user_group') {
-      const group = groupById.get(grant.subject_id);
-      const name = group?.name ?? grant.subject_id;
-      const count = group?.member_count ?? 0;
-      Modal.confirm({
-        title: `确定移出 组 ${name}（${count} 人）？`,
-        okText: '移出',
-        okType: 'danger',
-        cancelText: '取消',
-        onOk: async () => {
-          await api.delete(`/api/v1/asset-permissions/${grant.id}`);
-          onReload();
-        }
-      });
-      return;
-    }
-    await api.delete(`/api/v1/asset-permissions/${grant.id}`);
-    onReload();
+  const remove = (grant: AssetGrant) => {
+    if (grant.inherited) return;
+    const group = groupById.get(grant.subject_id);
+    const subject = grant.subject_type === 'user_group'
+      ? t('console.assets.members', { name: group?.name ?? grant.subject_id, count: group?.member_count ?? 0 })
+      : t('console.assets.userName', { name: userById.get(grant.subject_id) ?? grant.subject_id });
+    return confirmLocal({
+      title: t('console.assets.confirmRemove', { subject }), okText: t('common.actions.remove'),
+      description: t('console.assets.removeImpact', { target: assetId ?? node.name }),
+      onConfirm: async () => {
+        await api.delete(`/api/v1/asset-permissions/${grant.id}`);
+        onReload();
+      }
+    });
   };
 
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       <Button type="primary" onClick={() => setOpen(true)}>
-        添加
+        {t('common.actions.add')}
       </Button>
       {loading ? <LoadingState /> : null}
-      {error ? <ErrorState message={error} onRetry={onReload} /> : null}
-      {!loading && !error && items.length === 0 ? <Empty description="还没有人能连" /> : null}
+      {error ? <ErrorState message={error} requestId={requestId} onRetry={onReload} /> : null}
+      {!loading && !error && items.length === 0 ? <Empty description={t('console.assets.noAccess')} /> : null}
       {!loading && !error && items.length > 0 ? (
         <Table
           rowKey="id"
@@ -99,27 +98,27 @@ export function WhoCanConnectTab({
           pagination={false}
           columns={[
             {
-              title: '主体',
+              title: t('console.audit.subject'),
               render: (_: unknown, record: AssetGrant) => subjectLabel(record).text
             },
             {
-              title: '来源',
+              title: t('console.assets.source'),
               render: (_: unknown, record: AssetGrant) =>
                 record.inherited && record.inherited_from_node_name
-                  ? `来自节点 ${record.inherited_from_node_name}`
-                  : '直接授权'
+                  ? t('console.assets.inherited', { name: record.inherited_from_node_name })
+                  : t('console.assets.directGrant')
             },
             {
-              title: '到期',
+              title: t('console.assets.expires'),
               render: (_: unknown, record: AssetGrant) =>
-                record.expired ? <Tag>已过期</Tag> : record.expires_at || '长期'
+                record.expired ? <StatusBadge domain="grant" status="expired" /> : <TimeText value={record.expires_at} emptyText={t('console.assets.permanent')} />
             },
             {
-              title: '操作',
+              title: t('common.table.action'),
               render: (_: unknown, record: AssetGrant) =>
                 record.inherited ? null : (
                   <Button type="link" danger onClick={() => void remove(record)}>
-                    移出
+                    {t('common.actions.remove')}
                   </Button>
                 )
             }

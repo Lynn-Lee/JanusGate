@@ -56,7 +56,7 @@ describe('RuntimeStatusCard / SecuritySummaryCard / DeploymentSummaryCard', () =
     );
     expect(await screen.findByText('运行时状态')).toBeInTheDocument();
     expect(await screen.findByText('0.1.0')).toBeInTheDocument();
-    expect(screen.getByText('ok')).toBeInTheDocument();
+    expect(screen.getByText('正常')).toBeInTheDocument();
     expect(screen.getByText('同源 / Vite 代理')).toBeInTheDocument();
     expect(screen.getByText('MFA 未启用')).toBeInTheDocument();
     expect(screen.getByText('JWT Bearer 访问令牌')).toBeInTheDocument();

@@ -1,32 +1,16 @@
-import { Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { translator, useI18n } from '../i18n';
+import { useConfirm } from '../hooks/useConfirm';
+import { DataTable, PageHeader, RowActions, StatusBadge, TimeText } from '../ui';
+import { Button, Card, Form, Input, InputNumber, Modal, Select, Switch, Tag } from 'antd';
 import { EditOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { ErrorState, LoadingState } from '../components/StatusView';
-import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
+import { useApiData, useApiMessage } from './pageUtils';
 import type { Account, AccountBackup, AccountTemplate, AutomationJobRun, CredentialRotation, ListResponse } from './types';
 
 const TOKEN_TTL_DEFAULT = 900;
 const TOKEN_TTL_MIN = 60;
 const TOKEN_TTL_MAX = 3600;
-
-function statusTag(status: string) {
-  const color = status === 'active' || status === 'completed' || status === 'success' ? 'green' : status === 'failed' ? 'red' : 'blue';
-  return <Tag color={color}>{status}</Tag>;
-}
-
-function verifyStatusLabel(status: string | undefined): string {
-  switch (status) {
-    case 'success':
-      return '成功';
-    case 'failed':
-      return '失败';
-    case 'verifying':
-      return '校验中';
-    default:
-      return '未校验';
-  }
-}
 
 function isK8sProtocol(protocol: string): boolean {
   const value = protocol.toLowerCase();
@@ -61,9 +45,10 @@ type AccountCreateValues = {
 
 export function AccountsPage() {
   const { api } = useAuth();
+  const { confirm, confirmLocal } = useConfirm();
+  const { t } = useI18n();
   const toast = useApiMessage();
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
-  const [scheduling, setScheduling] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -114,20 +99,18 @@ export function AccountsPage() {
     }
   }, [accounts.data, selectedAccountId]);
 
-  const scheduleRotation = async () => {
-    if (!selectedAccountId) return;
-    setScheduling(true);
-    try {
-      await api.post<CredentialRotation>(`/api/v1/accounts/${selectedAccountId}/rotations`, {
-        reason: 'console requested rotation'
-      });
-      toast.success('已调度凭据轮换');
-      rotations.reload();
-    } catch (error) {
-      toast.error(getErrorMessage(error));
-    } finally {
-      setScheduling(false);
-    }
+  const scheduleRotation = () => {
+    if (!selectedAccount) return;
+    void confirm({
+      title: t('console.accounts.rotate'), severity: 'danger', reasonMode: 'required',
+      description: t('console.accounts.rotateImpact', { name: selectedAccount.username }),
+      impacts: [String(selectedAccount.id)],
+      onConfirm: async ({ reason }) => {
+        await api.post<CredentialRotation>(`/api/v1/accounts/${selectedAccount.id}/rotations`, { reason });
+        toast.success(t('console.accounts.scheduled'));
+        rotations.reload();
+      }
+    });
   };
 
   const triggerVerify = async (account: Account) => {
@@ -135,11 +118,11 @@ export function AccountsPage() {
     setVerifyingIds((prev) => new Set(prev).add(account.id));
     try {
       await api.post(`/api/v1/accounts/${account.id}/verify`, {});
-      toast.success('已开始校验');
+      toast.success(t('console.accounts.verifying'));
       accounts.reload();
       runs.reload();
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      toast.error(error);
     } finally {
       setVerifyingIds((prev) => {
         const next = new Set(prev);
@@ -151,23 +134,23 @@ export function AccountsPage() {
 
   const confirmAndPush = (account: Account) => {
     if (!isKeyTypeSshAccount(account)) return;
-    Modal.confirm({
-      title: '推送公钥',
-      content: '将把该账号公钥写入目标主机的 authorized_keys。确定推送？',
-      okText: '推送',
-      cancelText: '取消',
-      onOk: () => triggerPush(account)
+    void confirm({
+      title: t('console.accounts.pushKey'),
+      description: t('console.accounts.pushImpact'),
+      okText: t('console.accounts.push'),
+      cancelText: t('common.actions.cancel'),
+      onConfirm: () => triggerPush(account)
     });
   };
 
   const confirmAndVerifyGateway = (account: Account) => {
     if (!isSshProtocol(account.protocol)) return;
-    Modal.confirm({
-      title: '校验网关账号',
-      content: '将校验该账号能否作为网域网关登录。需要已批准主机密钥，未批准不会发起连接。确定校验？',
-      okText: '校验',
-      cancelText: '取消',
-      onOk: () => triggerGatewayVerify(account)
+    void confirm({
+      title: t('console.accounts.gatewayAccount'),
+      description: t('console.accounts.gatewayImpact'),
+      okText: t('console.accounts.verify'),
+      cancelText: t('common.actions.cancel'),
+      onConfirm: () => triggerGatewayVerify(account)
     });
   };
 
@@ -176,11 +159,9 @@ export function AccountsPage() {
     setGatewayVerifyingIds((prev) => new Set(prev).add(account.id));
     try {
       await api.post(`/api/v1/accounts/${account.id}/verify-gateway`, {});
-      toast.success('已开始网关校验');
+      toast.success(t('console.accounts.gatewayStarted'));
       accounts.reload();
       runs.reload();
-    } catch (error) {
-      toast.error(getErrorMessage(error));
     } finally {
       setGatewayVerifyingIds((prev) => {
         const next = new Set(prev);
@@ -191,12 +172,12 @@ export function AccountsPage() {
   };
 
   const confirmAndBackup = (account: Account) => {
-    Modal.confirm({
-      title: '备份账号',
-      content: '将把该账号凭据封存为租户内加密备份。控制台只显示 Vault 引用，不展示明文。确定备份？',
-      okText: '备份',
-      cancelText: '取消',
-      onOk: () => triggerBackup(account)
+    void confirm({
+      title: t('console.accounts.backupAccount'),
+      description: t('console.accounts.backupImpact'),
+      okText: t('console.accounts.backup'),
+      cancelText: t('common.actions.cancel'),
+      onConfirm: () => triggerBackup(account)
     });
   };
 
@@ -204,11 +185,9 @@ export function AccountsPage() {
     setBackingUpIds((prev) => new Set(prev).add(account.id));
     try {
       await api.post(`/api/v1/accounts/${account.id}/backups`, {});
-      toast.success('已开始备份');
+      toast.success(t('console.accounts.backupStarted'));
       backups.reload();
       runs.reload();
-    } catch (error) {
-      toast.error(getErrorMessage(error));
     } finally {
       setBackingUpIds((prev) => {
         const next = new Set(prev);
@@ -223,12 +202,12 @@ export function AccountsPage() {
     setPushingIds((prev) => new Set(prev).add(account.id));
     try {
       await api.post(`/api/v1/accounts/${account.id}/push`, {});
-      toast.success('公钥已推送');
+      toast.success(t('console.accounts.pushed'));
       accounts.reload();
       runs.reload();
     } catch (error) {
-      const message = getErrorMessage(error);
-      toast.error(message.includes('无法推送') ? '无法推送' : '推送失败');
+      const blocked = error instanceof Error && error.message.includes(translator('zh-CN')('console.accounts.cannotPush'));
+      throw new Error(t(blocked ? 'console.accounts.cannotPush' : 'console.accounts.pushFailed'));
     } finally {
       setPushingIds((prev) => {
         const next = new Set(prev);
@@ -282,8 +261,14 @@ export function AccountsPage() {
     }
   };
 
-  const saveEdit = async (values: AccountEditValues) => {
+  const saveEdit = async (values: AccountEditValues, confirmed = false): Promise<void> => {
     if (!selectedAccount) return;
+    if (!confirmed && ((selectedAccount.status === 'active' && values.status !== 'active') ||
+      selectedAccount.secret_id !== values.secret_id || (selectedAccount.use_token_request && !values.use_token_request))) {
+      void confirmLocal({ title: t('console.accounts.changeAccess'), description: selectedAccount.username,
+        impacts: [t('console.accounts.changeImpact')], onConfirm: () => saveEdit(values, true) });
+      return;
+    }
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
@@ -302,11 +287,12 @@ export function AccountsPage() {
         }
       }
       await api.patch<Account>(`/api/v1/accounts/${selectedAccount.id}`, payload);
-      toast.success('账号已更新');
+      toast.success(t('console.accounts.updated'));
       setEditOpen(false);
       accounts.reload();
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      if (confirmed) throw error;
+      toast.error(error);
     } finally {
       setSaving(false);
     }
@@ -325,189 +311,139 @@ export function AccountsPage() {
         payload.template_id = values.template_id;
       }
       const created = await api.post<Account>('/api/v1/accounts/', payload);
-      toast.success('账号已创建');
+      toast.success(t('console.accounts.created'));
       setCreateOpen(false);
       accounts.reload();
       setSelectedAccountId(created.id);
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      toast.error(error);
     } finally {
       setCreating(false);
     }
   };
 
-  const loading = accounts.loading || rotations.loading;
 
   return (
     <section className="jg-page">
-      <div className="jg-page-header">
-        <div>
-          <Typography.Title level={2}>账号托管与凭据轮换</Typography.Title>
-          <Typography.Text type="secondary">
-            查看当前租户可见资产账号，调度后端 CredentialRotation 任务；控制台只展示 Vault secret 引用。
-          </Typography.Text>
-        </div>
-        <Space>
-          <Tag color="blue">{accounts.data?.total ?? 0} Accounts</Tag>
-          <Tag color="cyan">{rotations.data?.total ?? 0} Rotations</Tag>
-          <Button icon={<PlusOutlined aria-hidden />} aria-label="创建账号" onClick={openCreate}>
-            创建账号
+      <PageHeader title={t('nav.menu.accounts')} subtitle={t('console.accounts.subtitle')}
+        tags={<>
+          <Tag>{t('console.accounts.count', { total: accounts.data?.total ?? 0 })}</Tag>
+          <Tag>{t('console.accounts.rotationCount', { total: rotations.data?.total ?? 0 })}</Tag>
+        </>}
+        actions={<>
+          <Button icon={<PlusOutlined aria-hidden />} aria-label={t('console.accounts.create')} onClick={openCreate}>
+            {t('console.accounts.create')}
           </Button>
           <Button
             icon={<EditOutlined aria-hidden />}
-            aria-label="编辑账号"
+            aria-label={t('console.accounts.edit')}
             disabled={!selectedAccount}
             onClick={openEdit}
           >
-            编辑账号
+            {t('console.accounts.edit')}
           </Button>
           <Button
             type="primary"
             icon={<KeyOutlined aria-hidden />}
-            aria-label="调度轮换"
-            loading={scheduling}
+            aria-label={t('console.accounts.rotate')}
             disabled={!selectedAccountId}
             onClick={scheduleRotation}
           >
-            调度轮换
+            {t('console.accounts.rotate')}
           </Button>
-        </Space>
-      </div>
-
-      {loading ? <LoadingState /> : null}
-      {accounts.error ? <ErrorState message={accounts.error} onRetry={accounts.reload} /> : null}
-      {rotations.error ? <ErrorState message={rotations.error} onRetry={rotations.reload} /> : null}
+        </>} />
 
       <div className="jg-card-grid">
-        <Card title="Accounts">
-          <Table
+        <Card title={t('console.accounts.title')}>
+          <DataTable
             rowKey="id"
             dataSource={accounts.data?.items ?? []}
-            pagination={false}
-            size="small"
+            loading={accounts.loading} error={accounts.error} errorRequestId={accounts.requestId} onRefresh={accounts.reload}
             rowSelection={{
               type: 'radio',
               selectedRowKeys: selectedAccountId ? [selectedAccountId] : [],
               onChange: (keys) => setSelectedAccountId(Number(keys[0]))
             }}
             columns={[
-              { title: '账号', dataIndex: 'username' },
-              { title: '资产', dataIndex: 'asset_id' },
-              { title: '协议', dataIndex: 'protocol' },
-              { title: 'Secret 引用', dataIndex: 'secret_id' },
-              { title: 'Project', dataIndex: 'project_id', render: (value: string | null) => value ?? '未绑定' },
-              { title: '状态', dataIndex: 'status', render: statusTag },
+              { title: t('common.table.account'), dataIndex: 'username' },
+              { title: t('common.table.asset'), dataIndex: 'asset_id' },
+              { title: t('common.table.protocol'), dataIndex: 'protocol' },
+              { title: t('console.accounts.secret'), dataIndex: 'secret_id' },
+              { title: 'Project', dataIndex: 'project_id', render: (value: string | null) => value ?? t('common.table.unbound') },
+              { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="account" status={value} /> },
               {
-                title: '校验',
-                dataIndex: 'verify_status',
-                render: (value: string | undefined, record: Account) => (
-                  <Space>
-                    <Tag
-                      color={
-                        value === 'success' ? 'green' : value === 'failed' ? 'red' : value === 'verifying' ? 'blue' : 'default'
-                      }
-                    >
-                      {verifyStatusLabel(value)}
-                    </Tag>
-                    {isSshProtocol(record.protocol) ? (
-                      <Button
-                        type="link"
-                        size="small"
-                        loading={verifyingIds.has(record.id) || record.verify_status === 'verifying'}
-                        onClick={() => void triggerVerify(record)}
-                      >
-                        {verifyingIds.has(record.id) || record.verify_status === 'verifying' ? '校验中' : '校验'}
-                      </Button>
-                    ) : null}
-                    {isKeyTypeSshAccount(record) ? (
-                      <Button
-                        type="link"
-                        size="small"
-                        loading={pushingIds.has(record.id)}
-                        disabled={pushingIds.has(record.id)}
-                        onClick={() => confirmAndPush(record)}
-                      >
-                        {pushingIds.has(record.id) ? '推送中' : '推送'}
-                      </Button>
-                    ) : null}
-                    {isSshProtocol(record.protocol) ? (
-                      <Button
-                        type="link"
-                        size="small"
-                        aria-label={`网关校验 ${record.username}`}
-                        loading={gatewayVerifyingIds.has(record.id)}
-                        onClick={() => confirmAndVerifyGateway(record)}
-                      >
-                        网关校验
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="link"
-                      size="small"
-                      aria-label={`备份 ${record.username}`}
-                      loading={backingUpIds.has(record.id)}
-                      onClick={() => confirmAndBackup(record)}
-                    >
-                      备份
-                    </Button>
-                  </Space>
-                )
+                title: t('console.accounts.verify'), dataIndex: 'verify_status',
+                render: value => <StatusBadge domain="verify" status={value} />
               },
-              { title: '轮换策略', dataIndex: 'rotation_policy' }
+              { title: t('console.accounts.policy'), dataIndex: 'rotation_policy' },
+              {
+                title: t('common.table.action'), fixed: 'right',
+                render: (_: unknown, record: Account) => <RowActions actions={[
+                  ...(isSshProtocol(record.protocol) ? [{
+                    label: t('console.accounts.verify'), loading: verifyingIds.has(record.id) || record.verify_status === 'verifying',
+                    onClick: () => void triggerVerify(record)
+                  }] : []),
+                  ...(isKeyTypeSshAccount(record) ? [{
+                    label: t('console.accounts.push'), loading: pushingIds.has(record.id), onClick: () => confirmAndPush(record)
+                  }] : []),
+                  ...(isSshProtocol(record.protocol) ? [{
+                    label: t('console.accounts.gateway'), loading: gatewayVerifyingIds.has(record.id), onClick: () => confirmAndVerifyGateway(record)
+                  }] : []),
+                  { label: t('console.accounts.backup'), loading: backingUpIds.has(record.id), onClick: () => confirmAndBackup(record) }
+                ]} />
+              }
             ]}
           />
         </Card>
 
-        <Card title="Credential rotations">
-          <Table
+        <Card title={t('console.accounts.rotations')}>
+          <DataTable
             rowKey="id"
             dataSource={rotations.data?.items ?? []}
-            pagination={false}
-            size="small"
+            loading={rotations.loading} error={rotations.error} errorRequestId={rotations.requestId} onRefresh={rotations.reload}
             columns={[
               { title: 'ID', dataIndex: 'id' },
-              { title: '状态', dataIndex: 'status', render: statusTag },
-              { title: '原因', dataIndex: 'reason' },
-              { title: '请求人', dataIndex: 'requested_by' },
-              { title: '计划时间', dataIndex: 'scheduled_at', render: (value: string | null) => value ?? '立即' }
+              { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="account" status={value} /> },
+              { title: t('console.accounts.reason'), dataIndex: 'reason' },
+              { title: t('console.accounts.requester'), dataIndex: 'requested_by' },
+              { title: t('console.accounts.scheduledAt'), dataIndex: 'scheduled_at', render: (value: string | null) => <TimeText value={value} emptyText={t('console.accounts.now')} /> }
             ]}
           />
         </Card>
 
-        <Card title="账号备份">
-          <Table
+        <Card title={t('console.accounts.backups')}>
+          <DataTable
             rowKey="id"
             dataSource={backups.data?.items ?? []}
-            pagination={false}
-            size="small"
+            loading={backups.loading} error={backups.error} errorRequestId={backups.requestId} onRefresh={backups.reload}
             columns={[
               { title: 'ID', dataIndex: 'id' },
-              { title: 'Secret 引用', dataIndex: 'secret_id' },
-              { title: '作业', dataIndex: 'message_id' },
-              { title: '时间', dataIndex: 'created_at' },
+              { title: t('console.accounts.secret'), dataIndex: 'secret_id' },
+              { title: t('console.accounts.job'), dataIndex: 'message_id' },
+              { title: t('console.audit.time'), dataIndex: 'created_at', render: value => <TimeText value={value} /> },
               {
-                title: '操作',
+                title: t('common.table.action'),
                 render: (_value: unknown, record: AccountBackup) => (
                   <Button
                     type="link"
                     size="small"
-                    aria-label={`恢复 ${record.message_id}`}
+                    aria-label={t('console.accounts.restoreId', { id: record.message_id })}
                     onClick={() => {
-                      Modal.confirm({
-                        title: '恢复账号备份',
-                        content: '将把该封存备份写回 Vault，并更新账号的 Secret 引用。页面不会显示明文。确定恢复？',
-                        okText: '恢复',
-                        cancelText: '取消',
-                        onOk: async () => {
+                      void confirmLocal({
+                        title: t('console.accounts.restoreTitle'), impacts: [record.message_id],
+                        description: t('console.accounts.restoreImpact'),
+                        okText: t('console.accounts.restore'),
+                        cancelText: t('common.actions.cancel'),
+                        onConfirm: async () => {
                           await api.post(`/api/v1/accounts/${record.account_id}/backups/${record.id}/restore`);
-                          toast.success('备份已恢复');
+                          toast.success(t('console.accounts.restored'));
                           accounts.reload();
                           backups.reload();
                         }
                       });
                     }}
                   >
-                    恢复
+                    {t('console.accounts.restore')}
                   </Button>
                 )
               }
@@ -515,55 +451,53 @@ export function AccountsPage() {
           />
         </Card>
 
-        <Card title="校验任务">
-          <Table
+        <Card title={t('console.accounts.verifyTasks')}>
+          <DataTable
             rowKey="message_id"
             dataSource={verifyRuns}
-            pagination={false}
-            size="small"
+            loading={runs.loading} error={runs.error} errorRequestId={runs.requestId} onRefresh={runs.reload}
             columns={[
-              { title: '类型', dataIndex: 'job_type' },
-              { title: '状态', dataIndex: 'status', render: statusTag },
+              { title: t('common.table.type'), dataIndex: 'job_type' },
+              { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="job" status={value} /> },
               {
-                title: '原因',
+                title: t('console.accounts.reason'),
                 dataIndex: 'reason',
                 render: (value: string | null | undefined, record: AutomationJobRun) =>
                   value || record.error_code || '—'
               },
-              { title: '请求人', dataIndex: 'requested_by' }
+              { title: t('console.accounts.requester'), dataIndex: 'requested_by' }
             ]}
           />
         </Card>
 
-        <Card title="推送任务">
-          <Table
+        <Card title={t('console.accounts.pushTasks')}>
+          <DataTable
             rowKey="message_id"
             dataSource={pushRuns}
-            pagination={false}
-            size="small"
+            loading={runs.loading} error={runs.error} errorRequestId={runs.requestId} onRefresh={runs.reload}
             columns={[
-              { title: '类型', dataIndex: 'job_type' },
+              { title: t('common.table.type'), dataIndex: 'job_type' },
               {
-                title: '摘要',
+                title: t('common.table.summary'),
                 dataIndex: 'playbook_name',
                 render: (value: string | null | undefined, record: AutomationJobRun) =>
-                  value || (record.status === 'completed' ? '成功' : record.reason || record.status)
+                  value || (record.status === 'completed' ? t('console.accounts.success') : record.reason || <StatusBadge domain="job" status={record.status} />)
               },
-              { title: '状态', dataIndex: 'status', render: statusTag },
+              { title: t('common.table.status'), dataIndex: 'status', render: value => <StatusBadge domain="job" status={value} /> },
               {
-                title: '原因',
+                title: t('console.accounts.reason'),
                 dataIndex: 'reason',
                 render: (value: string | null | undefined, record: AutomationJobRun) =>
                   value || record.error_code || '—'
               },
-              { title: '请求人', dataIndex: 'requested_by' }
+              { title: t('console.accounts.requester'), dataIndex: 'requested_by' }
             ]}
           />
         </Card>
       </div>
 
       <Modal
-        title="创建账号"
+        title={t('console.accounts.create')}
         open={createOpen}
         onCancel={() => setCreateOpen(false)}
         onOk={() => createForm.submit()}
@@ -571,10 +505,10 @@ export function AccountsPage() {
         destroyOnHidden
       >
         <Form form={createForm} layout="vertical" onFinish={(values) => void saveCreate(values)}>
-          <Form.Item label="账号模板" name="template_id">
+          <Form.Item label={t('console.accounts.template')} name="template_id">
             <Select
               allowClear
-              placeholder="空=不套用"
+              placeholder={t('console.accounts.noTemplate')}
               options={(templates.data?.items ?? []).map((item) => ({
                 value: item.id,
                 label: `${item.name}（${item.default_username}）`
@@ -582,23 +516,23 @@ export function AccountsPage() {
               onChange={(value) => onTemplateSelect(value ?? null)}
             />
           </Form.Item>
-          <Form.Item label="资产 ID" name="asset_id" rules={[{ required: true, message: '请输入资产 ID' }]}>
+          <Form.Item label={t('common.table.assetId')} name="asset_id" rules={[{ required: true, message: t('common.form.assetId') }]}>
             <InputNumber style={{ width: '100%' }} min={1} />
           </Form.Item>
-          <Form.Item label="用户名" name="username" rules={[{ required: true, message: '请输入用户名' }]}>
+          <Form.Item label={t('common.table.username')} name="username" rules={[{ required: true, message: t('console.accounts.usernameRequired') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="协议" name="protocol" initialValue="ssh" rules={[{ required: true, message: '请输入协议' }]}>
+          <Form.Item label={t('common.table.protocol')} name="protocol" initialValue="ssh" rules={[{ required: true, message: t('common.form.protocol') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="Secret 引用" name="secret_id" rules={[{ required: true, message: '请输入 Secret 引用' }]}>
+          <Form.Item label={t('console.accounts.secret')} name="secret_id" rules={[{ required: true, message: t('console.accounts.secretRequired') }]}>
             <Input />
           </Form.Item>
         </Form>
       </Modal>
 
       <Modal
-        title="编辑账号"
+        title={t('console.accounts.edit')}
         open={editOpen}
         onCancel={() => setEditOpen(false)}
         onOk={() => editForm.submit()}
@@ -606,27 +540,29 @@ export function AccountsPage() {
         destroyOnHidden
       >
         <Form form={editForm} layout="vertical" onFinish={(values) => void saveEdit(values)}>
-          <Form.Item label="Secret 引用" name="secret_id" rules={[{ required: true, message: '请输入 Secret 引用' }]}>
+          <Form.Item label={t('console.accounts.secret')} name="secret_id" rules={[{ required: true, message: t('console.accounts.secretRequired') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="状态" name="status" rules={[{ required: true, message: '请输入状态' }]}>
-            <Input />
+          <Form.Item label={t('common.table.status')} name="status" rules={[{ required: true, message: t('console.accounts.statusRequired') }]}>
+            <Select options={['active', selectedAccount?.status === 'inactive' ? 'inactive' : 'disabled'].map(value => ({
+              value, label: <StatusBadge domain="account" status={value} />
+            }))} />
           </Form.Item>
-          <Form.Item label="轮换策略" name="rotation_policy" rules={[{ required: true, message: '请输入轮换策略' }]}>
+          <Form.Item label={t('console.accounts.policy')} name="rotation_policy" rules={[{ required: true, message: t('console.accounts.policyRequired') }]}>
             <Input />
           </Form.Item>
           {selectedAccount && isK8sProtocol(selectedAccount.protocol) ? (
             <>
               <Form.Item
-                label="开启短期令牌"
+                label={t('console.accounts.shortTokens')}
                 name="use_token_request"
                 valuePropName="checked"
-                extra="开启后，连接使用短期令牌，过期需重新建连。"
+                extra={t('console.accounts.tokenHint')}
               >
                 <Switch />
               </Form.Item>
               {useTokenRequest ? (
-                <Form.Item label="令牌有效期（秒）" name="token_ttl_seconds">
+                <Form.Item label={t('console.accounts.lifetime')} name="token_ttl_seconds">
                   <InputNumber
                     min={TOKEN_TTL_MIN}
                     max={TOKEN_TTL_MAX}
