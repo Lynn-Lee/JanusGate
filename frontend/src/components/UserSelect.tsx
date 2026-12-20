@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useApiData } from '../pages/pageUtils';
 
 type UserSelectProps = {
+  id?: string;
   value?: string | string[];
   onChange?: (value: string | string[]) => void;
   disabled?: boolean;
@@ -19,6 +20,7 @@ function userLabel(user: DirectoryUser): string {
 }
 
 export function UserSelect({
+  id,
   value,
   onChange,
   disabled,
@@ -37,6 +39,7 @@ export function UserSelect({
 
   return (
     <Select
+      id={id}
       mode={mode}
       value={value}
       onChange={onChange}

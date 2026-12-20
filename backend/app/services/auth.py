@@ -75,6 +75,9 @@ class AuthService:
         password: str,
         email: str = "",
         tenant_id: str = "default",
+        *,
+        display_name: str | None = None,
+        is_active: bool = True,
     ) -> User:
         violations = password_policy_violations(password)
         if violations:
@@ -86,7 +89,8 @@ class AuthService:
         password_hash = await asyncio.to_thread(hash_password, password)
         user = User(
             username=username,
-            display_name=username,
+            display_name=display_name or username,
+            is_active=is_active,
             email=email,
             tenant_id=tenant_id,
             password_hash=password_hash,

@@ -3,14 +3,16 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Input, Select, Space, Tabs, Typography } from 'antd';
 import { useAuth } from '../../auth/AuthContext';
 import { useApiData } from '../pageUtils';
-import type { AssetGrant, AssetNode, ConnectImpact, TreeAsset } from '../types';
+import type { AssetGrant, AssetNode, ConnectImpact } from '../types';
 import { impactCopy } from './treeUtils';
 import { CreateNodeButton } from './CreateNodeButton';
+import type { InventoryProps } from './Inventory';
 import { DirectAssetsTab } from './DirectAssetsTab';
 import { WhoCanConnectTab } from './WhoCanConnectTab';
 
 export function NodeWorkspace({
   node,
+  inventory,
   nodes,
   rightTab,
   focusAssetId,
@@ -19,6 +21,7 @@ export function NodeWorkspace({
   onTreeChanged
 }: {
   node: AssetNode;
+  inventory: InventoryProps;
   nodes: AssetNode[];
   rightTab: string;
   focusAssetId: number | null;
@@ -29,10 +32,6 @@ export function NodeWorkspace({
   const { confirm, confirmLocal } = useConfirm();
   const { t } = useI18n();
   const { api } = useAuth();
-  const assets = useApiData(
-    () => api.get<{ items: TreeAsset[] }>(`/api/v1/asset-nodes/${node.id}/assets`),
-    [node.id]
-  );
   const grantsPath =
     focusAssetId != null
       ? `/api/v1/asset-permissions/by-asset/${focusAssetId}`
@@ -90,7 +89,7 @@ export function NodeWorkspace({
 
   const removeNode = () => confirmLocal({
     title: t('console.assets.delete'), severity: 'critical', requireMatchText: node.name,
-    description: t('console.assets.deleteImpact', { name: node.name }), okText: t('common.actions.delete'),
+    description: t('console.assets.deleteImpactNode', { name: node.name }), okText: t('common.actions.delete'),
     onConfirm: async () => {
       await api.delete(`/api/v1/asset-nodes/${node.id}`);
       onTreeChanged();
@@ -111,7 +110,7 @@ export function NodeWorkspace({
         </Button>
       </Space>
       <Tabs
-        activeKey={rightTab}
+        activeKey={inventory.action || inventory.assetId ? 'assets' : rightTab}
         onChange={(key) => {
           if (key === 'assets') {
             onFocusAsset(null);
@@ -125,14 +124,7 @@ export function NodeWorkspace({
             children: (
               <DirectAssetsTab
                 node={node}
-                items={assets.data?.items ?? []}
-                loading={assets.loading}
-                error={assets.error}
-                requestId={assets.requestId}
-                onReload={() => {
-                  assets.reload();
-                  onTreeChanged();
-                }}
+                inventory={inventory}
                 onWhoCanConnect={(assetId) => {
                   onFocusAsset(assetId);
                   onTab('grants');

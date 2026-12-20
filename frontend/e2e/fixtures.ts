@@ -323,7 +323,14 @@ export async function installApiFixtures(page: Page, user: FixtureUser = ADMIN_U
     }
 
     const getFixtures: Record<string, unknown> = {
-      '/api/v1/assets/': ASSET_FIXTURES,
+      '/api/v1/assets/': url.searchParams.has('favorite') ? ASSET_FIXTURES.filter(a => a.is_favorite) : ASSET_FIXTURES,
+      '/api/v1/admin/assets/': { items: ASSET_FIXTURES.map(a => ({ ...a, labels: [], node_id: null,
+        platform: PLATFORM_FIXTURES.find(p => p.id === a.platform_id) })), total: ASSET_FIXTURES.length },
+      '/api/v1/workflows/requests': emptyList,
+      '/api/v1/workflows/grants/active': emptyList,
+      '/api/v1/sessions/': emptyList,
+      '/api/v1/role-bindings/': emptyList,
+      '/api/v1/tenancy/organizations': emptyList,
       '/api/v1/assets/platforms': PLATFORM_FIXTURES,
       '/api/v1/asset-nodes/': {
         items: [{ id: 'node-root', tenant_id: 'default', parent_id: null, name: 'E2E 根节点', is_root: true, ancestor_ids: [] }]

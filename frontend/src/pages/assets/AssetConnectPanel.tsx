@@ -1,405 +1,130 @@
-import { useConfirm } from '../../hooks/useConfirm';
-import { useI18n } from '../../i18n';
-import { DataTable, StatusBadge } from '../../ui';
-import { useState, type MouseEvent } from 'react';
-import { StarFilled, StarOutlined } from '@ant-design/icons';
-import {
-  Alert,
-  Button,
-  Card,
-  Form,
-  Input,
-  Modal,
-  Radio,
-  Select,
-  Space,
-  Switch,
-  Tooltip
-} from 'antd';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AppstoreOutlined, ApartmentOutlined, ReloadOutlined, TableOutlined } from '@ant-design/icons';
+import { Button, Card, Drawer, Input, Segmented, Select, Switch, Tag, Tooltip } from 'antd';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
-import type { ApiError } from '../../api/client';
-import { useApiData, useApiError, useApiMessage } from '../pageUtils';
-import type { Asset, Platform } from '../types';
-import {
-  connectProtocolsForAsset,
-  isK8sProtocol,
-  isWiredConnectProtocol,
-  k8sConnectBlockedCopy
-} from './connectProtocols';
-
-type K8sPodItem = { name: string; containers: string[] };
-type K8sPodList = { namespace: string; items: K8sPodItem[]; total: number };
+import { useI18n } from '../../i18n';
+import { useMedia } from '../../theme/Preferences';
+import { DataState, DataTable, EntityRef, RowActions, StatusBadge } from '../../ui';
+import { useApiData } from '../pageUtils';
+import { QueryBlock } from '../QueryBlock';
+import { useAccess, useResource } from '../queries';
+import type { Asset, AssetNode, ListResponse, Platform, TreeAsset } from '../types';
+import { useAssetActions } from './assetActions';
+import { AssetCard, Labels, Star, type Label } from './AssetCard';
+import { AssetTree } from './AssetTree';
+import { ConnectDrawer } from './ConnectDrawer';
+import { connectProtocolsForAsset } from './connectProtocols';
 
 export function AssetConnectPanel() {
-  const { confirm } = useConfirm();
-  const { api, user } = useAuth();
-  const { t, locale } = useI18n();
-  const message = useApiMessage();
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const onlyFavorites = searchParams.get('favorite') === '1';
-  const assets = useApiData(() => api.get<Asset[]>('/api/v1/assets/'), []);
-  const favorites = useApiData(
-    () => (onlyFavorites ? api.get<Asset[]>('/api/v1/assets/?favorite=true') : Promise.resolve([] as Asset[])),
-    [onlyFavorites]
-  );
-  const platforms = useApiData(() => api.get<Platform[]>('/api/v1/assets/platforms'), []);
-  const platformMap = new Map((platforms.data ?? []).map((item) => [item.id, item]));
-  const [pendingFavorites, setPendingFavorites] = useState<Record<number, boolean>>({});
-  const withProtocols = (items: Asset[]) =>
-    items.filter((asset) => connectProtocolsForAsset(asset, platformMap.get(asset.platform_id)).length > 0);
-  const isFavorite = (asset: Asset) =>
-    Object.prototype.hasOwnProperty.call(pendingFavorites, asset.id)
-      ? pendingFavorites[asset.id]
-      : Boolean(asset.is_favorite);
-  const catalogRows = withProtocols(assets.data ?? []);
-  const rows = onlyFavorites
-    ? withProtocols(favorites.data ?? []).filter((asset) => isFavorite(asset))
-    : catalogRows;
-  const showFavoriteEmpty = onlyFavorites && catalogRows.length > 0;
-  const failed = assets.error ? assets : onlyFavorites ? favorites : assets;
-
-  const setOnlyFavorites = (checked: boolean) => {
-    const next = new URLSearchParams(searchParams);
-    if (checked) {
-      next.set('favorite', '1');
-    } else {
-      next.delete('favorite');
-    }
-    setSearchParams(next, { replace: true });
+  const { t } = useI18n();
+  const { api } = useAuth();
+  const { menu, can } = useAccess();
+  const [params, setParams] = useSearchParams();
+  const set = (key: string, value?: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
   };
-
-  const toggleFavorite = async (asset: Asset) => {
-    const previous = isFavorite(asset);
-    setPendingFavorites((current) => ({ ...current, [asset.id]: !previous }));
-    try {
-      if (previous) {
-        await api.delete(`/api/v1/assets/${asset.id}/favorite`);
-      } else {
-        await api.put(`/api/v1/assets/${asset.id}/favorite`);
-      }
-      assets.reload();
-      favorites.reload();
-    } catch {
-      setPendingFavorites((current) => ({ ...current, [asset.id]: previous }));
-      message.error(t('workspace.assets.failed'));
+  const mobile = useMedia('(max-width: 767px)');
+  const [drawer, setDrawer] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('jg.workspace.assetTreeCollapsed') === 'true');
+  const collapse = (value: boolean) => {
+    setCollapsed(value);
+    localStorage.setItem('jg.workspace.assetTreeCollapsed', String(value));
+  };
+  const cards = (params.get('view') ?? localStorage.getItem('jg.workspace.assetsView')) === 'card';
+  const favorites = params.get('favorite') === '1';
+  const term = params.get('q') ?? '';
+  const node = params.get('node') ?? '';
+  const protocol = params.get('protocol') || undefined;
+  const label = params.get('label') || undefined;
+  const [version, setVersion] = useState(0);
+  const reload = () => setVersion(v => v + 1);
+  const loadAssets = async (only: boolean) => {
+    const rows: Asset[] = [];
+    for (;;) {
+      const page = await api.get<Asset[]>('/api/v1/assets/?' + (only ? 'favorite=true&' : '') + 'skip=' + rows.length + '&limit=200');
+      rows.push(...page);
+      if (page.length < 200) return rows;
     }
   };
-
-  const [connectError, setConnectError] = useApiError();
-  const [assetLoginReview, setAssetLoginReview] = useState<{
-    assetId: string;
-    accountId: string;
-    protocol: string;
-  } | null>(null);
-  const [assetApplyLoading, setAssetApplyLoading] = useState(false);
-  const [k8sOpen, setK8sOpen] = useState(false);
-  const [k8sLoading, setK8sLoading] = useState(false);
-  const [k8sAsset, setK8sAsset] = useState<Asset | null>(null);
-  const [k8sProtocol, setK8sProtocol] = useState('k8s');
-  const [k8sNamespace, setK8sNamespace] = useState('');
-  const [k8sPods, setK8sPods] = useState<K8sPodItem[]>([]);
-  const [pod, setPod] = useState<string | undefined>();
-  const [container, setContainer] = useState<string | undefined>();
-  const [k8sStreamMode, setK8sStreamMode] = useState<'pty' | 'attach'>('pty');
-
-  const openK8sModal = async (asset: Asset, protocol: string) => {
-    setConnectError('');
-    setAssetLoginReview(null);
-    const blocked = k8sConnectBlockedCopy(asset, t);
-    if (blocked) {
-      setConnectError(blocked);
-      setK8sOpen(false);
-      return;
-    }
-    setK8sLoading(true);
-    try {
-      const accountId = asset.username || 'default';
-      const data = await api.get<K8sPodList>(
-        `/api/v1/assets/${asset.id}/k8s/pods?account_id=${encodeURIComponent(accountId)}`
-      );
-      setK8sAsset(asset);
-      setK8sProtocol(protocol);
-      setK8sNamespace(data.namespace || asset.namespace || '');
-      setK8sPods(data.items ?? []);
-      setPod(undefined);
-      setContainer(undefined);
-      setK8sStreamMode('pty');
-      setK8sOpen(true);
-    } catch (err) {
-      const apiErr = err as ApiError;
-      const detail = apiErr?.detail;
-      const code =
-        apiErr?.code ||
-        (detail && typeof detail === 'object' && detail !== null && 'code' in detail
-          ? String((detail as { code?: string }).code || '')
-          : '');
-      if (code === 'ASSET_LOGIN_REVIEW_REQUIRED') {
-        setConnectError(
-          (detail && typeof detail === 'object' && detail !== null && 'message' in detail
-            ? String((detail as { message?: string }).message || '')
-            : '') || t('workspace.assets.pending')
-        );
-        setAssetLoginReview({
-          assetId: String(asset.id),
-          accountId: asset.username || 'default',
-          protocol
-        });
-      } else {
-        setConnectError(err);
-        setAssetLoginReview(null);
-      }
-      setK8sOpen(false);
-    } finally {
-      setK8sLoading(false);
-    }
-  };
-
-  const confirmK8s = () => {
-    if (!k8sAsset || !pod) {
-      return;
-    }
-    setK8sOpen(false);
-    navigate('/workspace/requests', {
-      state: {
-        assetId: String(k8sAsset.id),
-        accountId: k8sAsset.username || 'default',
-        protocol: k8sProtocol,
-        pod,
-        container: container || '',
-        k8sStreamMode
-      }
-    });
-  };
-
-  const selectedPod = k8sPods.find((item) => item.name === pod);
-  const containerOptions = selectedPod?.containers ?? [];
-
-  return (
+  const assets = useApiData(() => loadAssets(false), [version]);
+  const starred = useApiData(() => favorites ? loadAssets(true) : Promise.resolve([]), [favorites, version]);
+  const platforms = useResource<Platform[]>('/api/v1/assets/platforms', version);
+  const labels = useResource<ListResponse<Label>>('/api/v1/governance/labels/', version);
+  const nodes = useResource<ListResponse<AssetNode>>('/api/v1/asset-nodes/', version);
+  const mapping = useResource<ListResponse<TreeAsset>>('/api/v1/asset-nodes/ungrouped-assets', version);
+  const actions = useAssetActions(reload);
+  const platform = new Map(platforms.data?.map(p => [p.id, p]));
+  const folders = nodes.data?.items ?? [];
+  const locations = new Map(mapping.data?.items.map(a => [a.id, a.node_id]));
+  const descendants = new Set(folders.filter(n => n.id === node || n.ancestor_ids.includes(node)).map(n => n.id));
+  const isRoot = folders.some(n => n.id === node && n.is_root);
+  const tags = (a: Asset) => (labels.data?.items ?? []).filter(l => l.asset_ids.includes(a.id));
+  const protocols = (a: Asset) => connectProtocolsForAsset(a, platform.get(a.platform_id));
+  const all = assets.data ?? [];
+  const rows = ((favorites ? starred : assets).data ?? []).filter(a => {
+    const folder = locations.get(a.id);
+    return (!favorites || actions.favorite(a)) && (!protocol || protocols(a).includes(protocol))
+      && (!node || isRoot || (node === 'ungrouped' ? !folder : descendants.has(folder ?? '')))
+      && (!label || labels.failure?.status === 403 || tags(a).some(l => String(l.id) === label))
+      && [a.name, a.address, a.description].some(s => s.toLowerCase().includes(term.trim().toLowerCase()));
+  });
+  const tree = <QueryBlock query={nodes.error || nodes.loading ? nodes : mapping} rows={6}>
+    <AssetTree nodes={folders} assets={all.map(a => ({ node_id: locations.get(a.id) ?? null }))} value={node}
+      onSelect={v => { set('node', v); setDrawer(false); }} onCollapse={mobile ? undefined : () => collapse(true)} />
+  </QueryBlock>;
+  const filters = <>
+    {(mobile || collapsed) && <Button icon={<ApartmentOutlined />} aria-label={t('workspace.assets.toggleTree')}
+      onClick={() => mobile ? setDrawer(true) : collapse(false)}>{t('workspace.assets.toggleTree')}</Button>}
+    <Input.Search value={term} placeholder={t('common.actions.search')} aria-label={t('common.actions.search')}
+      allowClear onChange={e => set('q', e.target.value)} />
+    <Select allowClear aria-label={t('workspace.assets.filterProtocol')} placeholder={t('workspace.assets.filterProtocol')}
+      value={protocol} onChange={v => set('protocol', v)} options={[...new Set(all.flatMap(protocols))].map(value => ({ value, label: value.toUpperCase() }))} />
+    {!!labels.data?.items.length && <Select allowClear aria-label={t('workspace.assets.filterLabel')} placeholder={t('workspace.assets.filterLabel')}
+      value={label} onChange={v => set('label', v)} options={labels.data.items.map(l => ({ value: String(l.id),
+        label: <span><span className="jg-w2-dot" style={{ backgroundColor: l.color }} />{l.name}</span> }))} />}
+    <Switch aria-label={t('workspace.assets.favorites')} checked={favorites} onChange={v => set('favorite', v ? '1' : '')} />
+    {t('workspace.assets.favorites')}
+  </>;
+  const views = <Segmented name="asset-view" value={cards ? 'card' : 'table'} onChange={v => {
+    localStorage.setItem('jg.workspace.assetsView', v); set('view', v);
+  }} options={[{ value: 'table', icon: <TableOutlined aria-label={t('workspace.assets.viewTable')} /> },
+    { value: 'card', icon: <AppstoreOutlined aria-label={t('workspace.assets.viewCard')} /> }]} />;
+  const empty = !all.length ? { title: t('workspace.assets.none'), description: t('workspace.assets.contact') }
+    : { ...(favorites && !starred.data?.length ? { title: t('workspace.assets.noFavorites'), description: t('workspace.assets.star') }
+      : { title: t('workspace.assets.noMatch') }), action: <Button onClick={() => setParams({})}>{t('common.actions.reset')}</Button> };
+  const query = assets.error || !favorites ? assets : starred;
+  return <div className="jg-connect-layout">
+    {mobile ? <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" title={t('workspace.assets.toggleTree')}
+      width={280}>{tree}</Drawer> : !collapsed && <aside className="jg-asset-connect-tree">{tree}</aside>}
     <Card>
-      {connectError ? (
-        <Alert
-          type={assetLoginReview ? 'warning' : 'error'}
-          showIcon
-          message={assetLoginReview && locale === 'en-US' ? t('workspace.assets.pending') : connectError}
-          style={{ marginBottom: 16 }}
-          action={
-            assetLoginReview ? (
-              <Button
-                size="small"
-                type="primary"
-                loading={assetApplyLoading}
-                onClick={() => void confirm({
-                  title: t('workspace.assets.review'), description: assetLoginReview.assetId,
-                  reasonMode: 'required',
-                  onConfirm: async ({ reason }) => {
-                    setAssetApplyLoading(true);
-                    try {
-                      await api.post('/api/v1/workflows/asset-login-reviews', {
-                        asset_id: assetLoginReview.assetId,
-                        account_id: assetLoginReview.accountId,
-                        protocol: assetLoginReview.protocol,
-                        action: 'asset_login.review',
-                        reason,
-                        requested_ttl_seconds: 28800,
-                        metadata: {}
-                      });
-                      setConnectError(t('workspace.assets.pending'));
-                    } finally {
-                      setAssetApplyLoading(false);
-                    }
-                  }
-                })}
-              >
-                {t('workspace.assets.review')}
-              </Button>
-            ) : undefined
-          }
-        />
-      ) : null}
-      <DataTable
-        rowKey="id"
-        dataSource={rows}
-        filters={<>
-          <span>{t('workspace.assets.favorites')}</span>
-          <Switch aria-label={t('workspace.assets.favorites')} checked={onlyFavorites} onChange={setOnlyFavorites} />
-        </>}
-        empty={showFavoriteEmpty
-          ? { title: t('workspace.assets.noFavorites'), description: t('workspace.assets.star') }
-          : { title: t('workspace.assets.none'), description: t('workspace.assets.contact') }}
-        loading={assets.loading || (onlyFavorites && favorites.loading)}
-        error={failed.error}
-        errorRequestId={failed.requestId}
-        onRefresh={() => { assets.reload(); if (onlyFavorites) favorites.reload(); }}
-        onRow={() => ({
-          onClick: (event) => {
-            const target = event.target as HTMLElement | null;
-            if (target?.closest('[data-asset-favorite="true"]')) {
-              event.preventDefault();
-              event.stopPropagation();
-            }
-          }
-        })}
+      {labels.error && labels.failure?.status !== 403 && <DataState variant="error" message={labels.error} requestId={labels.requestId} onRetry={labels.reload} />}
+      {platforms.error && <DataState variant="error" message={platforms.error} requestId={platforms.requestId} onRetry={platforms.reload} />}
+      {cards ? <>
+        <div className="jg-row jg-table-tools">{filters}<Button aria-label={t('common.actions.refresh')} icon={<ReloadOutlined />} onClick={reload} />{views}</div>
+        <QueryBlock query={query} layout="card">{rows.length ? <div className="jg-asset-grid">
+          {rows.map(a => <AssetCard key={a.id} asset={a} platform={platform.get(a.platform_id)} actions={actions} labels={tags(a)} />)}
+        </div> : <DataState variant="empty" {...empty} />}</QueryBlock>
+      </> : <DataTable rowKey="id" dataSource={rows} filters={filters} toolbarExtra={views} empty={empty}
+        loading={assets.loading || (favorites && starred.loading)} error={query.error} errorRequestId={query.requestId} onRefresh={reload}
         columns={[
-          {
-            title: '',
-            key: 'favorite',
-            width: 48,
-            render: (_: unknown, record: Asset) => {
-              const favorited = isFavorite(record);
-              const label = t(favorited ? 'workspace.assets.unfavorite' : 'workspace.assets.favorite');
-              return (
-                <Tooltip title={label}>
-                  <Button
-                    type="text"
-                    htmlType="button"
-                    aria-label={label}
-                    data-asset-favorite="true"
-                    icon={
-                      favorited ? (
-                        <StarFilled
-                          aria-hidden
-                          className="asset-favorite-star asset-favorite-star--filled"
-                          style={{ color: 'var(--jg-warning-dot)' }}
-                        />
-                      ) : (
-                        <StarOutlined
-                          aria-hidden
-                          className="asset-favorite-star asset-favorite-star--empty"
-                          style={{ color: 'var(--jg-text-tertiary)' }}
-                        />
-                      )
-                    }
-                    onClick={(event: MouseEvent<HTMLElement>) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      void toggleFavorite(record);
-                    }}
-                  />
-                </Tooltip>
-              );
-            }
-          },
-          { title: t('workspace.assets.name'), dataIndex: 'name' },
-          { title: t('workspace.assets.address'), dataIndex: 'address' },
-          {
-            title: t('workspace.assets.platform'),
-            dataIndex: 'platform_id',
-            render: (id: number) => platformMap.get(id)?.name ?? t('workspace.assets.platformId', { id })
-          },
-          { title: t('workspace.assets.port'), dataIndex: 'port' },
-          {
-            title: t('common.table.status'),
-            dataIndex: 'is_active',
-            render: (active: boolean) => (
-              <StatusBadge domain="account" status={active} />
-            )
-          },
-          {
-            title: t('common.table.action'), fixed: 'right',
-            render: (_: unknown, record: Asset) => {
-              if (!user?.menu_permissions?.includes('workflows')) return t('workspace.assets.permission');
-              const protocols = connectProtocolsForAsset(record, platformMap.get(record.platform_id));
-              return (
-                <Space>
-                  {protocols.map((protocol) => {
-                    const label = t('workspace.assets.connect') + (protocols.length > 1 ? ' ' + protocol : '');
-                    if (!isWiredConnectProtocol(protocol)) {
-                      return (
-                        <Tooltip key={protocol} title={t('workspace.assets.unsupported')}>
-                          <Button type="link" disabled>
-                            {label}
-                          </Button>
-                        </Tooltip>
-                      );
-                    }
-                    if (isK8sProtocol(protocol)) {
-                      return (
-                        <Button
-                          key={protocol}
-                          type="link"
-                          loading={k8sLoading}
-                          onClick={() => void openK8sModal(record, protocol)}
-                        >
-                          {label}
-                        </Button>
-                      );
-                    }
-                    return (
-                      <Link
-                        key={protocol}
-                        to="/workspace/requests"
-                        state={{
-                          assetId: String(record.id),
-                          accountId: record.username || 'default',
-                          protocol
-                        }}
-                      >
-                        {label}
-                      </Link>
-                    );
-                  })}
-                </Space>
-              );
-            }
-          }
-        ]}
-      />
-      <Modal
-        title={t('workspace.assets.connect')}
-        open={k8sOpen}
-        onOk={confirmK8s}
-        onCancel={() => setK8sOpen(false)}
-        okText={t('workspace.assets.connect')}
-        cancelText={t('common.actions.cancel')}
-        okButtonProps={{ disabled: !pod, autoInsertSpace: false }}
-        cancelButtonProps={{ autoInsertSpace: false }}
-        destroyOnHidden
-      >
-        <Form layout="vertical">
-          <Form.Item label={t('common.table.method')} htmlFor="k8s-connect-mode">
-            <Radio.Group
-              id="k8s-connect-mode"
-              aria-label={t('common.table.method')}
-              value={k8sStreamMode}
-              onChange={(event) => setK8sStreamMode(event.target.value)}
-              optionType="button"
-              buttonStyle="solid"
-              options={[
-                { label: t('workspace.assets.terminal'), value: 'pty' },
-                { label: t('workspace.assets.attach'), value: 'attach' }
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="Namespace" htmlFor="k8s-connect-namespace">
-            <Input id="k8s-connect-namespace" value={k8sNamespace} readOnly />
-          </Form.Item>
-          <Form.Item label="Pod" required htmlFor="k8s-connect-pod">
-            <Select
-              id="k8s-connect-pod"
-              value={pod}
-              placeholder={t('workspace.assets.pod')}
-              onChange={(value) => {
-                setPod(value);
-                setContainer(undefined);
-              }}
-              notFoundContent={t('workspace.assets.noPods')}
-              options={k8sPods.map((item) => ({ label: item.name, value: item.name }))}
-            />
-          </Form.Item>
-          <Form.Item label={t('workspace.assets.container')} htmlFor="k8s-connect-container">
-            <Select
-              id="k8s-connect-container"
-              allowClear
-              value={container}
-              placeholder={t('workspace.assets.defaultContainer')}
-              onChange={(value) => setContainer(value)}
-              options={containerOptions.map((name) => ({ label: name, value: name }))}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
+          { key: 'star', width: 48, render: (_, a) => <Star asset={a} actions={actions} /> },
+          { title: t('workspace.assets.name'), render: (_, a) => <Tooltip title={a.description}><span>
+            <EntityRef kind="asset" id={a.id} name={a.name} /></span></Tooltip> },
+          { title: t('workspace.assets.address'), render: (_, a) => <span className="jg-mono">{a.address}:{a.port}</span> },
+          { title: t('workspace.assets.platform'), render: (_, a) => <div className="jg-row">
+            <span>{platform.get(a.platform_id)?.name ?? t('workspace.assets.platformId', { id: a.platform_id })}</span>
+            {protocols(a).map(p => <Tag key={p}>{p.toUpperCase()}</Tag>)}</div> },
+          { title: t('workspace.assets.labels'), render: (_, a) => <Labels items={tags(a)} /> },
+          { title: t('common.table.status'), render: (_, a) => <StatusBadge domain="account" status={a.is_active} /> },
+          { title: t('common.table.action'), fixed: 'right', render: (_, a) => menu('workflows') || can('sessions:connect')
+            ? <RowActions actions={[{ label: t('workspace.assets.connect'), disabled: !a.is_active,
+              onClick: () => actions.open(a, platform.get(a.platform_id)) }]} /> : t('workspace.assets.permission') }
+        ]} />}
     </Card>
-  );
+    {actions.selection && <ConnectDrawer {...actions.selection} onClose={actions.close} />}
+  </div>;
 }

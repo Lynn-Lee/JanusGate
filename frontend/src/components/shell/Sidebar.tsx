@@ -19,7 +19,7 @@ function SpaceSwitcher({ nav, space, collapsed, onSelect }: Props) {
   const navigate = useNavigate();
   if (!nav.consoleHome) return null;
   const change = (target: SpaceName) => {
-    navigate(target === 'console' ? nav.consoleHome : nav.workspace[0][2]);
+    navigate(target === 'console' ? nav.consoleHome : nav.workspaceHome);
     onSelect?.();
   };
   const label = t(space === 'console' ? 'nav.space.toWorkspace' : 'nav.space.toConsole');
@@ -27,7 +27,7 @@ function SpaceSwitcher({ nav, space, collapsed, onSelect }: Props) {
     <div className="jg-space">
       {collapsed ? <Tooltip title={label} placement="right">
         <Button aria-label={label} icon={<SwapOutlined />} onClick={() => change(space === 'console' ? 'workspace' : 'console')} />
-      </Tooltip> : <Segmented<SpaceName> aria-label={t('nav.space.switch')} block value={space} onChange={change}
+      </Tooltip> : <Segmented<SpaceName> aria-label={t('nav.space.switch')} name="jg-space" block value={space} onChange={change}
         options={[{ value: 'workspace', label: t('nav.space.workspace') }, { value: 'console', label: t('nav.space.console') }]} />}
     </div>
   );
@@ -44,7 +44,7 @@ export function Sidebar(props: Props) {
       key: path, icon: <Icon aria-hidden />, title: t(`nav.menu.${key}`),
       label: <Link to={path} aria-current={path === pathname ? 'page' : undefined}>{t(`nav.menu.${key}`)}</Link>
     }));
-    if (collapsed) items.push(...children);
+    if (collapsed || group === 'overview') items.push(...children);
     else items.push({ type: 'group', key: group, label: t(`nav.group.${group}`), children });
   }
   const toggle = t(collapsed ? 'nav.shell.expand' : 'nav.shell.collapse');

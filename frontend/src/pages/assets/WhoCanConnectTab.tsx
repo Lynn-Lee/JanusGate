@@ -1,7 +1,7 @@
 import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
-import { TimeText, StatusBadge } from '../../ui';
-import { Button, Empty, Space, Table } from 'antd';
+import { TimeText, StatusBadge, DataTable, RowActions } from '../../ui';
+import { Button, Empty, Space } from 'antd';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
@@ -92,10 +92,10 @@ export function WhoCanConnectTab({
       {error ? <ErrorState message={error} requestId={requestId} onRetry={onReload} /> : null}
       {!loading && !error && items.length === 0 ? <Empty description={t('console.assets.noAccess')} /> : null}
       {!loading && !error && items.length > 0 ? (
-        <Table
+        <DataTable
           rowKey="id"
           dataSource={items}
-          pagination={false}
+          onRefresh={onReload}
           columns={[
             {
               title: t('console.audit.subject'),
@@ -114,13 +114,10 @@ export function WhoCanConnectTab({
                 record.expired ? <StatusBadge domain="grant" status="expired" /> : <TimeText value={record.expires_at} emptyText={t('console.assets.permanent')} />
             },
             {
-              title: t('common.table.action'),
+              title: t('common.table.action'), fixed: 'right',
               render: (_: unknown, record: AssetGrant) =>
-                record.inherited ? null : (
-                  <Button type="link" danger onClick={() => void remove(record)}>
-                    {t('common.actions.remove')}
-                  </Button>
-                )
+                record.inherited ? null : <RowActions actions={[{ label: t('common.actions.remove'), danger: true,
+                  onClick: () => void remove(record) }]} />
             }
           ]}
         />

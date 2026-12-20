@@ -50,15 +50,18 @@ async def sync_platform_protocols(db: AsyncSession, platform: Platform) -> None:
     except json.JSONDecodeError:
         parsed = []
     protocol_ids = [str(item) for item in parsed if item]
-    if not protocol_ids:
-        return
+    await db.flush()
 
     result = await db.execute(
         select(PlatformProtocolModel).where(PlatformProtocolModel.platform_id == platform.id)
     )
     existing = {row.protocol_id: row for row in result.scalars().all()}
+    for key, row in existing.items():
+        if key not in protocol_ids:
+            await db.delete(row)
     for index, protocol_id in enumerate(protocol_ids):
         if protocol_id in existing:
+            existing[protocol_id].is_primary = index == 0
             continue
         definition = next((item for item in PROTOCOL_CATALOG if item.id == protocol_id), None)
         db.add(

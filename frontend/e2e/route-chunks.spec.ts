@@ -21,7 +21,7 @@ test.describe('E-3a 路由按需加载', () => {
     });
 
     await installApiFixtures(page);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
     await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 
@@ -31,7 +31,7 @@ test.describe('E-3a 路由按需加载', () => {
     const loadedAfterAssets = new Set(jsResponses.map(({ url }) => url)).size;
     expect(loadedAfterAssets).toBeGreaterThan(1);
 
-    await page.getByRole('radiogroup').getByText('控制台', { exact: true }).click();
+    await page.getByRole('radiogroup', { name: '切换空间' }).getByText('控制台', { exact: true }).click();
     await page.getByRole('menuitem', { name: '系统设置' }).click();
     await expect(page.getByRole('heading', { name: '系统设置' })).toBeVisible();
     expect(jsResponses.some(({ url }) => url.includes('SettingsPage'))).toBe(true);
@@ -59,7 +59,7 @@ test.describe('E-3a 路由按需加载', () => {
       }
     });
     await installApiFixtures(page);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
     await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 

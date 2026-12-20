@@ -5,7 +5,7 @@ import { installApiFixtures, loginThroughUi } from './fixtures';
 // button、Settings 分区导航键盘可用且按权限显隐、登录错误 role="alert"。
 // 不引入 axe 等新依赖，用 Playwright accessible role 断言。
 
-const CORE_ROUTES = ['/assets', '/accounts', '/sessions', '/workflow', '/tenancy', '/ssh-ca', '/audits', '/jobs', '/settings'];
+const CORE_ROUTES = ['/workspace/home', '/console/overview', '/console/users', '/console/platforms', '/assets', '/accounts', '/sessions', '/workflow', '/tenancy', '/ssh-ca', '/audits', '/jobs', '/settings'];
 
 // 可访问名称近似计算：aria-label > 文本 > 后代带 aria-label 的图标 > title >
 // aria-labelledby / label[for] 关联（antd Form 的 Switch 等经 label 取名）。
@@ -32,7 +32,7 @@ function unnamedButtonsScript() {
 test.describe('无障碍基线 smoke（E-3b）', () => {
   test('登录后存在主导航与 main landmark，skip link 键盘聚焦可见并跳转', async ({ page }) => {
     await installApiFixtures(page);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
     await expect(page).toHaveURL(/\/assets$/);
 
@@ -56,7 +56,7 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
 
   test('核心页面没有未命名 button', async ({ page }) => {
     await installApiFixtures(page);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
     await expect(page).toHaveURL(/\/assets$/);
 
@@ -71,7 +71,7 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
 
   test('Settings 分区导航键盘可用且 aria-controls 指向真实分区', async ({ page }) => {
     await installApiFixtures(page);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
     await page.goto('/settings');
 
@@ -109,7 +109,7 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
       menu_permissions: ['assets', 'settings']
     };
     await installApiFixtures(page, limited);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
     await page.goto('/settings');
 
@@ -123,7 +123,7 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
 
   test('登录错误经 role="alert" 播报', async ({ page }) => {
     await installApiFixtures(page);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page, 'e2e-admin', 'wrong-password');
     const alert = page.getByRole('alert');
     await expect(alert).toBeVisible();
@@ -133,7 +133,7 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
 test('响应式导航、主题、密度及语言偏好', async ({ page }, testInfo) => {
   await installApiFixtures(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/login');
+  await page.goto('/login?next=%2Fassets');
   await expect(page.getByRole('heading', { name: '登录 JanusGate' })).toBeVisible();
   await expect(page.locator('.jg-login-card')).toHaveCSS('width', '420px');
   await expect(page.locator('.jg-login-brand small')).toHaveCSS('color', 'rgb(71, 85, 105)');
@@ -168,8 +168,8 @@ test('响应式导航、主题、密度及语言偏好', async ({ page }, testIn
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('radiogroup').getByText('Console', { exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await page.getByRole('radiogroup', { name: 'Switch space' }).getByText('Console', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('link', { name: 'Audit Logs' }).click();

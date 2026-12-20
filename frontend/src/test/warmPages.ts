@@ -10,6 +10,8 @@ import { configure } from '@testing-library/react';
 export async function warmPageModules(): Promise<void> {
   await Promise.all([
     import('../pages/AssetsPage'),
+    import('../pages/workspace/WorkspaceHomePage'),
+    import('../pages/console/ConsoleOverviewPage'),
     import('../pages/AccountsPage'),
     import('../pages/SessionsPage'),
     import('../pages/WorkflowPage'),

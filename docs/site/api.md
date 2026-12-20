@@ -7,6 +7,19 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 - 默认输出：`docs/site/openapi.json`
 - 静态发布包：`scripts/build-docs-site.sh dist/docs-site`
 
+## Wave 2A 管理与连接接口
+
+| 请求 | 权限与行为 |
+| --- | --- |
+| GET `/api/v1/admin/assets/`、`/api/v1/admin/assets/{asset_id}` | `assets:write`。按租户读取，无需个人 connect 授权。列表支持 q、zone_id、node_id、grouped、offset、limit（最大 200），返回 items、total、offset 和 limit。详情含 node_id、platform、connect_protocols、labels，证书仅返回 has_server_ca。 |
+| GET `/api/v1/assets/{asset_id}/connectable-accounts` | `assets:read` 和资产连接授权。items 仅含匹配当前主体、资产、协议和策略的活跃账号摘要。连接时使用 account_id。 |
+| PATCH、DELETE `/api/v1/assets/platforms/{platform_id}` | `assets:write`。可改 name、category、is_active 和 protocols（JSON 数组字符串）。同步协议关联和主协议。重名返回 409 PLATFORM_EXISTS，仍被引用时删除返回 400 PLATFORM_IN_USE。 |
+| POST `/api/v1/admin/users/` | `users:manage`。本地用户字段为 username、password、display_name、email 和 is_active。用户名全局唯一，非空邮箱在租户内检查重复。 |
+| PATCH、DELETE `/api/v1/admin/users/{user_id}` | `users:manage`。可改 display_name、email、is_active。禁止自停用、自删除或移除最后一个启用的超管。越租户返回 404。 |
+| POST `/api/v1/admin/users/{user_id}/reset-password`、`/api/v1/admin/users/{user_id}/mfa/reset` | `users:manage`。重置本地口令传 new_password，重置 MFA 无需请求体。后者保留安全密钥，单独清除密钥需要 `security-keys:manage`。 |
+
+用户和平台写操作在提交后记录操作审计，不记录口令和验证密钥。个人资产接口仍按有效连接授权过滤，管理端读取不产生连接授权。
+
 ## 生成 OpenAPI
 
 ```bash

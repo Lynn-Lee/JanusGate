@@ -1,0 +1,87 @@
+.jg-w2-between, .jg-w2-footer, .jg-brief {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between;
+}
+.jg-w2-footer { justify-content: flex-end; position: sticky; bottom: 0; }
+.jg-w2-wide { width: 100%; }
+.jg-impact-preview { white-space: pre-wrap; }
+.jg-brief { min-height: 52px; padding: 6px 0; border-bottom: 1px solid var(--jg-border-subtle); }
+.jg-brief:last-child { border: 0; }
+.jg-ellipsis { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jg-w2-panel, .jg-w2-actions, .jg-asset-card, .jg-stat, .jg-asset-connect-tree {
+  min-width: 0; background: var(--jg-bg-surface); padding: 16px;
+  border: 1px solid var(--jg-border-default); border-radius: var(--jg-radius-md);
+}
+.jg-w2-actions { padding: 12px 16px; border-color: var(--jg-border-subtle); }
+.jg-home-stats, .jg-home-columns, .jg-kpis, .jg-overview-columns, .jg-permission-grid, .jg-asset-grid {
+  display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.jg-home-columns, .jg-overview-columns { align-items: start; }
+.jg-home-columns { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.jg-home-columns > *, .jg-overview-columns > *, .jg-kpis > *, .jg-brief > * { min-width: 0; }
+.jg-home-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.jg-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.jg-stat {
+  padding: 16px 20px; min-height: 84px; color: var(--jg-text-secondary); font: 400 13px/20px var(--jg-font-sans);
+}
+.jg-stat strong { display: block; font: 600 24px/32px var(--jg-font-sans); color: var(--jg-text-primary); }
+.jg-kpi { position: relative; min-height: 112px; padding: 18px 20px; }
+.jg-kpi strong { font-size: 28px; line-height: 36px; }
+.jg-kpi a { color: var(--jg-text-secondary); }
+.jg-kpi a::after { content: ''; position: absolute; inset: 0; }
+.jg-kpi-foot { color: var(--jg-text-tertiary); font-size: 12px; line-height: 18px; }
+.jg-kpi-foot button { position: relative; }
+.jg-kpi-foot > span:last-child { margin-left: auto; }
+.jg-kpi [data-tone] {
+  border-radius: var(--jg-radius-sm); height: 32px; width: 32px; display: grid; place-items: center; font-size: 17px;
+  color: var(--jg-neutral-fg); background: var(--jg-neutral-bg);
+}
+.jg-kpi [data-tone="info"] { color: var(--jg-info-fg); background: var(--jg-info-bg); }
+.jg-kpi [data-tone="success"] { color: var(--jg-success-fg); background: var(--jg-success-bg); }
+.jg-kpi [data-tone="warning"] { color: var(--jg-warning-fg); background: var(--jg-warning-bg); }
+.jg-kpi [data-tone="danger"] { color: var(--jg-danger-fg); background: var(--jg-danger-bg); }
+.jg-kpi [data-danger="true"] { color: var(--jg-danger-fg); }
+.jg-connect-layout { display: flex; align-items: flex-start; gap: 16px; }
+.jg-connect-layout > .ant-card { flex: 1; min-width: 0; }
+.jg-asset-connect-tree { flex: 0 0 260px; padding: 12px; }
+.jg-asset-connect-tree .ant-tree, .jg-asset-tree .ant-tree { overflow: auto; }
+.jg-folder-search .ant-input-affix-wrapper { flex: 1; min-width: 0; }
+.jg-folder-search ~ button[aria-pressed] { height: auto; white-space: normal; justify-content: space-between; padding: 6px; }
+.jg-folder-search ~ button[aria-pressed="true"] { background: var(--jg-brand-soft-bg); color: var(--jg-brand-text); }
+.jg-w2-count { background: var(--jg-bg-subtle); color: var(--jg-text-secondary); padding: 1px 7px; border-radius: var(--jg-radius-pill); font-size: 11.5px; }
+.jg-w2-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+.jg-asset-grid { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+.jg-asset-grid.jg-mini { grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+.jg-asset-card { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.jg-asset-card .jg-entity { font-weight: 600; }
+.jg-asset-card .jg-mono { font-size: 12.5px; color: var(--jg-text-secondary); }
+.jg-asset-card footer { border-top: 1px solid var(--jg-border-subtle); padding-top: 12px; margin-top: auto; }
+.jg-mini .jg-asset-card { padding: 14px 16px; border-color: var(--jg-border-subtle); }
+.jg-mini footer { border: 0; padding: 0; }
+.jg-asset-card:hover, .jg-stat:has(a):hover, a.jg-stat:hover { border-color: var(--jg-border-strong); box-shadow: var(--jg-shadow-sm); }
+[data-theme="dark"] .jg-mini .jg-asset-card { border-color: var(--jg-border-default); box-shadow: none; }
+.asset-favorite-star--filled { color: var(--jg-warning-dot); }
+.asset-favorite-star--empty { color: var(--jg-text-tertiary); }
+.jg-w2-result, .jg-w2-allowed, .jg-w2-request { padding: 12px; border-radius: var(--jg-radius-md); margin-bottom: 16px; overflow-wrap: anywhere; }
+.jg-w2-allowed { color: var(--jg-success-fg); background: var(--jg-success-bg); border: 1px solid var(--jg-success-border); }
+.jg-w2-request { color: var(--jg-warning-fg); background: var(--jg-warning-bg); border: 1px solid var(--jg-warning-border); }
+.jg-w2-request .ant-form-item { margin: 12px 0 0; }
+.jg-w2-result { background: var(--jg-bg-subtle); }
+.ant-tag.jg-unwired { border: 1px dashed var(--jg-border-strong); }
+.jg-permission-grid .ant-checkbox-group { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.ant-drawer .ant-table-thead th { white-space: nowrap; }
+@media (min-width: 768px) {
+  .jg-page .jg-asset-layout { grid-template-columns: 260px minmax(0, 1fr); }
+}
+@media (max-width: 1279px) {
+  .jg-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .jg-home-columns, .jg-overview-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .jg-asset-layout .jg-asset-tree { min-height: 0; max-height: 280px; overflow: auto; }
+  .jg-home-stats, .jg-permission-grid, .jg-asset-grid, .jg-asset-grid.jg-mini { grid-template-columns: minmax(0, 1fr); }
+  .jg-kpi { padding: 12px; min-height: 96px; }
+  .jg-kpi-foot { display: none; }
+  .jg-w2-panel { padding: 12px; }
+  .jg-table-tools > .ant-select, .jg-table-tools .ant-input-search { max-width: 100%; }
+  .jg-table .ant-table-cell-fix-right .jg-row { gap: 2px; }
+}

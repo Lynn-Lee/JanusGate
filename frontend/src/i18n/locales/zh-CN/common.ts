@@ -1,4 +1,5 @@
 export default {
+  'common.actions.save': "保存",
   'common.actions.confirm': "确认",
   'common.actions.cancel': "取消",
   'common.actions.retry': "重试",

@@ -1,0 +1,153 @@
+import { Button, Descriptions, Drawer, Select, Tabs, Tag } from 'antd';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../../auth/AuthContext';
+import { useConfirm } from '../../hooks/useConfirm';
+import { useI18n } from '../../i18n';
+import { useMedia } from '../../theme/Preferences';
+import { DataTable, EntityRef, RowActions, StatusBadge, TimeText } from '../../ui';
+import { QueryBlock } from '../QueryBlock';
+import { useApiMessage } from '../pageUtils';
+import { tableState, useAccess, useResource } from '../queries';
+import type { Account, Asset, AssetGrant, AssetNode, ConnectImpact, ListResponse, Platform, Zone } from '../types';
+import { Labels, type Label } from './AssetCard';
+import { AssetEditor } from './AssetEditor';
+import { impactCopy } from './treeUtils';
+
+type InventoryAsset = Asset & { node_id: string | null; platform: Platform | null; labels: Label[] };
+export type InventoryProps = { nodes: AssetNode[]; node?: AssetNode; revision: number; reload: () => void;
+  onWhoCanConnect?: (id: number) => void; onUngroup?: (id: number) => void;
+  action?: string; assetId?: string; change: (action?: string, id?: number) => void };
+
+function Details({ item, edit, test, nodes, zones }: {
+  item: InventoryAsset; edit: () => void; test: () => void; nodes: AssetNode[]; zones: Zone[]
+}) {
+  const { t } = useI18n();
+  const { can, menu } = useAccess();
+  const grants = useResource<ListResponse<AssetGrant>>('/api/v1/asset-permissions/by-asset/' + item.id);
+  const accounts = useResource<ListResponse<Account>>(can('accounts:read') && '/api/v1/accounts/');
+  return <Tabs items={[
+    { key: 'basic', label: t('console.assets.basic'), children: <div className="jg-stack-md">
+      <Descriptions column={1} bordered size="small" items={[
+        { label: t('common.table.asset'), children: <EntityRef kind="asset" id={item.id} name={item.name} showId /> },
+        { label: t('workspace.assets.address'), children: <span className="jg-mono">{item.address}:{item.port}</span> },
+        { label: t('common.table.username'), children: item.username },
+        { label: t('console.assets.fieldType'), children: item.asset_type },
+        { label: t('workspace.assets.platform'), children: <EntityRef kind="platform" id={item.platform_id} name={item.platform?.name} /> },
+        { label: t('common.table.protocol'), children: item.connect_protocols?.map(p => <Tag key={p}>{p}</Tag>) },
+        { label: t('console.assets.tree'), children: nodes.find(n => n.id === item.node_id)?.name ?? t('workspace.assets.ungrouped') },
+        { label: t('console.assets.fieldZone'), children: item.zone_id ? zones.find(z => z.id === item.zone_id)?.name ??
+          t('console.assets.zoneId', { id: item.zone_id }) : t('console.assets.zoneDirect') },
+        { label: 'Namespace', children: item.namespace || '—' },
+        { label: t('console.assets.ca'), children: <StatusBadge status={!!item.has_server_ca} domain="account" /> },
+        { label: t('workspace.assets.labels'), children: <Labels items={item.labels} /> },
+        { label: t('console.assets.created'), children: <TimeText value={item.created_at} /> },
+        { label: t('common.table.status'), children: <StatusBadge status={item.is_active} domain="account" /> },
+        { label: t('common.table.description'), children: item.description }
+      ].map((field, key) => ({ ...field, key }))} />
+      <div className="jg-row"><Button type="primary" onClick={edit}>{t('common.actions.edit')}</Button>
+        {can('assets:test') && <Button onClick={test}>{t('console.assets.testConnection')}</Button>}</div>
+    </div> },
+    { key: 'access', label: t('console.assets.access'), children: <DataTable rowKey="id" dataSource={grants.data?.items}
+      {...tableState(grants)} columns={[
+        { title: t('console.audit.subject'), render: (_, g) => <EntityRef kind={g.subject_type} id={g.subject_id} /> },
+        { title: t('console.assets.source'), render: (_, g) => g.inherited ?
+          t('console.assets.inherited', { name: g.inherited_from_node_name ?? '' }) : t('console.assets.directGrant') },
+        { title: t('console.assets.expires'), render: (_, g) => <TimeText value={g.expires_at} emptyText={t('console.assets.permanent')} /> }
+      ]} /> },
+    ...(can('accounts:read') ? [{ key: 'accounts', label: t('console.assets.accounts'), children: <>
+      {menu('accounts') && <Link to="/console/accounts">{t('nav.menu.accounts')}</Link>}
+      <DataTable rowKey="id" dataSource={accounts.data?.items.filter(a => a.asset_id === item.id)} {...tableState(accounts)} columns={[
+        { title: t('common.table.account'), render: (_, a) => <EntityRef kind="account" id={a.id} name={a.username} /> },
+        { title: t('common.table.protocol'), dataIndex: 'protocol' },
+        { title: t('common.table.status'), render: (_, a) => <StatusBadge domain="account" status={a.status} /> }
+      ]} /></> }] : [])
+  ]} />;
+}
+
+export function Inventory({ nodes, node, revision, reload, action, assetId, change, onWhoCanConnect, onUngroup }: InventoryProps) {
+  const { t } = useI18n();
+  const { api } = useAuth();
+  const { can } = useAccess();
+  const { confirmLocal, confirm } = useConfirm();
+  const mobile = useMedia('(max-width: 767px)');
+  const message = useApiMessage();
+  const [term, setTerm] = useState('');
+  const [zone, setZone] = useState<number>();
+  const [grouped, setGrouped] = useState<string>();
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
+  const params = new URLSearchParams({ limit: String(limit), offset: String((page - 1) * limit), q: term });
+  if (zone) params.set('zone_id', String(zone));
+  if (grouped) params.set('grouped', grouped);
+  if (node && !node.is_root) params.set('node_id', node.id);
+  const query = useResource<ListResponse<InventoryAsset>>('/api/v1/admin/assets/?' + params, revision);
+  const zones = useResource<ListResponse<Zone>>('/api/v1/zones/');
+  const detail = useResource<InventoryAsset>(!!assetId && '/api/v1/admin/assets/' + assetId);
+  const item = detail.data?.id === Number(assetId) ? detail.data : null;
+  const close = () => change();
+  const test = async (a: Asset) => {
+    try {
+      const result = await api.post<{ reachable: boolean }>('/api/v1/assets/test-connection?asset_id=' + a.id);
+      if (result.reachable) message.success(t('console.assets.reachable'));
+      else message.error(t('console.assets.unreachable'));
+    } catch (e) { message.error(e); }
+  };
+  const place = (a: InventoryAsset) => {
+    const options = nodes.filter(n => !n.is_root && n.id !== a.node_id).map(n => ({ label: n.name, value: n.id }));
+    let target = a.node_id ? '' : options[0]?.value;
+    void confirm({ title: t('console.assets.move'), description: <Select className="jg-w2-wide" defaultValue={target}
+      options={a.node_id ? [{ label: t('workspace.assets.ungrouped'), value: '' }, ...options] : options}
+      onChange={v => { target = v; }} />, onConfirm: async () => {
+        const base = '/api/v1/asset-nodes/' + (target ? target + '/hang' : 'ungroup');
+        const impact = await api.get<ConnectImpact>(base + '-impact?asset_id=' + a.id);
+        void confirmLocal({ title: t('console.assets.confirmMove'), description: <pre>{impactCopy(impact, t)}</pre>, onConfirm: async () => {
+          await api.post(target ? '/api/v1/asset-nodes/' + target + '/assets' : base, { asset_id: a.id });
+          reload();
+        } });
+      } });
+  };
+  return <>
+    <DataTable rowKey="id" {...tableState(query)} dataSource={query.data?.items}
+      pagination={{ current: page, pageSize: limit, total: query.data?.total, onChange: (p, l) => { setPage(p); setLimit(l); } }}
+      search={{ value: term, onChange: v => { setTerm(v); setPage(1); } }}
+      filters={<>
+        <Select allowClear placeholder={t('console.assets.fieldZone')} value={zone} onChange={v => { setZone(v); setPage(1); }}
+          options={zones.data?.items.map(z => ({ value: z.id, label: z.name }))} />
+        {!node || node.is_root ? <Select allowClear placeholder={t('console.assets.grouping')} value={grouped}
+          onChange={v => { setGrouped(v); setPage(1); }} options={[{ value: 'true', label: t('console.assets.grouped') },
+            { value: 'false', label: t('workspace.assets.ungrouped') }]} /> : null}
+      </>} empty={{ title: t('common.state.empty'), action: <Button onClick={() => change('create')}>{t('console.assets.create')}</Button> }}
+      columns={[
+        { title: t('common.table.asset'), render: (_, a) => <EntityRef kind="asset" id={a.id} name={a.name} onClick={() => change('detail', a.id)} /> },
+        { title: t('workspace.assets.address'), render: (_, a) => <span className="jg-mono">{a.address}:{a.port}</span> },
+        { title: t('workspace.assets.platform'), render: (_, a) => <EntityRef kind="platform" id={a.platform_id} name={a.platform?.name} /> },
+        { title: t('workspace.assets.toggleTree'), render: (_, a) => nodes.find(n => n.id === a.node_id)?.name ?? t('workspace.assets.ungrouped') },
+        { title: t('console.assets.zone'), render: (_, a) => a.zone_id ? zones.data?.items.find(z => z.id === a.zone_id)?.name ??
+          t('console.assets.zoneId', { id: a.zone_id }) : t('console.assets.directConnection') },
+        { title: t('workspace.assets.labels'), render: (_, a) => <Labels items={a.labels} /> },
+        { title: t('common.table.status'), render: (_, a) => <StatusBadge domain="account" status={a.is_active} /> },
+        { title: t('common.table.action'), fixed: 'right', render: (_, a) => <RowActions actions={[
+          { label: t('console.assets.detail'), onClick: () => change('detail', a.id) },
+          { label: t('common.actions.edit'), onClick: () => change('edit', a.id) },
+          ...(onWhoCanConnect ? [{ label: t('console.assets.access'), onClick: () => onWhoCanConnect(a.id) }] : []),
+          ...(onUngroup ? [{ label: t('common.actions.remove'), onClick: () => onUngroup(a.id) }] : []),
+          ...(can('assets:test') ? [{ label: t('console.assets.testConnection'), onClick: () => void test(a) }] : []),
+          ...(a.node_id || nodes.some(n => !n.is_root) ? [{ label: t('console.assets.move'), onClick: () => place(a) }] : []),
+          { label: t('console.assets.deleteTitle'), danger: true, onClick: () => void confirmLocal({ severity: 'critical',
+            title: t('console.assets.deleteTitle'), description: a.name, requireMatchText: a.name,
+            impacts: [t('console.assets.deleteImpact'), t('console.assets.grantImpact')], onConfirm: async () => {
+              await api.delete('/api/v1/assets/' + a.id);
+              if (page > 1 && query.data?.items.length === 1) setPage(page - 1);
+              reload();
+            } }) }
+        ]} /> }
+      ]} />
+    {action === 'create' || (item && action === 'edit') ?
+      <AssetEditor asset={action === 'create' ? undefined : item ?? undefined} close={close} node={node} reload={reload} /> :
+      assetId && <Drawer title={t('console.assets.detail')} open width={mobile ? '100%' : 560} onClose={close}>
+        <QueryBlock query={detail}>{item && <Details nodes={nodes} zones={zones.data?.items ?? []}
+          item={item} edit={() => change('edit', item.id)} test={() => void test(item)} />}</QueryBlock>
+      </Drawer>}
+  </>;
+}

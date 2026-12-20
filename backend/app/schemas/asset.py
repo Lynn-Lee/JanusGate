@@ -15,11 +15,19 @@ AssetTypeLiteral = Literal[
 ]
 
 
+class PlatformUpdate(BaseModel, extra="forbid"):
+    name: str | None = Field(None, min_length=1, max_length=50, pattern=r"\S")
+    category: str | None = Field(None, min_length=1, max_length=20)
+    protocols: str | None = None
+    is_active: bool | None = None
+
+
 class PlatformCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=50)
-    category: str = "host"
+    name: str = Field(min_length=1, max_length=50, pattern=r"\S")
+    category: str = Field("host", min_length=1, max_length=20)
+    is_active: bool = True
     asset_type: AssetTypeLiteral = "host"
-    protocols: str = "[]"
+    protocols: str
 
 
 class PlatformResponse(BaseModel):
@@ -36,9 +44,9 @@ class AssetCreate(BaseModel):
     address: str = Field(min_length=1, max_length=200)
     platform_id: int
     asset_type: AssetTypeLiteral = "host"
-    port: int = 22
-    username: str = ""
-    description: str = ""
+    port: int = Field(22, ge=1, le=65535)
+    username: str = Field("", max_length=100)
+    description: str = Field("", max_length=500)
     namespace: str = Field(default="", max_length=253)
     server_ca: str = ""
     zone_id: int | None = None
@@ -47,9 +55,9 @@ class AssetCreate(BaseModel):
 class AssetUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     address: str | None = Field(default=None, min_length=1, max_length=200)
-    port: int | None = None
-    username: str | None = None
-    description: str | None = None
+    port: int | None = Field(None, ge=1, le=65535)
+    username: str | None = Field(None, max_length=100)
+    description: str | None = Field(None, max_length=500)
     namespace: str | None = Field(default=None, max_length=253)
     server_ca: str | None = None
     is_active: bool | None = None
@@ -76,6 +84,36 @@ class AssetResponse(BaseModel):
 
 class AssetFavoriteState(BaseModel):
     is_favorite: bool
+
+
+class AssetLabel(BaseModel):
+    id: int
+    name: str
+    color: str
+
+
+class AdminAsset(AssetResponse):
+    node_id: str | None
+    labels: list[AssetLabel]
+    platform: PlatformResponse | None
+
+
+class AdminAssets(BaseModel):
+    items: list[AdminAsset]
+    total: int
+    limit: int
+    offset: int
+
+
+class ConnectableAccount(BaseModel):
+    account_id: str
+    username: str
+    protocol: str
+    verify_status: str
+
+
+class ConnectableAccounts(BaseModel):
+    items: list[ConnectableAccount]
 
 
 class K8sPodResponse(BaseModel):

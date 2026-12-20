@@ -75,6 +75,7 @@ class UserMeOrganization(BaseModel):
 
 class UserMeResponse(BaseModel):
     id: int
+    tenant_id: str
     username: str
     display_name: str
     email: str

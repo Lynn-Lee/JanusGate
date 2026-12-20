@@ -1,7 +1,8 @@
-import { useI18n, type Translate } from '../../i18n';
+import { type AdminUser, mfaLabel, fallbackSentence, sourceLabel } from '../console/userLabels';
+import { useI18n } from '../../i18n';
 import { StatusBadge } from '../../ui';
 import { useConfirm } from '../../hooks/useConfirm';
-import { Button, Card, Input, Space, Table, Tag, Typography } from 'antd';
+import { Button, Card, Input, Space, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -10,32 +11,11 @@ import { useApiData, useApiMessage } from '../pageUtils';
 
 export const ADMIN_USER_PAGE_SIZE = 50;
 
-type AdminUser = {
-  id: number;
-  username: string;
-  display_name: string;
-  email: string;
-  auth_type: string;
-  is_active: boolean;
-  security_key_count: number;
-  mfa_method: string | null;
-  mfa_method_after_security_key_clear: string | null;
-};
-
 type AdminUserList = {
   items: AdminUser[];
   total: number;
   limit: number;
   offset: number;
-};
-
-const SOURCE_LABEL: Record<string, string> = {
-  ldap: 'LDAP',
-  oidc: 'OIDC',
-  oauth2: 'OAuth2',
-  saml: 'SAML',
-  cas: 'CAS',
-  radius: 'RADIUS'
 };
 
 function blank(value: string): string {
@@ -44,43 +24,6 @@ function blank(value: string): string {
 
 function nowrapCell() {
   return { style: { whiteSpace: 'nowrap' as const } };
-}
-
-function sourceLabel(authType: string, t: Translate) {
-  if (authType === 'local') {
-    return t('console.users.local');
-  }
-  return <Tag>{SOURCE_LABEL[authType] ?? authType}</Tag>;
-}
-
-/** 只展示接口给出的当前方式，不在浏览器里重算优先级。 */
-function mfaLabel(user: AdminUser, t: Translate): string {
-  if (user.mfa_method === 'security_key') {
-    return t('console.users.keys', { count: user.security_key_count });
-  }
-  if (user.mfa_method === 'totp') {
-    return 'TOTP';
-  }
-  if (user.mfa_method === 'sms') {
-    return t('console.audit.sms');
-  }
-  if (user.mfa_method === 'email') {
-    return t('console.audit.email');
-  }
-  return '—';
-}
-
-function fallbackSentence(method: string | null, t: Translate): string {
-  if (method === 'totp') {
-    return t('console.users.totp');
-  }
-  if (method === 'sms') {
-    return t('console.users.sms');
-  }
-  if (method === 'email') {
-    return t('console.users.email');
-  }
-  return t('console.users.noMfa');
 }
 
 export function AdminUserPanels() {

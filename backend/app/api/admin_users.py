@@ -1,21 +1,28 @@
-"""管理端用户列表。只读，不含口令、公钥或 TOTP 秘钥。"""
+"""租户内用户管理。响应不含口令、公钥或 TOTP 秘钥。"""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.database import get_read_db
+from app.api.audits.typed import record_operate_after_commit
+from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
+from app.models.asset_favorite import AssetFavorite
+from app.models.asset_tree import AssetPermissionModel
+from app.models.rbac import RoleBindingModel
 from app.models.security_key import SecurityKeyCredential
-from app.models.user import User
+from app.models.user import ApiKey, User
 from app.rbac.permissions import require_permission_or_403
-from app.services.auth_type_norm import normalize_auth_type
+from app.services.auth import AuthService
+from app.services.auth_type_norm import normalize_auth_type, normalized_auth_type
 from app.services.mfa_method import (
     effective_mfa_method,
     mfa_method_after_security_key_clear,
@@ -88,6 +95,8 @@ async def list_admin_users(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     q: str | None = Query(default=None, max_length=100),
+    auth_type: str | None = None,
+    is_active: bool | None = None,
 ) -> AdminUserListResponse:
     """列出当前租户的用户。
 
@@ -108,6 +117,13 @@ async def list_admin_users(
         .subquery()
     )
     filters: list[ColumnElement[bool]] = [User.tenant_id == tenant_id]
+    if auth_type:
+        filters.append(
+            func.coalesce(func.nullif(normalized_auth_type(User.auth_type), ""), "local")
+            == auth_type
+        )
+    if is_active is not None:
+        filters.append(User.is_active == is_active)
     needle = (q or "").strip()
     if needle:
         filters.append(_search_clause(needle))
@@ -123,3 +139,189 @@ async def list_admin_users(
     )
     items = [_to_item(account, int(count or 0)) for account, count in rows.all()]
     return AdminUserListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+class AdminUserUpdate(BaseModel, extra="forbid"):
+    display_name: str | None = Field(None, max_length=50)
+    email: str | None = Field(None, max_length=100, pattern=r"^$|^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    is_active: bool | None = None
+
+
+class AdminUserCreate(AdminUserUpdate):
+    username: str = Field(min_length=1, max_length=30, pattern=r"^\S+$")
+    password: SecretStr
+    is_active: bool = True
+
+
+class AdminPasswordReset(BaseModel, extra="forbid"):
+    new_password: SecretStr
+
+
+async def _target(
+    db: AsyncSession, actor: dict[str, Any], uid: int, *, removing: bool = False
+) -> User:
+    _require_admin(actor)
+    tenant = str(actor.get("tenant_id") or "default")
+    if removing and str(actor["id"]) == str(uid):
+        raise HTTPException(400, "USER_SELF_PROTECTED")
+    # Lock active superusers in a stable order before either destructive transition.
+    if removing:
+        admins = (
+            await db.scalars(
+                select(User.id)
+                .where(
+                    User.tenant_id == tenant, User.is_superuser.is_(True), User.is_active.is_(True)
+                )
+                .order_by(User.id)
+                .with_for_update()
+            )
+        ).all()
+        if list(admins) == [uid]:
+            raise HTTPException(400, "LAST_SUPER_ADMIN")
+    account = await db.scalar(
+        select(User).where(User.tenant_id == tenant, User.id == uid).with_for_update()
+    )
+    if account is None:
+        raise HTTPException(404, "USER_NOT_FOUND")
+    if account.is_superuser and not await db.scalar(
+        select(User.is_superuser).where(
+            User.tenant_id == tenant, User.id == int(actor["id"]), User.is_active.is_(True)
+        )
+    ):
+        raise HTTPException(403, "SUPER_ADMIN_REQUIRED")
+    return account
+
+
+async def _unique_email(db: AsyncSession, tenant: str, email: str | None, exclude: int = 0) -> None:
+    if email and await db.scalar(
+        select(User.id).where(
+            User.tenant_id == tenant, User.id != exclude, func.lower(User.email) == email.lower()
+        )
+    ):
+        raise HTTPException(409, "EMAIL_EXISTS")
+
+
+async def _audit(actor: dict[str, Any], uid: int, action: str, **metadata: Any) -> None:
+    await record_operate_after_commit(
+        actor=actor,
+        action=action,
+        resource_type="user",
+        resource_id=str(uid),
+        message=action,
+        metadata=metadata,
+    )
+
+
+@router.post("/")
+async def create_user(
+    data: AdminUserCreate,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> AdminUserItem:
+    _require_admin(user)
+    tenant = str(user.get("tenant_id") or "default")
+    await _unique_email(db, tenant, data.email)
+    try:
+        account = await AuthService.create_user(
+            db,
+            data.username,
+            data.password.get_secret_value(),
+            data.email or "",
+            tenant,
+            display_name=data.display_name,
+            is_active=data.is_active,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, "PASSWORD_POLICY_REJECTED") from exc
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "USERNAME_EXISTS") from exc
+    await _audit(user, account.id, "user.create", is_active=account.is_active)
+    return _to_item(account, 0)
+
+
+@router.patch("/{user_id}")
+async def update_user(
+    user_id: int,
+    data: AdminUserUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> AdminUserItem:
+    account = await _target(db, user, user_id, removing=data.is_active is False)
+    await _unique_email(db, account.tenant_id, data.email, user_id)
+    changes = data.model_dump(exclude_none=True)
+    if data.email is not None and data.email != account.email and account.email_mfa_enabled:
+        raise HTTPException(400, "RESET_EMAIL_MFA_FIRST")
+    for key, value in changes.items():
+        setattr(account, key, value)
+    if data.is_active is False:
+        account.sessions_revoked_at = datetime.now(UTC)
+    count = await db.scalar(
+        select(func.count())
+        .select_from(SecurityKeyCredential)
+        .where(
+            SecurityKeyCredential.tenant_id == account.tenant_id,
+            SecurityKeyCredential.user_id == user_id,
+        )
+    )
+    await db.commit()
+    await _audit(
+        user, user_id, "user.update", changed_fields=sorted(changes), is_active=account.is_active
+    )
+    return _to_item(account, count or 0)
+
+
+@router.delete("/{user_id}")
+async def delete_user(
+    user_id: int, db: AsyncSession = Depends(get_db), user: dict[str, Any] = Depends(current_user)
+) -> dict[str, str]:
+    account = await _target(db, user, user_id, removing=True)
+    await db.execute(
+        delete(AssetFavorite).where(
+            AssetFavorite.tenant_id == account.tenant_id, AssetFavorite.user_id == str(user_id)
+        )
+    )
+    for model in (RoleBindingModel, AssetPermissionModel):
+        await db.execute(
+            delete(model).where(
+                model.tenant_id == account.tenant_id,
+                model.subject_type == "user",
+                model.subject_id == str(user_id),
+            )
+        )
+    await db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
+    await db.delete(account)
+    await db.commit()
+    await _audit(user, user_id, "user.delete")
+    return {"status": "ok"}
+
+
+@router.post("/{user_id}/reset-password")
+async def reset_password(
+    user_id: int,
+    data: AdminPasswordReset,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    account = await _target(db, user, user_id)
+    if display_auth_type(account.auth_type) != "local":
+        raise HTTPException(400, "EXTERNAL_PASSWORD")
+    try:
+        await AuthService.reset_local_password(db, user_id, data.new_password.get_secret_value())
+    except ValueError as exc:
+        raise HTTPException(400, "PASSWORD_POLICY_REJECTED") from exc
+    await _audit(user, user_id, "user.reset_password")
+    return {"status": "ok"}
+
+
+@router.post("/{user_id}/mfa/reset")
+async def reset_mfa(
+    user_id: int, db: AsyncSession = Depends(get_db), user: dict[str, Any] = Depends(current_user)
+) -> dict[str, str]:
+    account = await _target(db, user, user_id)
+    account.totp_secret = None
+    account.totp_enabled = account.sms_mfa_enabled = account.email_mfa_enabled = False
+    account.sessions_revoked_at = datetime.now(UTC)
+    await db.commit()
+    await _audit(user, user_id, "user.reset_mfa")
+    return {"status": "ok"}

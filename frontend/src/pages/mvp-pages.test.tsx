@@ -141,8 +141,9 @@ function installFetch() {
       return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
     }
     if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
+    if (url.includes('/connectable-accounts') || url.includes('/api/v1/admin/assets/')) return Response.json({ items: [], total: 0 });
     if (url.startsWith('/api/v1/job-center/') && method === 'GET') return Response.json({ items: [], total: 0 });
-    if (url.endsWith('/api/v1/assets/') && method === 'GET') return Response.json([asset]);
+    if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') return Response.json([asset]);
     if (url.endsWith('/api/v1/assets/platforms')) return Response.json([platform]);
     if (url.endsWith('/api/v1/asset-nodes/') && method === 'GET') {
       return Response.json({
@@ -155,7 +156,8 @@ function installFetch() {
     if (url.endsWith('/api/v1/sessions/') && method === 'GET') return Response.json({ items: [session], total: 1 });
     if (url.includes('/api/v1/session-recordings/graphical-replayable')) return Response.json({ items: {} });
     if (url.endsWith('/api/v1/session-recordings/1/commands') && method === 'GET') return Response.json({ items: [sessionCommand], total: 1 });
-    if (url.endsWith('/api/v1/audits/events')) return Response.json({ items: [audit], total: 1, limit: 50, offset: 0 });
+    if (url.endsWith('/api/v1/audits/online-sessions') || url.includes('/api/v1/audits/login-sessions')) return Response.json({ items: [], total: 0 });
+    if (url.includes('/api/v1/audits/events')) return Response.json({ items: [audit], total: 1, limit: 50, offset: 0 });
     if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(auditReportSummary);
     if (url.endsWith('/api/v1/audits/reports/compliance?template=soc2-access')) return Response.json(auditComplianceReport);
     if (url.endsWith('/api/v1/tenancy/organizations')) return Response.json({ items: [organization], total: 1 });
@@ -340,12 +342,16 @@ describe('MVP pages', () => {
 
     expect(await screen.findByRole('heading', { name: '我的资产' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: '控制台' }));
+    await userEvent.click(await screen.findByRole('link', { name: '资产管理' }));
     expect(await screen.findByText('根节点只用于组织树，不能挂资产或授权。')).toBeInTheDocument();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: '工作台' }));
+    await userEvent.click(await screen.findByRole('link', { name: '我的资产' }));
     expect(await screen.findByText('生产 SSH 主机')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '申请临时访问' })).toBeEnabled();
-    expect(screen.getByRole('link', { name: '连接' })).toHaveAttribute('href', '/workspace/requests');
+    expect(screen.getByRole('button', { name: '连接' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: '申请临时访问' }));
+    expect(location.pathname).toBe('/workspace/requests');
   });
 
   it('hides manage/connect switch from non-admin users', async () => {
@@ -878,13 +884,13 @@ describe('#t69 host key overlay and connect list', () => {
       has_server_ca: true
     };
     const mixedAsset = { id: 3, name: 'bastion', address: 'https://10.0.0.11', platform_id: 3, port: 22, username: 'ops', is_active: true, description: '', created_at: '2026-07-01T00:00:00Z', namespace: 'prod', has_server_ca: true };
-    const k8sGrant = { ...grant, id: 'grant-k8s', asset_id: '2', account_id: 'deploy', protocol: 'k8s' };
+    const k8sGrant = { ...grant, id: 'grant-k8s', expires_at: '2099-01-01T00:00:00Z', asset_id: '2', account_id: 'deploy', protocol: 'k8s' };
     const fetchMock = installFetch();
     const sessionBodies: Record<string, unknown>[] = [];
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (url.endsWith('/api/v1/assets/') && method === 'GET') {
+      if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') {
         return Response.json([asset, k8sAsset, mixedAsset]);
       }
       if (url.endsWith('/api/v1/assets/platforms')) {
@@ -923,8 +929,10 @@ describe('#t69 host key overlay and connect list', () => {
     expect(await screen.findByText('生产 SSH 主机')).toBeInTheDocument();
     expect(screen.getByText('bastion')).toBeInTheDocument();
     expect(screen.getByText('prod-cluster')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '连接 ssh' })).toHaveAttribute('href', '/workspace/requests');
-    expect(screen.getByRole('button', { name: '连接 k8s' })).toBeInTheDocument();
+    const mixed = within(screen.getByText('bastion').closest('tr')!);
+    expect(mixed.getByText('SSH')).toBeVisible();
+    expect(mixed.getByText('K8S')).toBeVisible();
+    expect(mixed.getByRole('button', { name: '连接' })).toBeEnabled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     const clusterRow = screen.getByText('prod-cluster').closest('tr');
@@ -937,18 +945,20 @@ describe('#t69 host key overlay and connect list', () => {
     expect(within(dialog).getByRole('radio', { name: '交互终端' })).toBeChecked();
     expect(within(dialog).getByText('选择 Pod')).toBeInTheDocument();
     expect(within(dialog).getByText('默认容器')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: '连接' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: /创建连接会话|提交临时访问申请/ })).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: '取消' })).toBeInTheDocument();
 
     fireEvent.mouseDown(within(dialog).getByRole('combobox', { name: 'Pod' }));
     const podOption = await screen.findByText('web-0', { selector: '.ant-select-item-option-content' });
     fireEvent.click(podOption);
-    const connectBtn = within(dialog).getByRole('button', { name: '连接' });
+    const connectBtn = within(dialog).getByRole('button', { name: /创建连接会话|提交临时访问申请/ });
     await waitFor(() => expect(connectBtn).not.toBeDisabled());
     await userEvent.click(connectBtn);
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(await screen.findByRole('heading', { name: '我的申请' })).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: '创建会话' }));
+    expect(await within(dialog).findByText('会话已就绪')).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: '打开 Web 终端' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: '前往我的会话' }));
+    expect(await screen.findByRole('heading', { name: '我的会话' })).toBeVisible();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await waitFor(() => expect(sessionBodies).toHaveLength(1));
     expect(sessionBodies[0]).toMatchObject({ protocol: 'k8s', pod: 'web-0', k8s_stream_mode: 'pty' });
     expect(sessionBodies[0]).not.toHaveProperty('namespace');
@@ -976,7 +986,7 @@ describe('#t69 host key overlay and connect list', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (url.endsWith('/api/v1/assets/') && method === 'GET') {
+      if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') {
         return Response.json([k8sAsset]);
       }
       if (url.endsWith('/api/v1/assets/platforms')) {
@@ -993,7 +1003,7 @@ describe('#t69 host key overlay and connect list', () => {
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Pod' }));
     expect(await screen.findByText('没有可执行的 Pod')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: '连接' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: /创建连接会话|提交临时访问申请/ })).toBeDisabled();
   });
 
   it('does not open the modal when HTTPS or CA is missing', async () => {
@@ -1015,7 +1025,7 @@ describe('#t69 host key overlay and connect list', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (url.endsWith('/api/v1/assets/') && method === 'GET') {
+      if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') {
         return Response.json([k8sAsset]);
       }
       if (url.endsWith('/api/v1/assets/platforms')) {
@@ -1054,7 +1064,7 @@ describe('#t69 host key overlay and connect list', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (url.endsWith('/api/v1/assets/') && method === 'GET') {
+      if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') {
         return Response.json([k8sAsset]);
       }
       if (url.endsWith('/api/v1/assets/platforms')) {
@@ -1093,7 +1103,7 @@ describe('#t69 host key overlay and connect list', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (url.endsWith('/api/v1/assets/') && method === 'GET') {
+      if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') {
         return Response.json([k8sAsset]);
       }
       if (url.endsWith('/api/v1/assets/platforms')) {
@@ -1291,7 +1301,7 @@ describe('#t76-A zero-permission user empty state', () => {
       if (url.endsWith('/api/v1/auth/me')) {
         return Response.json({ ...user, id: 7, username: 'alice', display_name: 'alice', is_superuser: false });
       }
-      if (url.endsWith('/api/v1/assets/') && method === 'GET') return Response.json([]);
+      if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') return Response.json([]);
       return fetchMock(input, init);
     });
     history.pushState(null, '', '/assets');

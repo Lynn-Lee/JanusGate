@@ -140,12 +140,16 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def request_validation_error_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        errors = exc.errors()
+        if request.url.path.startswith("/api/v1/admin/users/"):
+            # Validation errors may carry the entire submitted password or user payload.
+            errors = [{"loc": err["loc"], "type": err["type"], "msg": err["msg"]} for err in errors]
         return JSONResponse(
             status_code=422,
             content=_error_payload(
                 code="VALIDATION_ERROR",
                 message="请求参数校验失败",
-                detail=exc.errors(),
+                detail=errors,
                 request_id=_request_id(request),
             ),
         )

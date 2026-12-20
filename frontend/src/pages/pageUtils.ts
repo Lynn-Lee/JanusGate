@@ -47,7 +47,7 @@ export function useApiData<T>(loader: () => Promise<T>, deps: unknown[] = []) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
-  return { data, loading, error: failure ? errorText(failure, locale) : '', requestId: failure?.requestId, reload };
+  return { data, loading, failure, error: failure ? errorText(failure, locale) : '', requestId: failure?.requestId, reload };
 }
 
 export function useApiMessage() {

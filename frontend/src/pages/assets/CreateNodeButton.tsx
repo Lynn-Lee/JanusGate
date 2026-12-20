@@ -15,7 +15,7 @@ export function CreateNodeButton({
   const { confirm } = useConfirm();
   const { t } = useI18n();
   const { api } = useAuth();
-  const title = label ?? t('console.assets.create');
+  const title = label ?? t('console.assets.createNode');
   return (
     <Button
       type="primary"

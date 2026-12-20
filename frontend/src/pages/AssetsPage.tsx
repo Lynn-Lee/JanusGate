@@ -1,5 +1,6 @@
+import { PlusOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { PageHeader } from '../ui';
@@ -19,11 +20,17 @@ export function AssetsPage({ manage = false }: { manage?: boolean }) {
   const { t } = useI18n();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   return (
     <section className="jg-page">
       <PageHeader title={t(manage ? 'nav.menu.manage' : 'nav.menu.assets')}
         subtitle={t(manage ? 'console.assets.subtitle' : 'workspace.assets.subtitle')}
-        actions={!manage && user?.menu_permissions?.includes('workflows') &&
+        actions={manage ? <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+          const next = new URLSearchParams(params);
+          next.set('action', 'create');
+          next.delete('assetId');
+          setParams(next);
+        }}>{t('console.assets.create')}</Button> : user?.menu_permissions?.includes('workflows') &&
           <Button type="primary" onClick={() => navigate('/workspace/requests')}>{t('workspace.assets.request')}</Button>} />
       {manage ? <AssetManagePanel /> : <AssetConnectPanel />}
     </section>
