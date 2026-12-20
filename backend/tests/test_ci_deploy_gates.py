@@ -1045,9 +1045,14 @@ def test_e1_playwright_e2e_and_coverage_gates_wired() -> None:
     assert "PLATFORM_FIXTURES" in fixtures
     permissions_spec = (frontend / "e2e/permissions.spec.ts").read_text()
     assert "platform_id" in permissions_spec
-    # 不得用 localStorage 注入令牌绕过登录（C-7 内存模型）。
-    for spec in e2e_specs:
-        assert "localStorage.setItem" not in spec.read_text(), spec.name
+    # C-7：仅允许 Wave 1 初始化语言和主题，不接受令牌键、动态键或其他写入。
+    for spec in [*e2e_specs, frontend / "e2e/fixtures.ts"]:
+        source = spec.read_text()
+        if spec.name == "wave-one.spec.ts":
+            for preference in ("locale", "theme"):
+                source = source.replace(f"localStorage.setItem('jg.{preference}', {preference});", "")
+        assert not re.search(r"\b(?:localStorage|sessionStorage)\s*(?:\?\.|[.\[])", source), spec.name
+    assert "expectNoTokenInWebStorage(page)" in (frontend / "e2e/auth.spec.ts").read_text()
 
     # P3-2：e2e 与 playwright.config 纳入 typecheck/lint，不再是检查盲区。
     tsconfig = json.loads((frontend / "tsconfig.json").read_text())
@@ -1482,13 +1487,19 @@ def test_e3a_page_split_and_route_lazy_loading_wired() -> None:
     ):
         assert export in reexport.group(1), export
 
-    # 路由级懒加载：9 个受保护路由动态 import，Suspense fallback 可访问；
+    # 工作台和控制台共用部分页面，个人偏好页也须按需加载。
     # 登录页保留入口同步加载（首屏即登录页）。
     app = (frontend / "src/App.tsx").read_text()
-    assert "lazy(" in app
-    assert "<Suspense" in app
+    for page in (
+        "AssetsPage", "AccountsPage", "SessionsPage", "WorkflowPage", "TenancyPage",
+        "SshCaPage", "AuditsPage", "JobsPage", "SettingsPage", "ProfilePage",
+    ):
+        assert f"const {page} = lazy(() => import('./pages/{page}')" in app, page
+        assert not re.search(rf"from ['\"]\./pages/{page}['\"]", app), page
+        assert f"<LazyRoute><{page} " in app, page
+    assert '<Suspense fallback={<RouteLoading />}>{children}</Suspense>' in app
     assert 'role="status"' in app
-    assert len(re.findall(r"import\('\./pages/", app)) >= 9
+    assert "t('nav.shell.loading')" in app
     assert "import { LoginPage } from './pages/LoginPage'" in app
 
     # vendor 拆分与合理告警阈值：不得用超大阈值掩盖单 chunk 过大。
@@ -1501,29 +1512,32 @@ def test_e3a_page_split_and_route_lazy_loading_wired() -> None:
     assert limit, "chunkSizeWarningLimit 缺失"
     assert 0 < int(limit.group(1)) <= 1400
 
-    # 不新增运行时依赖（E-3a 纯前端组织/构建改动）。
+    # Wave 1 显式依赖 dayjs 处理本地化时间，不引入额外路由或分包依赖。
     package = json.loads((frontend / "package.json").read_text())
     assert set(package["dependencies"]) == {
         "@ant-design/icons",
         "@ant-design/v5-patch-for-react-19",
         "antd",
+        "dayjs",
         "guacamole-common-js",
         "react",
         "react-dom",
         "react-router-dom",
     }
 
-    # 管理端覆盖率阈值不因拆分降低（settings 目录口径纳入拆出面板）。
-    settings_block = vite_config.split("'src/pages/settings/**'", 1)[1].split("}", 1)[0]
-    for metric, minimum in (
-        ("statements", 90),
-        ("branches", 81),
-        ("functions", 83),
-        ("lines", 90),
+    # 管理端各范围独立达标，不能用目录平均值替代共用组件的门槛。
+    thresholds = vite_config.split("thresholds: {", 1)[1]
+    for scope in (
+        "src/pages/settings/**",
+        "src/components/AppShell.tsx",
+        "src/components/UserSelect.tsx",
+        "src/components/StatusView.tsx",
     ):
-        match = re.search(rf"{metric}:\s*(\d+)", settings_block)
-        assert match, metric
-        assert int(match.group(1)) >= minimum, metric
+        block = re.search(rf"'{re.escape(scope)}':\s*\{{([^}}]+)\}}", thresholds)
+        assert block, scope
+        for metric, minimum in (("statements", 90), ("branches", 81), ("functions", 83), ("lines", 90)):
+            match = re.search(rf"{metric}:\s*(\d+)", block.group(1))
+            assert match and int(match.group(1)) >= minimum, (scope, metric)
 
     # 测试 wiring：懒加载组件测试、拆分面板测试与 E2E 按路由 chunk 断言。
     assert (frontend / "src/App.lazy.test.tsx").is_file()
@@ -1549,22 +1563,37 @@ def test_e3b_accessibility_baseline_wired() -> None:
     frontend = REPO_ROOT / "frontend"
     src = frontend / "src"
 
-    # AppShell：nav/main landmark、skip link 目标可聚焦、aria-current、加载态可读。
+    # 可访问名称须同时接到真实控件和双语词典。
+    for key, zh, en in (
+        ("nav.shell.primary", "主导航", "Main navigation"),
+        ("nav.shell.skip", "跳到主要内容", "Skip to main content"),
+        ("nav.shell.restoring", "正在恢复登录状态…", "Restoring session…"),
+        ("nav.space.switch", "切换空间", "Switch space"),
+        ("console.settings.sections", "设置分区导航", "Settings sections"),
+        ("workspace.sessions.window", "图形会话重放窗口", "Graphical Session Replay Window"),
+    ):
+        for locale, label in (("zh-CN", zh), ("en-US", en)):
+            catalog = src / "i18n/locales" / locale / (key.split(".")[0] + ".ts")
+            assert f"'{key}': \"{label}\"" in catalog.read_text(), (locale, key)
+
     shell = (src / "components/AppShell.tsx").read_text()
-    assert '<nav aria-label="主导航">' in shell
+    sidebar = (src / "components/shell/Sidebar.tsx").read_text()
+    assert "<Sidebar nav={nav}" in shell
+    assert "<nav aria-label={t('nav.shell.primary')}>" in sidebar
     assert 'className="jg-skip-link"' in shell
     assert 'href="#jg-main-content"' in shell
-    assert 'id="jg-main-content"' in shell
-    assert "tabIndex={-1}" in shell
-    assert "'aria-current': 'page'" in shell
+    assert "t('nav.shell.skip')" in shell
+    assert re.search(r'<main\b[^>]*id="jg-main-content"[^>]*tabIndex=\{-1\}', shell)
+    assert "aria-current={path === pathname ? 'page' : undefined}" in sidebar
     assert 'aria-live="polite"' in shell
-    assert "正在恢复登录状态" in shell
-    assert "aria-hidden" in shell  # 菜单装饰图标对读屏隐藏
+    assert "t('nav.shell.restoring')" in shell
+    assert "<Icon aria-hidden" in sidebar
 
     # 样式：focus-visible 可见焦点、skip link 平时隐藏聚焦可见、读屏隐藏文案、
     # 分区容器 display:contents 保持卡片网格布局。
     styles = (src / "styles.css").read_text()
-    assert ":focus-visible" in styles
+    theme = (src / "theme/variables.css").read_text()
+    assert re.search(r":focus-visible\s*\{[^}]*outline:\s*[1-9]\d*px solid", theme)
     assert ".jg-skip-link" in styles
     assert ".jg-skip-link:focus-visible" in styles
     assert ".jg-visually-hidden" in styles
@@ -1582,12 +1611,16 @@ def test_e3b_accessibility_baseline_wired() -> None:
     assert messages_block.count("announceStatus(text)") >= 2
     app = (src / "App.tsx").read_text()
     assert "<LiveRegion />" in app
-    assert 'aria-live="polite"' in app  # 会话恢复态可读
+    assert "import './theme/variables.css'" in app
+    assert "if (restoring) return <RestoringSession />" in app
 
     # 状态视图：加载/空态 status，错误态走 antd Alert（role=alert）。
     status_view = (src / "components/StatusView.tsx").read_text()
-    assert status_view.count('role="status"') >= 2
-    assert 'type="error"' in status_view
+    for variant in ("loading", "empty", "error"):
+        assert f'<DataState variant="{variant}"' in status_view
+    data_state = (src / "ui/DataState.tsx").read_text()
+    assert data_state.count('role="status"') >= 2
+    assert '<Alert type="error"' in data_state
 
     # 登录页：错误 alert、提交 status、装饰图标隐藏；不改令牌/refresh 逻辑。
     login = (src / "pages/LoginPage.tsx").read_text()
@@ -1597,7 +1630,7 @@ def test_e3b_accessibility_baseline_wired() -> None:
 
     # Settings 分区导航：权限过滤、键盘、aria-controls/aria-current、滚动定位。
     settings = (src / "pages/SettingsPage.tsx").read_text()
-    assert '<nav aria-label="设置分区导航"' in settings
+    assert "<nav aria-label={t('console.settings.sections')}" in settings
     assert "aria-controls={section.id}" in settings
     assert "aria-current={section.id === activeSection ? 'true' : undefined}" in settings
     assert "ArrowRight" in settings and "ArrowLeft" in settings
@@ -1618,12 +1651,14 @@ def test_e3b_accessibility_baseline_wired() -> None:
         assert f'id="{section_id}"' in settings, section_id
         assert f"{{ id: '{section_id}'" in settings, section_id
 
-    # 资产页切换控件可访问名称；重放弹层 dialog 有名称（隐藏标题头）。
-    assets = (src / "pages/AssetsPage.tsx").read_text()
-    assert 'aria-label="资产视图切换"' in assets
+    # 管理/连接由空间切换器承载，展开与折叠时均须有可访问名称。
+    assert "<SpaceSwitcher " in sidebar
+    assert "<Segmented<SpaceName> aria-label={t('nav.space.switch')}" in sidebar
+    assert "value={space} onChange={change}" in sidebar
+    assert "<Button aria-label={label} icon={<SwapOutlined" in sidebar
     for page in ("AuditsPage.tsx", "SessionsPage.tsx"):
         content = (src / "pages" / page).read_text()
-        assert 'title="图形会话重放窗口"' in content, page
+        assert "title={t('workspace.sessions.window')}" in content, page
         assert "header: { display: 'none' }" in content, page
 
     # 组件测试与 E2E a11y smoke wiring。
@@ -1648,6 +1683,7 @@ def test_e3b_accessibility_baseline_wired() -> None:
         "@ant-design/icons",
         "@ant-design/v5-patch-for-react-19",
         "antd",
+        "dayjs",
         "guacamole-common-js",
         "react",
         "react-dom",
@@ -2481,9 +2517,16 @@ def test_e5c_resource_label_invariants() -> None:
     # 前端：标签面板支持按资源类型维护绑定，测试存在，不新增运行时依赖。
     settings_dir = REPO_ROOT / "frontend" / "src" / "pages" / "settings"
     panel = (settings_dir / "GovernancePanels.tsx").read_text()
-    assert "bindings" in panel
-    assert "/bindings/" in panel
-    assert "LABEL_RESOURCE_OPTIONS" in panel
+    assert "value={bindingType}" in panel
+    selector = panel.split("value={bindingType}", 1)[1].split("/>", 1)[0]
+    assert "changeBindingType(" in selector
+    assert set(re.findall(r"value: '(\w+)'", selector)) == {"asset", "account", "session"}
+    assert "labelIdsForType(bindingLabel, type)" in panel
+    assert "b.resource_type === type" in panel
+    assert "if (bindingType === 'asset')" in panel
+    label_path = "/api/v1/governance/labels/${bindingLabel.id}"
+    assert label_path + "/assets" in panel and "asset_ids: assetIds" in panel
+    assert label_path + "/bindings/${bindingType}" in panel and "resource_ids: bindingIds" in panel
     assert (settings_dir / "GovernancePanels.test.tsx").is_file()
     package = json.loads((REPO_ROOT / "frontend" / "package.json").read_text())
     for forbidden in ("tag-input", "react-tags", "downshift"):
@@ -2598,17 +2641,24 @@ def test_e5d_organization_switch_invariants() -> None:
     # 组件测试存在，不新增运行时依赖。
     components = REPO_ROOT / "frontend" / "src" / "components"
     switcher = (components / "OrganizationSwitcher.tsx").read_text()
-    assert "切换当前组织" in switcher
+    assert "aria-label={t('nav.org.switch')}" in switcher
+    assert "'nav.org.switch': \"切换当前组织\"" in (components.parent / "i18n/locales/zh-CN/nav.ts").read_text()
     assert 'role="alert"' in switcher and 'role="status"' in switcher
-    assert "switchOrganization" in switcher
+    assert "switchOrganization(value)" in switcher
+    assert "user?.organizations" in switcher and "user?.active_organization_id" in switcher
     assert (components / "OrganizationSwitcher.test.tsx").is_file()
     shell = (components / "AppShell.tsx").read_text()
-    assert "OrganizationSwitcher" in shell
-    assert "<OrganizationSwitcher />" in shell
-    assert "active_organization_id" in shell
+    assert "<Topbar " in shell and "<Sidebar " in shell
+    assert "{!onOpen && <OrganizationSwitcher />}" in (components / "shell/Topbar.tsx").read_text()
+    assert "{!onToggle && <OrganizationSwitcher />}" in (components / "shell/Sidebar.tsx").read_text()
+    assert "<Outlet key={user.active_organization_id ?? 'no-org'}" in shell
     auth_context = (REPO_ROOT / "frontend" / "src" / "auth" / "AuthContext.tsx").read_text()
-    assert "switchOrganization" in auth_context
-    assert "/api/v1/tenancy/active-organization" in auth_context
+    switch = auth_context.split("const switchOrganization = useCallback(", 1)[1].split("\n  );", 1)[0]
+    assert re.search(
+        r"await api\.post\('/api/v1/tenancy/active-organization', \{ organization_id: organizationId \}\);"
+        r"\s*const currentUser = await api\.get<UserMe>\('/api/v1/auth/me'\);\s*setUser\(currentUser\)",
+        switch,
+    )
     assert "active_organization_id" in auth_context
     package = json.loads((REPO_ROOT / "frontend" / "package.json").read_text())
     for forbidden in ("org-switch", "react-org", "downshift"):

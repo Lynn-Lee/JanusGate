@@ -1037,13 +1037,38 @@ def test_c7_token_storage_security_headers_and_menu_docs_are_wired() -> None:
     auth_context = (REPO_ROOT / "frontend/src/auth/AuthContext.tsx").read_text()
     client_source = (REPO_ROOT / "frontend/src/api/client.ts").read_text()
     app_shell = (REPO_ROOT / "frontend/src/components/AppShell.tsx").read_text()
+    navigation = (REPO_ROOT / "frontend/src/components/shell/navConfig.ts").read_text()
     login_page = (REPO_ROOT / "frontend/src/pages/LoginPage.tsx").read_text()
     for source in (auth_context, client_source):
         assert "janusgate-access-token" not in source
         assert "janusgate-refresh-token" not in source
+        assert not re.search(r"\b(?:localStorage|sessionStorage)\s*\??\.\s*setItem", source)
     assert "credentials: 'include'" in client_source
-    assert "MENU_ROUTES" in app_shell
-    assert "menu_permissions" in app_shell
+    # 双空间共用授权后的导航项；直达链接也必须先经过相同的路由守卫。
+    assert "const nav = navigation(user, user.permissions ?? tokenPermissions(token))" in app_shell
+    assert "nav[space].find(item => item[2] === target)" in app_shell
+    assert "current ? target : home" in app_shell
+    assert "if (pathname !== destination)" in app_shell and "<Navigate to={{ pathname: destination" in app_shell
+    assert "const menus = user.menu_permissions ?? []" in navigation
+    assert "menus.includes(key)" in navigation
+    assert "workspace.filter(item => item[4])" in navigation
+    assert "canAccessConsole(user, permissions) ? consoleItems.filter(item => item[4]) : []" in navigation
+    for route, guard in {
+        "/workspace/assets": "has('assets')",
+        "/workspace/requests": "has('workflows')",
+        "/workspace/sessions": "has('sessions')",
+        "/console/assets": "has('assets') && admin",
+        "/console/accounts": "has('accounts')",
+        "/console/ssh-ca": "has('settings')",
+        "/console/approvals": "has('workflows')",
+        "/console/sessions": "has('sessions') && (admin || has('audits') || permissions.includes('audit:read'))",
+        "/console/jobs": "has('workflows')",
+        "/console/audits": "has('audits')",
+        "/console/tenancy": "has('tenancy')",
+        "/console/settings": "has('settings') || has('rbac')",
+    }.items():
+        assert re.search(rf"'{route}',\s*\w+,\s*{re.escape(guard)}\]", navigation), route
+        assert f"`{route}`" in auth_security, route
     assert "Phase 3 MVP" not in app_shell
     assert "Phase 3 MVP" not in login_page
     screenshot_script = (

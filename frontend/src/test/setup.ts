@@ -81,6 +81,15 @@ Object.defineProperty(window, 'getComputedStyle', {
   configurable: true
 });
 
+// 整页反复挂载时，antd 为每个主题实例注入组件变量，jsdom 会反复扫描 head。
+// 保留真实主题计算与组件交互，CSS 变量及其视觉效果由生产构建的 Playwright 验证。
+vi.mock(import('../theme/antdTheme'), async (importOriginal) => {
+  const { buildAntdTheme } = await importOriginal();
+  return {
+    buildAntdTheme: (...args) => ({ ...buildAntdTheme(...args), cssVar: false })
+  };
+});
+
 vi.mock('guacamole-common-js', () => {
   class FakeDisplay {
     getElement() {

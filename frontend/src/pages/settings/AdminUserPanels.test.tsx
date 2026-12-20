@@ -109,9 +109,17 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
+async function confirmClearKeys() {
+  const dialog = within(await screen.findByRole('dialog'));
+  const submit = dialog.getByRole('button', { name: '清除' });
+  await userEvent.type(dialog.getByLabelText('操作理由'), '设备遗失');
+  expect(submit).toBeDisabled();
+  await userEvent.type(dialog.getByLabelText('请输入 ldap-alice 以确认'), 'ldap-alice');
+  expect(submit).toBeEnabled();
+  await userEvent.click(submit);
+}
+
 describe('admin user list', () => {
-  // 整页 App + Settings 渲染与 userEvent 在 CI 慢机器上可能超过默认 5s；
-  // 放宽外层超时，findBy/waitFor 仍自带 1s 超时，真实挂起不会被掩盖。
   it('lists users and only offers clearing someone else keys', async () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
@@ -124,24 +132,25 @@ describe('admin user list', () => {
     await waitFor(() => expect(titles().indexOf('用户')).toBeGreaterThanOrEqual(0));
     expect(titles().indexOf('用户')).toBeLessThan(titles().indexOf('用户组'));
 
-    const self = await screen.findByRole('row', { name: /admin/ });
+    const panel = within(document.getElementById('settings-admins')!);
+    const self = await panel.findByRole('row', { name: /admin/ });
     expect(within(self).getByText('（你）')).toBeInTheDocument();
     expect(within(self).getByText('本地')).toBeInTheDocument();
     expect(within(self).getByText('启用中')).toBeInTheDocument();
     expect(within(self).getByText('安全密钥 ×2')).toBeInTheDocument();
     expect(within(self).queryByRole('button', { name: '清除安全密钥' })).not.toBeInTheDocument();
 
-    const ldap = screen.getByRole('row', { name: /ldap-alice/ });
+    const ldap = panel.getByRole('row', { name: /ldap-alice/ });
     expect(within(ldap).getByText('LDAP')).toBeInTheDocument();
     expect(within(ldap).getByText('目录爱丽丝')).toBeInTheDocument();
     expect(within(ldap).queryByText('密码由 LDAP 目录管理')).not.toBeInTheDocument();
     expect(within(ldap).getByRole('button', { name: '清除安全密钥' })).toBeInTheDocument();
 
-    const bob = screen.getByRole('row', { name: /bob/ });
+    const bob = panel.getByRole('row', { name: /bob/ });
     expect(within(bob).getAllByText('—')).toHaveLength(2);
     expect(within(bob).getByText('已停用')).toBeInTheDocument();
 
-    const cara = screen.getByRole('row', { name: /cara/ });
+    const cara = panel.getByRole('row', { name: /cara/ });
     expect(within(cara).getByText('OIDC')).toBeInTheDocument();
     expect(within(cara).getByText('邮件')).toBeInTheDocument();
     expect(within(cara).queryByRole('button', { name: '清除安全密钥' })).not.toBeInTheDocument();
@@ -152,9 +161,7 @@ describe('admin user list', () => {
     expect(await screen.findByText('将清除 ldap-alice 的 2 把安全密钥。')).toBeInTheDocument();
     expect(screen.getByText('清除后，该用户登录将改用 TOTP 验证。')).toBeInTheDocument();
     expect(screen.getByText('请先确认对方身份。')).toBeInTheDocument();
-    await userEvent.type(await screen.findByLabelText('操作理由'), '设备遗失');
-    await userEvent.type(screen.getByLabelText('请输入 ldap-alice 以确认'), 'ldap-alice');
-    await userEvent.click(screen.getByRole('button', { name: '清除' }));
+    await confirmClearKeys();
     await waitFor(() => expect(screen.getByText('已清除')).toBeInTheDocument());
     expect(calls.some((call) => call.method === 'POST' && call.url.includes('/api/v1/admin/users/2/security-keys/clear') && call.body === '{"confirm":true}')).toBe(true);
     await waitFor(() =>
@@ -177,11 +184,10 @@ describe('admin user list', () => {
     expect(await screen.findByText('没有匹配的用户')).toBeInTheDocument();
 
     await userEvent.clear(search);
-    const ldap = await screen.findByRole('row', { name: /ldap-alice/ });
+    const panel = within(document.getElementById('settings-admins')!);
+    const ldap = await panel.findByRole('row', { name: /ldap-alice/ });
     await userEvent.click(within(ldap).getByRole('button', { name: '清除安全密钥' }));
-    await userEvent.type(await screen.findByLabelText('操作理由'), '设备遗失');
-    await userEvent.type(screen.getByLabelText('请输入 ldap-alice 以确认'), 'ldap-alice');
-    await userEvent.click(await screen.findByRole('button', { name: '清除' }));
+    await confirmClearKeys();
     expect(await screen.findByText('清除失败')).toBeInTheDocument();
   }, 20_000);
 

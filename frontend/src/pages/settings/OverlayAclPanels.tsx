@@ -22,9 +22,32 @@ import {
   type OverlayAction
 } from './overlayAclShared';
 
+function AclActionFields({ allowReview = false }: { allowReview?: boolean }) {
+  const { t } = useI18n();
+  const actions = allowReview ? LOGIN_OVERLAY_ACTION_OPTIONS : ACTION_OPTIONS;
+  return (
+    <>
+      <Form.Item label={t('console.acl.priority')} name="priority" rules={[{ required: true }]}>
+        <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
+      </Form.Item>
+      <Form.Item label={t('console.audit.action')} name="action" rules={[{ required: true }]}>
+        <Select options={actions.map(({ value }) => ({ value, label: actionLabel(value, t) }))} />
+      </Form.Item>
+      {allowReview && (
+        <Form.Item noStyle shouldUpdate={(prev, cur) => prev.action !== cur.action}>
+          {({ getFieldValue }) => getFieldValue('action') === 'review' ? (
+            <Form.Item label={t('console.acl.reviewer')} name="reviewer_subject_ids">
+              <UserSelect mode="multiple" placeholder={t('console.acl.reviewHint')} />
+            </Form.Item>
+          ) : null}
+        </Form.Item>
+      )}
+    </>
+  );
+}
+
 export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
-  const actionOption = ({ value }: { value: OverlayAction }) => ({ value, label: actionLabel(value, t) });
   const { api } = useAuth();
   const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
@@ -292,21 +315,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
           <Form.Item label={t('common.table.user')} name="subject_id" rules={[{ required: true, message: t('common.form.user') }]}>
             <UserSelect />
           </Form.Item>
-          <Form.Item label={t('console.acl.priority')} name="priority" rules={[{ required: true }]}>
-            <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
-          </Form.Item>
-          <Form.Item label={t('console.audit.action')} name="action" rules={[{ required: true }]}>
-            <Select options={LOGIN_OVERLAY_ACTION_OPTIONS.map(actionOption)} />
-          </Form.Item>
-          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.action !== cur.action}>
-            {() =>
-              loginForm.getFieldValue('action') === 'review' ? (
-                <Form.Item label={t('console.acl.reviewer')} name="reviewer_subject_ids">
-                  <UserSelect mode="multiple" placeholder={t('console.acl.reviewHint')} />
-                </Form.Item>
-              ) : null
-            }
-          </Form.Item>
+          <AclActionFields allowReview />
         </Form>
       </Modal>
 
@@ -367,21 +376,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
           <Form.Item label={t('console.acl.daily')} name="time_window">
             <TimePicker.RangePicker format="HH:mm" />
           </Form.Item>
-          <Form.Item label={t('console.acl.priority')} name="priority" rules={[{ required: true }]}>
-            <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
-          </Form.Item>
-          <Form.Item label={t('console.audit.action')} name="action" rules={[{ required: true }]}>
-            <Select options={LOGIN_OVERLAY_ACTION_OPTIONS.map(actionOption)} />
-          </Form.Item>
-          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.action !== cur.action}>
-            {() =>
-              assetForm.getFieldValue('action') === 'review' ? (
-                <Form.Item label={t('console.acl.reviewer')} name="reviewer_subject_ids">
-                  <UserSelect mode="multiple" placeholder={t('console.acl.reviewHint')} />
-                </Form.Item>
-              ) : null
-            }
-          </Form.Item>
+          <AclActionFields allowReview />
         </Form>
       </Modal>
 
@@ -440,12 +435,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               )
             }
           </Form.Item>
-          <Form.Item label={t('console.acl.priority')} name="priority" rules={[{ required: true }]}>
-            <Select options={Array.from({ length: 100 }, (_, index) => ({ value: index + 1, label: String(index + 1) }))} />
-          </Form.Item>
-          <Form.Item label={t('console.audit.action')} name="action" rules={[{ required: true }]}>
-            <Select options={ACTION_OPTIONS.map(actionOption)} />
-          </Form.Item>
+          <AclActionFields />
         </Form>
       </Modal>
     </>
