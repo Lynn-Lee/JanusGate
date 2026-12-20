@@ -24,11 +24,13 @@ function Wired({ value }: { value: boolean }) {
 
 function PlatformDetail({ row, close }: { row: Platform; close: () => void }) {
   const { t } = useI18n();
+  const types = useAssetTypes();
   const mobile = useMedia('(max-width: 767px)');
   const protocols = useResource<ListResponse<PlatformProtocol>>(path + '/' + row.id + '/protocols');
   return <Drawer open width={mobile ? '100%' : 560} onClose={close} title={t('console.platforms.protocolsTitle')}>
     <div className="jg-stack-md">
-      <div className="jg-row"><EntityRef kind="platform" id={row.id} name={row.name} meta={row.category} />
+      <div className="jg-row"><EntityRef kind="platform" id={row.id} name={row.name}
+        meta={types.find(o => o.value === row.category)?.label ?? row.category} />
         <StatusBadge domain="account" status={row.is_active} /></div>
       <QueryBlock query={protocols}>
         <DataTable rowKey="protocol_id" dataSource={protocols.data?.items} pagination={false} showDensityToggle={false} columns={[
@@ -67,7 +69,8 @@ function PlatformFields({ editing }: { editing: boolean }) {
 
 export default function PlatformsPage() {
   const { t } = useI18n();
-  const { api } = useAuth();
+  const { api, user } = useAuth();
+  const write = !!user?.is_superuser;
   const { confirmLocal } = useConfirm();
   const types = useAssetTypes();
   const query = useResource<Platform[]>(path);
@@ -75,30 +78,31 @@ export default function PlatformsPage() {
   const [type, setType] = useState<string>();
   const [detail, setDetail] = useState<Platform>();
   const [edit, setEdit] = useState<Platform | null>();
-  const create = <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit(null)}>{t('console.platforms.create')}</Button>;
-  const rows = query.data?.filter(p => (!type || p.asset_type === type) && p.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const create = write && <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit(null)}>{t('console.platforms.create')}</Button>;
+  const label = (value: string) => types.find(o => o.value === value)?.label ?? value;
+  const rows = query.data?.filter(p => (!type || (p.asset_type || p.category) === type) && p.name.toLowerCase().includes(search.trim().toLowerCase()));
   return <section className="jg-page">
     <PageHeader title={t('nav.menu.platforms')} subtitle={t('console.platforms.subtitle')} actions={create} />
     <Card><DataTable rowKey="id" dataSource={rows} {...tableState(query)} search={{ value: search, onChange: setSearch }}
       filters={<Select allowClear placeholder={t('console.assets.fieldType')} options={types} value={type} onChange={setType} />}
       empty={{ title: t('common.state.empty'), action: create }} columns={[
         { title: t('workspace.assets.platform'), render: (_, p) => <EntityRef kind="platform" id={p.id} name={p.name} onClick={() => setDetail(p)} /> },
-        { title: t('console.assets.fieldType'), render: (_, p) => <Tag>{types.find(o => o.value === p.asset_type)?.label ?? p.category}</Tag> },
-        { title: t('console.platforms.category'), dataIndex: 'category' },
+        { title: t('console.assets.fieldType'), render: (_, p) => <Tag>{label(p.asset_type || p.category)}</Tag> },
+        { title: t('console.platforms.category'), render: (_, p) => label(p.category) },
         { title: t('common.table.protocol'), render: (_, p) => connectProtocolsForPlatform(p).map(id =>
           <Tag key={id} className={isWiredConnectProtocol(id) ? '' : 'jg-unwired'}>{id.toUpperCase()}</Tag>) },
         { title: t('common.table.status'), render: (_, p) => <StatusBadge domain="account" status={p.is_active} /> },
         { title: t('common.table.action'), fixed: 'right', render: (_, p) => <RowActions actions={[
           { label: t('console.platforms.viewProtocols'), onClick: () => setDetail(p) },
-          { label: t('common.actions.edit'), onClick: () => setEdit(p) },
+          ...(write ? [{ label: t('common.actions.edit'), onClick: () => setEdit(p) },
           { label: t('common.actions.delete'), danger: true, onClick: () => void confirmLocal({
             title: t('console.platforms.delete'), description: p.name, requireMatchText: p.name, severity: 'critical',
             onConfirm: async () => { await api.delete(path + '/' + p.id); query.reload(); }
-          }) }
+          }) }] : [])
         ]} /> }
       ]} /></Card>
     {detail && <PlatformDetail row={detail} close={() => setDetail(undefined)} />}
-    {edit !== undefined && <Editor<Draft> title={t(edit ? 'console.platforms.edit' : 'console.platforms.create')}
+    {write && edit !== undefined && <Editor<Draft> title={t(edit ? 'console.platforms.edit' : 'console.platforms.create')}
       initial={edit ? { ...edit, protocols: connectProtocolsForPlatform(edit) } : { asset_type: 'host', category: 'host', is_active: true }}
       onClose={() => setEdit(undefined)} onSave={async ({ asset_type, protocols, ...rest }) => {
         if (!protocols?.length) throw new Error(t('console.platforms.choose'));

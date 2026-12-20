@@ -22,7 +22,7 @@ export type DataStateProps =
   | {
       variant: 'error';
       title?: string;
-      message: string;
+      message: ReactNode;
       requestId?: string;
       onRetry?: () => void;
     };

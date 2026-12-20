@@ -60,7 +60,7 @@ export function NodeWorkspace({
       title: t('console.assets.move'),
       description: (
         <Select
-          style={{ width: '100%' }}
+          className="jg-w2-wide"
           defaultValue={parentId}
           options={options}
           onChange={(value) => {
@@ -77,7 +77,7 @@ export function NodeWorkspace({
         );
         void confirmLocal({
           title: t('console.assets.confirmMove'),
-          description: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact, t)}</pre>,
+          description: <pre className="jg-impact-preview">{impactCopy(impact, t)}</pre>,
           onConfirm: async () => {
             await api.post(`/api/v1/asset-nodes/${node.id}/move`, { parent_id: parentId });
             onTreeChanged();
@@ -97,9 +97,9 @@ export function NodeWorkspace({
   });
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} className="jg-w2-wide">
       <Space wrap>
-        <Typography.Title level={4} style={{ margin: 0 }}>
+        <Typography.Title level={4} className="jg-node-title">
           {node.name}
         </Typography.Title>
         <CreateNodeButton parentId={node.id} onDone={onTreeChanged} label={t('console.assets.child')} />

@@ -125,6 +125,17 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
         code = _error_code(exc.status_code, exc.detail)
         message = _error_message(exc.status_code, exc.detail)
+        endpoint = request.scope.get("endpoint")
+        if (
+            request.method in {"POST", "PATCH", "DELETE"}
+            and getattr(endpoint, "__module__", "") in {"app.api.admin_users", "app.api.assets"}
+            and exc.status_code in {400, 403, 409}
+        ):
+            # Keep rejections separate from committed operations. Never log request bodies or detail.
+            logger.warning(
+                "Management write rejected: %s %s %s",
+                getattr(endpoint, "__name__", ""), exc.status_code, code,
+            )
         return JSONResponse(
             status_code=exc.status_code,
             content=_error_payload(

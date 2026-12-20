@@ -46,7 +46,7 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
   const [ready, setReady] = useState<Ready>();
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<'review' | 'access'>();
   const [draft, setDraft] = useState<string>();
   const k8s = isK8sProtocol(protocol);
   const blocked = k8s && k8sConnectBlockedCopy(asset, t);
@@ -57,10 +57,12 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
     && Date.parse(g.expires_at) > Date.now()) ?? [];
   const grant = eligible.find(g => g.id === initial?.id) ?? eligible[0];
   const review = reviewRequired(error) || (k8s && reviewRequired(pods.failure));
+  const pending = submitted === 'review' || (submitted === 'access' && !grant);
   const reset = () => {
     setPod(undefined);
     setContainer(undefined);
     setDraft(undefined);
+    setSubmitted(undefined);
     setError(undefined);
   };
   const submit = async () => {
@@ -79,7 +81,9 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
           setDraft(id);
           await api.post('/api/v1/workflows/requests/' + id + '/submit');
         }
-        setSubmitted(true);
+        setSubmitted(review ? 'review' : 'access');
+        setDraft(undefined);
+        if (!review) grants.reload();
         onRequested?.();
       } else if (['rdp', 'vnc'].includes(protocol)) {
         const lease = await api.post<{ lease_id: string; expires_at: string }>('/api/v1/sessions/graphical-token',
@@ -95,16 +99,12 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
   const disabled = !asset.is_active || !isWiredConnectProtocol(protocol) || accounts.loading || grants.loading ||
     !!grants.error || !!blocked || (!review && k8s && (!pod || pods.loading || !!pods.error)) ||
     ((review || !grant) && !reason.trim());
-  if (protocols.length === 1 && (blocked || (k8s && pods.error && !review && !candidates.length))) {
-    return <div><DataState variant="error" message={blocked || pods.error} requestId={pods.requestId}
-      onRetry={blocked ? undefined : pods.reload} /><Button onClick={onClose}>{t('common.actions.dismiss')}</Button></div>;
-  }
   return <Drawer open destroyOnHidden width={mobile ? '100%' : 480} title={t('workspace.connect.title')}
     keyboard={!busy} maskClosable={!busy} closable={!busy} onClose={onClose}
     footer={<div className="jg-w2-footer">
-      <Button onClick={onClose} disabled={busy}>{t(ready || submitted ? 'common.actions.dismiss' : 'common.actions.cancel')}</Button>
+      <Button onClick={onClose} disabled={busy}>{t(ready || pending ? 'common.actions.dismiss' : 'common.actions.cancel')}</Button>
       {ready ? user?.menu_permissions?.includes('sessions') && <Button type="primary" onClick={() => navigate('/workspace/sessions')}>
-        {t('workspace.connect.goSessions')}</Button> : submitted ?
+        {t('workspace.connect.goSessions')}</Button> : pending ?
         user?.menu_permissions?.includes('workflows') && <Button type="primary" onClick={() => navigate('/workspace/requests')}>{t('nav.menu.requests')}</Button> :
         <Button loading={busy} type="primary" disabled={disabled} onClick={() => void submit()}>
           {t(review ? 'workspace.assets.review' : grant ? 'workspace.connect.startSession' : 'workspace.connect.submitRequest')}</Button>}
@@ -125,7 +125,11 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
         <Tooltip title={t('workspace.connect.webTerminalComing')}><span tabIndex={0}>
           <Button disabled icon={<CodeOutlined aria-hidden />}>{t('workspace.connect.openWebTerminal')}</Button>
         </span></Tooltip>
-      </> : submitted ? <Alert type="success" message={t('workspace.requests.submitted')} /> :
+      </> : pending ? <>
+        <Alert type="success" message={t('workspace.requests.submitted')} />
+        {grants.error && <DataState variant="error" message={grants.error} requestId={grants.requestId} />}
+        {submitted === 'access' && <Button loading={grants.loading} onClick={grants.reload}>{t('common.actions.refresh')}</Button>}
+      </> :
         <Form layout="vertical" disabled={busy || !!draft}>
           <Form.Item label={t('workspace.connect.protocol')}>
             <Radio.Group optionType="button" value={protocol} onChange={e => {
@@ -151,8 +155,8 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
                 onChange={e => setMode(e.target.value)} optionType="button"
                 options={[{ label: t('workspace.assets.terminal'), value: 'pty' }, { label: t('workspace.assets.attach'), value: 'attach' }]} />
             </Form.Item>
-            <Form.Item label="Namespace" htmlFor="k8s-ns"><Input id="k8s-ns" readOnly value={asset.namespace} /></Form.Item>
-            <Form.Item label="Pod" required htmlFor="k8s-pod"><Select id="k8s-pod" value={pod} loading={pods.loading}
+            <Form.Item label={t('workspace.assets.namespace')} htmlFor="k8s-ns"><Input id="k8s-ns" readOnly value={asset.namespace} /></Form.Item>
+            <Form.Item label={t('workspace.assets.podLabel')} required htmlFor="k8s-pod"><Select id="k8s-pod" value={pod} loading={pods.loading}
               placeholder={t('workspace.assets.pod')} notFoundContent={t('workspace.assets.noPods')}
               onChange={v => { setPod(v); setContainer(undefined); }}
               options={pods.data?.items.map(p => ({ value: p.name }))} /></Form.Item>

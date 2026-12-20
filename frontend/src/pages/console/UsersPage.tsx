@@ -37,7 +37,7 @@ function Profile({ row, close, rbac }: { row: AdminUser; close: () => void; rbac
         { label: t('console.audit.secondFactor'), children: mfaLabel(row, t) }
       ].map((field, key) => ({ ...field, key }))} />
       {rbac.read && <>
-        <h3>{t('console.roles.bindings')}</h3><Bindings uid={row.id} rbac={rbac} />
+        <h3>{t('console.roles.bindings')}</h3><Bindings user={row} rbac={rbac} />
         <h3>{t('console.users.tabGroups')}</h3>
         {groups.filter(g => g.member_ids.includes(row.id)).map(g => <div className="jg-w2-between" key={g.id}>
           <EntityRef kind="user_group" id={g.id} name={g.name} />
@@ -85,7 +85,6 @@ function Users() {
         } })
     });
     return [
-      ...(rbac.write ? [{ label: t('console.users.assignRole'), onClick: () => setDetail(row) }] : []),
       { label: t('common.actions.details'), onClick: () => setDetail(row) },
       { label: t('common.actions.edit'), onClick: () => setEdit(row) },
       ...(!self && row.security_key_count && can('security-keys:manage') ? [

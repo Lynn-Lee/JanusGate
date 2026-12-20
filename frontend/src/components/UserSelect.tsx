@@ -19,7 +19,15 @@ function userLabel(user: DirectoryUser): string {
   return user.display_name ? `${username}（${user.display_name}）` : username;
 }
 
-export function UserSelect({
+export function UserSelect(props: UserSelectProps) {
+  const { api } = useAuth();
+  const users = useApiData(() => fetchAllDirectoryUsers(api), []);
+  return <DirectoryUserSelect {...props} users={users.data?.items ?? []} loading={users.loading} />;
+}
+
+export function DirectoryUserSelect({
+  users,
+  loading,
   id,
   value,
   onChange,
@@ -27,11 +35,9 @@ export function UserSelect({
   placeholder,
   mode,
   maxCount
-}: UserSelectProps) {
+}: UserSelectProps & { users: DirectoryUser[]; loading: boolean }) {
   const { t } = useI18n();
-  const { api } = useAuth();
-  const users = useApiData(() => fetchAllDirectoryUsers(api), []);
-  const options = (users.data?.items ?? []).map((item) => ({
+  const options = users.map((item) => ({
     value: String(item.id),
     label: userLabel(item),
     username: item.username
@@ -45,7 +51,7 @@ export function UserSelect({
       onChange={onChange}
       disabled={disabled}
       placeholder={placeholder ?? t('common.form.user')}
-      loading={users.loading}
+      loading={loading}
       options={options}
       maxCount={maxCount}
       showSearch
@@ -53,7 +59,7 @@ export function UserSelect({
       filterOption={(input, option) =>
         String(option?.username ?? option?.label ?? '').toLowerCase().includes(input.trim().toLowerCase())
       }
-      style={{ width: '100%' }}
+      className="jg-w2-wide"
     />
   );
 }

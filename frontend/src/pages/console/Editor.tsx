@@ -9,7 +9,7 @@ import { useApiMessage } from '../pageUtils';
 
 export function Editor<T extends object>({ title, width = 480, initial, onClose, onSave, children }: {
   title: string; width?: number; initial?: Partial<T>; onClose: () => void;
-  onSave?: (values: T) => Promise<void>; children: ReactNode
+  onSave?: (values: T) => Promise<void | boolean>; children: ReactNode
 }) {
   const { t, locale } = useI18n();
   const mobile = useMedia('(max-width: 767px)');
@@ -29,7 +29,7 @@ export function Editor<T extends object>({ title, width = 480, initial, onClose,
         setBusy(true);
         setError(undefined);
         try {
-          await onSave(values);
+          if (await onSave(values) === false) return;
           message.success(t('console.assets.saved'));
           onClose();
         } catch (e) { setError(e as ApiError); }

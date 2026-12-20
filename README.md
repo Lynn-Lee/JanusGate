@@ -124,7 +124,7 @@ Phase 6 #t72 已落地 K8s exec 通道 `backend/app/connectors/k8s_exec.py`，�
 
 Phase 6 #t71 已落地数据库协议代理：PostgreSQL Simple Query（`Q`）与 MySQL / MariaDB `COM_QUERY`（`mysql_native_password`），纯 Python `asyncio` 线协议子集，不 fork `psql` / `mysql`。每条 SQL 在打开远端连接前走 `CommandPolicyGuard`（`DENY` / `REVIEW` 不落远端），查询输出走 `#t65` `PolicyDecisionService.mask`，命令事件对齐 #t46。TLS 要求预置 CA + `check_hostname` / `CERT_REQUIRED`，禁止 TOFU。生产 `AssetVaultSessionConnectionResolver` 分流 `postgresql` / `mysql` / `mariadb`（资产 `namespace` 作默认库名；有 `server_ca` 则强制 TLS）。端到端测试使用进程内假协议 server，无外部数据库。详见 [`docs/site/connectors-db.md`](docs/site/connectors-db.md)。
 
-> **#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**：默认 HTTP 装配为 `AssetVaultSessionConnectionResolver`（资产注册表 + Vault）。SSH 走已批准主机密钥（scan-then-compare、fail-closed、无 TOFU）；K8s 走 API URL + 预置 CA + 单一 namespace + Vault token（仅内存）。审批留在现有 WorkflowPage：未知「确认这台主机」、变更「这台主机的密钥变了」。未批准/拒绝/不匹配一律「无法连接」；缺 HTTPS/CA 为「无法连接（需要 HTTPS 和 CA）」。连接列表展示 k8s（有 connect 授权且连接方式 ACL 允许时）。缺 HTTPS/CA 或 namespace / namespace 越权不打开弹层，文案分别为「无法连接（需要 HTTPS 和 CA）」与「无法连接」。建连弹层 namespace 只读（仅资产上的 ns），Pod 必选（「选择 Pod」/「没有可执行的 Pod」），容器可选（「默认容器」）；pod 不落库。
+> **#t69 / #t71 / #t72 生产 SessionConnectionResolver 已 QA SHIP**：默认 HTTP 装配为 `AssetVaultSessionConnectionResolver`（资产注册表 + Vault）。SSH 走已批准主机密钥（scan-then-compare、fail-closed、无 TOFU）；K8s 走 API URL + 预置 CA + 单一 namespace + Vault token（仅内存）。审批留在现有 WorkflowPage：未知「确认这台主机」、变更「这台主机的密钥变了」。未批准/拒绝/不匹配一律「无法连接」；缺 HTTPS/CA 为「无法连接（需要 HTTPS 和 CA）」。连接列表展示 k8s（有 connect 授权且连接方式 ACL 允许时）。缺 HTTPS/CA、缺 namespace 或 namespace 越权时在抽屉中阻止建连，文案分别为「无法连接（需要 HTTPS 和 CA）」与「无法连接」。建连弹层 namespace 只读（仅资产上的 ns），Pod 必选（「选择 Pod」/「没有可执行的 Pod」），容器可选（「默认容器」）；pod 不落库。
 
 ### M1 ACL 访问控制（#t65 已完成）
 

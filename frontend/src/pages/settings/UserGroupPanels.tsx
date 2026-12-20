@@ -1,9 +1,8 @@
 import { useI18n } from '../../i18n';
 import { StatusBadge, RowActions, DataTable, DataState, EntityRef } from '../../ui';
-import type { ApiError } from '../../api/client';
-import { errorText } from '../../i18n/errors';
+import { Editor } from '../console/Editor';
 import { useConfirm } from '../../hooks/useConfirm';
-import { Button, Card, Form, Input, Modal, Select, Switch, Typography } from 'antd';
+import { Button, Card, Form, Input, Select, Switch, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -26,37 +25,14 @@ type FormValues = {
 };
 
 export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { api } = useAuth();
   const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const groups = useApiData(() => api.get<ListResponse<UserGroup>>('/api/v1/user-groups/'), []);
   const roles = useApiData(() => api.get<ListResponse<RoleOption>>('/api/v1/roles/'), []);
-  const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<ApiError>();
-  const [editing, setEditing] = useState<UserGroup | null>(null);
-  const [form] = Form.useForm<FormValues>();
-
-  const openCreate = () => {
-    setFailure(undefined);
-    setEditing(null);
-    form.resetFields();
-    form.setFieldsValue({ name: '', enabled: true, member_ids: [], role_ids: [] });
-    setOpen(true);
-  };
-
-  const openEdit = (group: UserGroup) => {
-    setFailure(undefined);
-    setEditing(group);
-    form.setFieldsValue({
-      name: group.name,
-      enabled: group.enabled,
-      member_ids: (group.member_ids ?? []).map(String),
-      role_ids: group.role_ids ?? []
-    });
-    setOpen(true);
-  };
+  const [editing, setEditing] = useState<UserGroup | null>();
+  const openCreate = () => setEditing(null);
 
   const confirmDelete = (group: UserGroup) => {
     void confirmLocal({
@@ -101,7 +77,7 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
             title: t('common.table.action'), fixed: 'right',
             render: (_: unknown, record: UserGroup) => (
               <RowActions actions={[
-                { label: t('common.actions.edit'), onClick: () => openEdit(record) },
+                { label: t('common.actions.edit'), onClick: () => setEditing(record) },
                 { label: t('common.actions.delete'), danger: true, onClick: () => confirmDelete(record) }
               ]} />
             )
@@ -124,7 +100,7 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
           ) : null
         }
       >
-        <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+        <Typography.Paragraph type="secondary">
           {t('console.users.groupHint')}
         </Typography.Paragraph>
         {groups.loading && !groups.data ? <LoadingState /> : null}
@@ -138,82 +114,58 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
         ) : null}
       </Card>
 
-      <Modal
+      {canWrite && editing !== undefined && <Editor<FormValues>
         title={editing ? t('console.users.editGroup') : t('console.users.createGroup')}
-        open={open}
-        keyboard={!saving}
-        maskClosable={!saving}
-        closable={!saving}
-        confirmLoading={saving}
-        cancelButtonProps={{ disabled: saving }}
-        onCancel={() => setOpen(false)}
-        onOk={() => form.submit()}
-        destroyOnHidden
         width={560}
+        initial={{ name: editing?.name ?? '', enabled: editing?.enabled ?? true,
+          member_ids: editing?.member_ids?.map(String) ?? [], role_ids: editing?.role_ids ?? [] }}
+        onClose={() => setEditing(undefined)}
+        onSave={async values => {
+          const payload = {
+            name: values.name.trim(),
+            enabled: values.enabled,
+            member_ids: values.member_ids.map(Number),
+            role_ids: values.role_ids
+          };
+          const save = async () => {
+            if (editing) await api.patch(`/api/v1/user-groups/${editing.id}`, payload);
+            else await api.post('/api/v1/user-groups/', payload);
+            groups.reload();
+          };
+          if (editing && ((editing.enabled && !payload.enabled) ||
+            editing.member_ids?.some(id => !payload.member_ids.includes(Number(id))) ||
+            editing.role_ids?.some(id => !payload.role_ids.includes(id)))) {
+            return confirmLocal({ title: t('console.users.changeGroup'), description: editing.name,
+              impacts: [t('console.users.impact')], onConfirm: save });
+          }
+          await save();
+        }}
       >
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={async (values) => {
-            const payload = {
-              name: values.name.trim(),
-              enabled: values.enabled !== false,
-              member_ids: (values.member_ids ?? []).map((id) => Number(id)),
-              role_ids: values.role_ids ?? []
-            };
-            const save = async () => {
-              setSaving(true);
-              try {
-                if (editing) await api.patch(`/api/v1/user-groups/${editing.id}`, payload);
-                else await api.post('/api/v1/user-groups/', payload);
-              } finally {
-                setSaving(false);
-              }
-              setOpen(false);
-              messages.success(t('console.settings.saved'));
-              groups.reload();
-            };
-            if (editing && ((editing.enabled && !payload.enabled) ||
-              editing.member_ids?.some(id => !payload.member_ids.includes(Number(id))) ||
-              editing.role_ids?.some(id => !payload.role_ids.includes(id)))) {
-              void confirmLocal({ title: t('console.users.changeGroup'), description: editing.name,
-                impacts: [t('console.users.impact')], onConfirm: save });
-              return;
-            }
-            try {
-              await save();
-            } catch (error) {
-              setFailure(error as ApiError);
-            }
-          }}
+        <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, whitespace: true, message: t('common.form.name') }]}>
+          <Input maxLength={100} placeholder={t('console.users.groupName')} />
+        </Form.Item>
+        <Form.Item label={t('console.jobs.enabled')} name="enabled" valuePropName="checked">
+          <Switch checkedChildren={t('console.jobs.enabled')} unCheckedChildren={t('console.jobs.disabled')} />
+        </Form.Item>
+        <Form.Item label={t('console.users.members')} name="member_ids">
+          <UserSelect mode="multiple" placeholder={t('console.users.selectMembers')} />
+        </Form.Item>
+        <Form.Item
+          label={t('console.users.role')}
+          name="role_ids"
+          extra={t('console.users.roleHint')}
         >
-          {failure && <DataState variant="error" message={errorText(failure, locale)} requestId={failure.requestId} />}
-          <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, whitespace: true, message: t('common.form.name') }]}>
-            <Input maxLength={100} placeholder={t('console.users.groupName')} />
-          </Form.Item>
-          <Form.Item label={t('console.jobs.enabled')} name="enabled" valuePropName="checked" initialValue={true}>
-            <Switch checkedChildren={t('console.jobs.enabled')} unCheckedChildren={t('console.jobs.disabled')} />
-          </Form.Item>
-          <Form.Item label={t('console.users.members')} name="member_ids">
-            <UserSelect mode="multiple" placeholder={t('console.users.selectMembers')} />
-          </Form.Item>
-          <Form.Item
-            label={t('console.users.role')}
-            name="role_ids"
-            extra={t('console.users.roleHint')}
-          >
-            <Select
-              mode="multiple"
-              allowClear
-              placeholder={t('console.users.selectRoles')}
-              options={(roles.data?.items ?? []).map((role) => ({
-                value: role.id,
-                label: role.display_name || role.name
-              }))}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
+          <Select
+            mode="multiple"
+            allowClear
+            placeholder={t('console.users.selectRoles')}
+            options={(roles.data?.items ?? []).map((role) => ({
+              value: role.id,
+              label: role.display_name || role.name
+            }))}
+          />
+        </Form.Item>
+      </Editor>}
     </>
   );
 }

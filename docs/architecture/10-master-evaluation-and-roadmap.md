@@ -225,13 +225,13 @@ E-6 主题「许可定案、License/README 统一、交付状态看板」映射�
 
 ### 3.11 UI Wave 2A（2026-12-20）
 
-基线为 `dev` `d2fb02d89`，以下改动在功能分支工作区，尚未提交、合入或部署。
+对齐 `dev` `d2fb02d89`。PR #82 功能分支已提交 `3cb84fa3d`，双审修复仍在工作区，尚未合入或部署。
 
 | 任务 | 状态 | 代码和验证范围 | 未做或未验收 |
 | --- | --- | --- | --- |
-| UI-W2A 首页和概览 | 代码和测试已落地 | `frontend/src/pages/workspace/WorkspaceHomePage.tsx`、`console/ConsoleOverviewPage.tsx`，按权限加载、局部失败重试、刷新保留数据、双空间路由与偏好 | 概览仍由前端聚合。近期资产从会话和本机记录派生，未做服务端排序。 |
-| UI-W2A 资产连接与管理 | 代码和测试已落地 | `pages/assets`、`console/PlatformsPage.tsx`、`api/admin_assets.py` 和 `api/assets.py`，资产树筛选、授权账号摘要、临时申请和建连、租户资产管理、平台协议更新和引用保护 | 备注不持久化。Wave 2B Web 终端、真实连接器和目标环境尚未验收。 |
-| UI-W2A 用户与角色 | 代码和测试已落地 | `api/admin_users.py`、`pages/console/UsersPage.tsx`、`Roles.tsx`、`Bindings.tsx`，本地用户管理、重置、审计、组成员与角色绑定。后端测试见 `tests/test_wave2a.py`，浏览器用例见 `e2e/wave-two.spec.ts` | 浏览器使用 API 夹具。真实租户、外部身份源和多副本环境未验收。 |
+| UI-W2A 首页和概览 | 代码和测试已落地 | `frontend/src/pages/workspace/WorkspaceHomePage.tsx`、`console/ConsoleOverviewPage.tsx`，按权限加载、移动端指标错误展示、告警联合重试、在线会话摘要、审批跳转、刷新保留数据、双空间路由与偏好 | 概览仍由前端聚合。近期资产从会话和本机记录派生，未做服务端排序。 |
+| UI-W2A 资产连接与管理 | 代码和测试已落地 | `pages/assets`、`console/PlatformsPage.tsx`、`api/admin_assets.py` 和 `api/assets.py`，响应式资产表、连接抽屉错误提示与授权刷新、租户资产管理。全局平台写入限超管，停用和协议变更保护跨租户的启用资产，删除保护全部引用 | 备注不持久化。Wave 2B Web 终端、真实连接器和目标环境尚未验收。 |
+| UI-W2A 用户与角色 | 代码和测试已落地 | `api/admin_users.py`、`pages/console/UsersPage.tsx`、`Roles.tsx`、`Bindings.tsx`，用户写入限登录会话、删除审计保留用户名、用户组编辑抽屉和角色绑定名称。回归见 `tests/test_api_key_auth.py`、`tests/test_wave2a.py`、`tests/test_real_services_integration.py` 和 `e2e/wave-two.spec.ts` | 浏览器使用 API 夹具。真实租户、外部身份源和多副本环境未验收。 |
 
 ## 4. 还没做的工作
 

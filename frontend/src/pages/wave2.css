@@ -3,6 +3,7 @@
 }
 .jg-w2-footer { justify-content: flex-end; position: sticky; bottom: 0; }
 .jg-w2-wide { width: 100%; }
+.ant-typography.jg-node-title { margin: 0; }
 .jg-impact-preview { white-space: pre-wrap; }
 .jg-brief { min-height: 52px; padding: 6px 0; border-bottom: 1px solid var(--jg-border-subtle); }
 .jg-brief:last-child { border: 0; }
@@ -20,6 +21,21 @@
 .jg-home-columns > *, .jg-overview-columns > *, .jg-kpis > *, .jg-brief > * { min-width: 0; }
 .jg-home-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .jg-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.jg-kpis > .ant-alert {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; padding: 16px;
+}
+.jg-kpis .ant-alert-icon { margin: 0; }
+.jg-kpis .ant-alert-action { grid-column: 2; margin: 0; }
+.jg-kpis .ant-alert-content, .jg-kpi { overflow-wrap: anywhere; }
+.jg-kpis .jg-request-id { text-align: left; }
+.jg-session-summary .ant-table .ant-table-cell, .jg-asset-table .ant-table .ant-table-cell {
+  padding-inline: 6px; font-size: 13px;
+}
+.jg-asset-table .jg-entity > :nth-child(2) { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.jg-asset-table .ant-table-tbody > tr.ant-table-row > td { padding-block: 4px; }
+.jg-asset-table .ant-tag { max-width: 100%; margin-inline-end: 0; white-space: normal; overflow-wrap: anywhere; }
+.jg-asset-table td:last-child .jg-row { flex-wrap: nowrap; gap: 4px; }
+.jg-asset-table td:last-child .ant-btn { padding-inline: 2px; font-size: 13px; }
 .jg-stat {
   padding: 16px 20px; min-height: 84px; color: var(--jg-text-secondary); font: 400 13px/20px var(--jg-font-sans);
 }
@@ -75,6 +91,9 @@
 @media (max-width: 1279px) {
   .jg-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .jg-home-columns, .jg-overview-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 768px) {
+  .jg-kpis > .ant-alert { grid-column: 1 / -1; }
 }
 @media (max-width: 767px) {
   .jg-asset-layout .jg-asset-tree { min-height: 0; max-height: 280px; overflow: auto; }

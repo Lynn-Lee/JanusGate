@@ -14,7 +14,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.api.audits.typed import record_operate_after_commit
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user
 from app.models.asset_favorite import AssetFavorite
 from app.models.asset_tree import AssetPermissionModel
 from app.models.rbac import RoleBindingModel
@@ -216,7 +216,7 @@ async def _audit(actor: dict[str, Any], uid: int, action: str, **metadata: Any) 
 async def create_user(
     data: AdminUserCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AdminUserItem:
     _require_admin(user)
     tenant = str(user.get("tenant_id") or "default")
@@ -245,7 +245,7 @@ async def update_user(
     user_id: int,
     data: AdminUserUpdate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AdminUserItem:
     account = await _target(db, user, user_id, removing=data.is_active is False)
     await _unique_email(db, account.tenant_id, data.email, user_id)
@@ -273,7 +273,7 @@ async def update_user(
 
 @router.delete("/{user_id}")
 async def delete_user(
-    user_id: int, db: AsyncSession = Depends(get_db), user: dict[str, Any] = Depends(current_user)
+    user_id: int, db: AsyncSession = Depends(get_db), user: dict[str, Any] = Depends(current_login_user)
 ) -> dict[str, str]:
     account = await _target(db, user, user_id, removing=True)
     await db.execute(
@@ -292,7 +292,7 @@ async def delete_user(
     await db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
     await db.delete(account)
     await db.commit()
-    await _audit(user, user_id, "user.delete")
+    await _audit(user, user_id, "user.delete", resource_name=account.username)
     return {"status": "ok"}
 
 
@@ -301,7 +301,7 @@ async def reset_password(
     user_id: int,
     data: AdminPasswordReset,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> dict[str, str]:
     account = await _target(db, user, user_id)
     if display_auth_type(account.auth_type) != "local":
@@ -316,7 +316,7 @@ async def reset_password(
 
 @router.post("/{user_id}/mfa/reset")
 async def reset_mfa(
-    user_id: int, db: AsyncSession = Depends(get_db), user: dict[str, Any] = Depends(current_user)
+    user_id: int, db: AsyncSession = Depends(get_db), user: dict[str, Any] = Depends(current_login_user)
 ) -> dict[str, str]:
     account = await _target(db, user, user_id)
     account.totp_secret = None

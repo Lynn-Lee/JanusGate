@@ -89,7 +89,7 @@ export default function WorkspaceHomePage() {
               <StatusBadge status={row.status} domain={active ? 'grant' : 'workflow'} />
               <TimeText mode="relative" value={'issued_at' in row ? row.expires_at : row.created_at} />
               {'issued_at' in row && menu('assets') ? <Button type="link" size="small" onClick={() => void openGrant(row)}>
-                {t('workspace.assets.connect')}</Button> : more(myRequests)}
+                {t('workspace.assets.connect')}</Button> : <Link to={myRequests}>{t('workspace.home.view')}</Link>}
             </div>) : <DataState variant="empty" compact title={t(active ? 'common.state.empty' : 'workspace.home.empty')}
               description={t('workspace.home.hint')} action={<Link to={myRequests}>{t('workspace.assets.request')}</Link>} />}
           </QueryBlock>

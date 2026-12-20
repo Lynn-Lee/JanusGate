@@ -14,6 +14,7 @@ const errorKeys = new Map<string | number, TranslationKey>([
 
 const domainErrors = new Map<string, TranslationKey>([
   ['PLATFORM_IN_USE', 'errors.api.platformUsed'], ['PLATFORM_EXISTS', 'errors.api.platformExists'],
+  ['PLATFORM_DISABLED', 'errors.api.platformDisabled'], ['SUPER_ADMIN_REQUIRED', 'errors.api.superAdmin'],
   ['INVALID_PROTOCOLS', 'errors.api.protocols'], ['ASSET_IN_USE', 'errors.api.assetUsed'],
   ['EMAIL_EXISTS', 'errors.api.email'], ['USERNAME_EXISTS', 'errors.api.username'],
   ['USER_SELF_PROTECTED', 'errors.api.self'], ['LAST_SUPER_ADMIN', 'errors.api.last'],

@@ -1,6 +1,8 @@
 export default {
   'errors.rbac.roleExists': "A role with this name already exists in this scope",
   'errors.rbac.bindingExists': "This role is already assigned to the subject",
+  'errors.api.platformDisabled': "This platform is disabled. Select an active platform.",
+  'errors.api.superAdmin': "This action requires a super administrator.",
   'errors.api.platformUsed': "This platform is still in use by assets.",
   'errors.api.platformExists': "Platform name already exists",
   'errors.api.protocols': "Invalid protocols for this platform type",

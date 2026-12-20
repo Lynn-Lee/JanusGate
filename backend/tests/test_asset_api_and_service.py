@@ -170,6 +170,7 @@ def test_asset_test_connection_api_rejects_unregistered_direct_targets() -> None
 
 def test_platform_api_create_and_list_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     db = install_auth_and_db(FakeDB(ScalarResult(values=[platform()])))
+    monkeypatch.setattr(db, "scalar", async_value(True), raising=False)
     monkeypatch.setattr(assets_api, "ensure_builtin_protocols", async_value([]))
     monkeypatch.setattr(assets_api, "sync_platform_protocols", async_value(None))
 

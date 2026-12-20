@@ -1,18 +1,25 @@
 import { Button, Form, Select } from 'antd';
 import { useState } from 'react';
 import type { ApiError } from '../../api/client';
+import { fetchAllDirectoryUsers, type DirectoryUser } from '../../api/directory';
 import { useAuth } from '../../auth/AuthContext';
-import { UserSelect } from '../../components/UserSelect';
+import { DirectoryUserSelect } from '../../components/UserSelect';
 import { useConfirm } from '../../hooks/useConfirm';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../i18n/errors';
 import { DataState, DataTable, EntityRef, RowActions } from '../../ui';
+import { useApiData } from '../pageUtils';
 import { tableState } from '../queries';
 import type { Rbac, Binding } from './rbac';
 
-export function Bindings({ rbac, uid }: { rbac: Rbac; uid?: number }) {
+export function Bindings({ rbac, user }: { rbac: Rbac; user?: DirectoryUser }) {
   const { t, locale } = useI18n();
   const { api } = useAuth();
+  const uid = user?.id;
+  const directory = useApiData(() => user ? Promise.resolve(null) : fetchAllDirectoryUsers(api), [uid]);
+  const users = user ? [user] : directory.data?.items ?? [];
+  const names = new Map(users.map(u => [String(u.id), u.display_name || u.username]));
+  const groups = new Map(rbac.groups.data?.items.map(g => [String(g.id), g.name]));
   const { confirmLocal } = useConfirm();
   const [form] = Form.useForm<Binding>();
   const type = Form.useWatch('subject_type', form);
@@ -23,6 +30,7 @@ export function Bindings({ rbac, uid }: { rbac: Rbac; uid?: number }) {
   const role = roles.find(r => r.id === roleId);
   const rows = rbac.bindings.data?.items.filter(b => !uid || (b.subject_type === 'user' && b.subject_id === String(uid)));
   return <div className="jg-stack-md">
+    {directory.error && <DataState variant="error" message={directory.error} requestId={directory.requestId} onRetry={directory.reload} />}
     {rbac.write && <Form form={form} layout="vertical" disabled={busy} initialValues={{ subject_type: 'user' }}
       onFinish={async values => {
         if (busy) return;
@@ -42,7 +50,8 @@ export function Bindings({ rbac, uid }: { rbac: Rbac; uid?: number }) {
           <Select options={[{ value: 'user', label: t('common.table.user') }, { value: 'user_group', label: t('console.assets.group') }]}
             onChange={() => form.setFieldValue('subject_id', undefined)} /></Form.Item>
         <Form.Item name="subject_id" label={t(type === 'user_group' ? 'console.assets.group' : 'common.table.user')} rules={[{ required: true }]}>
-          {type === 'user_group' ? <Select options={rbac.groups.data?.items.map(g => ({ value: g.id, label: g.name }))} /> : <UserSelect />}
+          {type === 'user_group' ? <Select options={rbac.groups.data?.items.map(g => ({ value: g.id, label: g.name }))} /> :
+            <DirectoryUserSelect users={users} loading={directory.loading} />}
         </Form.Item>
       </>}
       <Form.Item name="role_id" label={t('console.users.role')} rules={[{ required: true }]}>
@@ -63,7 +72,8 @@ export function Bindings({ rbac, uid }: { rbac: Rbac; uid?: number }) {
     <DataTable rowKey="id" dataSource={rows} {...tableState(rbac.bindings)} columns={[
       { title: t('console.users.role'), render: (_, b) => <EntityRef kind="role" id={b.role_id} name={roles.find(r => r.id === b.role_id)?.display_name} /> },
       { title: t('console.roles.subject'), render: (_, b) => <EntityRef kind={b.subject_type} id={b.subject_id}
-        name={b.subject_type === 'user_group' ? rbac.groups.data?.items.find(g => g.id === b.subject_id)?.name : undefined} /> },
+        name={(b.subject_type === 'user_group' ? groups : names).get(String(b.subject_id)) ??
+          t(b.subject_type === 'user_group' ? 'console.assets.group' : 'common.table.user') + ' #' + b.subject_id} /> },
       { title: t('console.roles.scope'), render: (_, b) => b.organization_id ?
         <EntityRef kind="org" id={b.organization_id} name={rbac.organizations.data?.items.find(o => o.id === b.organization_id)?.name} /> : t('console.roles.scopeSystem') },
       { title: t('common.table.action'), fixed: 'right', render: (_, b) => rbac.write && <RowActions actions={[

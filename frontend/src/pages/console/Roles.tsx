@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, Form, Input, Select, Tag, Tooltip } from 'antd';
+import { Button, Card, Checkbox, Form, Input, Select, Tag } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useConfirm } from '../../hooks/useConfirm';
@@ -21,7 +21,10 @@ const groups = {
   system: ['auth-providers:manage', 'governance:manage', 'notifications:read', 'notifications:write',
     'security-keys:manage', 'automation:read', 'automation:write', 'webhooks:read', 'webhooks:write']
 };
-const menus = ['assets', 'accounts', 'sessions', 'workflows', 'tenancy', 'audits', 'settings', 'rbac'];
+const menus = {
+  assets: 'assets', accounts: 'accounts', sessions: 'sessions', workflows: 'requests',
+  tenancy: 'tenancy', audits: 'audits', settings: 'settings', rbac: 'users'
+} as const;
 
 function Matrix({ value = [], onChange }: { value?: string[]; onChange?: (v: string[]) => void }) {
   const { t } = useI18n();
@@ -53,7 +56,9 @@ function RoleFields({ edit, organizations }: { edit: boolean; organizations: { i
       <Select disabled={edit} options={organizations.map(o => ({ value: o.id, label: o.name }))} /></Form.Item>}
     <Form.Item name="description" label={t('common.table.description')}><Input.TextArea /></Form.Item>
     <Form.Item name="permissions" label={t('console.roles.permissions')}><Matrix /></Form.Item>
-    <Form.Item name="menu_permissions" label={t('console.roles.menus')}><Checkbox.Group options={menus} /></Form.Item>
+    <Form.Item name="menu_permissions" label={t('console.roles.menus')}>
+      <Checkbox.Group options={Object.entries(menus).map(([value, key]) => ({ value, label: t(`nav.menu.${key}`) }))} />
+    </Form.Item>
   </>;
 }
 
@@ -79,14 +84,15 @@ export function Roles() {
         { title: t('console.roles.bindings'), className: 'jg-tabular', render: (_, r) => count(r) ?? '—' },
         { title: t('common.table.action'), fixed: 'right', render: (_, r) => {
           const locked = r.is_builtin || count(r) !== 0;
-          return <Tooltip title={locked && t(r.is_builtin ? 'console.roles.builtinImmutable' : 'console.roles.hasBindings')}>
-            <div><RowActions actions={[
-              { label: t(r.is_builtin || !write ? 'common.actions.details' : 'common.actions.edit'), onClick: () => setEdit(r) },
-              ...(write ? [{ label: t('common.actions.delete'), disabled: locked, danger: true, onClick: () => void confirmLocal({
+          return <RowActions actions={[
+            { label: t(r.is_builtin || !write ? 'common.actions.details' : 'common.actions.edit'), onClick: () => setEdit(r) },
+            ...(write ? [{ label: t('common.actions.delete'), disabled: locked, danger: true,
+              disabledReason: t(r.is_builtin ? 'console.roles.builtinImmutable' : 'console.roles.hasBindings'),
+              onClick: () => void confirmLocal({
                 title: t('common.actions.delete'), description: r.display_name, severity: 'critical', requireMatchText: r.name,
                 onConfirm: async () => { await api.delete('/api/v1/roles/' + r.id); rbac.reload(); }
               }) }] : [])
-            ]} /></div></Tooltip>;
+          ]} />;
         } }
       ]} /></Card>
     <Card title={t('console.roles.bindings')}><Bindings rbac={rbac} /></Card>

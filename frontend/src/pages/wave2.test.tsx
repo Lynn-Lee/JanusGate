@@ -101,18 +101,72 @@ it('renders graphical leases without displaying or persisting tickets', async ()
 it('does not query audit, account or inventory data for an approvals-only overview', async () => {
   const calls = mount('/console/overview', { '/auth/me': { ...user, is_superuser: false,
     permissions: ['workflow:approve'], menu_permissions: ['workflows'] },
-    '/workflows/requests': list({ ...target, id: 'r', status: 'pending', reason: 'Verify backup', requester_username: 'Pat' }) });
+    '/workflows/requests': list({ ...target, id: 'r', status: 'pending', requested_ttl_seconds: 7200,
+      reason: 'Verify backup', requester_username: 'Pat' }) });
   expect(await screen.findByText('Verify backup')).toBeVisible();
+  expect(screen.getByText('SSH · 120 min')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/console/approvals');
   expect(calls.map(c => c.path)).toEqual(['/auth/token/refresh', '/auth/me', '/workflows/requests']);
   expect(screen.queryByText('Active PAM Sessions')).toBeNull();
+});
+
+it('retains individual metric retries but retries both failed alert feeds together', async () => {
+  let attempts = 0;
+  const fail = () => Response.json({ message: 'offline', request_id: 'metric-503' }, { status: 503 });
+  mount('/console/overview', {
+    '/audits/online-sessions': fail, '/workflows/requests': fail, '/asset-nodes/ungrouped-assets': fail,
+    '/audits/reports/summary': fail, '/audits/events': () => ++attempts <= 2 ?
+      Response.json({ request_id: 'feed-' + attempts }, { status: 503 }) : Response.json(list())
+  });
+  await screen.findByText('Quick Actions');
+  const kpis = within(document.querySelector<HTMLElement>('.jg-kpis')!);
+  expect(await kpis.findAllByRole('alert')).toHaveLength(4);
+  expect(kpis.getAllByRole('button', { name: 'Retry' })).toHaveLength(4);
+  const alerts = within(screen.getByText('Recent High-Severity Alerts').closest<HTMLElement>('.ant-card')!);
+  expect(alerts.getAllByRole('alert')).toHaveLength(1);
+  expect(alerts.getByText(/feed-1/)).toBeVisible();
+  expect(alerts.getByText(/feed-2/)).toBeVisible();
+  await userEvent.click(alerts.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(attempts).toBe(4));
+  expect(alerts.queryByRole('alert')).toBeNull();
+});
+
+it('refreshes grants in place after submission and can connect on approval', async () => {
+  let polls = 0;
+  mount('/workspace/assets', {
+    '/workflows/grants/active': () => Response.json(++polls === 1 ? list() : list(grant)),
+    'POST /workflows/requests': { id: 'r1' }, 'POST /workflows/requests/r1/submit': {}
+  });
+  await userEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const drawer = within(await screen.findByRole('dialog'));
+  fireEvent.change(await drawer.findByLabelText('Request reason'), { target: { value: 'Inspect disk' } });
+  await userEvent.click(drawer.getByRole('button', { name: 'Submit Access Request' }));
+  expect(await drawer.findByRole('button', { name: 'Start Session' })).toBeEnabled();
+  expect(polls).toBe(2);
+});
+
+it('localizes platform types and limits a tenant admin to reading global templates', async () => {
+  localStorage.setItem('jg.locale', 'zh-CN');
+  mount('/platforms', { '/auth/me': { ...user, is_superuser: false, permissions: ['admin', 'assets:write', 'assets:read'] },
+    '/assets/platforms': [platform, { ...platform, id: 2, name: 'Kubernetes', asset_type: undefined, category: 'cloud' }] });
+  expect(await screen.findAllByText('云与容器')).toHaveLength(2);
+  expect(screen.getAllByText('主机')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: /新建平台|编\s*辑|删\s*除/ })).toBeNull();
 });
 
 it('shows protected roles read-only and hides writes for a reader', async () => {
   mount('/users?tab=roles', {
     '/auth/me': { ...user, is_superuser: false, permissions: ['rbac:read'], menu_permissions: ['rbac'] },
+    '/users/': list(user),
+    '/user-groups/': list({ id: 7, name: 'Operators' }),
+    '/role-bindings/': list(
+      { id: 'b1', role_id: 'r', subject_type: 'user', subject_id: '21' },
+      { id: 'b2', role_id: 'r', subject_type: 'user_group', subject_id: '7' }),
     '/roles/': list({ id: 'r', name: 'user', display_name: 'Member', is_builtin: true, scope_type: 'system',
       permissions: ['assets:read'], menu_permissions: ['assets'] })
   });
+  expect(await screen.findByRole('row', { name: /Member.*Pat/ })).toBeVisible();
+  expect(screen.getByRole('row', { name: /Member.*Operators/ })).toBeVisible();
   await userEvent.click(await screen.findByRole('button', { name: 'View Details' }));
   const drawer = within(await screen.findByRole('dialog'));
   expect(drawer.getByText('Built-in roles cannot be edited or deleted')).toBeVisible();

@@ -41,10 +41,10 @@ POST /api/v1/connectors/{connector_id}/session-recordings/{recording_id}/command
 - **附加到容器**：`pods/attach` 最小流式（stdin/tty 对齐）；无 `command` 参数。错误容器 / namespace 越权在建连前拒绝（`K8S_CONTAINER_FORBIDDEN` / `K8S_NAMESPACE_FORBIDDEN`），不泄露 token。
 - **一次性 `run_command` exec**：仍由 `K8sExecChannel` 提供并保持回归；控制台建连弹层默认「交互终端」，不把一次性 exec 作为默认入口。
 - **审计**：会话建立 / 结束 / 失败经命令事件管线投递 `k8s.{pty|attach}.session_{start|end|fail}`，输出仅摘要；Bearer token 不进 URL / 日志。网关侧既有 `session.active` / `session.closed` / `session.failed` 生命周期事件不变。
-- **控制台 IA**：现有建连弹层增加「方式」（交互终端 / 附加到容器）；Namespace 只读；Pod 必选；容器可选。缺 HTTPS/CA/ns 不打开弹层。会话列表在 attach 会话上提示「已附加到容器」。不新开主导航；不做 port-forward / cp / logs -f / 集群浏览器 / 关 TLS。
+- **控制台 IA**：现有建连弹层增加「方式」（交互终端 / 附加到容器）；Namespace 只读；Pod 必选；容器可选。缺 HTTPS/CA/ns 时在连接抽屉内提示并禁用建连。会话列表在 attach 会话上提示「已附加到容器」。不新开主导航；不做 port-forward / cp / logs -f / 集群浏览器 / 关 TLS。
 
 ## 已知边界
 
 - **#t68 TokenRequest 已 QA SHIP**：账号可开启 `use_token_request`；建连时 Vault 仅提供 bootstrap，由 `AssetVaultSessionConnectionResolver` 经 K8s TokenRequest API 签发短期会话令牌（TTL 默认 900，夹紧 60..3600），失败 fail-closed「无法连接」且不回退长期 token。本通道仍只消费传入的会话 token，不负责签发与轮换。
-- 与会话网关的接线（`session_runtime.py` 的 `ConnectorSessionMode.K8S`）沿用 SSH 通道已建立的 `SessionConnectionResolver` + `ConnectorScheduler` 边界。**#t72 生产 resolver**：从资产读取 API URL、预置 CA、单一 namespace；从建连弹层接收 pod（必选）、container（可选）、`k8s_stream_mode`（`pty` 默认 / `attach` / 非默认 `exec`）；建连前列 Running Pod 校验 pod/容器。HTTPS + CA 缺失一律「无法连接（需要 HTTPS 和 CA）」且不打开弹层；缺 namespace / 越权 / 错误容器一律「无法连接」。Pod 不落库。不是集群浏览器。
+- 与会话网关的接线（`session_runtime.py` 的 `ConnectorSessionMode.K8S`）沿用 SSH 通道已建立的 `SessionConnectionResolver` + `ConnectorScheduler` 边界。**#t72 生产 resolver**：从资产读取 API URL、预置 CA、单一 namespace；从建连弹层接收 pod（必选）、container（可选）、`k8s_stream_mode`（`pty` 默认 / `attach` / 非默认 `exec`）；建连前列 Running Pod 校验 pod/容器。HTTPS + CA 缺失一律「无法连接（需要 HTTPS 和 CA）」，在抽屉内展示；缺 namespace / 越权 / 错误容器一律「无法连接」。Pod 不落库。不是集群浏览器。
 - **环境约束**：契约测试覆盖 PTY/attach/fail-closed；真集群现场交互证据不足时保持「代码已合入，现场未验收」，不假装 §4 该项已现场完成。浏览器端完整 xterm 字节桥接若未单独产品化，控制台仍走既有会话页 + 连接器侧长连接能力。

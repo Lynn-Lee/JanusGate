@@ -103,7 +103,7 @@ describe('UserGroupPanels', () => {
     expect(within(disabled).getByText('停用')).toBeInTheDocument();
   });
 
-  it('creates a group with members and roles via the modal', async () => {
+  it('creates a group with members and roles via the drawer', async () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
     renderPanel();
@@ -111,7 +111,7 @@ describe('UserGroupPanels', () => {
     await userEvent.click(await screen.findByRole('button', { name: '创建用户组' }));
     const modal = await screen.findByRole('dialog', { name: '创建用户组' });
     await userEvent.type(within(modal).getByLabelText('名称'), '新组');
-    await userEvent.click(within(modal).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() =>
       expect(
@@ -135,12 +135,37 @@ describe('UserGroupPanels', () => {
     await userEvent.click(within(row).getByRole('button', { name: '编辑' }));
     const modal = await screen.findByRole('dialog', { name: '编辑用户组' });
     expect(within(modal).getByLabelText('名称')).toHaveValue('运维一组');
-    await userEvent.click(within(modal).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() =>
       expect(calls.some((call) => call.method === 'PATCH' && call.url.endsWith('/api/v1/user-groups/7'))).toBe(true)
     );
     expect(await screen.findByText('名称已存在')).toBeInTheDocument();
+  });
+
+  it('keeps the drawer draft when a permission reduction is cancelled, then saves only on confirmation', async () => {
+    const { fetchMock, calls } = installFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel();
+    const row = await screen.findByRole('row', { name: /运维一组/ });
+    await userEvent.click(within(row).getByRole('button', { name: '编辑' }));
+    const drawer = within(await screen.findByRole('dialog', { name: '编辑用户组' }));
+    await userEvent.click(drawer.getByRole('switch'));
+    const save = drawer.getByRole('button', { name: /保\s*存/ });
+    await userEvent.click(save);
+    const confirm = (await screen.findByLabelText('操作理由')).closest<HTMLElement>('[role="dialog"]')!;
+    expect(confirm).toHaveTextContent('变更用户组权限');
+    await userEvent.click(within(confirm).getByRole('button', { name: /取\s*消/ }));
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(drawer.getByRole('switch')).not.toBeChecked();
+    expect(calls.some(c => c.method === 'PATCH')).toBe(false);
+    await userEvent.click(save);
+    await userEvent.type(await screen.findByLabelText('操作理由'), '临时停用');
+    await userEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const writes = calls.filter(c => c.method === 'PATCH');
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(writes[0].body!)).toEqual({ name: '运维一组', enabled: false, member_ids: [2, 3], role_ids: ['ops'] });
   });
 
   it('deletes a group after confirmation and reloads the list', async () => {

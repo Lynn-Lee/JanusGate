@@ -73,6 +73,11 @@ export function buildAntdTheme(mode: ThemeMode, density: DensityMode = 'default'
         iconSize: 15
       },
       Form: { itemMarginBottom: 16 },
+      Radio: {
+        colorPrimary: t.brand.text,
+        colorPrimaryHover: t.brand.text,
+        colorPrimaryActive: t.brand.text
+      },
       Table: {
         cellPaddingBlockSM: density === 'compact' ? 6 : 10,
         cellPaddingInlineSM: density === 'compact' ? 10 : 12,
@@ -86,6 +91,7 @@ export function buildAntdTheme(mode: ThemeMode, density: DensityMode = 'default'
         headerBorderRadius: RADIUS.md
       },
       Button: {
+        colorPrimaryHover: mode === 'dark' ? t.brand.active : t.brand.hover,
         borderRadius: RADIUS.sm,
         controlHeight: density === 'compact' ? 28 : 32,
         controlHeightLG: 40,

@@ -28,6 +28,7 @@ export function AssetConnectPanel() {
     setParams(next, { replace: true });
   };
   const mobile = useMedia('(max-width: 767px)');
+  const stackAddress = useMedia('(max-width: 1399px)');
   const [drawer, setDrawer] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('jg.workspace.assetTreeCollapsed') === 'true');
   const collapse = (value: boolean) => {
@@ -109,18 +110,25 @@ export function AssetConnectPanel() {
           {rows.map(a => <AssetCard key={a.id} asset={a} platform={platform.get(a.platform_id)} actions={actions} labels={tags(a)} />)}
         </div> : <DataState variant="empty" {...empty} />}</QueryBlock>
       </> : <DataTable rowKey="id" dataSource={rows} filters={filters} toolbarExtra={views} empty={empty}
+        className="jg-asset-table" tableLayout="fixed" scroll={{ x: mobile ? '100%' : 570 }}
         loading={assets.loading || (favorites && starred.loading)} error={query.error} errorRequestId={query.requestId} onRefresh={reload}
         columns={[
           { key: 'star', width: 48, render: (_, a) => <Star asset={a} actions={actions} /> },
-          { title: t('workspace.assets.name'), render: (_, a) => <Tooltip title={a.description}><span>
-            <EntityRef kind="asset" id={a.id} name={a.name} /></span></Tooltip> },
-          { title: t('workspace.assets.address'), render: (_, a) => <span className="jg-mono">{a.address}:{a.port}</span> },
-          { title: t('workspace.assets.platform'), render: (_, a) => <div className="jg-row">
+          { title: t('workspace.assets.name'), render: (_, a) => <>
+            <Tooltip title={a.description}><span><EntityRef kind="asset" id={a.id} name={a.name} copyable={!stackAddress} /></span></Tooltip>
+            {stackAddress && <div className="jg-mono">{a.address}:{a.port}</div>}
+            {mobile && <>
+              <div>{platform.get(a.platform_id)?.name} {protocols(a).map(p => <Tag key={p}>{p.toUpperCase()}</Tag>)}</div>
+              <Labels items={tags(a)} /> <StatusBadge domain="account" status={a.is_active} />
+            </>}
+          </> },
+          { title: t('workspace.assets.address'), hidden: stackAddress, width: 122, render: (_, a) => <span className="jg-mono">{a.address}:{a.port}</span> },
+          { title: t('workspace.assets.platform'), hidden: mobile, width: '19%', render: (_, a) => <div className="jg-row">
             <span>{platform.get(a.platform_id)?.name ?? t('workspace.assets.platformId', { id: a.platform_id })}</span>
             {protocols(a).map(p => <Tag key={p}>{p.toUpperCase()}</Tag>)}</div> },
-          { title: t('workspace.assets.labels'), render: (_, a) => <Labels items={tags(a)} /> },
-          { title: t('common.table.status'), render: (_, a) => <StatusBadge domain="account" status={a.is_active} /> },
-          { title: t('common.table.action'), fixed: 'right', render: (_, a) => menu('workflows') || can('sessions:connect')
+          { title: t('workspace.assets.labels'), hidden: mobile, width: '13%', render: (_, a) => <Labels items={tags(a)} /> },
+          { title: t('common.table.status'), hidden: mobile, width: 96, render: (_, a) => <StatusBadge domain="account" status={a.is_active} /> },
+          { title: t('common.table.action'), width: 80, render: (_, a) => menu('workflows') || can('sessions:connect')
             ? <RowActions actions={[{ label: t('workspace.assets.connect'), disabled: !a.is_active,
               onClick: () => actions.open(a, platform.get(a.platform_id)) }]} /> : t('workspace.assets.permission') }
         ]} />}

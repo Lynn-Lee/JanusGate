@@ -20,6 +20,7 @@ from app.core.deps import require_permission
 from app.models.account import Account
 from app.models.asset import Asset, Platform
 from app.models.protocol import PlatformProtocolModel
+from app.models.user import User
 from app.models.zone import Zone
 from app.policy.asset_permission import connectable_asset_ids
 from app.policy.asset_tree_ops import list_assets as list_scoped_assets
@@ -27,7 +28,11 @@ from app.policy.asset_tree_ops import list_nodes, list_permissions, nodes_by_id
 from app.policy.schemas import PolicyDecision, PolicyDecisionRequest, ResourceRef, SubjectRef
 from app.protocols.catalog import validate_protocol_for_asset
 from app.protocols.repository import ensure_builtin_protocols, sync_platform_protocols
-from app.protocols.validation import ProtocolValidationError, validate_asset_protocol_binding
+from app.protocols.validation import (
+    ProtocolValidationError,
+    load_json_list,
+    validate_asset_protocol_binding,
+)
 from app.schemas.asset import (
     AssetCreate,
     AssetFavoriteState,
@@ -76,13 +81,7 @@ async def list_assets(
     ]
 
 
-@router.post("/", response_model=AssetResponse)
-async def create_asset(
-    data: AssetCreate,
-    db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(require_permission("assets:write")),
-) -> AssetResponse:
-    await ensure_builtin_protocols(db)
+async def _check_platform(db: AsyncSession, data: AssetCreate | Asset) -> None:
     try:
         await validate_asset_protocol_binding(
             db, asset_type=data.asset_type, platform_id=data.platform_id
@@ -92,6 +91,16 @@ async def create_asset(
             status_code=400,
             detail=logged_client_error(logger, "asset protocol rejected", exc),
         ) from exc
+
+
+@router.post("/", response_model=AssetResponse)
+async def create_asset(
+    data: AssetCreate,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(require_permission("assets:write")),
+) -> AssetResponse:
+    await ensure_builtin_protocols(db)
+    await _check_platform(db, data)
     scope = actor_scope_from_user(user)
     if data.zone_id is not None and not await db.scalar(
         scoped_select(Zone, scope).where(Zone.id == data.zone_id)
@@ -123,6 +132,11 @@ async def update_asset(
     """更新资产；zone_id 为空表示直连。不得在此创建网域。"""
 
     payload = data.model_dump(exclude_unset=True)
+    if data.is_active is True:
+        existing = await AssetService.get_asset(db, asset_id)
+        if not existing or existing.tenant_id != actor_scope_from_user(user).tenant_id:
+            raise HTTPException(404, "资产不存在")
+        await _check_platform(db, existing)
     if "zone_id" in payload and payload["zone_id"] is not None:
         actor_scope = actor_scope_from_user(user)
         result = await db.execute(
@@ -229,35 +243,55 @@ async def test_connection(
     return await AssetService.test_connection(address, port)
 
 
+async def _platform_admin(
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(require_permission("assets:write")),
+) -> dict[str, Any]:
+    if not await db.scalar(
+        select(User.is_superuser).where(
+            User.id == int(user["id"]),
+            User.tenant_id == actor_scope_from_user(user).tenant_id,
+            User.is_active.is_(True),
+        )
+    ):
+        raise HTTPException(403, "SUPER_ADMIN_REQUIRED")
+    return user
+
+
 @router.post("/platforms", response_model=PlatformResponse)
 async def create_platform(
     data: PlatformCreate,
     db: AsyncSession = Depends(get_db),
-    _user: dict[str, Any] = Depends(require_permission("assets:write")),
+    user: dict[str, Any] = Depends(_platform_admin),
 ) -> PlatformResponse:
+    _validated_protocols(data.asset_type, data.protocols)
     await ensure_builtin_protocols(db)
     platform = Platform(**data.model_dump())
     db.add(platform)
-    return await _save_platform(db, platform, _user, "platform.create")
+    return await _save_platform(db, platform, user, "platform.create")
 
 
-async def _save_platform(
-    db: AsyncSession, platform: Platform, user: dict[str, Any], action: str
-) -> PlatformResponse:
+def _validated_protocols(asset_type: str, raw: str) -> list[str]:
     try:
-        protocols = json.loads(platform.protocols)
+        protocols = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise HTTPException(400, "INVALID_PROTOCOLS") from exc
     if (
         not isinstance(protocols, list)
         or not protocols
         or not all(
-            isinstance(p, str) and validate_protocol_for_asset(platform.asset_type, p)
+            isinstance(p, str) and validate_protocol_for_asset(asset_type, p)
             for p in protocols
         )
         or len(set(protocols)) != len(protocols)
     ):
         raise HTTPException(400, "INVALID_PROTOCOLS")
+    return protocols
+
+
+async def _save_platform(
+    db: AsyncSession, platform: Platform, user: dict[str, Any], action: str
+) -> PlatformResponse:
     try:
         await sync_platform_protocols(db, platform)
     except IntegrityError as exc:
@@ -280,12 +314,21 @@ async def update_platform(
     platform_id: int,
     data: PlatformUpdate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(require_permission("assets:write")),
+    user: dict[str, Any] = Depends(_platform_admin),
 ) -> PlatformResponse:
     await ensure_builtin_protocols(db)
     platform = await db.get(Platform, platform_id, with_for_update=True)
     if not platform:
         raise HTTPException(404, "PLATFORM_NOT_FOUND")
+    protocols = _validated_protocols(
+        platform.asset_type, platform.protocols if data.protocols is None else data.protocols
+    )
+    # Order determines the primary protocol. Whitespace-only JSON edits are harmless.
+    disabling = platform.is_active and data.is_active is False
+    if (disabling or protocols != load_json_list(platform.protocols)) and await db.scalar(
+        select(Asset.id).where(Asset.platform_id == platform_id, Asset.is_active.is_(True)).limit(1)
+    ) is not None:
+        raise HTTPException(409, "PLATFORM_IN_USE")
     for key, value in data.model_dump(exclude_none=True).items():
         setattr(platform, key, value)
     return await _save_platform(db, platform, user, "platform.update")
@@ -295,7 +338,7 @@ async def update_platform(
 async def delete_platform(
     platform_id: int,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(require_permission("assets:write")),
+    user: dict[str, Any] = Depends(_platform_admin),
 ) -> dict[str, str]:
     platform = await db.get(Platform, platform_id, with_for_update=True)
     if not platform:

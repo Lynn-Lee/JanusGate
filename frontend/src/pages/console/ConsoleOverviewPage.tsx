@@ -3,7 +3,7 @@ import { Button, Card, Switch, Tooltip } from 'antd';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useI18n } from '../../i18n';
-import { DataState, DataTable, EntityRef, PageHeader, StatusBadge, TimeText } from '../../ui';
+import { DataState, DataTable, EntityRef, PageHeader, RequestId, StatusBadge, TimeText } from '../../ui';
 import { QueryBlock } from '../QueryBlock';
 import { useAccess, useResource, type QueryState } from '../queries';
 import type { AuditEvent, AuditReportSummary, ListResponse, OnlineSession, TreeAsset, WorkflowRequest } from '../types';
@@ -11,6 +11,8 @@ import type { AuditEvent, AuditReportSummary, ListResponse, OnlineSession, TreeA
 function Metric({ query, label, value, to, icon, tone, children }: {
   query: QueryState; label: string; value?: number; to?: string; icon: ReactNode; tone: string; children?: ReactNode
 }) {
+  if (query.error) return <DataState variant="error" title={label} message={query.error}
+    requestId={query.requestId} onRetry={query.reload} />;
   return <QueryBlock query={query} rows={2}><article className="jg-stat jg-kpi" aria-busy={query.loading}>
     <div className="jg-w2-between">{to ? <Link to={to}>{label}</Link> : label}<span data-tone={tone}>{icon}</span></div>
     <strong className="jg-tabular" data-danger={tone === 'danger'}>{value ?? '—'}</strong>
@@ -44,6 +46,8 @@ export default function ConsoleOverviewPage() {
   const critical = useResource<ListResponse<AuditEvent>>(audit && '/api/v1/audits/events?severity=critical&limit=5', time);
   const queries = [sessions, requests, summary, login, assets, high, critical];
   const alerts = [...high.data?.items ?? [], ...critical.data?.items ?? []].sort(newest).slice(0, 5);
+  const failedFeeds = [high, critical].filter(feed => feed.error);
+  const [firstId, secondId] = [...new Set(failedFeeds.map(feed => feed.requestId).filter(Boolean))];
   const pending = requests.data?.items.filter(r => r.status === 'pending').sort(newest) ?? [];
   const names = new Map(assets.data?.items.map(a => [String(a.id), a.name]));
   const siem = summary.data?.by_siem_delivery_status;
@@ -88,27 +92,33 @@ export default function ConsoleOverviewPage() {
       {audit && <Card title={t('console.overview.kpiOnlineSessions')} extra={more(monitor)}>
         <QueryBlock query={sessions}>{sessions.data?.items.length ?
           <DataTable rowKey="id" pagination={false} showDensityToggle={false} dataSource={sessions.data.items.slice(0, 5)}
+            className="jg-session-summary" tableLayout="fixed" scroll={{ x: 440 }}
             loading={sessions.loading} columns={[
-              { title: t('common.table.asset'), render: (_, s) => <EntityRef kind="asset" id={s.asset_id} name={names.get(s.asset_id)} /> },
-              { title: t('common.table.protocol'), dataIndex: 'protocol' },
-              { title: t('common.table.account'), render: (_, s) => <EntityRef kind="account" id={s.account_id} /> },
-              { title: t('console.audit.ip'), dataIndex: 'client_ip', className: 'jg-mono' },
-              { title: t('common.table.status'), render: (_, s) => <StatusBadge domain="session" status={s.status} pulse /> },
-              { title: t('console.audit.time'), render: (_, s) => <TimeText value={s.updated_at} mode="relative" /> }
+              { title: t('common.table.asset'), render: (_, s) => <>
+                <EntityRef kind="asset" id={s.asset_id} name={names.get(s.asset_id)} copyable={false} />
+                <div className="jg-mono">{s.protocol.toUpperCase()}</div></> },
+              { title: t('common.table.account'), render: (_, s) => <>
+                <EntityRef kind="account" id={s.account_id} copyable={false} />
+                <div className="jg-mono">{s.client_ip}</div></> },
+              { title: t('common.table.status'), width: 114, render: (_, s) => <StatusBadge domain="session" status={s.status} pulse /> },
+              { title: t('console.audit.time'), width: 96, render: (_, s) => <TimeText value={s.updated_at} mode="relative" /> }
             ]} /> : empty(monitor)}</QueryBlock>
       </Card>}
       {flows && <Card title={t('console.overview.kpiPendingApprovals')} extra={more(approvals)}>
         <QueryBlock query={requests}>{pending.length ? pending.slice(0, 5).map(r => <div className="jg-brief" key={r.id}>
           <EntityRef kind="user" id={r.requester_id} name={r.requester_username} />
-          <EntityRef kind="asset" id={r.asset_id} name={names.get(r.asset_id)} meta={r.protocol + ' · ' + r.requested_ttl_seconds / 60 + ' min'} />
+          <EntityRef kind="asset" id={r.asset_id} name={names.get(r.asset_id)}
+            meta={r.protocol.toUpperCase() + ' · ' + t('console.overview.minutes', { count: r.requested_ttl_seconds / 60 })} />
           <Tooltip title={r.reason}><span className="jg-ellipsis">{r.reason}</span></Tooltip>
           <StatusBadge domain="workflow" status={r.status} /><TimeText mode="relative" value={r.created_at} />
-          <Link to={approvals}>{t('common.actions.approve')}</Link>
+          <Link to={approvals}>{t('console.overview.review')}</Link>
         </div>) : empty(approvals)}</QueryBlock>
       </Card>}
     </div>
     {audit && <Card title={t('console.overview.recentAlerts')} extra={more(logs)}>
-      {[high, critical].map((q, i) => q.error && <DataState key={i} variant="error" message={q.error} requestId={q.requestId} onRetry={q.reload} />)}
+      {failedFeeds.length > 0 && <DataState variant="error" requestId={firstId}
+        message={<>{[...new Set(failedFeeds.map(feed => feed.error))].join(' · ')}{secondId && <RequestId value={secondId} />}</>}
+        onRetry={() => failedFeeds.forEach(feed => feed.reload())} />}
       {(alerts.length || high.loading || critical.loading) ? <DataTable rowKey="id" pagination={false} showDensityToggle={false}
         loading={high.loading || critical.loading} dataSource={alerts} columns={[
           { title: t('console.audit.level'), render: (_, e) => <StatusBadge domain="audit_severity" status={e.severity} /> },

@@ -46,7 +46,7 @@ function Fields({ edit, assign }: { edit?: Asset; assign: boolean }) {
     {assign && <Form.Item name="assign" valuePropName="checked" label={t('console.assets.auto')}><Switch /></Form.Item>}
     {(type === 'cloud' || connectProtocolsForPlatform(current).some(isK8sProtocol)) && <>
       <h3>{t('console.assets.advanced')}</h3>
-      <Form.Item name="namespace" preserve={false} label="Namespace"><Input maxLength={253} /></Form.Item>
+      <Form.Item name="namespace" preserve={false} label={t('workspace.assets.namespace')}><Input maxLength={253} /></Form.Item>
       <Form.Item name="server_ca" preserve={false} label={t('console.assets.fieldServerCa')}
         extra={edit?.has_server_ca && t('console.assets.caConfigured')}><Input.TextArea rows={4} /></Form.Item>
     </>}

@@ -1,6 +1,8 @@
 export default {
   'errors.rbac.roleExists': "同作用域下已存在同名角色",
   'errors.rbac.bindingExists': "该主体已绑定此角色",
+  'errors.api.platformDisabled': "平台已停用，请选择启用的平台。",
+  'errors.api.superAdmin': "此操作需要超级管理员权限。",
   'errors.api.platformUsed': "平台仍有关联资产，请先移除关联资产。",
   'errors.api.platformExists': "平台名称已存在",
   'errors.api.protocols': "协议与平台类型不匹配",

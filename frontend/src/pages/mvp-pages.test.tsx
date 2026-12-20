@@ -939,8 +939,8 @@ describe('#t69 host key overlay and connect list', () => {
     expect(clusterRow).not.toBeNull();
     await userEvent.click(within(clusterRow as HTMLElement).getByRole('button', { name: '连接' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('Namespace')).toHaveValue('prod');
-    expect(within(dialog).getByLabelText('Namespace')).toHaveAttribute('readOnly');
+    expect(within(dialog).getByLabelText('命名空间')).toHaveValue('prod');
+    expect(within(dialog).getByLabelText('命名空间')).toHaveAttribute('readOnly');
     expect(within(dialog).getByLabelText('方式')).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: '交互终端' })).toBeChecked();
     expect(within(dialog).getByText('选择 Pod')).toBeInTheDocument();
@@ -1006,7 +1006,7 @@ describe('#t69 host key overlay and connect list', () => {
     expect(within(dialog).getByRole('button', { name: /创建连接会话|提交临时访问申请/ })).toBeDisabled();
   });
 
-  it('does not open the modal when HTTPS or CA is missing', async () => {
+  it('blocks connections inside the drawer when HTTPS or CA is missing', async () => {
     const k8sPlatform = { id: 2, name: 'Kubernetes', category: 'cloud', protocols: '["k8s"]', is_active: true };
     const k8sAsset = {
       id: 2,
@@ -1039,13 +1039,14 @@ describe('#t69 host key overlay and connect list', () => {
     history.pushState(null, '', '/assets');
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: '连接' }));
-    expect((await screen.findAllByText('无法连接（需要 HTTPS 和 CA）')).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const drawer = within(await screen.findByRole('dialog'));
+    expect(await drawer.findByText('无法连接（需要 HTTPS 和 CA）')).toBeVisible();
+    expect(drawer.getByRole('button', { name: /创建连接会话|提交临时访问申请/ })).toBeDisabled();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
     expect(screen.queryByText('越权')).not.toBeInTheDocument();
   });
 
-  it('does not open the modal when namespace is missing', async () => {
+  it('shows the missing namespace error inside the drawer', async () => {
     const k8sPlatform = { id: 2, name: 'Kubernetes', category: 'cloud', protocols: '["k8s"]', is_active: true };
     const k8sAsset = {
       id: 2,
@@ -1078,13 +1079,14 @@ describe('#t69 host key overlay and connect list', () => {
     history.pushState(null, '', '/assets');
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: '连接' }));
-    expect((await screen.findAllByText('无法连接')).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const drawer = within(await screen.findByRole('dialog'));
+    expect(await drawer.findByText('无法连接')).toBeVisible();
+    expect(drawer.queryByRole('combobox', { name: 'Pod' })).toBeNull();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
     expect(screen.queryByText('越权')).not.toBeInTheDocument();
   });
 
-  it('does not open the modal when listing pods is overreach', async () => {
+  it('keeps pod errors and retry in the drawer', async () => {
     const k8sPlatform = { id: 2, name: 'Kubernetes', category: 'cloud', protocols: '["k8s"]', is_active: true };
     const k8sAsset = {
       id: 2,
@@ -1117,8 +1119,10 @@ describe('#t69 host key overlay and connect list', () => {
     history.pushState(null, '', '/assets');
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: '连接' }));
-    expect((await screen.findAllByText('无法连接')).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const drawer = within(await screen.findByRole('dialog'));
+    expect(await drawer.findByText('无法连接')).toBeVisible();
+    expect(drawer.getByRole('button', { name: /重\s*试/ })).toBeEnabled();
+    expect(drawer.getByRole('button', { name: /创建连接会话|提交临时访问申请/ })).toBeDisabled();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
     expect(screen.queryByText('越权')).not.toBeInTheDocument();
   });

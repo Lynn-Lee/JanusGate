@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db, get_read_db
@@ -83,7 +83,8 @@ async def test_local_users(client, audit_db):
     assert (await client.post(USERS, json={**NEW, "email": ""})).json()[
         "detail"
     ] == "USERNAME_EXISTS"
-    assert (await client.post(USERS, json={**NEW, "username": "bob"})).status_code == 409
+    duplicate = await client.post(USERS, json={**NEW, "username": "bob", "email": "A@example.org"})
+    assert duplicate.status_code == 409 and duplicate.json()["detail"] == "EMAIL_EXISTS"
     updated = (await client.patch(path, json={"display_name": "Alice", "is_active": False})).json()
     assert updated["display_name"] == "Alice" and not updated["is_active"]
     assert (await client.get(USERS + "?auth_type=local&is_active=false&q=Alice")).json()[
@@ -111,6 +112,11 @@ async def test_local_users(client, audit_db):
         assert verify_password("Unique-5432!", user.password_hash)
     assert (await client.delete(path)).is_success
     assert (await client.get(USERS)).json()["total"] == 0
+    async with audit_db() as db:
+        deleted = await db.scalar(select(AuditEventModel).where(AuditEventModel.action == "user.delete"))
+        assert deleted.resource_id == str(uid)
+        assert deleted.event_metadata["resource_name"] == "alice"
+        assert NEW["email"] not in str(deleted.event_metadata)
     assert {
         "user.create",
         "user.update",
@@ -120,7 +126,7 @@ async def test_local_users(client, audit_db):
     } <= await actions(audit_db)
 
 
-async def test_protected_users(client, audit_db):
+async def test_protected_users(client, audit_db, caplog):
     async with audit_db() as db:
         for uid, tenant in [(10, "north"), (11, "north"), (12, "south")]:
             db.add(
@@ -144,10 +150,79 @@ async def test_protected_users(client, audit_db):
             assert res.json()["detail"] == code
     assert (await client.post(USERS + "12/mfa/reset")).status_code == 404
     assert (await client.post(USERS + "11/mfa/reset")).status_code == 403
+    assert "USER_SELF_PROTECTED" in caplog.text and "LAST_SUPER_ADMIN" in caplog.text
+    assert "SUPER_ADMIN_REQUIRED" in caplog.text
     assert not await actions(audit_db)
 
 
-async def test_platform_sync_and_inventory(client, audit_db):
+@pytest.fixture
+async def platform_admin(actor, audit_db):
+    async with audit_db() as db:
+        db.add(User(id=actor["id"], username="operator", tenant_id="north", password_hash="", is_superuser=True))
+        await db.commit()
+
+
+async def test_global_platform_writes_reject_tenant_admin(client, actor, audit_db):
+    actor["permissions"].extend(["admin", "scope:tenant-wide"])
+    async with audit_db() as db:
+        db.add(User(id=actor["id"], username="operator", tenant_id="north", password_hash="", is_superuser=False))
+        db.add(Platform(id=1, name="Linux", protocols='["ssh"]'))
+        await db.commit()
+    for method, path, data in [
+        ("POST", PLATFORMS, {"name": "Other", "protocols": '["ssh"]'}),
+        ("PATCH", PLATFORMS + "/1", {"is_active": False}),
+        ("DELETE", PLATFORMS + "/1", None),
+    ]:
+        result = await client.request(method, path, json=data)
+        assert result.status_code == 403 and result.json()["detail"] == "SUPER_ADMIN_REQUIRED"
+    assert (await client.get(PLATFORMS)).json()[0]["is_active"]
+    assert not await actions(audit_db)
+
+
+async def test_global_platform_active_references(client, audit_db, platform_admin):
+    async with audit_db() as db:
+        db.add(Platform(id=1, name="Linux", protocols='["ssh", "sftp"]'))
+        db.add(Asset(id=1, tenant_id="south", platform_id=1, name="external", address="other"))
+        await db.commit()
+    path = PLATFORMS + "/1"
+    for data in [{"is_active": False}, {"protocols": '["ssh"]'}, {"protocols": '["sftp","ssh"]'}]:
+        blocked = await client.patch(path, json=data)
+        assert blocked.status_code == 409 and blocked.json()["detail"] == "PLATFORM_IN_USE"
+        assert "south" not in blocked.text and "external" not in blocked.text
+    assert not await actions(audit_db)
+    rename = await client.patch(path, json={"name": "Unix", "protocols": '["ssh","sftp"]'})
+    assert rename.json()["name"] == "Unix" and rename.json()["is_active"]
+    async with audit_db() as db:
+        asset = await db.get(Asset, 1)
+        asset.is_active = False
+        await db.commit()
+    assert (await client.patch(path, json={"protocols": '["ssh"]', "is_active": False})).is_success
+    assert (await client.delete(path)).json()["detail"] == "PLATFORM_IN_USE"
+    result = await client.post("/api/v1/assets/", json={"name": "A", "platform_id": 1, "address": "a"})
+    assert result.status_code == 400 and result.json()["detail"] == "PLATFORM_DISABLED"
+    async with audit_db() as db:
+        db.add(Asset(id=2, tenant_id="north", platform_id=1, name="mine", address="mine", is_active=False))
+        await db.commit()
+    active = await client.patch("/api/v1/assets/2", json={"is_active": True})
+    assert active.status_code == 400 and active.json()["detail"] == "PLATFORM_DISABLED"
+    assert (await client.patch(path, json={"is_active": True})).is_success
+    assert (await client.patch("/api/v1/assets/2", json={"is_active": True})).is_success
+
+
+async def test_asset_delete_conflicts_with_account(client, audit_db):
+    async with audit_db() as db:
+        await db.execute(text("PRAGMA foreign_keys=ON"))
+        db.add(Asset(id=1, tenant_id="north", platform_id=1, name="A", address="A"))
+        await db.flush()
+        db.add(Account(tenant_id="north", asset_id=1, username="alice", secret_id="hidden"))
+        await db.commit()
+    result = await client.delete("/api/v1/assets/1")
+    assert result.status_code == 409 and result.json()["detail"] == "ASSET_IN_USE"
+    assert (await client.get(ASSETS + "1")).is_success
+    assert not await actions(audit_db)
+
+
+async def test_platform_sync_and_inventory(client, audit_db, platform_admin):
     data = {"name": "Linux", "protocols": '["ssh","rdp"]'}
     pid = (await client.post(PLATFORMS, json=data)).json()["id"]
     path = f"{PLATFORMS}/{pid}"

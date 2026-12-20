@@ -18,7 +18,6 @@ export function CreateNodeButton({
   const title = label ?? t('console.assets.createNode');
   return (
     <Button
-      type="primary"
       onClick={() => {
         let name = '';
         void confirm({
