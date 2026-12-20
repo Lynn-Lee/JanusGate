@@ -37,6 +37,6 @@ describe('LoginPage OAuth2 button', () => {
 
     renderLogin();
 
-    expect(await screen.findByRole('button', { name: '用 公司 OAuth2 登录' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '使用 公司 OAuth2 登录' })).toBeInTheDocument();
   });
 });

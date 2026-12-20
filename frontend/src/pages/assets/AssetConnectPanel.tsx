@@ -1,10 +1,12 @@
+import { useConfirm } from '../../hooks/useConfirm';
+import { useI18n } from '../../i18n';
+import { DataTable, StatusBadge } from '../../ui';
 import { useState, type MouseEvent } from 'react';
 import { StarFilled, StarOutlined } from '@ant-design/icons';
 import {
   Alert,
   Button,
   Card,
-  Empty,
   Form,
   Input,
   Modal,
@@ -12,14 +14,10 @@ import {
   Select,
   Space,
   Switch,
-  Table,
-  Tag,
-  Tooltip,
-  Typography
+  Tooltip
 } from 'antd';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import type { ApiError } from '../../api/client';
 import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
 import type { Asset, Platform } from '../types';
@@ -34,7 +32,9 @@ type K8sPodItem = { name: string; containers: string[] };
 type K8sPodList = { namespace: string; items: K8sPodItem[]; total: number };
 
 export function AssetConnectPanel() {
-  const { api } = useAuth();
+  const { confirm } = useConfirm();
+  const { api, user } = useAuth();
+  const { t } = useI18n();
   const message = useApiMessage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -57,14 +57,8 @@ export function AssetConnectPanel() {
   const rows = onlyFavorites
     ? withProtocols(favorites.data ?? []).filter((asset) => isFavorite(asset))
     : catalogRows;
-  const waitingForFavorites = onlyFavorites && catalogRows.length > 0 && favorites.loading;
-  const showNoConnectable = !assets.loading && !assets.error && catalogRows.length === 0;
-  const showFavoriteEmpty =
-    onlyFavorites &&
-    !showNoConnectable &&
-    !waitingForFavorites &&
-    !favorites.error &&
-    rows.length === 0;
+  const showFavoriteEmpty = onlyFavorites && catalogRows.length > 0;
+  const failed = assets.error ? assets : onlyFavorites ? favorites : assets;
 
   const setOnlyFavorites = (checked: boolean) => {
     const next = new URLSearchParams(searchParams);
@@ -167,7 +161,7 @@ export function AssetConnectPanel() {
       return;
     }
     setK8sOpen(false);
-    navigate('/workflow', {
+    navigate('/workspace/requests', {
       state: {
         assetId: String(k8sAsset.id),
         accountId: k8sAsset.username || 'default',
@@ -184,15 +178,6 @@ export function AssetConnectPanel() {
 
   return (
     <Card>
-      <div className="asset-favorite-toolbar">
-        <span>只看收藏</span>
-        <Switch aria-label="只看收藏" checked={onlyFavorites} onChange={setOnlyFavorites} />
-      </div>
-      {assets.loading || waitingForFavorites ? <LoadingState /> : null}
-      {assets.error ? <ErrorState message={assets.error} onRetry={assets.reload} /> : null}
-      {!assets.error && onlyFavorites && favorites.error ? (
-        <ErrorState message={favorites.error} onRetry={favorites.reload} />
-      ) : null}
       {connectError ? (
         <Alert
           type={assetLoginReview ? 'warning' : 'error'}
@@ -205,25 +190,27 @@ export function AssetConnectPanel() {
                 size="small"
                 type="primary"
                 loading={assetApplyLoading}
-                onClick={async () => {
-                  setAssetApplyLoading(true);
-                  try {
-                    await api.post('/api/v1/workflows/asset-login-reviews', {
-                      asset_id: assetLoginReview.assetId,
-                      account_id: assetLoginReview.accountId,
-                      protocol: assetLoginReview.protocol,
-                      action: 'asset_login.review',
-                      reason: '资产登录复核',
-                      requested_ttl_seconds: 28800,
-                      metadata: {}
-                    });
-                    setConnectError('资产登录待复核');
-                  } catch (err) {
-                    setConnectError(getErrorMessage(err));
-                  } finally {
-                    setAssetApplyLoading(false);
+                onClick={() => void confirm({
+                  title: '申请资产登录复核', description: assetLoginReview.assetId,
+                  reasonMode: 'required',
+                  onConfirm: async ({ reason }) => {
+                    setAssetApplyLoading(true);
+                    try {
+                      await api.post('/api/v1/workflows/asset-login-reviews', {
+                        asset_id: assetLoginReview.assetId,
+                        account_id: assetLoginReview.accountId,
+                        protocol: assetLoginReview.protocol,
+                        action: 'asset_login.review',
+                        reason,
+                        requested_ttl_seconds: 28800,
+                        metadata: {}
+                      });
+                      setConnectError('资产登录待复核');
+                    } finally {
+                      setAssetApplyLoading(false);
+                    }
                   }
-                }}
+                })}
               >
                 申请资产登录复核
               </Button>
@@ -231,145 +218,134 @@ export function AssetConnectPanel() {
           }
         />
       ) : null}
-      {showNoConnectable ? (
-        <Empty
-          description={
-            <Space direction="vertical" size={0}>
-              <span>没有可连接的资产</span>
-              <Typography.Text type="secondary">请联系管理员授权</Typography.Text>
-            </Space>
-          }
-        />
-      ) : null}
-      {showFavoriteEmpty ? (
-        <Empty
-          description={
-            <Space direction="vertical" size={0}>
-              <span>还没有收藏的资产</span>
-              <Typography.Text type="secondary">在资产行点星标即可收藏</Typography.Text>
-            </Space>
-          }
-        />
-      ) : null}
-      {!assets.loading && !waitingForFavorites && !assets.error && !favorites.error && rows.length > 0 ? (
-        <Table
-          rowKey="id"
-          dataSource={rows}
-          pagination={{ pageSize: 10 }}
-          onRow={() => ({
-            onClick: (event) => {
-              const target = event.target as HTMLElement | null;
-              if (target?.closest('[data-asset-favorite="true"]')) {
-                event.preventDefault();
-                event.stopPropagation();
-              }
+      <DataTable
+        rowKey="id"
+        dataSource={rows}
+        filters={<>
+          <span>{t('workspace.assets.favorites')}</span>
+          <Switch aria-label={t('workspace.assets.favorites')} checked={onlyFavorites} onChange={setOnlyFavorites} />
+        </>}
+        empty={showFavoriteEmpty
+          ? { title: t('workspace.assets.noFavorites'), description: t('workspace.assets.star') }
+          : { title: t('workspace.assets.none'), description: t('workspace.assets.contact') }}
+        loading={assets.loading || (onlyFavorites && favorites.loading)}
+        error={failed.error}
+        errorRequestId={failed.requestId}
+        onRefresh={() => { assets.reload(); if (onlyFavorites) favorites.reload(); }}
+        onRow={() => ({
+          onClick: (event) => {
+            const target = event.target as HTMLElement | null;
+            if (target?.closest('[data-asset-favorite="true"]')) {
+              event.preventDefault();
+              event.stopPropagation();
             }
-          })}
-          columns={[
-            {
-              title: '',
-              key: 'favorite',
-              width: 48,
-              render: (_: unknown, record: Asset) => {
-                const favorited = isFavorite(record);
-                const label = favorited ? '取消收藏' : '收藏';
-                return (
-                  <Tooltip title={label}>
-                    <Button
-                      type="text"
-                      htmlType="button"
-                      aria-label={label}
-                      data-asset-favorite="true"
-                      icon={
-                        favorited ? (
-                          <StarFilled
-                            aria-hidden
-                            className="asset-favorite-star asset-favorite-star--filled"
-                            style={{ color: '#d97706' }}
-                          />
-                        ) : (
-                          <StarOutlined
-                            aria-hidden
-                            className="asset-favorite-star asset-favorite-star--empty"
-                            style={{ color: '#8c8c8c' }}
-                          />
-                        )
-                      }
-                      onClick={(event: MouseEvent<HTMLElement>) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        void toggleFavorite(record);
-                      }}
-                    />
-                  </Tooltip>
-                );
-              }
-            },
-            { title: '资产名称', dataIndex: 'name' },
-            { title: '地址', dataIndex: 'address' },
-            {
-              title: '平台',
-              dataIndex: 'platform_id',
-              render: (id: number) => platformMap.get(id)?.name ?? `平台 #${id}`
-            },
-            { title: '端口', dataIndex: 'port' },
-            {
-              title: '状态',
-              dataIndex: 'is_active',
-              render: (active: boolean) => (
-                <Tag color={active ? 'green' : 'red'}>{active ? '可访问' : '停用'}</Tag>
-              )
-            },
-            {
-              title: '操作',
-              render: (_: unknown, record: Asset) => {
-                const protocols = connectProtocolsForAsset(record, platformMap.get(record.platform_id));
-                return (
-                  <Space>
-                    {protocols.map((protocol) => {
-                      const label = protocols.length === 1 ? '连接' : `连接 ${protocol}`;
-                      if (!isWiredConnectProtocol(protocol)) {
-                        return (
-                          <Tooltip key={protocol} title="尚未支持">
-                            <Button type="link" disabled>
-                              {label}
-                            </Button>
-                          </Tooltip>
-                        );
-                      }
-                      if (isK8sProtocol(protocol)) {
-                        return (
-                          <Button
-                            key={protocol}
-                            type="link"
-                            loading={k8sLoading}
-                            onClick={() => void openK8sModal(record, protocol)}
-                          >
+          }
+        })}
+        columns={[
+          {
+            title: '',
+            key: 'favorite',
+            width: 48,
+            render: (_: unknown, record: Asset) => {
+              const favorited = isFavorite(record);
+              const label = t(favorited ? 'workspace.assets.unfavorite' : 'workspace.assets.favorite');
+              return (
+                <Tooltip title={label}>
+                  <Button
+                    type="text"
+                    htmlType="button"
+                    aria-label={label}
+                    data-asset-favorite="true"
+                    icon={
+                      favorited ? (
+                        <StarFilled
+                          aria-hidden
+                          className="asset-favorite-star asset-favorite-star--filled"
+                          style={{ color: 'var(--jg-warning-dot)' }}
+                        />
+                      ) : (
+                        <StarOutlined
+                          aria-hidden
+                          className="asset-favorite-star asset-favorite-star--empty"
+                          style={{ color: 'var(--jg-text-tertiary)' }}
+                        />
+                      )
+                    }
+                    onClick={(event: MouseEvent<HTMLElement>) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void toggleFavorite(record);
+                    }}
+                  />
+                </Tooltip>
+              );
+            }
+          },
+          { title: t('workspace.assets.name'), dataIndex: 'name' },
+          { title: t('workspace.assets.address'), dataIndex: 'address' },
+          {
+            title: t('workspace.assets.platform'),
+            dataIndex: 'platform_id',
+            render: (id: number) => platformMap.get(id)?.name ?? `平台 #${id}`
+          },
+          { title: t('workspace.assets.port'), dataIndex: 'port' },
+          {
+            title: t('common.table.status'),
+            dataIndex: 'is_active',
+            render: (active: boolean) => (
+              <StatusBadge domain="account" status={active} />
+            )
+          },
+          {
+            title: t('common.table.action'), fixed: 'right',
+            render: (_: unknown, record: Asset) => {
+              if (!user?.menu_permissions?.includes('workflows')) return t('workspace.assets.permission');
+              const protocols = connectProtocolsForAsset(record, platformMap.get(record.platform_id));
+              return (
+                <Space>
+                  {protocols.map((protocol) => {
+                    const label = t('workspace.assets.connect') + (protocols.length > 1 ? ' ' + protocol : '');
+                    if (!isWiredConnectProtocol(protocol)) {
+                      return (
+                        <Tooltip key={protocol} title="尚未支持">
+                          <Button type="link" disabled>
                             {label}
                           </Button>
-                        );
-                      }
-                      return (
-                        <Link
-                          key={protocol}
-                          to="/workflow"
-                          state={{
-                            assetId: String(record.id),
-                            accountId: record.username || 'default',
-                            protocol
-                          }}
-                        >
-                          <Button type="link">{label}</Button>
-                        </Link>
+                        </Tooltip>
                       );
-                    })}
-                  </Space>
-                );
-              }
+                    }
+                    if (isK8sProtocol(protocol)) {
+                      return (
+                        <Button
+                          key={protocol}
+                          type="link"
+                          loading={k8sLoading}
+                          onClick={() => void openK8sModal(record, protocol)}
+                        >
+                          {label}
+                        </Button>
+                      );
+                    }
+                    return (
+                      <Link
+                        key={protocol}
+                        to="/workspace/requests"
+                        state={{
+                          assetId: String(record.id),
+                          accountId: record.username || 'default',
+                          protocol
+                        }}
+                      >
+                        {label}
+                      </Link>
+                    );
+                  })}
+                </Space>
+              );
             }
-          ]}
-        />
-      ) : null}
+          }
+        ]}
+      />
       <Modal
         title="连接"
         open={k8sOpen}

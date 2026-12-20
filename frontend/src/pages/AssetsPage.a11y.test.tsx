@@ -72,12 +72,13 @@ describe('AssetsPage 无障碍基线（E-3b）', () => {
     installFetch();
     render(<App />);
 
-    const switcher = await screen.findByRole('radiogroup', { name: '资产视图切换' });
-    const manage = within(switcher).getByRole('radio', { name: '管理' });
-    const connect = within(switcher).getByRole('radio', { name: '连接' });
+    const switcher = await screen.findByRole('radiogroup', { name: '切换空间' });
+    const manage = within(switcher).getByRole('radio', { name: '控制台' });
+    const connect = within(switcher).getByRole('radio', { name: '工作台' });
+    expect(connect).toBeChecked();
+    await userEvent.click(manage);
     expect(manage).toBeChecked();
     expect(connect).not.toBeChecked();
-
     await userEvent.click(connect);
     expect(connect).toBeChecked();
     expect(manage).not.toBeChecked();
@@ -88,8 +89,6 @@ describe('AssetsPage 无障碍基线（E-3b）', () => {
   it('资产页所有 button 都有可访问名称', async () => {
     installFetch();
     render(<App />);
-    const switcher = await screen.findByRole('radiogroup', { name: '资产视图切换' });
-    await userEvent.click(within(switcher).getByRole('radio', { name: '连接' }));
     await screen.findByText('生产 SSH 主机');
 
     // name: /./ 只匹配可访问名称非空的 button（Testing Library 按 accname 规范计算，

@@ -42,7 +42,7 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
     await expect(main).toHaveAttribute('id', 'jg-main-content');
 
     // 当前菜单链接 aria-current="page"。
-    await expect(page.getByRole('link', { name: '资产', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: '我的资产', exact: true })).toHaveAttribute('aria-current', 'page');
 
     // 从页面顶部 Tab 第一下聚焦 skip link，且聚焦时可见。
     await page.keyboard.press('Tab');
@@ -129,4 +129,49 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
     await expect(alert).toBeVisible();
     await expect(alert).toContainText('用户名或密码错误');
   });
+});
+test('响应式导航、主题、密度及语言偏好', async ({ page }, testInfo) => {
+  await installApiFixtures(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/login');
+  await expect(page.getByRole('heading', { name: '登录 JanusGate' })).toBeVisible();
+  await expect(page.locator('.jg-login-card')).toHaveCSS('width', '420px');
+  await page.screenshot({ path: testInfo.outputPath('login.png') });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(page.locator('.jg-login-brand')).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: '主题' }).click();
+  await page.getByText('深色', { exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await loginThroughUi(page);
+  await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
+  await expect(page.locator('.jg-sidebar')).toHaveCSS('width', '240px');
+  await expect(page.locator('.jg-topbar')).toHaveCSS('height', '56px');
+  await page.getByRole('button', { name: '折叠侧边栏' }).click();
+  await expect(page.locator('.jg-sidebar')).toHaveCSS('width', '64px');
+  const row = page.getByRole('row', { name: /e2e-bastion-01/ });
+  await expect(row).toHaveCSS('height', '44px');
+  await page.getByRole('banner').getByRole('button', { name: /界面密度/ }).click();
+  await expect(row).toHaveCSS('height', '36px');
+  await page.screenshot({ path: testInfo.outputPath('compact-assets.png') });
+  await page.getByRole('button', { name: '语言' }).click();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('.jg-sidebar')).toHaveCSS('width', '64px');
+  await page.setViewportSize({ width: 900, height: 768 });
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('radiogroup').getByText('Console', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('link', { name: 'Audit Logs' }).click();
+  await expect(page.getByRole('heading', { name: 'Audit Logs' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('mobile-audit.png'), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

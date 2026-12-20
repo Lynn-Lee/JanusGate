@@ -1,4 +1,6 @@
-import { Button, Empty, Modal, Space, Table, Tag } from 'antd';
+import { useConfirm } from '../../hooks/useConfirm';
+import { TimeText, StatusBadge } from '../../ui';
+import { Button, Empty, Space, Table } from 'antd';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
@@ -13,6 +15,7 @@ export function WhoCanConnectTab({
   items,
   loading,
   error,
+  requestId,
   onReload
 }: {
   node: AssetNode;
@@ -20,8 +23,10 @@ export function WhoCanConnectTab({
   items: AssetGrant[];
   loading: boolean;
   error: string;
+  requestId?: string;
   onReload: () => void;
 }) {
+  const { confirmLocal } = useConfirm();
   const { api } = useAuth();
   const [open, setOpen] = useState(false);
   const groups = useApiData(() => api.get<ListResponse<UserGroup>>('/api/v1/user-groups/'), []);
@@ -49,8 +54,8 @@ export function WhoCanConnectTab({
       return {
         text: (
           <Space>
-            <span style={disabled ? { color: 'rgba(0,0,0,0.45)' } : undefined}>{`组 ${name}`}</span>
-            {disabled ? <Tag>已停用</Tag> : null}
+            <span style={disabled ? { color: 'var(--jg-text-disabled)' } : undefined}>{`组 ${name}`}</span>
+            {disabled ? <StatusBadge status="disabled" /> : null}
           </Space>
         ),
         disabled
@@ -60,28 +65,20 @@ export function WhoCanConnectTab({
     return { text: `用户 ${label}`, disabled: false };
   };
 
-  const remove = async (grant: AssetGrant) => {
-    if (grant.inherited) {
-      return;
-    }
-    if (grant.subject_type === 'user_group') {
-      const group = groupById.get(grant.subject_id);
-      const name = group?.name ?? grant.subject_id;
-      const count = group?.member_count ?? 0;
-      Modal.confirm({
-        title: `确定移出 组 ${name}（${count} 人）？`,
-        okText: '移出',
-        okType: 'danger',
-        cancelText: '取消',
-        onOk: async () => {
-          await api.delete(`/api/v1/asset-permissions/${grant.id}`);
-          onReload();
-        }
-      });
-      return;
-    }
-    await api.delete(`/api/v1/asset-permissions/${grant.id}`);
-    onReload();
+  const remove = (grant: AssetGrant) => {
+    if (grant.inherited) return;
+    const group = groupById.get(grant.subject_id);
+    const subject = grant.subject_type === 'user_group'
+      ? `组 ${group?.name ?? grant.subject_id}（${group?.member_count ?? 0} 人）`
+      : `用户 ${userById.get(grant.subject_id) ?? grant.subject_id}`;
+    return confirmLocal({
+      title: `确定移出 ${subject}？`, okText: '移出',
+      description: `移除对 ${assetId ?? node.name} 的直接连接授权。`,
+      onConfirm: async () => {
+        await api.delete(`/api/v1/asset-permissions/${grant.id}`);
+        onReload();
+      }
+    });
   };
 
   return (
@@ -90,7 +87,7 @@ export function WhoCanConnectTab({
         添加
       </Button>
       {loading ? <LoadingState /> : null}
-      {error ? <ErrorState message={error} onRetry={onReload} /> : null}
+      {error ? <ErrorState message={error} requestId={requestId} onRetry={onReload} /> : null}
       {!loading && !error && items.length === 0 ? <Empty description="还没有人能连" /> : null}
       {!loading && !error && items.length > 0 ? (
         <Table
@@ -112,7 +109,7 @@ export function WhoCanConnectTab({
             {
               title: '到期',
               render: (_: unknown, record: AssetGrant) =>
-                record.expired ? <Tag>已过期</Tag> : record.expires_at || '长期'
+                record.expired ? <StatusBadge domain="grant" status="expired" /> : <TimeText value={record.expires_at} emptyText="长期" />
             },
             {
               title: '操作',

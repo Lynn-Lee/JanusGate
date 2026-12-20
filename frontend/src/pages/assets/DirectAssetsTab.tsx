@@ -1,3 +1,4 @@
+import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Empty, Form, Modal, Select, Space, Table } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -11,6 +12,7 @@ export function DirectAssetsTab({
   items,
   loading,
   error,
+  requestId,
   onReload,
   onWhoCanConnect
 }: {
@@ -18,9 +20,11 @@ export function DirectAssetsTab({
   items: TreeAsset[];
   loading: boolean;
   error: string;
+  requestId?: string;
   onReload: () => void;
   onWhoCanConnect: (assetId: number) => void;
 }) {
+  const { confirm, confirmLocal } = useConfirm();
   const { api } = useAuth();
   const notify = useApiMessage();
   const zones = useApiData(() => api.get<{ items: Zone[]; total: number }>('/api/v1/zones/'), []);
@@ -34,9 +38,9 @@ export function DirectAssetsTab({
       .filter((item) => item.node_id !== node.id)
       .map((item) => ({ value: item.id, label: `${item.name}（${item.location_label}）` }));
     let assetId = options[0]?.value as number | undefined;
-    Modal.confirm({
+    void confirm({
       title: '挂已有资产',
-      content: (
+      description: (
         <Select
           style={{ width: '100%' }}
           defaultValue={assetId}
@@ -46,25 +50,21 @@ export function DirectAssetsTab({
           }}
         />
       ),
-      onOk: async () => {
+      onConfirm: async () => {
         if (assetId == null) {
           return;
         }
         const impact = await api.get<ConnectImpact>(
           `/api/v1/asset-nodes/${node.id}/hang-impact?asset_id=${assetId}`
         );
-        await new Promise<void>((resolve, reject) => {
-          Modal.confirm({
-            title: '确认挂载',
-            content: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact)}</pre>,
-            onOk: async () => {
-              await api.post(`/api/v1/asset-nodes/${node.id}/assets`, { asset_id: assetId });
-              onReload();
-              resolve();
-            },
-            onCancel: () => reject(new Error('cancelled'))
-          });
-        }).catch(() => undefined);
+        void confirm({
+          title: '确认挂载',
+          description: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact)}</pre>,
+          onConfirm: async () => {
+            await api.post(`/api/v1/asset-nodes/${node.id}/assets`, { asset_id: assetId });
+            onReload();
+          }
+        });
       }
     });
   };
@@ -73,10 +73,10 @@ export function DirectAssetsTab({
     const impact = await api.get<ConnectImpact>(
       `/api/v1/asset-nodes/ungroup-impact?asset_id=${assetId}`
     );
-    Modal.confirm({
-      title: '移出',
-      content: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact)}</pre>,
-      onOk: async () => {
+    void confirmLocal({
+      title: '移出', impacts: [String(assetId)],
+      description: <pre style={{ whiteSpace: 'pre-wrap' }}>{impactCopy(impact)}</pre>,
+      onConfirm: async () => {
         await api.post('/api/v1/asset-nodes/ungroup', { asset_id: assetId });
         onReload();
       }
@@ -103,11 +103,11 @@ export function DirectAssetsTab({
     return <LoadingState />;
   }
   if (error) {
-    return <ErrorState message={error} onRetry={onReload} />;
+    return <ErrorState message={error} requestId={requestId} onRetry={onReload} />;
   }
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
-      <Button onClick={() => void hang()}>挂已有资产</Button>
+      <Button onClick={() => void hang().catch(err => notify.error(getErrorMessage(err)))}>挂已有资产</Button>
       {items.length === 0 ? (
         <Empty description="这个节点下还没有资产" />
       ) : (
@@ -132,7 +132,7 @@ export function DirectAssetsTab({
                   <Button type="link" onClick={() => onWhoCanConnect(record.id)}>
                     谁能连
                   </Button>
-                  <Button type="link" onClick={() => void ungroup(record.id)}>
+                  <Button type="link" onClick={() => void ungroup(record.id).catch(err => notify.error(getErrorMessage(err)))}>
                     移出
                   </Button>
                 </Space>

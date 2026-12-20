@@ -60,6 +60,7 @@ type AuthContextValue = {
   pendingTwoFa: boolean;
   mfaMethod: string;
   login: (username: string, password: string) => Promise<LoginOutcome>;
+  completePasskeyLogin: (assertion: SecurityKeyAssertion) => Promise<LoginOutcome>;
   completeOidcTicket: (ticket: string) => Promise<LoginOutcome>;
   completeOAuth2Ticket: (ticket: string) => Promise<LoginOutcome>;
   completeCasTicket: (ticket: string) => Promise<LoginOutcome>;
@@ -175,8 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [api, token]);
 
-  const login = useCallback(async (username: string, password: string): Promise<LoginOutcome> => {
-    const result = await api.post<LoginResult>('/api/v1/auth/login', { username, password });
+  const acceptLogin = useCallback(async (result: LoginResult): Promise<LoginOutcome> => {
     if (result.requires_2fa) {
       if (!result.two_fa_token) {
         throw new Error('MFA 登录响应缺少二步验证凭证');
@@ -186,6 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTwoFaToken(result.two_fa_token);
       return { status: 'requires_2fa' };
     }
+    if (!result.access_token) throw new Error('无法登录');
     setTwoFaToken('');
     setMfaMethod('totp');
     saveAccessToken(result.access_token);
@@ -194,27 +195,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { status: 'authenticated' };
   }, [api, clearSession, saveAccessToken]);
 
-  const completeExternalTicket = useCallback(async (ticket: string, provider: 'oidc' | 'oauth2' | 'cas' | 'saml'): Promise<LoginOutcome> => {
-    const result = await api.post<LoginResult>(`/api/v1/auth/${provider}/exchange`, { ticket });
-    if (result.requires_2fa) {
-      if (!result.two_fa_token) {
-        throw new Error('无法登录');
-      }
-      clearSession();
-      setMfaMethod(result.mfa_method || 'totp');
-      setTwoFaToken(result.two_fa_token);
-      return { status: 'requires_2fa' };
-    }
-    if (!result.access_token) {
-      throw new Error('无法登录');
-    }
-    setTwoFaToken('');
-    setMfaMethod('totp');
-    saveAccessToken(result.access_token);
-    const currentUser = await api.get<UserMe>('/api/v1/auth/me');
-    setUser(currentUser);
-    return { status: 'authenticated' };
-  }, [api, clearSession, saveAccessToken]);
+  const login = useCallback(async (username: string, password: string) =>
+    acceptLogin(await api.post<LoginResult>('/api/v1/auth/login', { username, password })), [api, acceptLogin]);
+
+  const completePasskeyLogin = useCallback(async (assertion: SecurityKeyAssertion) =>
+    acceptLogin(await api.post<LoginResult>('/api/v1/auth/passkeys/login', assertion)), [api, acceptLogin]);
+
+  const completeExternalTicket = useCallback(async (ticket: string, provider: 'oidc' | 'oauth2' | 'cas' | 'saml') =>
+    acceptLogin(await api.post<LoginResult>(`/api/v1/auth/${provider}/exchange`, { ticket })), [api, acceptLogin]);
 
   const completeOidcTicket = useCallback(
     (ticket: string) => completeExternalTicket(ticket, 'oidc'),
@@ -306,6 +294,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pendingTwoFa: Boolean(twoFaToken),
       mfaMethod,
       login,
+      completePasskeyLogin,
       completeOidcTicket,
       completeOAuth2Ticket,
       completeCasTicket,
@@ -318,7 +307,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser,
       switchOrganization
     }),
-    [token, user, api, restoring, twoFaToken, mfaMethod, login, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, completeSamlTicket, verifyTwoFa, prepareSecurityKeyLogin, completeSecurityKeyLogin, cancelTwoFa, logout, switchOrganization]
+    [token, user, api, restoring, twoFaToken, mfaMethod, login, completePasskeyLogin, completeOidcTicket, completeOAuth2Ticket, completeCasTicket, completeSamlTicket, verifyTwoFa, prepareSecurityKeyLogin, completeSecurityKeyLogin, cancelTwoFa, logout, switchOrganization]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

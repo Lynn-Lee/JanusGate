@@ -1,4 +1,6 @@
-import { Alert, Button, Card, Empty, Form, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { StatusBadge } from '../../ui';
+import { useConfirm } from '../../hooks/useConfirm';
+import { Alert, Button, Card, Empty, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -45,6 +47,7 @@ const VARIABLE_HINT = '只允许白名单变量：{{ event_type }}、{{ tenant_i
 
 export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const templates = useApiData(
     () => api.get<ListResponse<NotificationTemplate>>('/api/v1/notification-templates/'),
@@ -92,12 +95,11 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (row: NotificationTemplate) => {
-    Modal.confirm({
+    void confirmLocal({
       title: '确定删除这个通知模板？',
+      description: row.name,
       okText: '删除',
-      okType: 'danger',
-      cancelText: '取消',
-      onOk: async () => {
+      onConfirm: async () => {
         await api.delete(`/api/v1/notification-templates/${row.id}`);
         messages.success('已删除');
         templates.reload();
@@ -113,6 +115,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
       messages.success(row.status === 'active' ? '已停用' : '已启用');
       templates.reload();
     } catch (err) {
+      if (row.status === 'active') throw err;
       messages.error(getErrorMessage(err));
     }
   };
@@ -150,7 +153,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
     {
       title: '状态',
       dataIndex: 'status',
-      render: (status: string) => (status === 'active' ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>)
+      render: (status: string) => (<StatusBadge status={status === 'active' ? 'on' : 'off'} />)
     },
     ...(canWrite
       ? [
@@ -161,7 +164,12 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
                 <Button type="link" onClick={() => openEdit(record)}>
                   编辑
                 </Button>
-                <Button type="link" onClick={() => void toggleStatus(record)}>
+                <Button type="link" onClick={() => {
+                    if (record.status === 'active') void confirmLocal({
+                      title: '停用通知模板', description: record.name, onConfirm: () => toggleStatus(record)
+                    });
+                    else void toggleStatus(record);
+                  }}>
                   {record.status === 'active' ? '停用' : '启用'}
                 </Button>
                 <Button type="link" danger onClick={() => confirmDelete(record)}>
@@ -192,7 +200,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
           按事件类型与渠道匹配（多个命中取最早创建）；命中后渲染标题/正文随投递发送，未命中保持原有内容。{VARIABLE_HINT}
         </Typography.Paragraph>
         {templates.loading ? <LoadingState /> : null}
-        {templates.error ? <ErrorState message={templates.error} onRetry={templates.reload} /> : null}
+        {templates.error ? <ErrorState message={templates.error} requestId={templates.requestId} onRetry={templates.reload} /> : null}
         {!templates.loading && !templates.error && items.length === 0 ? (
           <Empty description="还没有通知消息模板">
             {canWrite ? (

@@ -1,4 +1,5 @@
-import { Button, Card, Empty, Form, Input, Modal, Select, Table, Tag, Typography } from 'antd';
+import { StatusBadge, TimeText } from '../../ui';
+import { Button, Card, Empty, Form, Input, Modal, Select, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -112,7 +113,7 @@ export function NotificationChannelPanel({ canWrite }: { canWrite: boolean }) {
     {
       title: '凭据',
       dataIndex: 'credential_configured',
-      render: (configured: boolean) => (configured ? <Tag color="green">已配置</Tag> : <Tag>未配置</Tag>)
+      render: (configured: boolean) => (<StatusBadge status={configured ? 'configured' : 'not_configured'} />)
     },
     {
       title: '事件',
@@ -139,7 +140,7 @@ export function NotificationChannelPanel({ canWrite }: { canWrite: boolean }) {
           IM 只允许官方 host；机器人凭据会从 URL 剥离后加密保存，页面不回显。邮件/短信只走 HTTPS 网关，不直连 SMTP。站内信不能绑通知规则，请用系统消息订阅。
         </Typography.Paragraph>
         {channels.loading ? <LoadingState /> : null}
-        {channels.error ? <ErrorState message={channels.error} onRetry={channels.reload} /> : null}
+        {channels.error ? <ErrorState message={channels.error} requestId={channels.requestId} onRetry={channels.reload} /> : null}
         {!channels.loading && !channels.error && items.length === 0 ? (
           <Empty description="还没有通知渠道">
             {canWrite ? (
@@ -252,7 +253,7 @@ export function SystemMessageSubscriptionPanel({ canWrite }: { canWrite: boolean
     {
       title: '状态',
       dataIndex: 'status',
-      render: (status: string) => (status === 'active' ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>)
+      render: (status: string) => (<StatusBadge status={status === 'active' ? 'on' : 'off'} />)
     }
   ];
 
@@ -278,7 +279,7 @@ export function SystemMessageSubscriptionPanel({ canWrite }: { canWrite: boolean
         <Typography.Paragraph type="secondary">按事件类型扇出到已配置渠道。站内信必须指定接收人。</Typography.Paragraph>
         {subscriptions.loading ? <LoadingState /> : null}
         {subscriptions.error ? (
-          <ErrorState message={subscriptions.error} onRetry={subscriptions.reload} />
+          <ErrorState message={subscriptions.error} requestId={subscriptions.requestId} onRetry={subscriptions.reload} />
         ) : null}
         {!subscriptions.loading && !subscriptions.error && items.length === 0 ? (
           <Empty description="还没有系统消息订阅">
@@ -356,14 +357,14 @@ export function InAppMessagePanel() {
   const columns: ColumnsType<InAppMessage> = [
     { title: '标题', dataIndex: 'title' },
     { title: '事件', dataIndex: 'event_type' },
-    { title: '时间', dataIndex: 'created_at', render: (value: string | null) => value || '—' }
+    { title: '时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> }
   ];
 
   return (
     <Card title="站内信">
       <Typography.Paragraph type="secondary">只显示当前登录用户在当前租户收到的消息。</Typography.Paragraph>
       {inbox.loading ? <LoadingState /> : null}
-      {inbox.error ? <ErrorState message={inbox.error} onRetry={inbox.reload} /> : null}
+      {inbox.error ? <ErrorState message={inbox.error} requestId={inbox.requestId} onRetry={inbox.reload} /> : null}
       {!inbox.loading && !inbox.error && items.length === 0 ? <Empty description="还没有站内信" /> : null}
       {!inbox.loading && !inbox.error && items.length > 0 ? (
         <Table rowKey="id" pagination={false} dataSource={items} columns={columns} />

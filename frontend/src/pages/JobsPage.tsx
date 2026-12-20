@@ -1,8 +1,10 @@
+import { useConfirm } from '../hooks/useConfirm';
+import { useI18n } from '../i18n';
+import { DataTable, EntityRef, PageHeader, StatusBadge } from '../ui';
 import { PlusOutlined } from '@ant-design/icons';
-import { Button, Card, Form, Input, InputNumber, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Button, Card, Form, Input, InputNumber, Select, Switch } from 'antd';
 import { useMemo, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { ErrorState, LoadingState } from '../components/StatusView';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
 import type { Account, Asset, JobDefinition, JobExecution, JobPlaybook, JobVariable, ListResponse } from './types';
 
@@ -21,12 +23,9 @@ type JobForm = {
   enabled: boolean;
 };
 
-function statusTag(status: string) {
-  const color = status === 'completed' || status === 'queued' ? (status === 'completed' ? 'green' : 'blue') : status === 'failed' ? 'red' : 'blue';
-  return <Tag color={color}>{status}</Tag>;
-}
-
 export function JobsPage() {
+  const { confirmLocal } = useConfirm();
+  const { t } = useI18n();
   const { api } = useAuth();
   const toast = useApiMessage();
   const [playbookForm] = Form.useForm<PlaybookForm>();
@@ -54,11 +53,6 @@ export function JobsPage() {
     () => (accounts.data?.items ?? []).map((item) => ({ label: `${item.username}#${item.id}`, value: item.id })),
     [accounts.data]
   );
-
-  const loading = playbooks.loading || variables.loading || jobs.loading || executions.loading;
-  const error = playbooks.error || variables.error || jobs.error || executions.error;
-  if (loading && !playbooks.data) return <LoadingState />;
-  if (error && !playbooks.data) return <ErrorState message={error} />;
 
   const createPlaybook = async (values: PlaybookForm) => {
     setCreatingPlaybook(true);
@@ -116,48 +110,41 @@ export function JobsPage() {
     }
   };
 
-  const runJob = async (job: JobDefinition) => {
-    setRunningId(job.id);
-    try {
-      await api.post(`/api/v1/job-center/jobs/${job.id}/run`, {});
-      toast.success('已入队');
-      executions.reload();
-    } catch (err) {
-      toast.error(getErrorMessage(err));
-    } finally {
-      setRunningId(null);
+  const runJob = (job: JobDefinition) => confirmLocal({
+    title: t('console.jobs.runNow'), description: job.name,
+    impacts: [job.check_mode ? t('console.jobs.dry') : t('console.jobs.execute'),
+      job.target_asset_ids.join(', '), job.adhoc_args || job.kind],
+    onConfirm: async () => {
+      setRunningId(job.id);
+      try {
+        await api.post(`/api/v1/job-center/jobs/${job.id}/run`, {});
+        toast.success('已入队');
+        executions.reload();
+      } finally {
+        setRunningId(null);
+      }
     }
-  };
+  });
 
-  const tickScheduler = async () => {
-    setTicking(true);
-    try {
-      const result = await api.post<{ queued: number }>('/api/v1/job-center/scheduler/tick', {});
-      toast.success(`已调度 ${result.queued} 个到期作业`);
-      executions.reload();
-      jobs.reload();
-    } catch (err) {
-      toast.error(getErrorMessage(err));
-    } finally {
-      setTicking(false);
+  const tickScheduler = () => confirmLocal({
+    title: t('console.jobs.run'), description: t('console.jobs.tickImpact'),
+    onConfirm: async () => {
+      setTicking(true);
+      try {
+        const result = await api.post<{ queued: number }>('/api/v1/job-center/scheduler/tick', {});
+        toast.success(`已调度 ${result.queued} 个到期作业`);
+        executions.reload();
+        jobs.reload();
+      } finally {
+        setTicking(false);
+      }
     }
-  };
+  });
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
-        <div>
-          <Typography.Title level={3} style={{ marginBottom: 0 }}>
-            作业中心
-          </Typography.Title>
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            Playbook / 临时命令走 JSON-only 队列，不使用 pickle；runas 只带账号 ID，凭据不进队列。
-          </Typography.Paragraph>
-        </div>
-        <Button onClick={() => void tickScheduler()} loading={ticking}>
-          调度到期作业
-        </Button>
-      </Space>
+    <section className="jg-page">
+      <PageHeader title={t('nav.menu.jobs')} subtitle={t('console.jobs.subtitle')}
+        actions={<Button onClick={tickScheduler} loading={ticking}>{t('console.jobs.run')}</Button>} />
 
       <Card title="Playbook 目录">
         <Form form={playbookForm} layout="inline" onFinish={(values) => void createPlaybook(values)} style={{ marginBottom: 16 }}>
@@ -176,12 +163,11 @@ export function JobsPage() {
             </Button>
           </Form.Item>
         </Form>
-        <Table
-          rowKey="id"
-          pagination={false}
-          dataSource={playbooks.data?.items ?? []}
+        <DataTable
+          rowKey="id" dataSource={playbooks.data?.items ?? []}
+          loading={playbooks.loading} error={playbooks.error} errorRequestId={playbooks.requestId} onRefresh={playbooks.reload}
           columns={[
-            { title: '名称', dataIndex: 'name' },
+            { title: t('common.table.name'), dataIndex: 'name' },
             { title: '文件名', dataIndex: 'filename' }
           ]}
         />
@@ -201,14 +187,13 @@ export function JobsPage() {
             </Button>
           </Form.Item>
         </Form>
-        <Table
-          rowKey="id"
-          pagination={false}
-          dataSource={variables.data?.items ?? []}
+        <DataTable
+          rowKey="id" dataSource={variables.data?.items ?? []}
+          loading={variables.loading} error={variables.error} errorRequestId={variables.requestId} onRefresh={variables.reload}
           columns={[
-            { title: '名称', dataIndex: 'name' },
+            { title: t('common.table.name'), dataIndex: 'name' },
             {
-              title: 'extra vars',
+              title: t('console.jobs.extra'),
               dataIndex: 'extra_vars',
               render: (value: Record<string, unknown>) => JSON.stringify(value)
             }
@@ -261,13 +246,13 @@ export function JobsPage() {
             />
           </Form.Item>
           <Form.Item name="runas_account_id">
-            <Select allowClear placeholder="runas 账号" style={{ width: 160 }} options={accountOptions} />
+            <Select allowClear placeholder={t('console.jobs.runAs')} style={{ width: 160 }} options={accountOptions} />
           </Form.Item>
           <Form.Item name="interval_seconds">
             <InputNumber min={60} placeholder="周期秒" />
           </Form.Item>
           <Form.Item name="check_mode" valuePropName="checked">
-            <Switch checkedChildren="check" unCheckedChildren="执行" />
+            <Switch checkedChildren={t('console.jobs.dry')} unCheckedChildren={t('console.jobs.execute')} />
           </Form.Item>
           <Form.Item name="enabled" valuePropName="checked">
             <Switch checkedChildren="启用" unCheckedChildren="停用" />
@@ -278,13 +263,12 @@ export function JobsPage() {
             </Button>
           </Form.Item>
         </Form>
-        <Table
-          rowKey="id"
-          pagination={false}
-          dataSource={jobs.data?.items ?? []}
+        <DataTable
+          rowKey="id" dataSource={jobs.data?.items ?? []}
+          loading={jobs.loading} error={jobs.error} errorRequestId={jobs.requestId} onRefresh={jobs.reload}
           columns={[
-            { title: '名称', dataIndex: 'name' },
-            { title: '类型', dataIndex: 'kind' },
+            { title: t('common.table.name'), dataIndex: 'name' },
+            { title: '类型', dataIndex: 'kind', render: kind => kind === 'adhoc' ? '临时命令' : 'Playbook' },
             {
               title: '目标',
               dataIndex: 'target_asset_ids',
@@ -296,15 +280,15 @@ export function JobsPage() {
               render: (value: number | null) => value ?? '一次性'
             },
             {
-              title: '状态',
+              title: t('common.table.status'),
               dataIndex: 'enabled',
-              render: (enabled: boolean) => <Tag color={enabled ? 'green' : 'default'}>{enabled ? '启用' : '停用'}</Tag>
+              render: (enabled: boolean) => <StatusBadge domain="job" status={enabled} />
             },
             {
-              title: '操作',
+              title: t('common.table.action'), fixed: 'right',
               render: (_: unknown, job: JobDefinition) => (
-                <Button size="small" onClick={() => void runJob(job)} loading={runningId === job.id}>
-                  立即执行
+                <Button type="link" size="small" onClick={() => void runJob(job)} loading={runningId === job.id}>
+                  {t('console.jobs.runNow')}
                 </Button>
               )
             }
@@ -313,18 +297,17 @@ export function JobsPage() {
       </Card>
 
       <Card title="执行记录">
-        <Table
-          rowKey="id"
-          pagination={false}
-          dataSource={executions.data?.items ?? []}
+        <DataTable
+          rowKey="id" dataSource={executions.data?.items ?? []}
+          loading={executions.loading} error={executions.error} errorRequestId={executions.requestId} onRefresh={executions.reload}
           columns={[
-            { title: '作业 ID', dataIndex: 'job_id' },
-            { title: 'message_id', dataIndex: 'message_id' },
-            { title: '状态', dataIndex: 'status', render: (value: string) => statusTag(value) },
+            { title: '作业 ID', dataIndex: 'job_id', render: id => <EntityRef id={id} kind="job" /> },
+            { title: t('console.jobs.id'), dataIndex: 'message_id' },
+            { title: t('common.table.status'), dataIndex: 'status', render: (value: string) => <StatusBadge domain="job" status={value} /> },
             { title: '错误码', dataIndex: 'error_code' }
           ]}
         />
       </Card>
-    </Space>
+    </section>
   );
 }

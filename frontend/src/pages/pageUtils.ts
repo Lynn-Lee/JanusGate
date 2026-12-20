@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { App } from 'antd';
 import type { ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -16,14 +16,26 @@ export function useApiData<T>(loader: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [requestId, setRequestId] = useState<string>();
+  const sequence = useRef(0);
 
   const reload = () => {
+    const version = ++sequence.current;
+    setRequestId(undefined);
     setLoading(true);
     setError('');
     loader()
-      .then(setData)
-      .catch((err: unknown) => setError(getErrorMessage(err)))
-      .finally(() => setLoading(false));
+      .then(value => {
+        if (version === sequence.current) setData(value);
+      })
+      .catch((err: unknown) => {
+        if (version !== sequence.current) return;
+        setError(err instanceof Error ? err.message : getErrorMessage(err));
+        setRequestId((err as ApiError)?.requestId);
+      })
+      .finally(() => {
+        if (version === sequence.current) setLoading(false);
+      });
   };
 
   useEffect(() => {
@@ -31,7 +43,7 @@ export function useApiData<T>(loader: () => Promise<T>, deps: unknown[] = []) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
-  return { data, loading, error, reload };
+  return { data, loading, error, requestId, reload };
 }
 
 export function useApiMessage() {

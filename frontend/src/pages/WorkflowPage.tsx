@@ -1,9 +1,11 @@
-import { Alert, Button, Card, Form, Input, InputNumber, Modal, Space, Table, Tag, Typography } from 'antd';
+import { useI18n } from '../i18n';
+import { useConfirm } from '../hooks/useConfirm';
+import { DataTable, EntityRef, PageHeader, RowActions, StatusBadge } from '../ui';
+import { Alert, Button, Card, Form, Input, InputNumber, Modal, Space, Typography } from 'antd';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { createSessionWithConnectionToken } from '../api/sessionTokens';
 import { useAuth } from '../auth/AuthContext';
-import { ErrorState, LoadingState } from '../components/StatusView';
 import { getErrorMessage, useApiData, useApiMessage, useSessionCache } from './pageUtils';
 import type { JitGrant, ListResponse, TicketStep, WorkflowRequest } from './types';
 
@@ -16,9 +18,6 @@ type WorkflowFormValues = {
 };
 
 type LocationState = { assetId?: string; accountId?: string; protocol?: string; pod?: string; container?: string; k8sStreamMode?: 'pty' | 'attach' | 'exec' } | null;
-
-const HOST_KEY_UNKNOWN_TITLE = '确认这台主机';
-const HOST_KEY_CHANGED_TITLE = '这台主机的密钥变了';
 
 type HostKeyMeta = {
   state?: string;
@@ -57,7 +56,7 @@ function ticketTypeLabel(request: WorkflowRequest): string {
   if (isLoginRequest(request)) return '登录申请';
   if (isAssetLoginReview(request)) return '资产登录复核';
   if (hasTicketFlow(request)) return '资产授权';
-  return request.action || 'JIT';
+  return request.action === 'session.connect' ? '临时访问' : request.action || '访问申请';
 }
 
 function commandText(request: WorkflowRequest): string {
@@ -70,13 +69,6 @@ function truncateCommand(command: string, max = 80): string {
   return `${command.slice(0, max)}…`;
 }
 
-
-function stepStatusLabel(status: string): { text: string; color: string } {
-  if (status === 'approved') return { text: '通过', color: 'green' };
-  if (status === 'pending') return { text: '进行中', color: 'blue' };
-  if (status === 'rejected') return { text: '拒绝', color: 'red' };
-  return { text: '未开始', color: 'default' };
-}
 
 function FlowProgress({ request }: { request: WorkflowRequest }) {
   if (!hasTicketFlow(request)) {
@@ -95,26 +87,25 @@ function FlowProgress({ request }: { request: WorkflowRequest }) {
         本级审批人：{(currentStep?.approver_user_ids ?? []).join('、') || '-'}
       </Typography.Text>
       <Space size={[4, 4]} wrap>
-        {steps.map((step: TicketStep) => {
-          const meta = stepStatusLabel(step.status);
-          return (
-            <Tag key={step.level} color={meta.color} style={step.status === 'not_started' ? { color: '#999', borderColor: '#d9d9d9' } : undefined}>
-              第{step.level}级·{meta.text}
-            </Tag>
-          );
-        })}
+        {steps.map((step: TicketStep) => (
+          <span key={step.level}>第{step.level}级 · <StatusBadge domain="ticket_step" status={step.status} /></span>
+        ))}
       </Space>
     </div>
   );
 }
 
 export function WorkflowPage() {
-  const { api } = useAuth();
+  const { t } = useI18n();
+  const { confirm } = useConfirm();
+  const { api, user } = useAuth();
   const location = useLocation();
+  const approvals = location.pathname === '/console/approvals';
   const navigate = useNavigate();
   const state = location.state as LocationState;
   const requests = useApiData(() => api.get<ListResponse<WorkflowRequest>>('/api/v1/workflows/requests'), []);
-  const grants = useApiData(() => api.get<ListResponse<JitGrant>>('/api/v1/workflows/grants/active'), []);
+  const grants = useApiData(() => approvals ? Promise.resolve({ items: [], total: 0 })
+    : api.get<ListResponse<JitGrant>>('/api/v1/workflows/grants/active'), [approvals]);
   const msg = useApiMessage();
   const cache = useSessionCache();
   const [detail, setDetail] = useState<WorkflowRequest | null>(null);
@@ -132,131 +123,82 @@ export function WorkflowPage() {
         metadata: { source: 'frontend-console' }
       });
       await api.post<WorkflowRequest>(`/api/v1/workflows/requests/${created.id}/submit`);
-      msg.success('JIT 申请已提交');
+      msg.success(t('workspace.requests.submitted'));
       refresh();
     } catch (err) {
       msg.error(getErrorMessage(err));
     }
   };
 
-  const decide = async (request: WorkflowRequest, action: 'approve' | 'reject') => {
+  const decide = (request: WorkflowRequest, action: 'approve' | 'reject') => {
     const hostKey = hostKeyMeta(request);
-    if (
-      action === 'reject' &&
-      (hasTicketFlow(request) || isCommandReview(request) || isLoginRequest(request) || isAssetLoginReview(request))
-    ) {
-      const confirmed = await new Promise<boolean>((resolve) => {
-        Modal.confirm({
-          title: isCommandReview(request)
-            ? '确定拒绝？该命令将不会执行。'
-            : isLoginRequest(request)
-              ? '确定拒绝？申请人仍无法登录。'
-              : isAssetLoginReview(request)
-                ? '确定拒绝？申请人仍无法连接该资产。'
-                : '确定拒绝？整单将关闭且不签发授权。',
-          okText: '拒绝',
-          okType: 'danger',
-          cancelText: '取消',
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false)
-        });
-      });
-      if (!confirmed) {
-        return;
-      }
-    }
-    if (action === 'approve' && hostKey?.state === 'changed') {
-      const confirmed = await new Promise<boolean>((resolve) => {
-        Modal.warning({
-          title: HOST_KEY_CHANGED_TITLE,
-          className: 'jg-hostkey-changed',
-          okText: '仍然批准',
-          cancelText: '取消',
-          okCancel: true,
-          okButtonProps: { danger: true },
-          content: (
-            <Alert
-              type="warning"
-              showIcon
-              message={HOST_KEY_CHANGED_TITLE}
-              description={hostKey.fingerprint ? `新指纹 ${hostKey.fingerprint}` : undefined}
-            />
-          ),
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false)
-        });
-      });
-      if (!confirmed) {
-        return;
-      }
-    } else if (action === 'approve' && hostKey?.state === 'unknown') {
-      const confirmed = await new Promise<boolean>((resolve) => {
-        Modal.confirm({
-          title: HOST_KEY_UNKNOWN_TITLE,
-          className: 'jg-hostkey-unknown',
-          okText: '确认',
-          cancelText: '取消',
-          content: hostKey.fingerprint ? `指纹 ${hostKey.fingerprint}` : '请确认这是预期的主机。',
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false)
-        });
-      });
-      if (!confirmed) {
-        return;
-      }
-    }
-    try {
-      const updated = await api.post<WorkflowRequest>(
-        `/api/v1/workflows/requests/${request.id}/${action}`,
-        action === 'approve'
-          ? {
-              decision_reason: 'MVP 控制台审批通过',
-              grant_ttl_seconds: isCommandReview(request)
-                ? 600
-                : isLoginRequest(request) || isAssetLoginReview(request)
-                  ? 28800
-                  : 1800
-            }
-          : { decision_reason: 'MVP 控制台拒绝' }
-      );
-      if (action === 'approve') {
-        if (updated.status === 'pending' && hasTicketFlow(request)) {
-          msg.success('本级已通过');
+    const reject = action === 'reject';
+    const changed = !reject && hostKey?.state === 'changed';
+    const first = !reject && hostKey?.state === 'unknown';
+    const label = t(reject ? 'common.actions.reject' : 'common.actions.approve');
+    const rejection = isCommandReview(request) ? '确定拒绝？该命令将不会执行。'
+      : isLoginRequest(request) ? '确定拒绝？申请人仍无法登录。'
+      : isAssetLoginReview(request) ? '确定拒绝？申请人仍无法连接该资产。' : t('console.approvals.reject');
+    return confirm({
+      title: changed ? t('workspace.assets.hostChanged') : first ? t('workspace.assets.hostUnknown') : label,
+      severity: reject || changed ? 'danger' : 'standard',
+      description: reject ? rejection : t('console.approvals.review'),
+      impacts: [request.id, [request.requester_username || request.requester_id, request.asset_id, request.account_id].join(' · '),
+        ...((changed || first) && hostKey?.fingerprint ? [hostKey.fingerprint] : [])],
+      reasonMode: 'required', reasonLabel: t('common.confirm.decision'),
+      okText: changed ? t('console.approvals.changed') : label,
+      onConfirm: async ({ reason }) => {
+        const updated = await api.post<WorkflowRequest>(
+          `/api/v1/workflows/requests/${request.id}/${action}`,
+          action === 'approve'
+            ? {
+                decision_reason: reason,
+                grant_ttl_seconds: isCommandReview(request)
+                  ? 600
+                  : isLoginRequest(request) || isAssetLoginReview(request)
+                    ? 28800
+                    : 1800
+              }
+            : { decision_reason: reason }
+        );
+        if (action === 'approve') {
+          if (updated.status === 'pending' && hasTicketFlow(request)) {
+            msg.success('本级已通过');
+          } else if (isCommandReview(request)) {
+            msg.success('已通过，请重新执行该命令');
+          } else if (isLoginRequest(request)) {
+            msg.success('已通过，请在 8 小时内重新登录');
+          } else if (isAssetLoginReview(request)) {
+            msg.success('已通过，请在 8 小时内重新连接');
+          } else if (hasTicketFlow(request)) {
+            msg.success('本级已通过');
+          } else {
+            msg.success('申请已批准');
+          }
         } else if (isCommandReview(request)) {
-          msg.success('已通过，请重新执行该命令');
+          msg.success('命令未通过复核');
         } else if (isLoginRequest(request)) {
-          msg.success('已通过，请在 8 小时内重新登录');
+          msg.success('登录申请未通过');
         } else if (isAssetLoginReview(request)) {
-          msg.success('已通过，请在 8 小时内重新连接');
-        } else if (hasTicketFlow(request)) {
-          msg.success('本级已通过');
+          msg.success('资产登录未通过');
         } else {
-          msg.success('申请已批准');
+          msg.success('申请已拒绝');
         }
-      } else if (isCommandReview(request)) {
-        msg.success('命令未通过复核');
-      } else if (isLoginRequest(request)) {
-        msg.success('登录申请未通过');
-      } else if (isAssetLoginReview(request)) {
-        msg.success('资产登录未通过');
-      } else {
-        msg.success('申请已拒绝');
+        refresh();
       }
-      refresh();
-    } catch (err) {
-      msg.error(getErrorMessage(err));
-    }
+    });
   };
 
-  const revoke = async (request: WorkflowRequest) => {
-    try {
-      await api.post<WorkflowRequest>(`/api/v1/workflows/requests/${request.id}/revoke`, { reason: 'console_revoked' });
-      msg.success('Grant 已撤销，绑定 active session 将被关闭');
+  const revoke = (request: WorkflowRequest) => confirm({
+    title: t('console.approvals.revoke'), severity: 'danger', reasonMode: 'required',
+    description: t('console.approvals.impact'), impacts: [request.id, request.asset_id],
+    okText: t('common.actions.revoke'),
+    onConfirm: async ({ reason }) => {
+      await api.post<WorkflowRequest>(`/api/v1/workflows/requests/${request.id}/revoke`, { reason });
+      msg.success(t('console.approvals.revoked'));
       refresh();
-    } catch (err) {
-      msg.error(getErrorMessage(err));
     }
-  };
+  });
 
   const createSession = async (grant: JitGrant) => {
     try {
@@ -269,7 +211,7 @@ export function WorkflowPage() {
       const next = [session, ...cache.read().filter((item) => item.id !== session.id)];
       cache.write(next);
       msg.success('会话已创建');
-      navigate('/sessions');
+      navigate('/workspace/sessions');
     } catch (err) {
       msg.error(getErrorMessage(err));
     }
@@ -277,14 +219,9 @@ export function WorkflowPage() {
 
   return (
     <section className="jg-page">
-      <div className="jg-page-header">
-        <div>
-          <Typography.Title level={2}>Workflow/JIT 申请审批</Typography.Title>
-          <Typography.Text type="secondary">覆盖申请、审批、active grant、创建会话和撤销闭环。</Typography.Text>
-        </div>
-      </div>
-      <div className="jg-card-grid">
-        <Card title="发起 JIT 申请">
+      <PageHeader title={t(approvals ? 'console.approvals.title' : 'nav.menu.requests')} />
+      {!approvals && <div className="jg-card-grid">
+        <Card title={t('workspace.assets.request')}>
           <Form layout="vertical" initialValues={{ asset_id: state?.assetId ?? '', account_id: state?.accountId ?? '', protocol: state?.protocol ?? 'ssh', requested_ttl_seconds: 1800 }} onFinish={(values) => void createRequest(values as WorkflowFormValues)}>
             <Form.Item label="资产 ID" name="asset_id" rules={[{ required: true, message: '请输入资产 ID' }]}><Input /></Form.Item>
             <Form.Item label="账号" name="account_id" rules={[{ required: true, message: '请输入目标账号' }]}><Input /></Form.Item>
@@ -294,57 +231,47 @@ export function WorkflowPage() {
             <Button type="primary" htmlType="submit">提交申请</Button>
           </Form>
         </Card>
-        <Card title="Active grants">
-          {grants.loading ? <LoadingState /> : null}
-          {grants.error ? <ErrorState message={grants.error} onRetry={grants.reload} /> : null}
-          {!grants.loading && !grants.error ? (
-            <Table
+        <Card title={t('workspace.requests.grants')}>
+          <DataTable loading={grants.loading} error={grants.error} errorRequestId={grants.requestId} onRefresh={grants.reload}
               size="small"
               rowKey="id"
-              dataSource={grants.data?.items ?? []}
-              pagination={false}
-              locale={{ emptyText: '暂无可用 active grant。审批通过后会显示在这里。' }}
+              dataSource={grants.data?.items.filter(grant => grant.subject_id === String(user?.id)) ?? []}
+              empty={{ title: '暂无生效中的授权', description: '审批通过后会显示在这里。' }}
               columns={[
-                { title: 'Grant', dataIndex: 'id', ellipsis: true },
-                { title: '资产', dataIndex: 'asset_id' },
-                { title: '状态', dataIndex: 'status', render: (status: string) => <Tag color="green">{status}</Tag> },
-                { title: '操作', render: (_: unknown, grant: JitGrant) => <Button type="primary" onClick={() => void createSession(grant)}>创建会话</Button> }
+                { title: t('workspace.requests.grant'), dataIndex: 'id', render: id => <EntityRef kind="grant" id={id} /> },
+                { title: t('common.table.asset'), dataIndex: 'asset_id' },
+                { title: t('common.table.status'), dataIndex: 'status', render: (status: string) => <StatusBadge domain="grant" status={status} /> },
+                { title: t('common.table.action'), fixed: 'right', render: (_: unknown, grant: JitGrant) => <Button type="link" size="small" onClick={() => void createSession(grant)}>创建会话</Button> }
               ]}
             />
-          ) : null}
         </Card>
-      </div>
-      <Card title="我的申请 / 待审批">
-        {requests.loading ? <LoadingState /> : null}
-        {requests.error ? <ErrorState message={requests.error} onRetry={requests.reload} /> : null}
-        {!requests.loading && !requests.error ? (
-          <Table
+      </div>}
+      <Card title={t(approvals ? 'nav.menu.approvals' : 'nav.menu.requests')}>
+        <DataTable loading={requests.loading} error={requests.error} errorRequestId={requests.requestId} onRefresh={requests.reload}
             rowKey="id"
-            dataSource={requests.data?.items ?? []}
-            pagination={{ pageSize: 8 }}
-            locale={{ emptyText: '暂无 JIT 申请。请先提交申请。' }}
+            dataSource={(requests.data?.items ?? []).filter(item => approvals ||
+              item.requester_id === String(user?.id))}
+            empty={{ title: '暂无访问申请' }}
             columns={[
-              { title: '申请 ID', dataIndex: 'id', ellipsis: true },
+              { title: '申请 ID', dataIndex: 'id', render: id => <EntityRef kind="request" id={id} /> },
               { title: '类型', render: (_: unknown, record: WorkflowRequest) => ticketTypeLabel(record) },
-              { title: '资产', dataIndex: 'asset_id' },
+              { title: t('common.table.asset'), dataIndex: 'asset_id' },
               {
                 title: '命令',
                 render: (_: unknown, record: WorkflowRequest) => {
                   const command = commandText(record);
                   if (!command) return '-';
                   return (
-                    <Typography.Text
-                      ellipsis={{ tooltip: command }}
-                      style={{ maxWidth: 280, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
+                    <Button type="link" size="small" className="jg-command" title={command}
                       onClick={() => setDetail(record)}
                     >
                       {truncateCommand(command, 80)}
-                    </Typography.Text>
+                    </Button>
                   );
                 }
               },
               { title: '申请人', dataIndex: 'requester_username', render: (value: string, record: WorkflowRequest) => value || record.requester_id },
-              { title: '账号', dataIndex: 'account_id' },
+              { title: t('common.table.account'), dataIndex: 'account_id' },
               { title: '理由', dataIndex: 'reason', ellipsis: true },
               {
                 title: '审批进度',
@@ -361,39 +288,29 @@ export function WorkflowPage() {
                   if (hostKey.state === 'changed') {
                     return (
                       <div className="jg-hostkey-changed">
-                        <Alert type="error" showIcon message={HOST_KEY_CHANGED_TITLE} />
+                        <Alert type="error" showIcon message={t('workspace.assets.hostChanged')} />
                       </div>
                     );
                   }
-                  return <div className="jg-hostkey-unknown">{HOST_KEY_UNKNOWN_TITLE}</div>;
+                  return <div className="jg-hostkey-unknown">{t('workspace.assets.hostUnknown')}</div>;
                 }
               },
-              { title: '状态', dataIndex: 'status', render: (status: string) => <Tag color={status === 'approved' ? 'green' : status === 'rejected' ? 'red' : 'blue'}>{status}</Tag> },
-              { title: 'Grant', dataIndex: 'grant_id', ellipsis: true, render: (value: string) => value || '-' },
+              { title: t('common.table.status'), dataIndex: 'status', render: (status: string) => <StatusBadge domain="workflow" status={status} /> },
+              { title: t('workspace.requests.grant'), dataIndex: 'grant_id', render: id => <EntityRef kind="grant" id={id} /> },
               {
-                title: '操作',
-                render: (_: unknown, record: WorkflowRequest) => {
-                  const withFlow = hasTicketFlow(record);
-                  const approveLabel = withFlow ? '通过' : '批准';
-                  const rejectLabel = withFlow ? '拒绝' : '拒绝';
-                  return (
-                    <Space>
-                      <Button disabled={record.status !== 'pending'} onClick={() => void decide(record, 'approve')}>
-                        {approveLabel}
-                      </Button>
-                      <Button disabled={record.status !== 'pending'} onClick={() => void decide(record, 'reject')}>
-                        {rejectLabel}
-                      </Button>
-                      <Button disabled={!['approved', 'pending'].includes(record.status)} danger onClick={() => void revoke(record)}>
-                        撤销
-                      </Button>
-                    </Space>
-                  );
-                }
+                title: t('common.table.action'), fixed: 'right',
+                render: (_: unknown, record: WorkflowRequest) => (
+                  <RowActions actions={[
+                    ...(approvals ? [
+                      { label: t('common.actions.approve'), disabled: record.status !== 'pending', onClick: () => void decide(record, 'approve') },
+                      { label: t('common.actions.reject'), danger: true, disabled: record.status !== 'pending', onClick: () => void decide(record, 'reject') }
+                    ] : []),
+                    { label: t('common.actions.revoke'), danger: true, disabled: !['approved', 'pending'].includes(record.status), onClick: () => void revoke(record) }
+                  ]} />
+                )
               }
             ]}
           />
-        ) : null}
       </Card>
       <Modal
         title="工单详情"
@@ -420,7 +337,7 @@ export function WorkflowPage() {
                   copyable
                   style={{
                     marginBottom: 0,
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontFamily: 'var(--jg-font-mono)',
                     whiteSpace: 'pre-wrap',
                     wordBreak: 'break-all'
                   }}

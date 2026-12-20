@@ -1,14 +1,22 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { ConfigProvider, App as AntApp, Spin } from 'antd';
+import enUS from 'antd/locale/en_US';
+import { PreferencesProvider, usePreferences } from './theme/Preferences';
+import { buildAntdTheme } from './theme/antdTheme';
+import { I18nProvider, useI18n } from './i18n';
+import './theme/variables.css';
 import zhCN from 'antd/locale/zh_CN';
-import { Navigate, Route, BrowserRouter, Routes } from 'react-router-dom';
+import { Navigate, useLocation, Route, BrowserRouter, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
-import { AppShell } from './components/AppShell';
+import { AppShell, RestoringSession } from './components/AppShell';
 import { LiveRegion } from './components/LiveRegion';
 // 登录页保留在入口 chunk：未认证首屏即登录页，避免再等一次动态加载；
 // 其余页面按路由 React.lazy 拆独立 chunk（E-3a）。
 import { LoginPage } from './pages/LoginPage';
 import './styles.css';
+import './ui/ui.css';
+import './components/shell/shell.css';
+import './pages/login.css';
 
 const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
 const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })));
@@ -20,11 +28,14 @@ const AuditsPage = lazy(() => import('./pages/AuditsPage').then((m) => ({ defaul
 const JobsPage = lazy(() => import('./pages/JobsPage').then((m) => ({ default: m.JobsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+
 function RouteLoading() {
+  const { t } = useI18n();
   return (
     <div role="status" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 12, padding: 96 }}>
       <Spin />
-      <span>页面加载中…</span>
+      <span>{t('nav.shell.loading')}</span>
     </div>
   );
 }
@@ -37,23 +48,29 @@ function LazyRoute({ children }: { children: ReactNode }) {
 function ProtectedShell() {
   const { isAuthenticated, restoring } = useAuth();
   // cookie 会话恢复期间不跳登录页，避免刷新后闪烁/误登出。
-  if (restoring) {
-    return (
-      <div className="jg-restoring" aria-live="polite" style={{ display: 'flex', justifyContent: 'center', padding: 96 }}>
-        <Spin size="large" />
-        <span className="jg-visually-hidden">正在恢复登录状态…</span>
-      </div>
-    );
-  }
+  const { pathname, search, hash, state } = useLocation();
+  const hadSession = useRef(false);
+  useEffect(() => {
+    if (isAuthenticated) hadSession.current = true;
+  }, [isAuthenticated]);
+  if (restoring) return <RestoringSession />;
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    const next = hadSession.current ? '/' : pathname + search + hash;
+    return <Navigate to={next === '/' ? '/login' : '/login?next=' + encodeURIComponent(next)} state={state} replace />;
   }
   return <AppShell />;
 }
 
 export default function App() {
+  return <I18nProvider><PreferencesProvider><Application /></PreferencesProvider></I18nProvider>;
+}
+
+function Application() {
+  const { locale } = useI18n();
+  const { mode, density } = usePreferences();
+  const theme = useMemo(() => buildAntdTheme(mode, density), [mode, density]);
   return (
-    <ConfigProvider locale={zhCN} theme={{ token: { colorPrimary: '#2563eb', borderRadius: 10 } }}>
+    <ConfigProvider theme={theme} locale={locale === 'zh-CN' ? zhCN : enUS} button={{ autoInsertSpace: false }}>
       <AntApp>
         <AuthProvider>
           <BrowserRouter>
@@ -61,17 +78,21 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route element={<ProtectedShell />}>
-                <Route path="/assets" element={<LazyRoute><AssetsPage /></LazyRoute>} />
-                <Route path="/accounts" element={<LazyRoute><AccountsPage /></LazyRoute>} />
-                <Route path="/sessions" element={<LazyRoute><SessionsPage /></LazyRoute>} />
-                <Route path="/workflow" element={<LazyRoute><WorkflowPage /></LazyRoute>} />
-                <Route path="/tenancy" element={<LazyRoute><TenancyPage /></LazyRoute>} />
-                <Route path="/ssh-ca" element={<LazyRoute><SshCaPage /></LazyRoute>} />
-                <Route path="/audits" element={<LazyRoute><AuditsPage /></LazyRoute>} />
-                <Route path="/jobs" element={<LazyRoute><JobsPage /></LazyRoute>} />
-                <Route path="/settings" element={<LazyRoute><SettingsPage /></LazyRoute>} />
+                <Route path="/workspace/assets" element={<LazyRoute><AssetsPage /></LazyRoute>} />
+                <Route path="/workspace/requests" element={<LazyRoute><WorkflowPage /></LazyRoute>} />
+                <Route path="/workspace/sessions" element={<LazyRoute><SessionsPage /></LazyRoute>} />
+                <Route path="/workspace/profile" element={<LazyRoute><ProfilePage /></LazyRoute>} />
+                <Route path="/console/assets" element={<LazyRoute><AssetsPage manage /></LazyRoute>} />
+                <Route path="/console/approvals" element={<LazyRoute><WorkflowPage /></LazyRoute>} />
+                <Route path="/console/sessions" element={<LazyRoute><SessionsPage /></LazyRoute>} />
+                <Route path="/console/accounts" element={<LazyRoute><AccountsPage /></LazyRoute>} />
+                <Route path="/console/tenancy" element={<LazyRoute><TenancyPage /></LazyRoute>} />
+                <Route path="/console/ssh-ca" element={<LazyRoute><SshCaPage /></LazyRoute>} />
+                <Route path="/console/audits" element={<LazyRoute><AuditsPage /></LazyRoute>} />
+                <Route path="/console/jobs" element={<LazyRoute><JobsPage /></LazyRoute>} />
+                <Route path="/console/settings" element={<LazyRoute><SettingsPage /></LazyRoute>} />
+                <Route path="*" element={null} />
               </Route>
-              <Route path="*" element={<Navigate to="/assets" replace />} />
             </Routes>
           </BrowserRouter>
         </AuthProvider>

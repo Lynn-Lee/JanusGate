@@ -179,7 +179,7 @@ function list(items: AuditEvent[]) {
   return { items, total: items.length, limit: 50, offset: 0 };
 }
 
-function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; job: AuditEvent[] }) {
+function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; job: AuditEvent[] }, events: AuditEvent[] = []) {
   const typed = logs ?? {
     operate: [olderAsset, unmappedOperate, deletedAsset, newerAsset],
     password: [passwordLog, selfServiceLog, unmappedPassword],
@@ -194,7 +194,7 @@ function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; jo
       }
       if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
       if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(summary);
-      if (url.endsWith('/api/v1/audits/events')) return Response.json(list([]));
+      if (url.includes('/api/v1/audits/events')) return Response.json(list(events));
       if (url.endsWith('/api/v1/audits/operate-logs')) return Response.json(list(typed.operate));
       if (new URL(url, 'http://localhost').pathname === '/api/v1/audits/activity-logs') return Response.json(list([]));
       if (url.endsWith('/api/v1/audits/file-transfers')) return Response.json(list([]));
@@ -221,7 +221,7 @@ beforeEach(() => {
 
 function rowsInTable(header: string): string[] {
   const column = screen.getByRole('columnheader', { name: header });
-  const table = column.closest('table');
+  const table = column.closest<HTMLElement>('.ant-table-wrapper');
   if (!table) throw new Error(`missing table for ${header}`);
   return within(table)
     .getAllByRole('row')
@@ -249,7 +249,7 @@ describe('AuditsPage typed logs', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
     expect(screen.getAllByText('mystery.event').length).toBeGreaterThan(0);
     expect(screen.queryByText('mystery.action')).not.toBeInTheDocument();
-    expect(screen.queryByText('查看脱敏 metadata')).not.toBeInTheDocument();
+    expect(screen.queryByText('查看详情')).not.toBeInTheDocument();
     const operateRows = rowsInTable('摘要');
     const newer = operateRows.findIndex((row) => row.includes('资产 · web-1'));
     const older = operateRows.findIndex((row) => row.includes('资产 · older-host'));
@@ -302,3 +302,32 @@ describe('AuditsPage typed logs', () => {
     expect(await screen.findByText('还没有记录')).toBeInTheDocument();
   });
 });
+
+it('filters all events by actor, resource, category and result and persists filters in the URL', async () => {
+  installFetch(undefined, [
+    event({ id: 'a', event_type: 'auth.login.failed', category: 'auth', actor_username: 'Alice', resource_id: 'host-a' }),
+    event({ id: 'b', event_type: 'session.close', category: 'session', actor_username: 'bob', resource_id: 'host-b' })
+  ]);
+  history.pushState(null, '', '/audits?keep=1');
+  render(<App />);
+  expect(await screen.findByText('session.close')).toBeVisible();
+  const search = screen.getByLabelText('关键词 / 资源 / 操作人');
+  await userEvent.type(search, 'alice');
+  expect(screen.queryByText('session.close')).toBeNull();
+  expect(screen.getByText('auth.login.failed')).toBeVisible();
+  await userEvent.clear(search);
+  await userEvent.type(search, 'host-b');
+  expect(screen.queryByText('auth.login.failed')).toBeNull();
+  await userEvent.clear(search);
+  await userEvent.click(screen.getByRole('combobox', { name: '事件类型' }));
+  await userEvent.click(await screen.findByText('身份认证', { selector: '.ant-select-item-option-content' }));
+  expect(screen.queryByText('session.close')).toBeNull();
+  expect(fetch).toHaveBeenCalledWith('/api/v1/audits/events?category=auth', expect.anything());
+  await userEvent.click(screen.getByRole('combobox', { name: '结果' }));
+  await userEvent.click(await screen.findByText('成功', { selector: '.ant-select-item-option-content' }));
+  expect(await screen.findByText('没有匹配的审计事件')).toBeVisible();
+  expect(location.search).toContain('result=success');
+  await userEvent.click(screen.getByRole('button', { name: '重置' }));
+  expect(await screen.findByText('session.close')).toBeVisible();
+  expect(location.search).toBe('?keep=1');
+}, 15000);

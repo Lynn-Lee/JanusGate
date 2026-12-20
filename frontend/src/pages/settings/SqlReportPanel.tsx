@@ -1,3 +1,4 @@
+import { useConfirm } from '../../hooks/useConfirm';
 import { Alert, Button, Card, Empty, Form, Input, Modal, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
@@ -30,6 +31,7 @@ const SQL_HINT =
 
 export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const reports = useApiData(() => api.get<ReportList>('/api/v1/governance/reports'), []);
   const [open, setOpen] = useState(false);
@@ -70,19 +72,14 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (row: ReportRecord) => {
-    Modal.confirm({
+    void confirmLocal({
       title: '确定删除这个 SQL 报表？',
+      description: row.name,
       okText: '删除',
-      okType: 'danger',
-      cancelText: '取消',
-      onOk: async () => {
-        try {
-          await api.delete(`/api/v1/governance/reports/${row.id}`);
-          messages.success('已删除报表');
-          reports.reload();
-        } catch (error) {
-          messages.error(getErrorMessage(error));
-        }
+      onConfirm: async () => {
+        await api.delete(`/api/v1/governance/reports/${row.id}`);
+        messages.success('已删除报表');
+        reports.reload();
       }
     });
   };
@@ -153,7 +150,7 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
     >
       <Alert type="info" showIcon style={{ marginBottom: 12 }} message="保守只读安全边界" description={SQL_HINT} />
       {reports.loading ? <LoadingState /> : null}
-      {reports.error ? <ErrorState message={reports.error} onRetry={reports.reload} /> : null}
+      {reports.error ? <ErrorState message={reports.error} requestId={reports.requestId} onRetry={reports.reload} /> : null}
       {!reports.loading && !reports.error && items.length === 0 ? (
         <Empty description="还没有自定义 SQL 报表">
           {canWrite ? (

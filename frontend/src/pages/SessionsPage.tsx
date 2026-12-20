@@ -1,11 +1,17 @@
+import { OnlineSessionTable } from './OnlineSessionTable';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useConfirm } from '../hooks/useConfirm';
+import { useI18n } from '../i18n';
+import { DataTable, EntityRef, PageHeader, RowActions, StatusBadge, TimeText } from '../ui';
 import { Alert, Button, Card, Input, InputNumber, Modal, Space, Table, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { GraphicalReplayView } from '../components/GraphicalReplayView';
-import { ErrorState, LoadingState } from '../components/StatusView';
+import { ErrorState } from '../components/StatusView';
 import { getErrorMessage, useApiData, useApiMessage } from './pageUtils';
 import type {
   ListResponse,
+  OnlineSessionListResponse,
   SessionCommandEvent,
   SessionJoinRecord,
   SessionObservationEvent,
@@ -26,9 +32,29 @@ function k8sModeFromConnectionUrl(url: string | undefined): string | null {
 }
 
 export function SessionsPage() {
+  const { t } = useI18n();
+  const monitor = useLocation().pathname === '/console/sessions';
+  return (
+    <section className="jg-page">
+      <PageHeader title={t(monitor ? 'nav.menu.monitor' : 'nav.menu.sessions')}
+        subtitle={t(monitor ? 'console.audit.pam' : 'workspace.sessions.subtitle')} />
+      {monitor ? <OnlineSessions /> : <PersonalSessions />}
+    </section>
+  );
+}
+
+function OnlineSessions() {
   const { api } = useAuth();
+  const sessions = useApiData(() => api.get<OnlineSessionListResponse>('/api/v1/audits/online-sessions'));
+  return <Card><OnlineSessionTable source={sessions} /></Card>;
+}
+
+function PersonalSessions() {
+  const { api, user } = useAuth();
+  const { confirm } = useConfirm();
+  const { t } = useI18n();
+  const navigate = useNavigate();
   const sessions = useApiData(() => api.get<ListResponse<SessionRecord>>('/api/v1/sessions/'), []);
-  const [closing, setClosing] = useState('');
   const [recordingIdInput, setRecordingIdInput] = useState<number | null>(null);
   const [activeRecordingId, setActiveRecordingId] = useState<number | null>(null);
   const [replayRecordingId, setReplayRecordingId] = useState<number | null>(null);
@@ -53,18 +79,16 @@ export function SessionsPage() {
     [activeRecordingId]
   );
 
-  const closeSession = async (session: SessionRecord) => {
-    setClosing(session.id);
-    try {
-      await api.post<SessionRecord>(`/api/v1/sessions/${session.id}/close`, { reason: 'console_requested' });
+  const closeSession = (session: SessionRecord) => confirm({
+    title: t('common.actions.close'), description: t('workspace.sessions.closeImpact'),
+    severity: 'danger', reasonMode: 'required', impacts: [session.id, session.asset_id, session.account_id],
+    okText: t('common.actions.close'),
+    onConfirm: async ({ reason }) => {
+      await api.post<SessionRecord>(`/api/v1/sessions/${session.id}/close`, { reason });
       sessions.reload();
       msg.success('会话已关闭');
-    } catch (err) {
-      msg.error(getErrorMessage(err));
-    } finally {
-      setClosing('');
     }
-  };
+  });
 
   const createShare = async () => {
     if (!shareSession || !participantUserId) return;
@@ -169,16 +193,8 @@ export function SessionsPage() {
 
 
   return (
-    <section className="jg-page">
-      <div className="jg-page-header">
-        <div>
-          <Typography.Title level={2}>会话列表</Typography.Title>
-          <Typography.Text type="secondary">展示后端记录的当前用户会话，并提供关闭与审计追踪入口。</Typography.Text>
-        </div>
-      </div>
+    <>
       <Card>
-        {sessions.loading ? <LoadingState /> : null}
-        {sessions.error ? <ErrorState message={sessions.error} onRetry={sessions.reload} /> : null}
         {(sessions.data?.items ?? []).some(
           (item) => item.status === 'active' && k8sModeFromConnectionUrl(item.connection_url) === 'attach'
         ) ? (
@@ -189,34 +205,38 @@ export function SessionsPage() {
             style={{ marginBottom: 16 }}
           />
         ) : null}
-        <Table
-          rowKey="id"
+        <DataTable
+          rowKey="id" error={sessions.error} errorRequestId={sessions.requestId} onRefresh={sessions.reload}
           loading={sessions.loading}
           dataSource={(sessions.data?.items ?? []).map((item) => ({
             ...item,
             graphical_recording_id: replayableBySession[item.id]
           }))}
-          locale={{ emptyText: '当前尚无会话。请在 Workflow/JIT 页面使用 active grant 创建会话。' }}
+          empty={{ title: t('workspace.sessions.empty'), description: t('workspace.sessions.hint'),
+            action: user?.menu_permissions?.includes('workflows') &&
+              <Button type="primary" onClick={() => navigate('/workspace/requests')}>{t('nav.menu.requests')}</Button> }}
           columns={[
-            { title: '会话 ID', dataIndex: 'id', ellipsis: true },
-            { title: '资产', dataIndex: 'asset_id' },
-            { title: '账号', dataIndex: 'account_id' },
-            { title: '协议', dataIndex: 'protocol' },
-            { title: 'JIT Grant', dataIndex: 'jit_grant_id', ellipsis: true },
-            { title: '状态', dataIndex: 'status', render: (status: string) => <Tag color={status === 'active' ? 'green' : 'default'}>{status}</Tag> },
-            { title: '开始时间', dataIndex: 'created_at' },
-            { title: '关闭时间', dataIndex: 'closed_at', render: (value: string | null) => value || '-' },
+            { title: '会话 ID', dataIndex: 'id', render: id => <EntityRef kind="session" id={id} /> },
+            { title: t('common.table.asset'), dataIndex: 'asset_id' },
+            { title: t('common.table.account'), dataIndex: 'account_id' },
+            { title: t('common.table.protocol'), dataIndex: 'protocol' },
+            { title: t('workspace.requests.grant'), dataIndex: 'jit_grant_id', render: id => <EntityRef kind="grant" id={id} /> },
+            { title: t('common.table.status'), dataIndex: 'status', render: (status: string) => <StatusBadge domain="session" status={status} /> },
+            { title: '开始时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> },
+            { title: '关闭时间', dataIndex: 'closed_at', render: value => <TimeText value={value} /> },
             {
-              title: '操作',
+              title: t('common.table.action'), fixed: 'right',
               render: (_: unknown, record: SessionRecord) => (
-                <Space>
-                  <Button disabled={record.status !== 'active'} loading={closing === record.id} onClick={() => void closeSession(record)}>关闭会话</Button>
-                  <Button disabled={record.status !== 'active'} onClick={() => { setShareSession(record); setParticipantUserId(null); setShareToken(''); }}>创建共享</Button>
-                  {record.graphical_recording_id ? (
-                    <Button onClick={() => setReplayRecordingId(record.graphical_recording_id ?? null)}>重放</Button>
-                  ) : null}
-                  <Button href="/audits">查看审计</Button>
-                </Space>
+                <RowActions actions={[
+                  { label: t('common.actions.close'), danger: true, disabled: record.status !== 'active', onClick: () => void closeSession(record) },
+                  { label: '创建共享', disabled: record.status !== 'active', onClick: () => {
+                    setShareSession(record); setParticipantUserId(null); setShareToken('');
+                  } },
+                  ...(record.graphical_recording_id ? [{ label: '重放', onClick: () => setReplayRecordingId(record.graphical_recording_id ?? null) }] : []),
+                  ...(user?.menu_permissions?.includes('audits') ? [{
+                    label: '查看审计', onClick: () => navigate('/console/audits?q=' + encodeURIComponent(record.id))
+                  }] : [])
+                ]} />
               )
             }
           ]}
@@ -228,21 +248,21 @@ export function SessionsPage() {
           <Input aria-label="分享 ID" placeholder="分享 ID" value={joinShareId} onChange={(event) => setJoinShareId(event.target.value)} />
           <Input.Password aria-label="分享 Token" placeholder="一次性分享 Token" value={joinToken} onChange={(event) => setJoinToken(event.target.value)} />
           <Button type="primary" loading={joinLoading} disabled={!joinShareId.trim() || !joinToken.trim()} onClick={() => void joinSharedSession()}>加入观察</Button>
-          {joinRecord ? <Tag color={joinRecord.status === 'active' ? 'green' : 'default'}>观察状态：{joinRecord.status}</Tag> : null}
+          {joinRecord ? <StatusBadge domain="session" status={joinRecord.status} /> : null}
           {joinRecord?.status === 'active' ? <Button onClick={() => void leaveSharedSession()}>离开观察</Button> : null}
         </Space>
         {joinRecord?.status === 'active' ? (
           <>
             <Typography.Text type="secondary">实时观察：{observationStatus}</Typography.Text>
             <Table
-              className="jg-mt-12"
+              style={{ marginTop: 12 }}
               rowKey={(record) => `${record.session_id}-${record.sequence ?? record.type}-${record.occurred_at ?? ''}`}
               size="small"
               pagination={false}
               dataSource={observationEvents}
               locale={{ emptyText: '等待会话命令事件；观察流只读，不支持输入。' }}
               columns={[
-                { title: 'Seq', dataIndex: 'sequence', width: 80 },
+                { title: t('workspace.sessions.seq'), dataIndex: 'sequence', width: 80 },
                 { title: '命令', dataIndex: 'command', ellipsis: true },
                 { title: '输出摘要', dataIndex: 'output_excerpt', ellipsis: true },
                 { title: '退出码', dataIndex: 'exit_code', render: (value: number | null | undefined) => value ?? '-' }
@@ -253,13 +273,13 @@ export function SessionsPage() {
       </Card>
 
       <Card title="录制回放时间线">
-        {timeline.error ? <ErrorState message={timeline.error} onRetry={timeline.reload} /> : null}
-        <Space className="jg-toolbar" wrap>
+        {timeline.error ? <ErrorState message={timeline.error} requestId={timeline.requestId} onRetry={timeline.reload} /> : null}
+        <Space className="jg-block" wrap>
           <InputNumber
-            aria-label="Recording ID"
+            aria-label={t('workspace.sessions.recording')}
             min={1}
             precision={0}
-            placeholder="Recording ID"
+            placeholder={t('workspace.sessions.recording')}
             value={recordingIdInput}
             onChange={(value) => setRecordingIdInput(value)}
           />
@@ -271,7 +291,7 @@ export function SessionsPage() {
           >
             加载回放时间线
           </Button>
-          <Tag color="cyan">{timeline.data?.total ?? 0} Commands</Tag>
+          <Tag color="cyan">{t('workspace.sessions.commands', { total: timeline.data?.total ?? 0 })}</Tag>
         </Space>
         <Table
           rowKey="id"
@@ -279,13 +299,13 @@ export function SessionsPage() {
           loading={timeline.loading}
           dataSource={timeline.data?.items ?? []}
           pagination={false}
-          locale={{ emptyText: '输入 Recording ID 后加载命令时间线。' }}
+          locale={{ emptyText: t('workspace.sessions.timeline') }}
           columns={[
-            { title: 'Seq', dataIndex: 'sequence', width: 80 },
+            { title: t('workspace.sessions.seq'), dataIndex: 'sequence', width: 80 },
             { title: '命令', dataIndex: 'command', ellipsis: true },
             { title: '退出码', dataIndex: 'exit_code', render: (value: number | null) => value ?? '-' },
             { title: '输出摘要', dataIndex: 'output_excerpt', ellipsis: true },
-            { title: '发生时间', dataIndex: 'occurred_at', render: (value: string | null) => value ?? '-' }
+            { title: '发生时间', dataIndex: 'occurred_at', render: value => <TimeText value={value} /> },
           ]}
         />
       </Card>
@@ -336,8 +356,8 @@ export function SessionsPage() {
           value={participantUserId}
           onChange={(value) => setParticipantUserId(value)}
         />
-        {shareToken ? <Alert className="jg-mt-12" type="warning" message="请立即安全传递一次性 Token" description={<Typography.Text copyable code>{shareToken}</Typography.Text>} /> : null}
+        {shareToken ? <Alert style={{ marginTop: 12 }} type="warning" message="请立即安全传递一次性 Token" description={<Typography.Text copyable code>{shareToken}</Typography.Text>} /> : null}
       </Modal>
-    </section>
+    </>
   );
 }

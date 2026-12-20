@@ -84,7 +84,7 @@ describe('路由级懒加载（E-3a）', () => {
     expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     // 导航壳保持渲染，懒加载不整页替换。
-    expect(screen.getByText('JanusGate 控制台')).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument();
   });
 
   it('/assets 懒加载：fallback 解析后渲染资产页', async () => {

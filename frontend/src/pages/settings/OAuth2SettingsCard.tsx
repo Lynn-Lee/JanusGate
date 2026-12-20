@@ -82,7 +82,7 @@ export function OAuth2SettingsCard() {
   return (
     <Card title="OAuth2">
       {settings.loading ? <LoadingState /> : null}
-      {settings.error ? <ErrorState message={settings.error} onRetry={settings.reload} /> : null}
+      {settings.error ? <ErrorState message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
       {!settings.loading && !settings.error ? (
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>

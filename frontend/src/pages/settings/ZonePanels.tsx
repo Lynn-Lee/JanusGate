@@ -1,3 +1,4 @@
+import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Card, Empty, Form, Input, Modal, Select, Space, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
@@ -8,6 +9,7 @@ import type { GatewayCandidate, ListResponse, Zone } from '../types';
 
 export function ZonePanels({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const zones = useApiData(() => api.get<ListResponse<Zone>>('/api/v1/zones/'), []);
   const candidates = useApiData(
@@ -35,12 +37,11 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (zone: Zone) => {
-    Modal.confirm({
+    void confirmLocal({
       title: '确定删除这个网域？资产上的所属网域会清空。',
+      description: zone.name,
       okText: '删除',
-      okType: 'danger',
-      cancelText: '取消',
-      onOk: async () => {
+      onConfirm: async () => {
         await api.delete(`/api/v1/zones/${zone.id}`);
         messages.success('已删除');
         zones.reload();
@@ -89,7 +90,7 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
         }
       >
         {zones.loading ? <LoadingState /> : null}
-        {zones.error ? <ErrorState message={zones.error} onRetry={zones.reload} /> : null}
+        {zones.error ? <ErrorState message={zones.error} requestId={zones.requestId} onRetry={zones.reload} /> : null}
         {!zones.loading && !zones.error && items.length === 0 ? (
           <Empty description="还没有网域">
             {canWrite ? (

@@ -6,8 +6,7 @@ import { configure } from '@testing-library/react';
 // 排队可达数秒），若发生在用例渲染期间，findBy 的异步窗口会先于页面到达而超时
 // （CI 偶发「Shell 已渲染、页面停在加载 fallback」的根因）。在 beforeAll 显式
 // 预热用例实际访问的页面模块，把首载延迟移出用例断言窗口；App.lazy.test.tsx
-// 用受控 mock 验证懒加载机制本身，不得预热。JobsPage 无任何用例访问，不预热
-// （避免虚增覆盖率）。
+// 用受控 mock 验证懒加载机制本身，不得预热。
 export async function warmPageModules(): Promise<void> {
   await Promise.all([
     import('../pages/AssetsPage'),
@@ -17,6 +16,7 @@ export async function warmPageModules(): Promise<void> {
     import('../pages/TenancyPage'),
     import('../pages/SshCaPage'),
     import('../pages/AuditsPage'),
+    import('../pages/JobsPage'),
     import('../pages/SettingsPage')
   ]);
 }

@@ -12,10 +12,10 @@ test.describe('菜单权限收敛与未授权路由', () => {
     await expect(page).toHaveURL(/\/assets$/);
 
     const menu = page.getByRole('menu');
-    await expect(menu.getByRole('menuitem', { name: '资产' })).toBeVisible();
-    await expect(menu.getByRole('menuitem', { name: '审计日志' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: '我的资产' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: '审计日志' })).toHaveCount(0);
     await expect(menu.getByRole('menuitem', { name: '系统设置' })).toHaveCount(0);
-    await expect(menu.getByRole('menuitem', { name: '账号托管' })).toHaveCount(0);
+    await expect(menu.getByRole('menuitem', { name: '账号与凭据' })).toHaveCount(0);
     await expect(menu.getByRole('menuitem', { name: '多租户' })).toHaveCount(0);
 
     // 受限用户默认连接视图（无管理权限）。
@@ -32,10 +32,14 @@ test.describe('菜单权限收敛与未授权路由', () => {
     await expect(dbRow).toBeVisible();
     await expect(dbRow.getByText('PostgreSQL', { exact: true })).toBeVisible();
 
+    await page.getByRole('radiogroup').getByText('控制台', { exact: true }).click();
+    await expect(menu.getByRole('menuitem', { name: '审计日志' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: '资产管理' })).toHaveCount(0);
+    await expect(menu.getByRole('menuitem', { name: '系统设置' })).toHaveCount(0);
     await page.goto('/settings');
-    await expect(page).toHaveURL(/\/assets$/);
+    await expect(page).toHaveURL(/\/console\/audits$/);
     await page.goto('/tenancy');
-    await expect(page).toHaveURL(/\/assets$/);
+    await expect(page).toHaveURL(/\/console\/audits$/);
   });
 
   test('无任何菜单权限的账号看到无权限态并可退出', async ({ page }) => {
@@ -47,7 +51,8 @@ test.describe('菜单权限收敛与未授权路由', () => {
     await expect(
       page.getByText('当前账号没有被授予任何菜单权限，请联系管理员分配角色。')
     ).toBeVisible();
-    await expect(page.getByRole('menuitem')).toHaveCount(0);
+    await expect(page.getByRole('menuitem')).toHaveCount(1);
+    await expect(page.getByRole('link', { name: '个人安全与偏好' })).toBeVisible();
 
     await page.getByRole('button', { name: '退出登录' }).click();
     await expect(page).toHaveURL(/\/login$/);
@@ -60,6 +65,7 @@ test.describe('菜单权限收敛与未授权路由', () => {
     await loginThroughUi(page);
     await expect(page).toHaveURL(/\/assets$/);
 
+    await page.getByRole('radiogroup').getByText('控制台', { exact: true }).click();
     await page.getByRole('menuitem', { name: '审计日志' }).click();
     await expect(page).toHaveURL(/\/audits$/);
     await expect(page.getByRole('heading', { name: '审计日志' })).toBeVisible();

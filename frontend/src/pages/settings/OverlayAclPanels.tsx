@@ -1,3 +1,4 @@
+import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Card, Form, Input, Modal, Select, Space, Table, TimePicker, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -22,6 +23,7 @@ import {
 
 export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const loginAcls = useApiData(() => api.get<ListResponse<LoginAcl>>('/api/v1/login-acls/'), []);
   const loginAssetAcls = useApiData(() => api.get<ListResponse<LoginAssetAcl>>('/api/v1/login-asset-acls/'), []);
@@ -48,13 +50,12 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
     [assets.data]
   );
 
-  const confirmDelete = (onOk: () => Promise<void>) => {
-    Modal.confirm({
+  const confirmDelete = (name: string, onOk: () => Promise<void>) => {
+    void confirmLocal({
       title: '确定删除这条？',
+      description: name,
       okText: '删除',
-      okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk
+      onConfirm: onOk
     });
   };
 
@@ -93,7 +94,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   type="link"
                   danger
                   onClick={() =>
-                    confirmDelete(async () => {
+                    confirmDelete(String(record.id), async () => {
                       await api.delete(`/api/v1/login-acls/${record.id}`);
                       messages.success('已删除');
                       loginAcls.reload();
@@ -146,7 +147,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   type="link"
                   danger
                   onClick={() =>
-                    confirmDelete(async () => {
+                    confirmDelete(String(record.id), async () => {
                       await api.delete(`/api/v1/login-asset-acls/${record.id}`);
                       messages.success('已删除');
                       loginAssetAcls.reload();
@@ -195,7 +196,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   type="link"
                   danger
                   onClick={() =>
-                    confirmDelete(async () => {
+                    confirmDelete(String(record.id), async () => {
                       await api.delete(`/api/v1/connect-method-acls/${record.id}`);
                       messages.success('已删除');
                       connectMethodAcls.reload();
@@ -225,7 +226,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
           只限制从网页或客户端登录，用 API Key 访问不受影响。
         </Typography.Paragraph>
         {loginAcls.loading ? <LoadingState /> : null}
-        {loginAcls.error ? <ErrorState message={loginAcls.error} onRetry={loginAcls.reload} /> : null}
+        {loginAcls.error ? <ErrorState message={loginAcls.error} requestId={loginAcls.requestId} onRetry={loginAcls.reload} /> : null}
         <Table rowKey="id" pagination={false} dataSource={loginAcls.data?.items ?? []} columns={loginColumns} />
       </Card>
       <Card
@@ -237,7 +238,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
         })}
       >
         {loginAssetAcls.loading ? <LoadingState /> : null}
-        {loginAssetAcls.error ? <ErrorState message={loginAssetAcls.error} onRetry={loginAssetAcls.reload} /> : null}
+        {loginAssetAcls.error ? <ErrorState message={loginAssetAcls.error} requestId={loginAssetAcls.requestId} onRetry={loginAssetAcls.reload} /> : null}
         <Table rowKey="id" pagination={false} dataSource={loginAssetAcls.data?.items ?? []} columns={assetColumns} />
       </Card>
       <Card
@@ -249,7 +250,7 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
         })}
       >
         {connectMethodAcls.loading ? <LoadingState /> : null}
-        {connectMethodAcls.error ? <ErrorState message={connectMethodAcls.error} onRetry={connectMethodAcls.reload} /> : null}
+        {connectMethodAcls.error ? <ErrorState message={connectMethodAcls.error} requestId={connectMethodAcls.requestId} onRetry={connectMethodAcls.reload} /> : null}
         <Table rowKey="id" pagination={false} dataSource={connectMethodAcls.data?.items ?? []} columns={methodColumns} />
       </Card>
 

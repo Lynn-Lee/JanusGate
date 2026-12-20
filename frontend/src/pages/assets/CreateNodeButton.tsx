@@ -1,4 +1,5 @@
-import { Button, Input, Modal } from 'antd';
+import { useConfirm } from '../../hooks/useConfirm';
+import { Button, Input } from 'antd';
 import { useAuth } from '../../auth/AuthContext';
 
 export function CreateNodeButton({
@@ -10,16 +11,17 @@ export function CreateNodeButton({
   onDone: () => void;
   label?: string;
 }) {
+  const { confirm } = useConfirm();
   const { api } = useAuth();
   return (
     <Button
       type="primary"
       onClick={() => {
         let name = '';
-        Modal.confirm({
+        void confirm({
           title: label,
-          content: <Input placeholder="节点名称" onChange={(event) => { name = event.target.value; }} />,
-          onOk: async () => {
+          description: <Input placeholder="节点名称" onChange={(event) => { name = event.target.value; }} />,
+          onConfirm: async () => {
             if (!name.trim()) {
               throw new Error('请填写名称');
             }

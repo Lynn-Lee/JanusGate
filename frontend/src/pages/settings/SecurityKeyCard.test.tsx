@@ -1,3 +1,4 @@
+import { App as AntApp } from 'antd';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +10,7 @@ import { SecurityKeyCard, registerFailure } from './SecurityKeyCard';
 function renderCard() {
   return render(
     <AuthProvider>
-      <SecurityKeyCard />
+      <AntApp><SecurityKeyCard /></AntApp>
     </AuthProvider>
   );
 }

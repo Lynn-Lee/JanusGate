@@ -65,7 +65,7 @@ export function RadiusSettingsCard() {
         本地口令失败后，用 RADIUS 校验已有用户。共享密钥只加密保存，页面不回显。
       </Typography.Paragraph>
       {settings.loading ? <LoadingState /> : null}
-      {settings.error ? <ErrorState message={settings.error} onRetry={settings.reload} /> : null}
+      {settings.error ? <ErrorState message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
       {submitError ? <Alert type="error" message={submitError} showIcon /> : null}
       <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
         <Form.Item label="启用" name="enabled" valuePropName="checked">

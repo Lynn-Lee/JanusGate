@@ -1,4 +1,8 @@
-import { Button, Card, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { useConfirm } from '../../hooks/useConfirm';
+import { TimeText } from '../../ui';
+import { usePreferences } from '../../theme/Preferences';
+import { useI18n } from '../../i18n';
+import { Button, Card, Empty, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -32,13 +36,6 @@ const SETTING_LABELS: Record<string, string> = {
   session_idle_timeout_minutes: '会话空闲超时（分钟）',
   password_min_length: '密码最小长度',
   weak_password_check_enabled: '启用泄露密码检查',
-  ui_timezone: '界面时区'
-};
-
-const PREFERENCE_LABELS: Record<string, string> = {
-  locale: '语言',
-  page_size: '每页条数',
-  theme: '主题'
 };
 
 function settingValue(items: SettingItem[] | undefined, key: string): boolean | number | string | undefined {
@@ -46,67 +43,24 @@ function settingValue(items: SettingItem[] | undefined, key: string): boolean | 
 }
 
 export function GovernancePreferenceCard() {
-  const { api } = useAuth();
-  const messages = useApiMessage();
-  const prefs = useApiData(() => api.get<SettingList>('/api/v1/governance/preferences'), []);
-  const [saving, setSaving] = useState(false);
-
-  const save = async (values: { locale: string; page_size: number; theme: string }) => {
-    setSaving(true);
-    try {
-      await api.put('/api/v1/governance/preferences', {
-        items: [
-          { key: 'locale', value: values.locale },
-          { key: 'page_size', value: values.page_size },
-          { key: 'theme', value: values.theme }
-        ]
-      });
-      messages.success('已保存偏好');
-      prefs.reload();
-    } catch (error) {
-      messages.error(getErrorMessage(error));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const items = prefs.data?.items ?? [];
-
+  const { t, locale, setLocale } = useI18n();
+  const { theme, setTheme, density, setDensity } = usePreferences();
   return (
-    <Card title="用户偏好">
-      {prefs.loading ? <LoadingState /> : null}
-      {prefs.error ? <ErrorState message={prefs.error} onRetry={prefs.reload} /> : null}
-      {!prefs.loading && !prefs.error ? (
-        <Form
-          layout="vertical"
-          key={JSON.stringify(items)}
-          initialValues={{
-            locale: settingValue(items, 'locale') ?? 'zh-CN',
-            page_size: settingValue(items, 'page_size') ?? 20,
-            theme: settingValue(items, 'theme') ?? 'light'
-          }}
-          onFinish={(values) => void save(values as { locale: string; page_size: number; theme: string })}
-        >
-          <Form.Item label={PREFERENCE_LABELS.locale} name="locale">
-            <Select options={[{ value: 'zh-CN', label: '中文' }, { value: 'en-US', label: 'English' }]} />
-          </Form.Item>
-          <Form.Item label={PREFERENCE_LABELS.page_size} name="page_size">
-            <InputNumber min={10} max={100} />
-          </Form.Item>
-          <Form.Item label={PREFERENCE_LABELS.theme} name="theme">
-            <Select
-              options={[
-                { value: 'light', label: '浅色' },
-                { value: 'dark', label: '深色' },
-                { value: 'system', label: '跟随系统' }
-              ]}
-            />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" loading={saving}>
-            保存偏好
-          </Button>
-        </Form>
-      ) : null}
+    <Card title={t('nav.preferences.title')}>
+      <Form layout="vertical">
+        <Form.Item label={t('nav.preferences.language')}>
+          <Select aria-label={t('nav.preferences.language')} value={locale} onChange={setLocale}
+            options={[{ value: 'zh-CN', label: '中文' }, { value: 'en-US', label: 'English' }]} />
+        </Form.Item>
+        <Form.Item label={t('nav.preferences.theme')}>
+          <Select aria-label={t('nav.preferences.theme')} value={theme} onChange={setTheme}
+            options={(['light', 'dark', 'system'] as const).map(value => ({ value, label: t(`nav.preferences.${value}`) }))} />
+        </Form.Item>
+        <Form.Item label={t('nav.preferences.density')}>
+          <Select aria-label={t('nav.preferences.density')} value={density} onChange={setDensity}
+            options={(['default', 'compact'] as const).map(value => ({ value, label: t(`nav.preferences.${value}`) }))} />
+        </Form.Item>
+      </Form>
     </Card>
   );
 }
@@ -128,6 +82,7 @@ function labelCountForType(record: LabelRecord, type: LabelResourceType): number
 export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
   const messages = useApiMessage();
+  const { confirmLocal } = useConfirm();
   const labels = useApiData(() => api.get<LabelList>('/api/v1/governance/labels/'), []);
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm<{ name: string; color: string }>();
@@ -183,15 +138,14 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
     }
   };
 
-  const removeLabel = async (record: LabelRecord) => {
-    try {
+  const removeLabel = (record: LabelRecord) => confirmLocal({
+    title: '删除该标签及其全部绑定？', description: record.name, okText: '删除',
+    onConfirm: async () => {
       await api.delete(`/api/v1/governance/labels/${record.id}`);
       messages.success('已删除标签');
       labels.reload();
-    } catch (error) {
-      messages.error(getErrorMessage(error));
     }
-  };
+  });
 
   const columns: ColumnsType<LabelRecord> = [
     { title: '名称', dataIndex: 'name' },
@@ -221,11 +175,7 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
                 >
                   编辑
                 </Button>
-                <Popconfirm title="删除该标签及其全部绑定？" onConfirm={() => void removeLabel(record)}>
-                  <Button type="link" danger>
-                    删除
-                  </Button>
-                </Popconfirm>
+                <Button type="link" danger onClick={() => void removeLabel(record)}>删除</Button>
               </Space>
             )
           } as ColumnsType<LabelRecord>[number]
@@ -248,7 +198,7 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
         }
       >
         {labels.loading ? <LoadingState /> : null}
-        {labels.error ? <ErrorState message={labels.error} onRetry={labels.reload} /> : null}
+        {labels.error ? <ErrorState message={labels.error} requestId={labels.requestId} onRetry={labels.reload} /> : null}
         {!labels.loading && !labels.error && items.length === 0 ? (
           <Empty description="还没有资源标签">
             {canWrite ? (
@@ -351,7 +301,6 @@ export function GovernanceSettingCard() {
     session_idle_timeout_minutes: number;
     password_min_length: number;
     weak_password_check_enabled: boolean;
-    ui_timezone: string;
   }) => {
     setSaving(true);
     try {
@@ -360,7 +309,6 @@ export function GovernanceSettingCard() {
           { key: 'session_idle_timeout_minutes', value: values.session_idle_timeout_minutes },
           { key: 'password_min_length', value: values.password_min_length },
           { key: 'weak_password_check_enabled', value: values.weak_password_check_enabled },
-          { key: 'ui_timezone', value: values.ui_timezone }
         ]
       });
       messages.success('已保存系统配置');
@@ -375,7 +323,7 @@ export function GovernanceSettingCard() {
   return (
     <Card title="系统配置">
       {settings.loading ? <LoadingState /> : null}
-      {settings.error ? <ErrorState message={settings.error} onRetry={settings.reload} /> : null}
+      {settings.error ? <ErrorState message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
       {!settings.loading && !settings.error ? (
         <Form
           layout="vertical"
@@ -384,7 +332,6 @@ export function GovernanceSettingCard() {
             session_idle_timeout_minutes: settingValue(items, 'session_idle_timeout_minutes') ?? 30,
             password_min_length: settingValue(items, 'password_min_length') ?? 8,
             weak_password_check_enabled: settingValue(items, 'weak_password_check_enabled') ?? true,
-            ui_timezone: settingValue(items, 'ui_timezone') ?? 'Asia/Singapore'
           }}
           onFinish={(values) =>
             void save(
@@ -392,7 +339,6 @@ export function GovernanceSettingCard() {
                 session_idle_timeout_minutes: number;
                 password_min_length: number;
                 weak_password_check_enabled: boolean;
-                ui_timezone: string;
               }
             )
           }
@@ -405,9 +351,6 @@ export function GovernanceSettingCard() {
           </Form.Item>
           <Form.Item label={SETTING_LABELS.weak_password_check_enabled} name="weak_password_check_enabled" valuePropName="checked">
             <Switch />
-          </Form.Item>
-          <Form.Item label={SETTING_LABELS.ui_timezone} name="ui_timezone">
-            <Input />
           </Form.Item>
           <Button type="primary" htmlType="submit" loading={saving}>
             保存系统配置
@@ -440,7 +383,7 @@ export function GovernanceLeakPasswordCard() {
         }
       >
         {leaks.loading ? <LoadingState /> : null}
-        {leaks.error ? <ErrorState message={leaks.error} onRetry={leaks.reload} /> : null}
+        {leaks.error ? <ErrorState message={leaks.error} requestId={leaks.requestId} onRetry={leaks.reload} /> : null}
         {!leaks.loading && !leaks.error && items.length === 0 ? <Empty description="还没有租户哈希" /> : null}
         {!leaks.loading && !leaks.error && items.length > 0 ? (
           <Table
@@ -449,7 +392,7 @@ export function GovernanceLeakPasswordCard() {
             dataSource={items}
             columns={[
               { title: 'SHA-256', dataIndex: 'sha256' },
-              { title: '添加时间', dataIndex: 'created_at' }
+              { title: '添加时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> }
             ]}
           />
         ) : null}
@@ -531,7 +474,7 @@ export function GovernanceReportCard() {
   return (
     <Card title="报表中心">
       {reports.loading ? <LoadingState /> : null}
-      {reports.error ? <ErrorState message={reports.error} onRetry={reports.reload} /> : null}
+      {reports.error ? <ErrorState message={reports.error} requestId={reports.requestId} onRetry={reports.reload} /> : null}
       {!reports.loading && !reports.error ? (
         <Table rowKey={(row) => `${row.template_key}-${row.id ?? 'builtin'}`} pagination={false} dataSource={items} columns={columns} />
       ) : null}

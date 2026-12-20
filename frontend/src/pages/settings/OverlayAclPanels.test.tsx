@@ -173,6 +173,7 @@ describe('OverlayAclPanels', () => {
     await userEvent.click(within(row).getByRole('button', { name: '删除' }));
     const confirmTexts = await screen.findAllByText('确定删除这条？');
     const confirm = confirmTexts[confirmTexts.length - 1].closest('.ant-modal') as HTMLElement;
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '不再使用');
     await userEvent.click(within(confirm).getByRole('button', { name: /删\s*除/ }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/login-acls/la-1') && call.method === 'DELETE')).toBe(true);
@@ -226,6 +227,7 @@ describe('OverlayAclPanels', () => {
     const assetRow = (await screen.findByText('全天任意')).closest('tr') as HTMLElement;
     await userEvent.click(within(assetRow).getByRole('button', { name: '删除' }));
     let confirm = await screen.findByRole('dialog');
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '不再使用');
     await userEvent.click(within(confirm).getByRole('button', { name: /删\s*除/ }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/login-asset-acls/aa-2') && call.method === 'DELETE')).toBe(true);
@@ -234,6 +236,7 @@ describe('OverlayAclPanels', () => {
     const methodRow = (await screen.findByText('禁 SFTP')).closest('tr') as HTMLElement;
     await userEvent.click(within(methodRow).getByRole('button', { name: '删除' }));
     confirm = await screen.findByRole('dialog');
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '不再使用');
     await userEvent.click(within(confirm).getByRole('button', { name: /删\s*除/ }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/connect-method-acls/ma-1') && call.method === 'DELETE')).toBe(true);

@@ -102,6 +102,7 @@ describe('AccountTemplatePanels', () => {
     await userEvent.click(within(row).getByRole('button', { name: '删除' }));
     const confirmTexts = await screen.findAllByText('确定删除这个模板？');
     const confirm = confirmTexts[confirmTexts.length - 1].closest('.ant-modal') as HTMLElement;
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '不再使用');
     await userEvent.click(within(confirm).getByRole('button', { name: /删\s*除/ }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/account-templates/4') && call.method === 'DELETE')).toBe(true);

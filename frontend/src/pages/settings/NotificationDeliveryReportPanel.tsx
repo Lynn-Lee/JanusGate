@@ -1,3 +1,5 @@
+import { useI18n } from '../../i18n';
+import { StatusBadge, TimeText } from '../../ui';
 import { Button, Card, DatePicker, Empty, Form, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
@@ -48,12 +50,7 @@ type ReportFilters = {
   created_to?: Dayjs;
 };
 
-const STATUS_OPTIONS = [
-  { value: 'pending', label: '待投递' },
-  { value: 'delivered', label: '已送达' },
-  { value: 'failed', label: '失败待重试' },
-  { value: 'dead_letter', label: '死信' }
-];
+const deliveryLabels = { pending: 'await_delivery', delivered: 'delivered', failed: 'await_retry', dead_letter: 'dead_letter' } as const;
 
 const CHANNEL_OPTIONS = [
   { value: 'webhook', label: '通用 WebHook' },
@@ -69,17 +66,6 @@ const CHANNEL_OPTIONS = [
 
 const PAGE_SIZE = 20;
 
-function statusLabel(status: string): string {
-  return STATUS_OPTIONS.find((item) => item.value === status)?.label ?? status;
-}
-
-function statusTag(status: string) {
-  if (status === 'delivered') return <Tag color="green">{statusLabel(status)}</Tag>;
-  if (status === 'dead_letter') return <Tag color="red">{statusLabel(status)}</Tag>;
-  if (status === 'failed') return <Tag color="orange">{statusLabel(status)}</Tag>;
-  return <Tag>{statusLabel(status)}</Tag>;
-}
-
 function buildQuery(filters: ReportFilters, page: number): string {
   const params = new URLSearchParams();
   if (filters.status) params.set('status', filters.status);
@@ -94,6 +80,10 @@ function buildQuery(filters: ReportFilters, page: number): string {
 }
 
 export function NotificationDeliveryReportPanel() {
+  const { t } = useI18n();
+  const statusOptions = Object.entries(deliveryLabels).map(([value, name]) => ({
+    value, label: t(`status.generic.${name}`)
+  }));
   const { api } = useAuth();
   const [filters, setFilters] = useState<ReportFilters>({});
   const [page, setPage] = useState(1);
@@ -121,18 +111,18 @@ export function NotificationDeliveryReportPanel() {
     { title: 'ID', dataIndex: 'id' },
     { title: '事件', dataIndex: 'event_type' },
     { title: '规则', dataIndex: 'notification_rule_id', render: (value: number | null) => value ?? '—' },
-    { title: '状态', dataIndex: 'status', render: (status: string) => statusTag(status) },
+    { title: '状态', dataIndex: 'status', render: (status: string) => <StatusBadge status={deliveryLabels[status as keyof typeof deliveryLabels] ?? status} /> },
     { title: '尝试次数', dataIndex: 'attempts' },
     { title: '最近错误码', dataIndex: 'last_error', render: (value: string | null) => value || '—' },
-    { title: '创建时间', dataIndex: 'created_at', render: (value: string | null) => value || '—' }
+    { title: '创建时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> }
   ];
   const failureColumns: ColumnsType<FailureItem> = [
     { title: 'ID', dataIndex: 'id' },
     { title: '事件', dataIndex: 'event_type' },
-    { title: '状态', dataIndex: 'status', render: (status: string) => statusTag(status) },
+    { title: '状态', dataIndex: 'status', render: (status: string) => <StatusBadge status={deliveryLabels[status as keyof typeof deliveryLabels] ?? status} /> },
     { title: '尝试次数', dataIndex: 'attempts' },
     { title: '错误码', dataIndex: 'last_error', render: (value: string | null) => value || '—' },
-    { title: '更新时间', dataIndex: 'updated_at', render: (value: string | null) => value || '—' }
+    { title: '更新时间', dataIndex: 'updated_at', render: value => <TimeText value={value} /> }
   ];
 
   return (
@@ -142,7 +132,7 @@ export function NotificationDeliveryReportPanel() {
       </Typography.Paragraph>
       <Form form={form} layout="inline" onFinish={applyFilters} style={{ marginBottom: 16 }}>
         <Form.Item name="status" label="状态">
-          <Select allowClear options={STATUS_OPTIONS} style={{ width: 140 }} />
+          <Select allowClear options={statusOptions} style={{ width: 140 }} />
         </Form.Item>
         <Form.Item name="channel_type" label="渠道">
           <Select allowClear options={CHANNEL_OPTIONS} style={{ width: 150 }} />
@@ -177,12 +167,12 @@ export function NotificationDeliveryReportPanel() {
         </Form.Item>
       </Form>
       {report.loading ? <LoadingState /> : null}
-      {report.error ? <ErrorState message={report.error} onRetry={report.reload} /> : null}
+      {report.error ? <ErrorState message={report.error} requestId={report.requestId} onRetry={report.reload} /> : null}
       {!report.loading && !report.error && data ? (
         <>
           <Space wrap style={{ marginBottom: 12 }}>
             <Tag>总量 {data.total ?? 0}</Tag>
-            {STATUS_OPTIONS.map((option) => (
+            {statusOptions.map((option) => (
               <Tag key={option.value}>
                 {option.label} {(data.status_counts?.[option.value] ?? 0)}
               </Tag>

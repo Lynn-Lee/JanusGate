@@ -1,14 +1,17 @@
-import { Button, Card, Empty, Form, Input, Modal, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { StatusBadge } from '../../ui';
+import { useConfirm } from '../../hooks/useConfirm';
+import { Button, Card, Empty, Form, Input, Modal, Select, Space, Switch, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
 import { UserSelect } from '../../components/UserSelect';
-import { getErrorMessage, useApiData, useApiMessage } from '../pageUtils';
+import { useApiData, useApiMessage } from '../pageUtils';
 import type { ListResponse, TicketFlow } from '../types';
 
 export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const flows = useApiData(() => api.get<ListResponse<TicketFlow>>('/api/v1/workflows/ticket-flows'), []);
   const [open, setOpen] = useState(false);
@@ -46,20 +49,14 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (row: TicketFlow) => {
-    Modal.confirm({
+    void confirmLocal({
       title: '确定删除这条审批流？',
+      description: row.name,
       okText: '删除',
-      okType: 'danger',
-      cancelText: '取消',
-      onOk: async () => {
-        try {
-          await api.delete(`/api/v1/workflows/ticket-flows/${row.id}`);
-          messages.success('已删除');
-          flows.reload();
-        } catch (err) {
-          messages.error(getErrorMessage(err));
-          throw err;
-        }
+      onConfirm: async () => {
+        await api.delete(`/api/v1/workflows/ticket-flows/${row.id}`);
+        messages.success('已删除');
+        flows.reload();
       }
     });
   };
@@ -82,7 +79,7 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
     {
       title: '状态',
       dataIndex: 'enabled',
-      render: (enabled: boolean) => (enabled ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>)
+      render: (enabled: boolean) => (<StatusBadge status={enabled ? 'on' : 'off'} />)
     },
     ...(canWrite
       ? [
@@ -148,12 +145,16 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
       messages.success('已保存');
       flows.reload();
     };
+    if (editing?.enabled && !payload.enabled) {
+      void confirmLocal({ title: '停用审批流', description: editing.name, onConfirm: doSave });
+      return;
+    }
     if (payload.enabled && enabledOther) {
-      Modal.confirm({
+      void confirmLocal({
         title: '将停用当前启用的同类型审批流',
         okText: '继续',
-        cancelText: '取消',
-        onOk: () => doSave()
+        description: enabledOther.name,
+        onConfirm: doSave
       });
       return;
     }
@@ -173,7 +174,7 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
         }
       >
         {flows.loading ? <LoadingState /> : null}
-        {flows.error ? <ErrorState message={flows.error} onRetry={flows.reload} /> : null}
+        {flows.error ? <ErrorState message={flows.error} requestId={flows.requestId} onRetry={flows.reload} /> : null}
         {!flows.loading && !flows.error && items.length === 0 ? (
           <Empty description="还没有审批流">
             {canWrite ? (
@@ -225,8 +226,8 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
           <Form.List name="levels">
             {(fields, { add, remove }) => (
               <>
-                {fields.map((field, index) => (
-                  <Space key={field.key} align="baseline" style={{ display: 'flex', marginBottom: 8 }}>
+                {fields.map(({ key, ...field }, index) => (
+                  <Space key={key} align="baseline" style={{ display: 'flex', marginBottom: 8 }}>
                     <Form.Item
                       {...field}
                       label={`第 ${index + 1} 级审批人`}

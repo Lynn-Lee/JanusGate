@@ -1,3 +1,4 @@
+import { useConfirm } from '../../hooks/useConfirm';
 import { Button, Card, Empty, Form, Input, Modal, Space, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
@@ -8,6 +9,7 @@ import type { AccountTemplate, ListResponse } from '../types';
 
 export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const templates = useApiData(() => api.get<ListResponse<AccountTemplate>>('/api/v1/account-templates/'), []);
   const [open, setOpen] = useState(false);
@@ -28,12 +30,11 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (row: AccountTemplate) => {
-    Modal.confirm({
+    void confirmLocal({
       title: '确定删除这个模板？',
+      description: row.name,
       okText: '删除',
-      okType: 'danger',
-      cancelText: '取消',
-      onOk: async () => {
+      onConfirm: async () => {
         await api.delete(`/api/v1/account-templates/${row.id}`);
         messages.success('已删除');
         templates.reload();
@@ -79,7 +80,7 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
         }
       >
         {templates.loading ? <LoadingState /> : null}
-        {templates.error ? <ErrorState message={templates.error} onRetry={templates.reload} /> : null}
+        {templates.error ? <ErrorState message={templates.error} requestId={templates.requestId} onRetry={templates.reload} /> : null}
         {!templates.loading && !templates.error && items.length === 0 ? (
           <Empty description="还没有账号模板">
             {canWrite ? (

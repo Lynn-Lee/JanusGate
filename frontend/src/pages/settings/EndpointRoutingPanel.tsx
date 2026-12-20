@@ -1,3 +1,4 @@
+import { StatusBadge } from '../../ui';
 import { Button, Card, Form, Input, InputNumber, Modal, Select, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -43,7 +44,7 @@ export function EndpointRoutingPanel() {
           { title: '端点', dataIndex: 'name' },
           { title: '协议', dataIndex: 'protocol', render: (value: string) => value || '全部' },
           { title: 'Connector', dataIndex: 'connector_id' },
-          { title: '状态', dataIndex: 'status' },
+          { title: '状态', dataIndex: 'status', render: value => <StatusBadge domain="tenancy" status={value} /> },
           {
             title: '路由规则',
             render: (_: unknown, endpoint: Endpoint) =>

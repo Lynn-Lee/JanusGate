@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Typography } from 'antd';
+import { PageHeader } from '../ui';
+import { useI18n } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { OidcSettingsCard } from './settings/OidcSettingsCard';
 import { SecurityKeyCard } from './settings/SecurityKeyCard';
@@ -46,6 +47,7 @@ import { ZonePanels } from './settings/ZonePanels';
 import { OverlayAclPanels } from './settings/OverlayAclPanels';
 
 export function SettingsPage() {
+  const { t } = useI18n();
   const { user, token } = useAuth();
   const permissions = effectivePermissions(user?.permissions, token);
   const showOverlayAcls = canReadAcls(Boolean(user?.is_superuser), permissions);
@@ -95,13 +97,8 @@ export function SettingsPage() {
   };
 
   return (
-    <section className="jg-page">
-      <div className="jg-page-header">
-        <div>
-          <Typography.Title level={2}>系统设置</Typography.Title>
-          <Typography.Text type="secondary">展示运行时和安全配置摘要；当前不提供密钥在线编辑。</Typography.Text>
-        </div>
-      </div>
+    <section className="jg-page jg-form-page">
+      <PageHeader title={t('nav.menu.settings')} subtitle={t('console.settings.subtitle')} />
       <nav aria-label="设置分区导航" className="jg-settings-nav">
         {sections.map((section) => (
           <button

@@ -1,4 +1,6 @@
-import { Button, Card, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import { StatusBadge } from '../../ui';
+import { useConfirm } from '../../hooks/useConfirm';
+import { Button, Card, Input, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -82,6 +84,7 @@ function fallbackSentence(method: string | null): string {
 
 export function AdminUserPanels() {
   const { api, user } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const [page, setPage] = useState(1);
   const [draft, setDraft] = useState('');
@@ -101,9 +104,10 @@ export function AdminUserPanels() {
   );
 
   const confirmClear = (record: AdminUser) => {
-    Modal.confirm({
+    void confirmLocal({
       title: '清除安全密钥',
-      content: (
+      severity: 'critical', requireMatchText: record.username,
+      description: (
         <div>
           <div>
             将清除 {record.username} 的 {record.security_key_count} 把安全密钥。
@@ -113,17 +117,13 @@ export function AdminUserPanels() {
         </div>
       ),
       okText: '清除',
-      okType: 'danger',
-      okButtonProps: { autoInsertSpace: false },
-      cancelText: '取消',
-      cancelButtonProps: { autoInsertSpace: false },
-      onOk: async () => {
+      onConfirm: async () => {
         try {
           await api.post(`/api/v1/admin/users/${record.id}/security-keys/clear`, { confirm: true });
           messages.success('已清除');
           users.reload();
         } catch {
-          messages.error('清除失败');
+          throw new Error('清除失败');
         }
       }
     });
@@ -168,7 +168,7 @@ export function AdminUserPanels() {
       dataIndex: 'is_active',
       onHeaderCell: nowrapCell,
       onCell: nowrapCell,
-      render: (active: boolean) => (active ? <Tag color="green">启用中</Tag> : <Tag>已停用</Tag>)
+      render: (active: boolean) => (<StatusBadge status={active ? 'in_use' : 'disabled'} />)
     },
     {
       title: '二次验证',
@@ -213,7 +213,7 @@ export function AdminUserPanels() {
         style={{ maxWidth: 360, marginBottom: 16 }}
       />
       {users.loading ? <LoadingState /> : null}
-      {users.error ? <ErrorState message={users.error} onRetry={users.reload} /> : null}
+      {users.error ? <ErrorState message={users.error} requestId={users.requestId} onRetry={users.reload} /> : null}
       {!users.loading && !users.error ? (
         <Table
           rowKey="id"

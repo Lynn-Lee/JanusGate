@@ -11,7 +11,7 @@ function renderLogin() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/assets" element={<div>资产列表</div>} />
+          <Route path="/" element={<div>资产列表</div>} />
         </Routes>
       </AuthProvider>
     </MemoryRouter>
@@ -79,15 +79,15 @@ describe('LoginPage security key step', () => {
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
-    expect(await screen.findByText('请插入 UKey 并按提示操作')).toBeInTheDocument();
-    expect(screen.getByText('UKey 丢失？请联系管理员清除后再登录。')).toBeInTheDocument();
-    expect(screen.queryByLabelText('6 位 TOTP 验证码')).not.toBeInTheDocument();
+    expect(await screen.findByText('请插入硬件安全密钥，并按设备指示完成轻触验证。')).toBeInTheDocument();
+    expect(screen.getByText('密钥丢失？请联系系统管理员重置。')).toBeInTheDocument();
+    expect(screen.queryByLabelText('动态验证码')).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: '验证' }));
-    expect(await screen.findByText('无法登录')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '返回登录' }));
+    await userEvent.click(screen.getByRole('button', { name: '开始验证' }));
+    expect(await screen.findByText('登录失败，请重试。')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '返回密码登录' }));
     expect(await screen.findByLabelText('密码')).toBeInTheDocument();
-    expect(screen.queryByText('无法登录')).not.toBeInTheDocument();
+    expect(screen.queryByText('登录失败，请重试。')).not.toBeInTheDocument();
   });
 
   it('issues a session after the assertion succeeds', async () => {
@@ -156,7 +156,7 @@ describe('LoginPage security key step', () => {
     await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'alice');
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.click(await screen.findByRole('button', { name: '验证' }));
+    await userEvent.click(await screen.findByRole('button', { name: '开始验证' }));
     expect(await screen.findByText('资产列表')).toBeInTheDocument();
     // C-7：令牌只存内存，不落 web storage。
     expect(localStorage.getItem('janusgate-access-token')).toBeNull();

@@ -92,8 +92,8 @@ describe('AppShell 无障碍基线（E-3b）', () => {
     renderShell();
     await screen.findByText('管理员');
 
-    expect(screen.getByRole('link', { name: '资产' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: '审计日志' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: '我的资产' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: '个人安全与偏好' })).not.toHaveAttribute('aria-current');
   });
 
   it('用户加载态有 aria-live 与可读文案', async () => {

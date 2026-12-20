@@ -1,3 +1,4 @@
+import { TimeText } from '../ui/TimeText';
 import { Button, Empty, Select, Slider, Space, Typography } from 'antd';
 import Guacamole from 'guacamole-common-js';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -146,7 +147,7 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
   };
 
   const headerBits = session
-    ? [session.asset_id, session.subject_id || session.account_id, session.started_at, session.protocol]
+    ? [session.asset_id, session.subject_id || session.account_id, session.protocol]
     : [];
 
   return (
@@ -155,7 +156,7 @@ export function GraphicalReplayView({ recordingId, onClose }: Props) {
         <div className="jg-replay-meta">
           {session ? (
             <Typography.Text>
-              {headerBits.filter(Boolean).join(' · ')}
+              {headerBits.filter(Boolean).join(' · ')} · <TimeText value={session.started_at} />
             </Typography.Text>
           ) : (
             <Typography.Text type="secondary">图形会话重放</Typography.Text>

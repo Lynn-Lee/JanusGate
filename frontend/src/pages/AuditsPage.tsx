@@ -1,7 +1,12 @@
-import { Button, Card, Descriptions, Drawer, Input, Modal, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd';
+import { OnlineSessionTable } from './OnlineSessionTable';
+import dayjs from 'dayjs';
+import { useConfirm } from '../hooks/useConfirm';
+import { useI18n } from '../i18n';
+import { DataTable, PageHeader, StatusBadge, TimeText } from '../ui';
+import { Button, Card, Descriptions, Drawer, DatePicker, Pagination, Modal, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { GraphicalReplayView } from '../components/GraphicalReplayView';
@@ -38,13 +43,7 @@ export const auditMetadataRedactedKeys = [
   'dsn'
 ];
 
-const typedLogTabs: Array<{ key: string; label: string }> = [
-  { key: 'operate', label: '操作日志' },
-  { key: 'activity', label: '活动日志' },
-  { key: 'file', label: '文件传输' },
-  { key: 'password', label: '改密日志' },
-  { key: 'job', label: '作业日志' }
-];
+const typedLogTabs = ['operate', 'activity', 'file', 'password', 'job'] as const;
 
 export const AUDIT_PAGE_SIZE = 50;
 
@@ -73,11 +72,6 @@ const resourceKindLabels: Record<string, string> = {
 const passwordModeLabels: Record<string, string> = {
   'password.change': '自助改密',
   'credential.rotate': '轮换'
-};
-
-const resultLabels: Record<string, string> = {
-  completed: '成功',
-  failed: '失败'
 };
 
 function unmapped(record: AuditEvent): string {
@@ -125,10 +119,18 @@ function passwordMode(record: AuditEvent): string {
   return passwordModeLabels[record.action] ?? unmapped(record);
 }
 
-function resultLabel(record: AuditEvent): string {
+function resultCode(record: AuditEvent) {
   const status = record.metadata.status;
-  if (typeof status === 'string' && resultLabels[status]) return resultLabels[status];
-  return unmapped(record);
+  if (record.event_type === 'auth.login.rate_limited') return 'rate_limited';
+  if (record.event_type.endsWith('.failed') || status === 'failed') return 'failed';
+  if (['auth.login.succeeded', 'auth.logout', 'auth.session.revoked'].includes(record.event_type)) return 'completed';
+  return typeof status === 'string' ? status : '';
+}
+
+function resultLabel(record: AuditEvent) {
+  const status = resultCode(record);
+  return ['completed', 'success', 'delivered', 'failed', 'pending', 'rate_limited'].includes(status)
+    ? <StatusBadge domain="audit_result" status={status} /> : unmapped(record);
 }
 
 function jobTypeLabel(record: AuditEvent): string {
@@ -150,7 +152,7 @@ function newestFirst(items: AuditEvent[]): AuditEvent[] {
 }
 
 const operateColumns: ColumnsType<AuditEvent> = [
-  { title: '时间', dataIndex: 'created_at' },
+  { title: '时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> },
   { title: '操作人', render: (_value, record) => displayActor(record) },
   { title: '动作', render: (_value, record) => operateAction(record) },
   { title: '资源', render: (_value, record) => operateResource(record) },
@@ -158,7 +160,7 @@ const operateColumns: ColumnsType<AuditEvent> = [
 ];
 
 const passwordColumns: ColumnsType<AuditEvent> = [
-  { title: '时间', dataIndex: 'created_at' },
+  { title: '时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> },
   { title: '操作人', render: (_value, record) => displayActor(record) },
   { title: '账号', render: (_value, record) => passwordAccount(record) },
   { title: '方式', render: (_value, record) => passwordMode(record) },
@@ -166,7 +168,7 @@ const passwordColumns: ColumnsType<AuditEvent> = [
 ];
 
 const jobColumns: ColumnsType<AuditEvent> = [
-  { title: '时间', dataIndex: 'created_at' },
+  { title: '时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> },
   { title: '发起人', render: (_value, record) => displayActor(record) },
   { title: '作业类型', render: (_value, record) => jobTypeLabel(record) },
   {
@@ -220,20 +222,6 @@ function activityIp(record: AuditEvent): string {
   return typeof ip === 'string' && ip ? ip : '—';
 }
 
-function activityResult(record: AuditEvent): string {
-  if (record.event_type === 'auth.login.rate_limited') return '被限流';
-  if (record.event_type === 'auth.login.failed' || record.metadata.status === 'failed') return '失败';
-  if (
-    record.event_type === 'auth.login.succeeded'
-    || record.event_type === 'auth.logout'
-    || record.event_type === 'auth.session.revoked'
-    || record.metadata.status === 'completed'
-  ) {
-    return '成功';
-  }
-  return unmapped(record);
-}
-
 function activityUser(record: AuditEvent) {
   if (record.event_type === 'auth.login.rate_limited') {
     const attempted = record.metadata.attempted_username;
@@ -257,12 +245,12 @@ function activityUser(record: AuditEvent) {
 }
 
 const activityColumns: ColumnsType<AuditEvent> = [
-  { title: '时间', dataIndex: 'created_at' },
+  { title: '时间', dataIndex: 'created_at', render: value => <TimeText value={value} /> },
   { title: '用户', render: (_value, record) => activityUser(record) },
   { title: '事件', render: (_value, record) => activityEvent(record) },
   { title: '方式', render: (_value, record) => activityMethod(record) },
   { title: 'IP', render: (_value, record) => activityIp(record) },
-  { title: '结果', render: (_value, record) => activityResult(record) }
+  { title: '结果', render: (_value, record) => resultLabel(record) }
 ];
 
 const typedColumns: Record<string, ColumnsType<AuditEvent> | undefined> = {
@@ -283,6 +271,26 @@ function loginSessionMethod(method: string): string {
 export function AuditsPage() {
   const { api, user, logout } = useAuth();
   const navigate = useNavigate();
+  const { confirmLocal } = useConfirm();
+  const { t } = useI18n();
+  const [params, setParams] = useSearchParams();
+  const keyword = params.get('q') ?? '';
+  const categories = ['workflow', 'session', 'auth'] as const;
+  const category = categories.find(item => item === params.get('category'));
+  const result = (['success', 'failed', 'pending', 'rate_limited'] as const).find(item => item === params.get('result'));
+  const from = dayjs(params.get('from'));
+  const to = dayjs(params.get('to'));
+  const requestedPage = Number(params.get('page'));
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 1 ? requestedPage : 1;
+  const filter = (values: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(params);
+    next.delete('page');
+    for (const [key, value] of Object.entries(values)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true });
+  };
   const apiMessage = useApiMessage();
   const canRevokeLoginSession = isAuditAdmin(user);
   const showSqlReports = canReadReports(Boolean(user?.is_superuser), user?.permissions ?? []);
@@ -294,7 +302,23 @@ export function AuditsPage() {
   const [activityPage, setActivityPage] = useState(1);
   const [loginSessionPage, setLoginSessionPage] = useState(1);
   const summary = useApiData(() => api.get<AuditReportSummary>('/api/v1/audits/reports/summary'), []);
-  const events = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/events'), []);
+  const query = new URLSearchParams();
+  if (category) query.set('category', category);
+  if (page > 1) query.set('offset', String((page - 1) * AUDIT_PAGE_SIZE));
+  const path = '/api/v1/audits/events' + (query.size ? '?' + query : '');
+  const events = useApiData(() => api.get<AuditListResponse>(path), [path]);
+  const needle = keyword.trim().toLowerCase();
+  const filtered = (events.data?.items ?? []).filter(event => {
+    if (category && event.category !== category && !event.event_type.startsWith(category + '.')) return false;
+    if (from.isValid() && dayjs(event.created_at).isBefore(from)) return false;
+    if (to.isValid() && dayjs(event.created_at).isAfter(to)) return false;
+    const status = resultCode(event);
+    if (result && !(result === 'success' ? ['completed', 'delivered', 'success'].includes(status) : result === status)) return false;
+    if (!needle) return true;
+    return [event.actor_username, event.actor_id, event.event_type, event.action, event.resource_type,
+      event.resource_id, event.metadata.resource_name, event.session_id, event.message]
+      .some(value => typeof value === 'string' && value.toLowerCase().includes(needle));
+  });
   const operateLogs = useApiData(() => api.get<AuditListResponse>('/api/v1/audits/operate-logs'), []);
   const activityLogs = useApiData(
     () => api.get<AuditListResponse>(
@@ -355,15 +379,15 @@ export function AuditsPage() {
 
   const confirmRevokeLoginSession = (record: LoginSession) => {
     const kickingSelf = record.current;
-    Modal.confirm({
-      title: '强制下线',
-      content: kickingSelf
+    void confirmLocal({
+      title: t('console.audit.offline'),
+      impacts: [record.username],
+      description: kickingSelf
         ? '这是你当前的会话，下线后你将被登出。'
         : '下线后该会话立即失效，对方需要重新登录。',
-      okText: '强制下线',
+      okText: t('console.audit.offline'),
       cancelText: '取消',
-      okButtonProps: { danger: true },
-      onOk: async () => {
+      onConfirm: async () => {
         try {
           await api.post(`/api/v1/audits/login-sessions/${encodeURIComponent(record.sid)}/revoke`);
           apiMessage.success('已下线');
@@ -380,7 +404,7 @@ export function AuditsPage() {
             loginSessions.reload();
             return;
           }
-          apiMessage.error('下线失败');
+          throw new Error('下线失败');
         }
       }
     });
@@ -415,13 +439,24 @@ export function AuditsPage() {
     sortNewest = false,
     serverPage?: { current: number; onChange: (page: number) => void }
   ) => (
-    <>
-      {source.loading ? <LoadingState /> : null}
-      {source.error ? <ErrorState message={source.error} onRetry={source.reload} /> : null}
-      {!source.loading && !source.error ? (
-        <Table
+    <DataTable
+          loading={source.loading} error={source.error} errorRequestId={source.requestId} onRefresh={source.reload}
+          search={source === events ? { value: keyword, placeholder: t('console.audit.search'), onChange: q => filter({ q }) } : undefined}
+          filters={source === events && <>
+            <Select aria-label={t('console.audit.type')} placeholder={t('console.audit.type')} allowClear
+              value={category} onChange={category => filter({ category })}
+              options={categories.map(value => ({ value, label: t(`console.audit.${value}`) }))} />
+            <Select aria-label={t('console.audit.result')} placeholder={t('console.audit.result')} allowClear
+              value={result} onChange={result => filter({ result })}
+              options={(['success', 'failed', 'pending', 'rate_limited'] as const).map(value =>
+                ({ value, label: t(`status.audit_result.${value}`) }))} />
+            <DatePicker.RangePicker showTime placeholder={[t('console.audit.rangeStart'), t('console.audit.rangeEnd')]}
+              value={from.isValid() && to.isValid() ? [from, to] : null}
+              onChange={range => filter({ from: range?.[0]?.toISOString(), to: range?.[1]?.toISOString() })} />
+            <Button onClick={() => filter({ q: '', category: '', result: '', from: '', to: '' })}>{t('common.actions.reset')}</Button>
+          </>}
           rowKey="id"
-          dataSource={(sortNewest ? newestFirst(source.data?.items ?? []) : (source.data?.items ?? [])).map((item) => ({
+          dataSource={(source === events ? filtered : sortNewest ? newestFirst(source.data?.items ?? []) : (source.data?.items ?? [])).map((item) => ({
             ...item,
             graphical_recording_id: item.session_id ? replayableBySession[item.session_id] : undefined
           }))}
@@ -434,17 +469,17 @@ export function AuditsPage() {
                 hideOnSinglePage: true,
                 onChange: serverPage.onChange
               }
-            : { pageSize: 10 }}
-          locale={{ emptyText }}
+            : undefined}
+          empty={{ title: emptyText }}
           columns={columns ?? [
-            { title: '时间', dataIndex: 'created_at' },
-            { title: 'Actor', dataIndex: 'actor_username' },
-            { title: '事件类型', dataIndex: 'event_type' },
-            { title: '资源', render: (_: unknown, record: AuditEvent) => `${record.resource_type}:${record.resource_id}` },
-            { title: '级别', dataIndex: 'severity', render: (value: string) => <Tag color={value === 'critical' || value === 'high' ? 'red' : 'blue'}>{value}</Tag> },
-            { title: '结果', dataIndex: 'message', render: (value: string | null) => value || '-' },
+            { title: t('console.audit.time'), dataIndex: 'created_at', render: value => <TimeText value={value} /> },
+            { title: t('console.audit.actor'), dataIndex: 'actor_username' },
+            { title: t('console.audit.type'), dataIndex: 'event_type' },
+            { title: t('console.audit.resource'), render: (_: unknown, record: AuditEvent) => `${record.resource_type}:${record.resource_id}` },
+            { title: t('console.audit.level'), dataIndex: 'severity', render: value => <StatusBadge domain="audit_severity" status={value} /> },
+            { title: t('console.audit.result'), render: (_: unknown, record: AuditEvent) => resultCode(record) ? resultLabel(record) : record.message || '—' },
             {
-              title: '操作',
+              title: t('console.audit.actions'), fixed: 'right',
               render: (_: unknown, record: AuditEvent) => (
                 <Space>
                   {(record as AuditEvent & { graphical_recording_id?: number }).graphical_recording_id ? (
@@ -459,43 +494,36 @@ export function AuditsPage() {
                       重放
                     </Button>
                   ) : null}
-                  <a onClick={() => setSelected(record)}>查看脱敏 metadata</a>
+                  <Button type="link" size="small" onClick={() => setSelected(record)}>{t('common.actions.details')}</Button>
                 </Space>
               )
             }
           ]}
-        />
-      ) : null}
-    </>
+    />
   );
 
   return (
     <section className="jg-page">
-      <div className="jg-page-header">
-        <div>
-          <Typography.Title level={2}>审计日志</Typography.Title>
-          <Typography.Text type="secondary">追踪登录、申请、审批、会话、文件传输、改密和作业等关键安全事件。</Typography.Text>
-        </div>
-        <Button type="primary" loading={downloadingCompliance} onClick={downloadComplianceReport}>
-          下载 SOC2 报表
-        </Button>
-      </div>
+      <PageHeader title={t('nav.menu.audits')} subtitle={t('console.audit.subtitle')}
+        actions={<Button type="primary" loading={downloadingCompliance} onClick={downloadComplianceReport}>
+          {t('console.audit.download')}
+        </Button>} />
       <div className="jg-card-grid">
         <Card>
           {summary.loading ? <LoadingState /> : null}
-          {summary.error ? <ErrorState message={summary.error} onRetry={summary.reload} /> : null}
+          {summary.error ? <ErrorState message={summary.error} requestId={summary.requestId} onRetry={summary.reload} /> : null}
           {!summary.loading && !summary.error ? (
-            <Statistic title="报表总事件" value={summary.data?.total ?? 0} />
+            <Statistic title={t('console.audit.total')} value={summary.data?.total ?? 0} />
           ) : null}
         </Card>
         <Card>
-          <Statistic title="高危事件" value={summary.data?.high_or_critical_total ?? 0} valueStyle={{ color: '#cf1322' }} />
+          <Statistic title={t('console.audit.high')} value={summary.data?.high_or_critical_total ?? 0} valueStyle={{ color: 'var(--jg-danger-fg)' }} />
         </Card>
         <Card>
-          <Statistic title="SIEM failed" value={summary.data?.by_siem_delivery_status.failed ?? 0} />
+          <Statistic title={t('console.audit.siem')} value={summary.data?.by_siem_delivery_status.failed ?? 0} />
         </Card>
         <Card>
-          <Statistic title="合规报表事件" value={complianceReport?.total ?? 0} />
+          <Statistic title={t('console.audit.compliance')} value={complianceReport?.total ?? 0} />
           {complianceReport ? (
             <Typography.Text type="secondary" copyable>
               {complianceReport.report_signature}
@@ -513,18 +541,21 @@ export function AuditsPage() {
           items={[
             {
               key: 'all',
-              label: '全部事件',
+              label: t('console.audit.all'),
               children: (
                 <>
-                  <Space className="jg-block" wrap>
-                    <Input.Search placeholder="关键词 / 资源 / actor" style={{ width: 260 }} />
-                    <Select placeholder="事件类型" style={{ width: 180 }} allowClear options={[{ value: 'workflow', label: 'Workflow' }, { value: 'session', label: 'Session' }, { value: 'auth', label: 'Auth' }]} />
-                  </Space>
-                  {renderEventTable(events, '暂无审计事件。主链路触发后会记录在这里。')}
+                  {events.data && events.data.total > events.data.items.length &&
+                    <div className="jg-row jg-block">
+                      <span>{t('console.audit.scope', { count: events.data.items.length, total: events.data.total })}</span>
+                      <Pagination size="small" current={page} pageSize={AUDIT_PAGE_SIZE} total={events.data.total}
+                        showSizeChanger={false} onChange={page => filter({ page: String(page) })} />
+                    </div>}
+                  {renderEventTable(events, t('console.audit.empty'))}
                 </>
               )
             },
-            ...typedLogTabs.map((tab) => {
+            ...typedLogTabs.map(key => {
+              const tab = { key, label: t(`console.audit.${key}`) };
               const columns = typedColumns[tab.key];
               return {
                 key: tab.key,
@@ -542,14 +573,14 @@ export function AuditsPage() {
             }),
             {
               key: 'login-sessions',
-              label: '登录会话',
+              label: t('console.audit.login'),
               children: (
                 <>
                   <Typography.Paragraph type="secondary">
                     仅列出本次上线后签发的登录会话；会话缓存重启后列表会清空，历史登录记录请看活动日志。
                   </Typography.Paragraph>
                   {loginSessions.loading ? <LoadingState /> : null}
-                  {loginSessions.error ? <ErrorState message={loginSessions.error} onRetry={loginSessions.reload} /> : null}
+                  {loginSessions.error ? <ErrorState message={loginSessions.error} requestId={loginSessions.requestId} onRetry={loginSessions.reload} /> : null}
                   {!loginSessions.loading && !loginSessions.error ? (
                     <Table
                       rowKey="sid"
@@ -575,13 +606,13 @@ export function AuditsPage() {
                         },
                         { title: '登录方式', dataIndex: 'method', render: (value: string) => loginSessionMethod(value) },
                         { title: 'IP', dataIndex: 'ip', render: (value: string) => value || '—' },
-                        { title: '登录时间', dataIndex: 'issued_at' },
+                        { title: '登录时间', dataIndex: 'issued_at', render: value => <TimeText value={value} /> },
                         ...(canRevokeLoginSession
                           ? [{
                               title: '操作',
                               render: (_value: unknown, record: LoginSession) => (
                                 <Button danger size="small" onClick={() => confirmRevokeLoginSession(record)}>
-                                  强制下线
+                                  {t('console.audit.offline')}
                                 </Button>
                               )
                             }]
@@ -594,30 +625,8 @@ export function AuditsPage() {
             },
             {
               key: 'online',
-              label: '在线 PAM 会话',
-              children: (
-                <>
-                  {onlineSessions.loading ? <LoadingState /> : null}
-                  {onlineSessions.error ? <ErrorState message={onlineSessions.error} onRetry={onlineSessions.reload} /> : null}
-                  {!onlineSessions.loading && !onlineSessions.error ? (
-                    <Table
-                      rowKey="id"
-                      dataSource={onlineSessions.data?.items ?? []}
-                      pagination={{ pageSize: 10 }}
-                      locale={{ emptyText: '当前没有在线会话。' }}
-                      columns={[
-                        { title: '会话', dataIndex: 'id' },
-                        { title: '主体', dataIndex: 'subject_id' },
-                        { title: '资产', dataIndex: 'asset_id' },
-                        { title: '账号', dataIndex: 'account_id' },
-                        { title: '协议', dataIndex: 'protocol' },
-                        { title: '状态', dataIndex: 'status', render: (value: string) => <Tag color={value === 'active' ? 'green' : 'blue'}>{value}</Tag> },
-                        { title: '客户端 IP', dataIndex: 'client_ip' }
-                      ]}
-                    />
-                  ) : null}
-                </>
-              )
+              label: t('console.audit.pam'),
+              children: <OnlineSessionTable source={onlineSessions} />
             }
           ]}
         />

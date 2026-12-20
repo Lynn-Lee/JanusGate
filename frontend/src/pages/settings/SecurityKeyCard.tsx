@@ -1,3 +1,4 @@
+import { useConfirm } from '../../hooks/useConfirm';
 import { Alert, Button, Card, Form, Input, Modal, Space, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import type { ApiError } from '../../api/client';
@@ -69,9 +70,10 @@ export function SecurityKeyCard() {
   const [items, setItems] = useState<SecurityKeyItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState(false);
+  const { confirmLocal } = useConfirm();
   const [mode, setMode] = useState<ModalMode>('register');
   const [target, setTarget] = useState<SecurityKeyItem | null>(null);
-  const [step, setStep] = useState<'verify' | 'name' | 'confirm'>('verify');
+  const [step, setStep] = useState<'verify' | 'name'>('verify');
   const [method, setMethod] = useState('none');
   const [stepUpToken, setStepUpToken] = useState('');
   const [verifyError, setVerifyError] = useState('');
@@ -151,7 +153,18 @@ export function SecurityKeyCard() {
     setStepUpToken(token);
     setVerifyError('');
     setPrompt('');
-    setStep(mode === 'register' ? 'name' : 'confirm');
+    if (mode === 'register') {
+      setStep('name');
+    } else if (target) {
+      closeModal();
+      void confirmLocal({
+        title: '删除安全密钥', description: deleteCopy, impacts: [target.name], okText: '删除',
+        onConfirm: async () => {
+          await api.post(`/api/v1/auth/security-keys/${target.id}/delete`, { step_up_token: token });
+          await reload();
+        }
+      });
+    }
   };
 
   const submitCode = async () => {
@@ -257,23 +270,6 @@ export function SecurityKeyCard() {
         setRegisterError(failure);
       }
       setPrompt('请插入 UKey 并按提示操作');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const confirmDelete = async () => {
-    if (!target || !stepUpToken) {
-      setVerifyError(VERIFY_FAIL);
-      return;
-    }
-    setBusy(true);
-    try {
-      await api.post(`/api/v1/auth/security-keys/${target.id}/delete`, { step_up_token: stepUpToken });
-      closeModal();
-      await reload();
-    } catch {
-      setVerifyError(VERIFY_FAIL);
     } finally {
       setBusy(false);
     }
@@ -389,18 +385,6 @@ export function SecurityKeyCard() {
                 </Button>
               </Space>
             </Form>
-          </Space>
-        ) : null}
-        {step === 'confirm' ? (
-          <Space direction="vertical" style={{ width: '100%' }}>
-            <Typography.Paragraph>{deleteCopy}</Typography.Paragraph>
-            {verifyError ? <Alert type="error" message={verifyError} /> : null}
-            <Space>
-              <Button autoInsertSpace={false} onClick={closeModal}>取消</Button>
-              <Button autoInsertSpace={false} danger type="primary" loading={busy} onClick={() => void confirmDelete()}>
-                删除
-              </Button>
-            </Space>
           </Space>
         ) : null}
       </Modal>

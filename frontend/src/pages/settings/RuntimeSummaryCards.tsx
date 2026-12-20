@@ -1,3 +1,4 @@
+import { StatusBadge } from '../../ui';
 import { Card, Descriptions, Space, Tag } from 'antd';
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorState, LoadingState } from '../../components/StatusView';
@@ -13,11 +14,11 @@ export function RuntimeStatusCard() {
   return (
     <Card title="运行时状态">
       {health.loading ? <LoadingState /> : null}
-      {health.error ? <ErrorState message={health.error} onRetry={health.reload} /> : null}
+      {health.error ? <ErrorState message={health.error} requestId={health.requestId} onRetry={health.reload} /> : null}
       {health.data ? (
         <Descriptions column={1} size="small">
           <Descriptions.Item label="当前版本">{health.data.version ?? '0.1.0'}</Descriptions.Item>
-          <Descriptions.Item label="健康状态"><Tag color={health.data.status === 'ok' ? 'green' : 'red'}>{health.data.status}</Tag></Descriptions.Item>
+          <Descriptions.Item label="健康状态"><StatusBadge status={health.data.status} /></Descriptions.Item>
           <Descriptions.Item label="API base URL">{apiBaseUrl}</Descriptions.Item>
         </Descriptions>
       ) : null}

@@ -14,7 +14,7 @@ test.describe('口令登录与内存令牌模型', () => {
   test('未登录访问受保护路由重定向到登录页', async ({ page }) => {
     const state = await installApiFixtures(page);
     await page.goto('/assets');
-    await expect(page).toHaveURL(/\/login$/);
+    await expect(page).toHaveURL(/\/login\?next=%2Fassets$/);
     await expect(page.getByRole('heading', { name: '登录 JanusGate' })).toBeVisible();
     // 初始化只做一次 cookie 刷新尝试，失败后不携带任何令牌。
     expect(state.refreshCalls).toBe(1);
@@ -27,7 +27,7 @@ test.describe('口令登录与内存令牌模型', () => {
     await loginThroughUi(page);
 
     await expect(page).toHaveURL(/\/assets$/);
-    await expect(page.getByRole('heading', { name: '资产列表' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
     await expect(page.getByText('E2E 管理员')).toBeVisible();
 
     // 登录契约：POST login 提交凭据，me 请求携带内存 access token。
@@ -63,10 +63,10 @@ test.describe('口令登录与内存令牌模型', () => {
     const state = await installApiFixtures(page);
     await page.goto('/login');
     await loginThroughUi(page);
-    await expect(page.getByRole('heading', { name: '资产列表' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 
     await page.reload();
-    await expect(page.getByRole('heading', { name: '资产列表' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
     expect(state.refreshCalls).toBeGreaterThanOrEqual(2);
     await expectNoTokenInWebStorage(page);
   });
@@ -75,9 +75,10 @@ test.describe('口令登录与内存令牌模型', () => {
     const state = await installApiFixtures(page, ADMIN_USER);
     await page.goto('/login');
     await loginThroughUi(page);
-    await expect(page.getByRole('heading', { name: '资产列表' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 
-    await page.getByRole('button', { name: /退\s*出/ }).click();
+    await page.getByRole('button', { name: '用户菜单' }).click();
+    await page.getByRole('menuitem', { name: '退出登录' }).click();
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.getByRole('heading', { name: '登录 JanusGate' })).toBeVisible();
 
@@ -91,6 +92,6 @@ test.describe('口令登录与内存令牌模型', () => {
     await expectNoTokenInWebStorage(page);
 
     await page.goto('/settings');
-    await expect(page).toHaveURL(/\/login$/);
+    await expect(page).toHaveURL(/\/login\?next=%2Fsettings$/);
   });
 });

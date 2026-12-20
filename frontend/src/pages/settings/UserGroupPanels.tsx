@@ -1,4 +1,6 @@
-import { Button, Card, Empty, Form, Input, Modal, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { StatusBadge } from '../../ui';
+import { useConfirm } from '../../hooks/useConfirm';
+import { Button, Card, Empty, Form, Input, Modal, Select, Space, Switch, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -22,6 +24,7 @@ type FormValues = {
 
 export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
   const { api } = useAuth();
+  const { confirmLocal } = useConfirm();
   const messages = useApiMessage();
   const groups = useApiData(() => api.get<ListResponse<UserGroup>>('/api/v1/user-groups/'), []);
   const roles = useApiData(() => api.get<ListResponse<RoleOption>>('/api/v1/roles/'), []);
@@ -48,12 +51,11 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (group: UserGroup) => {
-    Modal.confirm({
+    void confirmLocal({
       title: '确定删除这个用户组？该组上的资产授权将移除；成员账号保留。',
+      description: group.name,
       okText: '删除',
-      okType: 'danger',
-      cancelText: '取消',
-      onOk: async () => {
+      onConfirm: async () => {
         await api.delete(`/api/v1/user-groups/${group.id}`);
         messages.success('已删除');
         groups.reload();
@@ -83,7 +85,7 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
       title: '状态',
       dataIndex: 'enabled',
       render: (enabled: boolean) =>
-        enabled ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>
+        <StatusBadge status={enabled ? 'on' : 'off'} />
     },
     ...(canWrite
       ? [
@@ -122,7 +124,7 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
           组内用户经由组获得绑定角色与资产授权；停用后授权保留但立即无效。
         </Typography.Paragraph>
         {groups.loading ? <LoadingState /> : null}
-        {groups.error ? <ErrorState message={groups.error} onRetry={groups.reload} /> : null}
+        {groups.error ? <ErrorState message={groups.error} requestId={groups.requestId} onRetry={groups.reload} /> : null}
         {!groups.loading && !groups.error && items.length === 0 ? (
           <Empty description="还没有用户组">
             {canWrite ? (
@@ -155,7 +157,7 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
               member_ids: (values.member_ids ?? []).map((id) => Number(id)),
               role_ids: values.role_ids ?? []
             };
-            try {
+            const save = async () => {
               if (editing) {
                 await api.patch(`/api/v1/user-groups/${editing.id}`, payload);
               } else {
@@ -164,6 +166,16 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
               setOpen(false);
               messages.success('已保存');
               groups.reload();
+            };
+            if (editing && ((editing.enabled && !payload.enabled) ||
+              editing.member_ids?.some(id => !payload.member_ids.includes(Number(id))) ||
+              editing.role_ids?.some(id => !payload.role_ids.includes(id)))) {
+              void confirmLocal({ title: '变更用户组权限', description: editing.name,
+                impacts: ['停用用户组、移除成员或角色后，相应权限将立即失效。'], onConfirm: save });
+              return;
+            }
+            try {
+              await save();
             } catch (error) {
               messages.error(getErrorMessage(error));
             }

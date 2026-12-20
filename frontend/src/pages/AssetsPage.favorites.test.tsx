@@ -94,13 +94,14 @@ beforeEach(() => {
 describe('资产收藏', () => {
   it('把星标放在连接视图每一行的最左边，管理视图不放', async () => {
     installFetch({ user: admin, assets: [host] });
+    history.pushState(null, '', '/console/assets');
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: '资产列表' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '资产管理' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '收藏' })).not.toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: '只看收藏' })).not.toBeInTheDocument();
 
-    await userEvent.click(await screen.findByText('连接'));
+    await userEvent.click(await screen.findByRole('radio', { name: '工作台' }));
     const row = (await screen.findByText('生产 SSH 主机')).closest('tr');
     expect(row).not.toBeNull();
     const cells = within(row as HTMLElement).getAllByRole('cell');
@@ -119,9 +120,10 @@ describe('资产收藏', () => {
     const filled = await screen.findByRole('button', { name: '取消收藏' });
     expect(filled.querySelector('.asset-favorite-star--filled')).toBeTruthy();
     expect(calls.some((call) => call.method === 'PUT' && call.url.endsWith('/api/v1/assets/1/favorite'))).toBe(true);
-    expect(window.location.pathname).toBe('/assets');
-    expect(screen.queryByRole('heading', { name: 'Workflow/JIT 申请审批' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '连接' })).toHaveAttribute('href', '/workflow');
+    expect(window.location.pathname).toBe('/workspace/assets');
+    expect(screen.queryByRole('heading', { name: '我的申请' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '连接' })).toBeNull();
+    expect(screen.getByText('未授予申请权限')).toBeVisible();
   });
 
   it('接口失败时恢复星标并提示操作失败', async () => {

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../auth/AuthContext';
 import { LoginPage } from './LoginPage';
 
-const RATE_LIMIT_COPY = '尝试过于频繁，请稍后再试';
+const RATE_LIMIT_COPY = '登录尝试过于频繁，请稍后再试。';
 
 function renderLogin() {
   return render(
@@ -101,7 +101,7 @@ describe('LoginPage rate limit copy', () => {
     await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'alice');
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.type(await screen.findByLabelText('6 位 TOTP 验证码'), '123456');
+    await userEvent.type(await screen.findByLabelText('动态验证码'), '123456');
     const button = screen.getByRole('button', { name: '验证并登录' });
     await userEvent.click(button);
 
@@ -134,7 +134,7 @@ describe('LoginPage rate limit copy', () => {
     await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'alice');
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.click(await screen.findByRole('button', { name: '验证' }));
+    await userEvent.click(await screen.findByRole('button', { name: '开始验证' }));
 
     expect(await screen.findByText(RATE_LIMIT_COPY)).toBeInTheDocument();
     expect(screen.queryByText('无法登录')).not.toBeInTheDocument();
@@ -168,7 +168,10 @@ describe('LoginPage rate limit copy', () => {
     await userEvent.type(screen.getByLabelText('用户名 / 邮箱'), 'alice');
     await userEvent.type(screen.getByLabelText('密码'), 'password');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    const apply = await screen.findByRole('button', { name: '申请登录' });
+    const apply = await screen.findByRole('button', { name: '提交登录复核申请' });
+    const password = screen.getByLabelText('请重新输入密码以提交申请');
+    expect(password).toHaveValue('');
+    await userEvent.type(password, 'new-password');
     await userEvent.click(apply);
 
     expect(await screen.findByText(RATE_LIMIT_COPY)).toBeInTheDocument();

@@ -27,7 +27,7 @@ export function AssetManagePanel() {
     <div className="jg-asset-layout">
       <Card className="jg-asset-tree" title="树">
         {nodesQuery.loading ? <LoadingState /> : null}
-        {nodesQuery.error ? <ErrorState message={nodesQuery.error} onRetry={nodesQuery.reload} /> : null}
+        {nodesQuery.error ? <ErrorState message={nodesQuery.error} requestId={nodesQuery.requestId} onRetry={nodesQuery.reload} /> : null}
         {!nodesQuery.loading && nodes.length === 0 ? (
           <Empty
             description="还没有节点"
