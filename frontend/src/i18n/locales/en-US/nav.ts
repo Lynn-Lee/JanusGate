@@ -1,4 +1,8 @@
 export default {
+  'nav.menu.home': "Home",
+  'nav.menu.overview': "Overview",
+  'nav.menu.platforms': "Platforms",
+  'nav.menu.users': "Users & Roles",
   'nav.space.workspace': "Workspace",
   'nav.space.console': "Console",
   'nav.space.switch': "Switch space",

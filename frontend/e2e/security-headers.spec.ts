@@ -16,7 +16,7 @@ test.describe('C-7 安全头/CSP 下的静态资源加载', () => {
     page.on('pageerror', (error) => pageErrors.push(String(error)));
 
     await installApiFixtures(page);
-    const response = await page.goto('/login');
+    const response = await page.goto('/login?next=%2Fassets');
     expect(response?.status()).toBe(200);
     const headers = response!.headers();
     expect(headers['x-content-type-options']).toBe('nosniff');
@@ -62,7 +62,7 @@ test.describe('C-7 安全头/CSP 下的静态资源加载', () => {
       }
     });
 
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await expect(page.getByRole('heading', { name: '登录 JanusGate' })).toBeVisible();
     expect(assetFailures).toEqual([]);
 

@@ -1,5 +1,5 @@
 import {
-  ApartmentOutlined, CloudServerOutlined, CodeOutlined, DesktopOutlined,
+  ApartmentOutlined, AppstoreOutlined, CloudServerOutlined, CodeOutlined, DesktopOutlined,
   FileProtectOutlined, KeyOutlined, ProjectOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined, VideoCameraOutlined
 } from '@ant-design/icons';
 import { Tooltip } from 'antd';
@@ -7,6 +7,8 @@ import { Link } from 'react-router-dom';
 import { CopyId } from './CopyId';
 
 export type EntityKind =
+  | 'platform'
+  | 'role'
   | 'asset'
   | 'account'
   | 'user'
@@ -38,6 +40,7 @@ export interface EntityRefProps {
 }
 
 const icons = {
+  platform: AppstoreOutlined, role: SafetyCertificateOutlined,
   asset: CloudServerOutlined, account: KeyOutlined, user: UserOutlined, user_group: TeamOutlined,
   session: DesktopOutlined, request: FileProtectOutlined, grant: KeyOutlined, job: CodeOutlined,
   recording: VideoCameraOutlined, ca: SafetyCertificateOutlined, cert: SafetyCertificateOutlined,

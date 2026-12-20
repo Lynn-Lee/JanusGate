@@ -38,6 +38,7 @@ import pyotp
 import pytest
 from alembic.config import Config
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import select, text
@@ -49,6 +50,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from alembic import command
+from app.api.admin_users import AdminUserUpdate, delete_user, update_user
 from app.api.audits.chain_verification import verify_tenant_chain
 from app.api.audits.schemas import AuditEvent, AuditEventCreate, SiemDeliveryStatus
 from app.api.audits.service import (
@@ -264,6 +266,39 @@ def _fresh_totp_code(secret: str) -> str:
     if remaining < 2:
         time.sleep(remaining + 0.1)
     return totp.now()
+
+
+async def test_real_pg_superusers_cannot_remove_each_other_concurrently(real_env: SimpleNamespace) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    tenant = f"tenant-{suffix}"
+    first, second = [
+        await _add_user(real_env.factory, username=f"{name}-{suffix}", tenant_id=tenant)
+        for name in ("first", "second")
+    ]
+    barrier = asyncio.Barrier(2)
+
+    async def remove(actor_id: int, target_id: int, disable: bool) -> str:
+        actor = {"id": actor_id, "tenant_id": tenant, "permissions": ["users:manage"]}
+        async with real_env.factory() as db:
+            await db.connection()
+            await barrier.wait()
+            try:
+                if disable:
+                    await update_user(target_id, AdminUserUpdate(is_active=False), db, actor)
+                else:
+                    await delete_user(target_id, db, actor)
+            except HTTPException as exc:
+                assert exc.status_code == 400
+                return str(exc.detail)
+            return "ok"
+
+    results = await asyncio.gather(remove(first, second, True), remove(second, first, False))
+    assert sorted(results) == ["LAST_SUPER_ADMIN", "ok"]
+    async with real_env.factory() as db:
+        remaining = await db.scalars(select(User.id).where(
+            User.tenant_id == tenant, User.is_superuser.is_(True), User.is_active.is_(True)
+        ))
+        assert len(remaining.all()) == 1
 
 
 async def test_real_redis_refresh_concurrent_reuse_issues_once_and_revokes_family(

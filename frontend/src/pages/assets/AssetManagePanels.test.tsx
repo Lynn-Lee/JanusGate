@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 import { App as AntApp } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -55,6 +56,13 @@ function installFetch(options: { failAssetPatch?: boolean; failNodeDelete?: bool
     if (url.endsWith('/api/v1/auth/me')) {
       return Response.json({ id: 1, username: 'admin', is_superuser: true });
     }
+    if (url.startsWith('/api/v1/admin/assets/')) {
+      const items = nodeAssets.items.map(a => ({ ...a, platform_id: 1, asset_type: 'host', labels: [], port: 22,
+        username: '', description: '', is_active: true, created_at: '2026-12-20T00:00:00Z' }));
+      return Response.json(url.includes('?') ? { items: url.includes('node_id=n-1') ? items : [], total: 3 } :
+        items.find(a => url.endsWith('/' + a.id)));
+    }
+    if (url.endsWith('/assets/platforms')) return Response.json([{ id: 1, name: 'Linux', asset_type: 'host', is_active: true }]);
     if (url.includes('/api/v1/asset-nodes/ungrouped-assets')) return Response.json(ungroupedAssets);
     if (url.includes('/hang-impact')) return Response.json({ lost: [] });
     if (url.includes('/ungroup-impact')) return Response.json({ lost: [{ subject_id: '2', asset_id: '5', asset_name: '核心主机' }] });
@@ -88,14 +96,14 @@ function renderPanel() {
   render(
     <AuthProvider>
       <AntApp>
-        <AssetManagePanel />
+        <MemoryRouter><AssetManagePanel /></MemoryRouter>
       </AntApp>
     </AuthProvider>
   );
 }
 
 async function selectNode(name: string) {
-  await userEvent.click(await screen.findByText(name, { selector: '.ant-tree-title' }));
+  await userEvent.click(await screen.findByText(name, { selector: '.ant-tree-title span' }));
 }
 
 async function confirmDialog(title: string) {
@@ -272,7 +280,8 @@ describe('DirectAssetsTab', () => {
     renderPanel();
     await selectNode('生产节点');
     const row = (await screen.findByText('核心主机')).closest('tr') as HTMLElement;
-    await userEvent.click(within(row).getByRole('button', { name: '移出' }));
+    await userEvent.click(within(row).getByRole('button', { name: '更多操作' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: '移出' }));
     const confirm = await confirmDialog('移出');
     expect(within(confirm).getByText('2 将无法连接 核心主机')).toBeInTheDocument();
     await userEvent.type(within(confirm).getByLabelText('操作理由'), '资源调整');
@@ -291,12 +300,13 @@ describe('DirectAssetsTab', () => {
     await selectNode('生产节点');
     const row = (await screen.findByText('直连主机')).closest('tr') as HTMLElement;
     await userEvent.click(within(row).getByRole('button', { name: '编辑' }));
+    await screen.findByText('编辑资产');
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('编辑资产')).toBeInTheDocument();
     fireEvent.mouseDown(within(dialog).getByRole('combobox', { name: '所属网域' }));
     const option = await screen.findByText('生产网域', { selector: '.ant-select-item-option-content' });
     fireEvent.click(option);
-    await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => {
       const patch = calls.find((call) => call.url.endsWith('/api/v1/assets/6') && call.method === 'PATCH');
       expect(patch).toBeTruthy();
@@ -311,8 +321,9 @@ describe('DirectAssetsTab', () => {
     await selectNode('生产节点');
     const row = (await screen.findByText('直连主机')).closest('tr') as HTMLElement;
     await userEvent.click(within(row).getByRole('button', { name: '编辑' }));
+    await screen.findByText('编辑资产');
     const dialog = await screen.findByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
     expect(await screen.findByText('资产更新失败')).toBeInTheDocument();
     expect(screen.getByText('编辑资产')).toBeInTheDocument();
   });
@@ -323,7 +334,8 @@ describe('DirectAssetsTab', () => {
     renderPanel();
     await selectNode('生产节点');
     const row = (await screen.findByText('核心主机')).closest('tr') as HTMLElement;
-    await userEvent.click(within(row).getByRole('button', { name: '谁能连' }));
+    await userEvent.click(within(row).getByRole('button', { name: '更多操作' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: '谁能连' }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.includes('/api/v1/asset-permissions/by-asset/5') && call.method === 'GET')).toBe(true);
     });
@@ -384,8 +396,7 @@ describe('WhoCanConnectTab / AddGrantModal', () => {
     await userEvent.click(await screen.findByRole('button', { name: /添\s*加/ }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('谁能连接')).toBeInTheDocument();
-    // 主体 Select 在前，UserSelect（用户）在后且不转发 id，按序取第二个 combobox。
-    fireEvent.mouseDown(within(dialog).getAllByRole('combobox')[1]);
+    fireEvent.mouseDown(within(dialog).getByRole('combobox', { name: '用户' }));
     const option = await screen.findByText('alice（爱丽丝）', { selector: '.ant-select-item-option-content' });
     fireEvent.click(option);
     await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
@@ -398,7 +409,8 @@ describe('WhoCanConnectTab / AddGrantModal', () => {
     // 聚焦资产后走 by-asset 授权路径，主体切换为用户组（只列启用组）。
     await userEvent.click(screen.getByRole('tab', { name: '直属资产' }));
     const row = (await screen.findByText('核心主机')).closest('tr') as HTMLElement;
-    await userEvent.click(within(row).getByRole('button', { name: '谁能连' }));
+    await userEvent.click(within(row).getByRole('button', { name: '更多操作' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: '谁能连' }));
     await userEvent.click(await screen.findByRole('button', { name: /添\s*加/ }));
     const assetDialog = await screen.findByRole('dialog');
     fireEvent.mouseDown(within(assetDialog).getByRole('combobox', { name: '主体' }));

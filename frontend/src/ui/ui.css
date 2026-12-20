@@ -79,9 +79,9 @@ time.jg-tabular { white-space: nowrap; color: var(--jg-text-secondary); }
 .jg-empty > span:first-child { display: grid; place-items: center; background: var(--jg-bg-subtle); border-radius: 50%; width: 40px; height: 40px; font-size: 20px; }
 .jg-empty strong { font: 600 15px/22px var(--jg-font-sans); color: var(--jg-text-primary); }
 .jg-empty > div { font-size: 13px; max-width: 400px; color: var(--jg-text-secondary); }
-.jg-skeleton-table > div { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 16px; height: 40px; align-items: center; }
+.jg-skeleton-table > div { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 16px; height: 40px; align-items: center; }
 .jg-skeleton-table > div:first-child { background: var(--jg-bg-subtle); }
-.jg-skeleton-table .ant-skeleton-input { min-width: 0; }
+.jg-skeleton-table .ant-skeleton .ant-skeleton-input { min-width: 0; }
 .jg-table-tools { margin-bottom: 12px; }
 .jg-table-tools .ant-input-search { max-width: 280px; }
 .jg-table-tools .ant-select { min-width: 160px; }

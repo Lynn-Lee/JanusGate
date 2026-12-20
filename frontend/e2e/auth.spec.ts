@@ -23,7 +23,7 @@ test.describe('口令登录与内存令牌模型', () => {
 
   test('口令登录成功进入资产页，access 仅在内存且请求携带 Bearer', async ({ page }) => {
     const state = await installApiFixtures(page);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
 
     await expect(page).toHaveURL(/\/assets$/);
@@ -61,7 +61,7 @@ test.describe('口令登录与内存令牌模型', () => {
 
   test('刷新页面经 HttpOnly cookie 恢复会话，不依赖 Web Storage', async ({ page }) => {
     const state = await installApiFixtures(page);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
     await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 
@@ -73,7 +73,7 @@ test.describe('口令登录与内存令牌模型', () => {
 
   test('登出吊销会话并清 cookie，回到登录页后受保护路由再次重定向', async ({ page }) => {
     const state = await installApiFixtures(page, ADMIN_USER);
-    await page.goto('/login');
+    await page.goto('/login?next=%2Fassets');
     await loginThroughUi(page);
     await expect(page.getByRole('heading', { name: '我的资产' })).toBeVisible();
 

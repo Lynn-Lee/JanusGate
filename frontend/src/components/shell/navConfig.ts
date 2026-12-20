@@ -1,11 +1,12 @@
 import {
   ApartmentOutlined, AuditOutlined, CheckCircleOutlined, CloudServerOutlined, ClusterOutlined, CodeOutlined,
   DesktopOutlined, FileProtectOutlined, FundProjectionScreenOutlined, KeyOutlined, SafetyCertificateOutlined,
-  SettingOutlined, UserOutlined
+  SettingOutlined, UserOutlined, AppstoreOutlined, TeamOutlined, HomeOutlined, DashboardOutlined
 } from '@ant-design/icons';
 import type { UserMe } from '../../auth/AuthContext';
 
 export const legacyRoutes: Record<string, string> = {
+  '/users': '/console/users', '/platforms': '/console/platforms',
   '/assets': '/workspace/assets', '/workflow': '/workspace/requests', '/sessions': '/workspace/sessions',
   '/accounts': '/console/accounts', '/tenancy': '/console/tenancy', '/ssh-ca': '/console/ssh-ca',
   '/audits': '/console/audits', '/jobs': '/console/jobs', '/settings': '/console/settings'
@@ -14,8 +15,16 @@ export const legacyRoutes: Record<string, string> = {
 const consoleMenus = new Set(['accounts', 'workflows', 'tenancy', 'audits', 'settings', 'rbac']);
 
 export function canAccessConsole(user: UserMe | null, permissions: string[]) {
-  return !!user && (user.is_superuser || permissions.includes('admin') ||
+  return !!user && (user.is_superuser || permissions.includes('admin') || permissions.includes('users:manage') ||
+    (permissions.includes('assets:write') && user.menu_permissions?.includes('assets')) ||
     (user.menu_permissions ?? []).some(key => consoleMenus.has(key)));
+}
+
+function inventory(has: (menu: string) => boolean, admin: boolean) {
+  return [
+    ['inventory', 'manage', '/console/assets', ClusterOutlined, has('assets') && admin],
+    ['inventory', 'platforms', '/console/platforms', AppstoreOutlined, has('assets') && admin]
+  ] as const;
 }
 
 export function navigation(user: UserMe, permissions: string[]) {
@@ -23,13 +32,15 @@ export function navigation(user: UserMe, permissions: string[]) {
   const admin = user.is_superuser || permissions.includes('admin');
   const has = (key: string) => menus.includes(key);
   const workspace = [
+    ['overview', 'home', '/workspace/home', HomeOutlined, true],
     ['access', 'assets', '/workspace/assets', CloudServerOutlined, has('assets')],
     ['access', 'requests', '/workspace/requests', FileProtectOutlined, has('workflows')],
     ['access', 'sessions', '/workspace/sessions', DesktopOutlined, has('sessions')],
     ['personal', 'profile', '/workspace/profile', UserOutlined, true]
   ] as const;
   const consoleItems = [
-    ['inventory', 'manage', '/console/assets', ClusterOutlined, has('assets') && admin],
+    ['overview', 'overview', '/console/overview', DashboardOutlined, true],
+    ...inventory(has, admin || permissions.includes('assets:write')),
     ['inventory', 'accounts', '/console/accounts', KeyOutlined, has('accounts')],
     ['inventory', 'ca', '/console/ssh-ca', SafetyCertificateOutlined, has('settings')],
     ['governance', 'approvals', '/console/approvals', CheckCircleOutlined, has('workflows')],
@@ -38,12 +49,14 @@ export function navigation(user: UserMe, permissions: string[]) {
     ['governance', 'jobs', '/console/jobs', CodeOutlined, has('workflows')],
     ['compliance', 'audits', '/console/audits', AuditOutlined, has('audits')],
     ['administration', 'tenancy', '/console/tenancy', ApartmentOutlined, has('tenancy')],
+    ['administration', 'users', '/console/users', TeamOutlined, admin || has('rbac') || permissions.includes('users:manage')],
     ['administration', 'settings', '/console/settings', SettingOutlined, has('settings') || has('rbac')]
   ] as const;
   const allowed = canAccessConsole(user, permissions) ? consoleItems.filter(item => item[4]) : [];
-  const landing = ['manage', 'approvals', 'audits', 'settings'].map(key => allowed.find(item => item[1] === key)).find(Boolean);
+  const landing = ['overview', 'manage', 'approvals', 'audits', 'settings'].map(key => allowed.find(item => item[1] === key)).find(Boolean);
   return {
     workspace: workspace.filter(item => item[4]),
+    workspaceHome: '/workspace/home',
     console: allowed,
     consoleHome: landing?.[2] ?? allowed[0]?.[2]
   };

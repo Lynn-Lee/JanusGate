@@ -7,6 +7,7 @@ from fastapi.routing import APIRoute
 
 from app.api.accounts import router as accounts_router
 from app.api.acl import router as acl_router
+from app.api.admin_assets import router as admin_assets_router
 from app.api.admin_users import router as admin_users_router
 from app.api.assets import router as assets_router
 from app.api.audits.routes import router as audits_router
@@ -47,6 +48,9 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/data-masking-rules/"),
     ("GET", "/data-masking-rules/{rule_id}"),
     ("GET", "/admin/users/"),
+    ("GET", "/admin/assets/"),
+    ("GET", "/admin/assets/{asset_id}"),
+    ("GET", "/assets/{asset_id}/connectable-accounts"),
     ("GET", "/accounts/{account_id}/rotations"),
     ("GET", "/accounts/{account_id}/backups"),
     ("GET", "/assets/"),
@@ -139,6 +143,7 @@ GET_ROUTE_ROUTING_INVENTORY = (
 ROUTERS_WITH_GET_ROUTES = [
     accounts_router,
     acl_router,
+    admin_assets_router,
     admin_users_router,
     assets_router,
     audits_router,
@@ -231,7 +236,12 @@ def test_create_database_engines_uses_configured_read_replica() -> None:
 
 
 def test_asset_read_routes_use_read_database_dependency() -> None:
+    for path in ("/admin/assets/", "/admin/assets/{asset_id}"):
+        dependencies = _route_dependency_calls(router=admin_assets_router, method="GET", path=path)
+        assert get_read_db in dependencies
+        assert get_db not in dependencies
     read_routes = [
+        ("GET", "/assets/{asset_id}/connectable-accounts"),
         ("GET", "/assets/"),
         ("GET", "/assets/platforms"),
         ("GET", "/assets/{asset_id}/k8s/pods"),
@@ -249,6 +259,8 @@ def test_asset_write_routes_keep_writer_database_dependency() -> None:
         ("POST", "/assets/"),
         ("DELETE", "/assets/{asset_id}"),
         ("POST", "/assets/platforms"),
+        ("PATCH", "/assets/platforms/{platform_id}"),
+        ("DELETE", "/assets/platforms/{platform_id}"),
     ]
 
     for method, path in write_routes:

@@ -105,7 +105,7 @@ describe('AppShell', () => {
     renderShell();
 
     await screen.findByText('管理员');
-    await waitFor(() => expect(window.location.pathname).toBe('/console/audits'));
+    await waitFor(() => expect(window.location.pathname).toBe('/console/overview'));
     expect(screen.getByRole('menuitem', { name: /审计日志/ })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /系统设置/ })).not.toBeInTheDocument();
   });
@@ -117,7 +117,7 @@ it('remembers desktop collapse and switches space from the compact navigation', 
   await userEvent.click(await screen.findByRole('button', { name: '折叠侧边栏' }));
   expect(localStorage.getItem('jg.siderCollapsed')).toBe('true');
   await userEvent.click(screen.getByRole('button', { name: '切换至控制台' }));
-  await waitFor(() => expect(location.pathname).toBe('/console/assets'));
+  await waitFor(() => expect(location.pathname).toBe('/console/overview'));
   expect(localStorage.getItem('jg.lastSpace')).toBe('console');
   await userEvent.click(screen.getByRole('button', { name: '展开侧边栏' }));
   expect(localStorage.getItem('jg.siderCollapsed')).toBe('false');

@@ -9,9 +9,9 @@ test.describe('管理设置页关键视图', () => {
     const state = await installApiFixtures(page);
     await page.goto('/login');
     await loginThroughUi(page);
-    await expect(page).toHaveURL(/\/assets$/);
+    await expect(page).toHaveURL(/\/workspace\/home$/);
 
-    await page.getByRole('radiogroup').getByText('控制台', { exact: true }).click();
+    await page.getByRole('radiogroup', { name: '切换空间' }).getByText('控制台', { exact: true }).click();
     await page.getByRole('menuitem', { name: '系统设置' }).click();
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole('heading', { name: '系统设置' })).toBeVisible();

@@ -9,7 +9,7 @@ test.describe('组织切换（E-5d）', () => {
     const state = await installApiFixtures(page, ORG_USER);
     await page.goto('/login');
     await loginThroughUi(page);
-    await expect(page).toHaveURL(/\/assets$/);
+    await expect(page).toHaveURL(/\/workspace\/home$/);
 
     const switcher = page.getByRole('combobox', { name: '切换当前组织' });
     await expect(switcher).toBeAttached();
@@ -45,7 +45,7 @@ test.describe('组织切换（E-5d）', () => {
     await installApiFixtures(page, ADMIN_USER);
     await page.goto('/login');
     await loginThroughUi(page);
-    await expect(page).toHaveURL(/\/assets$/);
+    await expect(page).toHaveURL(/\/workspace\/home$/);
     await expect(page.getByRole('combobox', { name: '切换当前组织' })).toHaveCount(0);
   });
 });

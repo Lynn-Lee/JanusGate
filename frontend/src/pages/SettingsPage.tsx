@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { PageHeader } from '../ui';
 import { useI18n } from '../i18n';
@@ -167,6 +168,7 @@ export function SettingsPage() {
         </div>
         {showAdminUsers ? (
           <div id="settings-admins" className="jg-settings-section">
+            <Link to="/console/users">{t('console.users.open')}</Link>
             <AdminUserPanels />
           </div>
         ) : null}

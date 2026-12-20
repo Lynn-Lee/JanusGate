@@ -38,13 +38,13 @@ function Shell({ user }: { user: UserMe }) {
   const space = target === '/console' || target.startsWith('/console/') ? 'console' : 'workspace';
   const current = nav[space].find(item => item[2] === target);
   const denied = space === 'console' && !nav.consoleHome;
-  const noBusinessMenu = nav.workspace.length === 1 && !nav.consoleHome;
-  const workspaceHome = nav.workspace[0][2];
+  const noBusinessMenu = !(user.menu_permissions ?? []).length && !user.permissions?.includes('users:manage');
+  const workspaceHome = nav.workspaceHome;
   const remembered = localStorage.getItem('jg.lastSpace') === 'console' && nav.consoleHome;
   const home = space === 'console' ? nav.consoleHome ?? workspaceHome
     : target.startsWith('/workspace/') ? workspaceHome : remembered || workspaceHome;
-  const showEmpty = noBusinessMenu && target !== '/workspace/profile';
-  const destination = showEmpty ? '/workspace/assets' : current ? target : home;
+  const showEmpty = noBusinessMenu && target === workspaceHome;
+  const destination = current ? target : home;
 
   const activePath = current?.[2];
   useEffect(() => {

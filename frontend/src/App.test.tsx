@@ -35,7 +35,7 @@ function mockFetch() {
     if (url.endsWith('/api/v1/auth/me')) {
       return Response.json(adminMe());
     }
-    if (url.endsWith('/api/v1/assets/')) {
+    if (url.split('?')[0].endsWith('/api/v1/assets/')) {
       return Response.json([{ id: 1, name: '堡垒机资产', address: '10.0.0.10', platform_id: 1, port: 22, username: 'root', is_active: true, description: '核心主机', created_at: '2026-07-01T00:00:00Z' }]);
     }
     if (url.endsWith('/api/v1/assets/platforms')) {
@@ -129,7 +129,7 @@ describe('JanusGate console app', () => {
       if (url.endsWith('/api/v1/auth/me')) {
         return Response.json(adminMe({ totp_enabled: true }));
       }
-      if (url.endsWith('/api/v1/assets/')) {
+      if (url.split('?')[0].endsWith('/api/v1/assets/')) {
         return Response.json([{ id: 1, name: 'MFA 资产', address: '10.0.0.11', platform_id: 1, port: 22, username: 'root', is_active: true, description: '二步登录后可见', created_at: '2026-07-01T00:00:00Z' }]);
       }
       if (url.endsWith('/api/v1/assets/platforms')) {
@@ -141,7 +141,7 @@ describe('JanusGate console app', () => {
       return Response.json({ detail: `Unhandled ${method} ${url}` }, { status: 404 });
     });
     vi.stubGlobal('fetch', fetchMock);
-    history.pushState(null, '', '/login');
+    history.pushState(null, '', '/login?next=%2Fassets');
 
     render(<App />);
 
@@ -234,7 +234,7 @@ describe('JanusGate console app', () => {
     await waitFor(() => expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument());
     expect(await screen.findByRole('menuitem', { name: /资产/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: '控制台' }));
-    expect(localStorage.getItem('jg.lastSpace')).toBe('console');
+    await waitFor(() => expect(localStorage.getItem('jg.lastSpace')).toBe('console'));
     expect(screen.getByRole('menuitem', { name: /账号与凭据/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /会话/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /工单审批中心/ })).toBeInTheDocument();
@@ -283,9 +283,9 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     expect(screen.queryByRole('menuitem', { name: /系统设置/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /审计日志/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /多租户/ })).not.toBeInTheDocument();
-    // 直接访问未授权路由：重定向到首个允许路由 /assets。
-    await waitFor(() => expect(screen.getByRole('heading', { name: '我的资产' })).toBeInTheDocument());
-    expect(window.location.pathname).toBe('/workspace/assets');
+    // 无控制台权限时回到工作台首页。
+    expect(await screen.findByRole('heading', { name: /好，普通用户/ })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/workspace/home');
   });
 
   it('auditor sees audits/sessions and lands on the first allowed route', async () => {
@@ -305,13 +305,13 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     render(<App />);
 
     await waitFor(() => expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument());
-    await waitFor(() => expect(window.location.pathname).toBe('/workspace/sessions'));
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/home'));
     await userEvent.click(screen.getByRole('radio', { name: '控制台' }));
     expect(await screen.findByRole('menuitem', { name: /审计日志/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /会话/ })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /资产/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /系统设置/ })).not.toBeInTheDocument();
-    await waitFor(() => expect(window.location.pathname).toBe('/console/audits'));
+    await waitFor(() => expect(window.location.pathname).toBe('/console/overview'));
   });
 
   it('org_admin with rbac menu reaches settings but not ssh-ca', async () => {
@@ -333,7 +333,7 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     await waitFor(() => expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument());
     expect(await screen.findByRole('menuitem', { name: /系统设置/ })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /SSH 证书管理/ })).not.toBeInTheDocument();
-    await waitFor(() => expect(window.location.pathname).toBe('/console/approvals'));
+    await waitFor(() => expect(window.location.pathname).toBe('/console/overview'));
   });
 
   it('shows an explicit no-permission state when no menus are granted', async () => {
@@ -354,7 +354,7 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
 
     expect(await screen.findByText('没有可访问的功能')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '退出登录' })).toBeInTheDocument();
-    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2);
     expect(screen.getByRole('link', { name: '个人安全与偏好' })).toBeInTheDocument();
   });
 });
@@ -369,8 +369,8 @@ it('downgrades a direct console link without mounting admin content', async () =
   localStorage.setItem('jg.locale', 'zh-CN');
   history.pushState(null, '', '/console/audits');
   render(<App />);
-  expect(await screen.findByRole('heading', { name: '我的资产' })).toBeVisible();
-  expect(location.pathname).toBe('/workspace/assets');
+  expect(await screen.findByRole('heading', { name: /好，管理员/ })).toBeVisible();
+  expect(location.pathname).toBe('/workspace/home');
   expect(screen.queryByText('控制台')).toBeNull();
   expect(fetcher.mock.calls.some(([url]) => String(url).includes('/audits/'))).toBe(false);
 });

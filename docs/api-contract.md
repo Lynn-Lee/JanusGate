@@ -2,7 +2,7 @@
 
 > 面向 #t36 前端控制台、#t38 E2E smoke 和 #t41 QA 门禁。本文件记录当前后端稳定契约，后续新增 API 默认沿用。
 
-更新时间：2026-07-06
+更新时间：2026-12-20
 范围：已实现 API 的联调契约。机器可读的完整路径和请求体以 `docs/site/openapi.json` 为准。本文后面的章节按功能补充错误码和安全约束。
 
 ## 基础约定
@@ -56,6 +56,7 @@
 
 - Auth：`/api/v1/auth/*`，登录、2FA、refresh、当前用户、密码/API key。
 - Assets：`/api/v1/assets/*`，资产、平台、受控连接测试，以及当前用户的资产收藏。
+- Wave 2A 新增管理端资产、平台更新与删除、本地用户写入及连接账号摘要接口。请求字段、权限和冲突码见[管理与连接接口](site/api.md)。`/api/v1/auth/me` 补充 tenant_id，用于隔离本地访问记录。
 - Accounts：`/api/v1/accounts/*`，Phase 4 资产账号托管与 Vault secret 引用。
 - Sessions：`/api/v1/sessions/*`，会话创建/关闭，JIT grant 绑定。
 - Workflow/JIT：`/api/v1/workflows/*`，申请、提交、审批、拒绝、撤销、active grant。
@@ -2270,7 +2271,7 @@ metadata，不记录 token 或 secret 明文。
 | GET | `/api/v1/audits/login-sessions` | `audit:read` 或 `admin`。只列当前租户、本次进程登记过的会话，按签发时间倒序，`limit`（默认 50，最大 200）和 `offset` 分页。`current` 标出调用者自己的 `sid`。Redis 不可用时 503「暂时无法访问登录会话」 |
 | POST | `/api/v1/audits/login-sessions/{sid}/revoke` | 仅 `admin`。其它租户或不存在为 404，不写吊销键。同租户 204，access 与 refresh 立即失效。可以踢自己的当前会话 |
 | POST | `/api/v1/auth/security-keys/login/options`、`login` | 只接受 `mfa_method=security_key` 的一次性 MFA 令牌。`/login` 在校验断言之前按待验证用户和 IP 限流；`/login/options` 不限流。失败统一「无法登录」。不能用 `/auth/login/2fa` 代替。成功时同样登记登录会话。Redis 不可用时 `/login` 为 503「暂时无法登录」 |
-| GET | `/api/v1/admin/users/` | 仅 `admin`。只列当前租户，跨租户不可见。`limit` 默认 50、最大 200，`offset` 默认 0。`q` 按用户名、显示名、邮箱模糊匹配（`ILIKE`，`%` 与 `_` 按字面量）。按用户名再按 id 排序。每项只有 `id`、`username`、`display_name`、`email`、归一后的 `auth_type`（去首尾空白、转小写，空为 `local`）、`is_active`、`security_key_count`、`mfa_method`、`mfa_method_after_security_key_clear`，以及列表的 `total` / `limit` / `offset`。`mfa_method` 与密码登录 `POST /api/v1/auth/login` 的选择一致：安全密钥 > TOTP > 短信 > 邮件；没有则为 `null`。清除安全密钥后的方式不再看安全密钥，按同一顺序取剩下的，没有则为 `null`。这两个值由 `app.services.mfa_method` 计算，不由前端重算。不返回口令哈希、公钥、TOTP 秘钥、手机号。不写审计。OIDC / OAuth2 登录只会走到安全密钥和 TOTP，不会回落到短信或邮件；列表不以那条链为准 |
+| GET | `/api/v1/admin/users/` | 需 `users:manage`。支持 auth_type 和 is_active 过滤。只列当前租户，跨租户不可见。`limit` 默认 50、最大 200，`offset` 默认 0。`q` 按用户名、显示名、邮箱模糊匹配（`ILIKE`，`%` 与 `_` 按字面量）。按用户名再按 id 排序。每项只有 `id`、`username`、`display_name`、`email`、归一后的 `auth_type`（去首尾空白、转小写，空为 `local`）、`is_active`、`security_key_count`、`mfa_method`、`mfa_method_after_security_key_clear`，以及列表的 `total` / `limit` / `offset`。`mfa_method` 与密码登录 `POST /api/v1/auth/login` 的选择一致：安全密钥 > TOTP > 短信 > 邮件；没有则为 `null`。清除安全密钥后的方式不再看安全密钥，按同一顺序取剩下的，没有则为 `null`。这两个值由 `app.services.mfa_method` 计算，不由前端重算。不返回口令哈希、公钥、TOTP 秘钥、手机号。不写审计。OIDC / OAuth2 登录只会走到安全密钥和 TOTP，不会回落到短信或邮件；列表不以那条链为准 |
 | POST | `/api/v1/admin/users/{user_id}/security-keys/clear` | 管理员清除他人全部安全密钥。`confirm: true`。不能清除自己。不撤销会话或 refresh。响应只有清除数量和是否仍有其他 MFA。控制台入口是系统设置「用户」 |
 | POST | `/api/v1/auth/email-mfa/enable`、`disable`、`challenge` | 验证码只存 HMAC 摘要。响应不回显验证码 |
 | POST | `/api/v1/auth/sms-mfa/enable`、`disable`、`challenge` | 与邮件验证码隔离存储。优先级是 TOTP、短信、邮件 |

@@ -54,9 +54,11 @@ async def validate_asset_protocol_binding(
     if asset_type not in ALL_ASSET_TYPES:
         raise ProtocolValidationError("ASSET_TYPE_INVALID")
 
-    platform = await db.get(Platform, platform_id)
+    platform = await db.get(Platform, platform_id, with_for_update=True)
     if platform is None:
         raise ProtocolValidationError("PLATFORM_NOT_FOUND")
+    if not platform.is_active:
+        raise ProtocolValidationError("PLATFORM_DISABLED")
     if platform.asset_type and platform.asset_type != asset_type:
         raise ProtocolValidationError("PLATFORM_ASSET_TYPE_MISMATCH")
 

@@ -145,6 +145,30 @@ async def test_superuser_api_key_gets_admin_permissions_and_admin_route(
 
 
 @pytest.mark.asyncio
+async def test_admin_user_writes_require_login(api, session_factory) -> None:
+    admin = await _seed_user(session_factory, username="root", is_superuser=True)
+    key = _header(await _issue_key(session_factory, admin.id))
+    jwt = _jwt_header(admin)
+    users = "/api/v1/admin/users/"
+    assert api.get(users, headers=key).status_code == 200
+
+    def write(method, path, data=None):
+        denied = api.request(method, path, json=data, headers=key)
+        assert denied.status_code == 403 and "API Key" in denied.json()["detail"]
+        result = api.request(method, path, json=data, headers=jwt)
+        assert result.is_success
+        return result.json()
+
+    created = write("POST", users, {"username": "alice", "password": "Unique-9876!"})
+    path = users + str(created["id"])
+    assert write("PATCH", path, {"display_name": "Alice"})["display_name"] == "Alice"
+    write("POST", path + "/reset-password", {"new_password": "Unique-5432!"})
+    write("POST", path + "/mfa/reset")
+    write("DELETE", path)
+    assert api.get(users, headers=jwt).json()["total"] == 1
+
+
+@pytest.mark.asyncio
 async def test_regular_api_key_is_rejected_on_admin_route(
     api: TestClient,
     session_factory: async_sessionmaker[AsyncSession],

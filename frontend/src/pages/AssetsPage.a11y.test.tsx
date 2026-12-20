@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -43,7 +43,7 @@ function installFetch() {
       if (url.endsWith('/api/v1/assets/platforms')) {
         return Response.json([{ id: 1, name: 'Linux', category: 'host', protocols: '["ssh"]', is_active: true }]);
       }
-      if (url.endsWith('/api/v1/assets/') && method === 'GET') return Response.json([host]);
+      if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') return Response.json([host]);
       if (url.endsWith('/api/v1/asset-nodes/') && method === 'GET') {
         return Response.json({
           items: [{ id: 'node-root', tenant_id: 'default', parent_id: null, name: '根', is_root: true, ancestor_ids: [] }]
@@ -77,11 +77,12 @@ describe('AssetsPage 无障碍基线（E-3b）', () => {
     const connect = within(switcher).getByRole('radio', { name: '工作台' });
     expect(connect).toBeChecked();
     await userEvent.click(manage);
-    expect(manage).toBeChecked();
+    await waitFor(() => expect(manage).toBeChecked());
     expect(connect).not.toBeChecked();
     await userEvent.click(connect);
-    expect(connect).toBeChecked();
+    await waitFor(() => expect(connect).toBeChecked());
     expect(manage).not.toBeChecked();
+    await userEvent.click(screen.getByRole('link', { name: '我的资产' }));
     // 切到连接视图后出现收藏星标（仅图标控件仍有可访问名称）。
     expect(await screen.findByRole('button', { name: '收藏' })).toBeInTheDocument();
   });

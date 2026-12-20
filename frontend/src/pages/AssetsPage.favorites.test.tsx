@@ -68,7 +68,7 @@ function installFetch(options?: {
     if (url.endsWith('/api/v1/auth/me')) return Response.json(currentUser);
     if (url.endsWith('/api/v1/assets/platforms')) return Response.json([platform]);
     if (url.includes('/api/v1/assets/?favorite=true') && method === 'GET') return Response.json(favorites);
-    if (url.endsWith('/api/v1/assets/') && method === 'GET') return Response.json(assets);
+    if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') return Response.json(assets);
     if (url.includes('/favorite') && (method === 'PUT' || method === 'DELETE')) {
       if (options?.failFavorite) {
         return Response.json({ message: '失败' }, { status: 500 });
@@ -102,12 +102,13 @@ describe('资产收藏', () => {
     expect(screen.queryByRole('switch', { name: '只看收藏' })).not.toBeInTheDocument();
 
     await userEvent.click(await screen.findByRole('radio', { name: '工作台' }));
+    await userEvent.click(await screen.findByRole('link', { name: '我的资产' }));
     const row = (await screen.findByText('生产 SSH 主机')).closest('tr');
     expect(row).not.toBeNull();
     const cells = within(row as HTMLElement).getAllByRole('cell');
     const star = within(cells[0]).getByRole('button', { name: '收藏' });
     expect(star.querySelector('.asset-favorite-star--empty')).toBeTruthy();
-    expect(within(row as HTMLElement).getByRole('link', { name: '连接' })).toBeInTheDocument();
+    expect(within(row as HTMLElement).getByRole('button', { name: '连接' })).toBeInTheDocument();
   });
 
   it('点星标只切换收藏，不进入连接', async () => {
@@ -123,6 +124,7 @@ describe('资产收藏', () => {
     expect(window.location.pathname).toBe('/workspace/assets');
     expect(screen.queryByRole('heading', { name: '我的申请' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '连接' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '连接' })).toBeNull();
     expect(screen.getByText('未授予申请权限')).toBeVisible();
   });
 

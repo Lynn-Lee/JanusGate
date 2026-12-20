@@ -1,4 +1,5 @@
 export default {
+  'common.actions.save': "Save",
   'common.actions.confirm': "Confirm",
   'common.actions.cancel': "Cancel",
   'common.actions.retry': "Retry",

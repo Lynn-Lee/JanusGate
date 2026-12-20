@@ -7,7 +7,8 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.typed import record_operate_after_commit
@@ -16,22 +17,34 @@ from app.api.sessions.service import ConnectorDispatchRequest
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import require_permission
+from app.models.account import Account
 from app.models.asset import Asset, Platform
+from app.models.protocol import PlatformProtocolModel
+from app.models.user import User
+from app.models.zone import Zone
 from app.policy.asset_permission import connectable_asset_ids
 from app.policy.asset_tree_ops import list_assets as list_scoped_assets
 from app.policy.asset_tree_ops import list_nodes, list_permissions, nodes_by_id
 from app.policy.schemas import PolicyDecision, PolicyDecisionRequest, ResourceRef, SubjectRef
+from app.protocols.catalog import validate_protocol_for_asset
 from app.protocols.repository import ensure_builtin_protocols, sync_platform_protocols
-from app.protocols.validation import ProtocolValidationError, validate_asset_protocol_binding
+from app.protocols.validation import (
+    ProtocolValidationError,
+    load_json_list,
+    validate_asset_protocol_binding,
+)
 from app.schemas.asset import (
     AssetCreate,
     AssetFavoriteState,
     AssetResponse,
     AssetUpdate,
+    ConnectableAccount,
+    ConnectableAccounts,
     K8sPodListResponse,
     K8sPodResponse,
     PlatformCreate,
     PlatformResponse,
+    PlatformUpdate,
 )
 from app.services.asset import AssetService
 from app.services.asset_favorite import delete_favorite, list_favorite_asset_ids, put_favorite
@@ -68,13 +81,7 @@ async def list_assets(
     ]
 
 
-@router.post("/", response_model=AssetResponse)
-async def create_asset(
-    data: AssetCreate,
-    db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(require_permission("assets:write")),
-) -> AssetResponse:
-    await ensure_builtin_protocols(db)
+async def _check_platform(db: AsyncSession, data: AssetCreate | Asset) -> None:
     try:
         await validate_asset_protocol_binding(
             db, asset_type=data.asset_type, platform_id=data.platform_id
@@ -84,7 +91,22 @@ async def create_asset(
             status_code=400,
             detail=logged_client_error(logger, "asset protocol rejected", exc),
         ) from exc
-    asset = await AssetService.create_asset(db, data.model_dump())
+
+
+@router.post("/", response_model=AssetResponse)
+async def create_asset(
+    data: AssetCreate,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(require_permission("assets:write")),
+) -> AssetResponse:
+    await ensure_builtin_protocols(db)
+    await _check_platform(db, data)
+    scope = actor_scope_from_user(user)
+    if data.zone_id is not None and not await db.scalar(
+        scoped_select(Zone, scope).where(Zone.id == data.zone_id)
+    ):
+        raise HTTPException(400, "ZONE_NOT_FOUND")
+    asset = await AssetService.create_asset(db, {**data.model_dump(), "tenant_id": scope.tenant_id})
     await record_operate_after_commit(
         actor=user,
         action="asset.create",
@@ -110,17 +132,21 @@ async def update_asset(
     """更新资产；zone_id 为空表示直连。不得在此创建网域。"""
 
     payload = data.model_dump(exclude_unset=True)
+    if data.is_active is True:
+        existing = await AssetService.get_asset(db, asset_id)
+        if not existing or existing.tenant_id != actor_scope_from_user(user).tenant_id:
+            raise HTTPException(404, "资产不存在")
+        await _check_platform(db, existing)
     if "zone_id" in payload and payload["zone_id"] is not None:
-        from app.models.zone import Zone
-        from app.tenancy.scope import actor_scope_from_user, scoped_select
-
         actor_scope = actor_scope_from_user(user)
         result = await db.execute(
             scoped_select(Zone, actor_scope).where(Zone.id == payload["zone_id"])
         )
         if result.scalar_one_or_none() is None:
             raise HTTPException(status_code=400, detail="网域不存在")
-    asset = await AssetService.update_asset(db, asset_id, payload)
+    asset = await AssetService.update_asset(
+        db, asset_id, payload, tenant_id=actor_scope_from_user(user).tenant_id
+    )
     if not asset:
         raise HTTPException(404, "资产不存在")
     await record_operate_after_commit(
@@ -144,10 +170,17 @@ async def delete_asset(
     user: dict[str, Any] = Depends(require_permission("assets:write")),
 ) -> dict[str, str]:
     existing = await AssetService.get_asset(db, asset_id)
-    if existing is None:
+    if (
+        existing is None
+        or (existing.tenant_id or "default") != actor_scope_from_user(user).tenant_id
+    ):
         raise HTTPException(404, "资产不存在")
     resource_name = existing.name
-    deleted = await AssetService.delete_asset(db, asset_id)
+    try:
+        deleted = await AssetService.delete_asset(db, asset_id)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "ASSET_IN_USE") from exc
     if not deleted:
         raise HTTPException(404, "资产不存在")
     await record_operate_after_commit(
@@ -210,22 +243,126 @@ async def test_connection(
     return await AssetService.test_connection(address, port)
 
 
+async def _platform_admin(
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(require_permission("assets:write")),
+) -> dict[str, Any]:
+    if not await db.scalar(
+        select(User.is_superuser).where(
+            User.id == int(user["id"]),
+            User.tenant_id == actor_scope_from_user(user).tenant_id,
+            User.is_active.is_(True),
+        )
+    ):
+        raise HTTPException(403, "SUPER_ADMIN_REQUIRED")
+    return user
+
+
 @router.post("/platforms", response_model=PlatformResponse)
 async def create_platform(
     data: PlatformCreate,
     db: AsyncSession = Depends(get_db),
-    _user: dict[str, Any] = Depends(require_permission("assets:write")),
+    user: dict[str, Any] = Depends(_platform_admin),
+) -> PlatformResponse:
+    _validated_protocols(data.asset_type, data.protocols)
+    await ensure_builtin_protocols(db)
+    platform = Platform(**data.model_dump())
+    db.add(platform)
+    return await _save_platform(db, platform, user, "platform.create")
+
+
+def _validated_protocols(asset_type: str, raw: str) -> list[str]:
+    try:
+        protocols = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, "INVALID_PROTOCOLS") from exc
+    if (
+        not isinstance(protocols, list)
+        or not protocols
+        or not all(
+            isinstance(p, str) and validate_protocol_for_asset(asset_type, p)
+            for p in protocols
+        )
+        or len(set(protocols)) != len(protocols)
+    ):
+        raise HTTPException(400, "INVALID_PROTOCOLS")
+    return protocols
+
+
+async def _save_platform(
+    db: AsyncSession, platform: Platform, user: dict[str, Any], action: str
+) -> PlatformResponse:
+    try:
+        await sync_platform_protocols(db, platform)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "PLATFORM_EXISTS") from exc
+    await db.refresh(platform)
+    await record_operate_after_commit(
+        actor=user,
+        action=action,
+        resource_type="platform",
+        resource_id=str(platform.id),
+        message=action,
+        metadata={"resource_name": platform.name},
+    )
+    return _platform_response(platform)
+
+
+@router.patch("/platforms/{platform_id}")
+async def update_platform(
+    platform_id: int,
+    data: PlatformUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(_platform_admin),
 ) -> PlatformResponse:
     await ensure_builtin_protocols(db)
-    payload = data.model_dump()
-    if payload.get("category") and not payload.get("asset_type"):
-        payload["asset_type"] = payload["category"]
-    platform = Platform(**payload)
-    db.add(platform)
+    platform = await db.get(Platform, platform_id, with_for_update=True)
+    if not platform:
+        raise HTTPException(404, "PLATFORM_NOT_FOUND")
+    protocols = _validated_protocols(
+        platform.asset_type, platform.protocols if data.protocols is None else data.protocols
+    )
+    # Order determines the primary protocol. Whitespace-only JSON edits are harmless.
+    disabling = platform.is_active and data.is_active is False
+    if (disabling or protocols != load_json_list(platform.protocols)) and await db.scalar(
+        select(Asset.id).where(Asset.platform_id == platform_id, Asset.is_active.is_(True)).limit(1)
+    ) is not None:
+        raise HTTPException(409, "PLATFORM_IN_USE")
+    for key, value in data.model_dump(exclude_none=True).items():
+        setattr(platform, key, value)
+    return await _save_platform(db, platform, user, "platform.update")
+
+
+@router.delete("/platforms/{platform_id}")
+async def delete_platform(
+    platform_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(_platform_admin),
+) -> dict[str, str]:
+    platform = await db.get(Platform, platform_id, with_for_update=True)
+    if not platform:
+        raise HTTPException(404, "PLATFORM_NOT_FOUND")
+    # The catalog is global, so check references across all tenants without disclosing them.
+    if (
+        await db.scalar(select(Asset.id).where(Asset.platform_id == platform_id).limit(1))
+        is not None
+    ):
+        raise HTTPException(400, "PLATFORM_IN_USE")
+    await db.execute(
+        delete(PlatformProtocolModel).where(PlatformProtocolModel.platform_id == platform_id)
+    )
+    await db.delete(platform)
     await db.commit()
-    await db.refresh(platform)
-    await sync_platform_protocols(db, platform)
-    return _platform_response(platform)
+    await record_operate_after_commit(
+        actor=user,
+        action="platform.delete",
+        resource_type="platform",
+        resource_id=str(platform_id),
+        message="删除平台",
+        metadata={"resource_name": platform.name},
+    )
+    return {"status": "ok"}
 
 
 @router.get("/platforms", response_model=list[PlatformResponse])
@@ -287,7 +424,8 @@ async def list_k8s_pods(
     asset = next((item for item in visible if item.id == asset_id), None)
     if asset is None:
         raise HTTPException(404, "资产不存在")
-    protocol_map = await _connect_protocols_by_asset(db, user, [asset])
+    selected_account = account_id.strip() or asset.username or "default"
+    protocol_map = await _connect_protocols_by_asset(db, user, [asset], account_id=selected_account)
     allowed = {item.lower() for item in protocol_map.get(asset.id, [])}
     if "k8s" not in allowed and "kubernetes" not in allowed:
         raise HTTPException(status_code=403, detail="无法连接")
@@ -301,7 +439,7 @@ async def list_k8s_pods(
         tenant_id=str(user.get("tenant_id") or "default"),
         subject_id=str(user["id"]),
         asset_id=str(asset.id),
-        account_id=account_id.strip() or asset.username or "default",
+        account_id=selected_account,
         protocol="k8s",
     )
     try:
@@ -313,6 +451,50 @@ async def list_k8s_pods(
         items=[K8sPodResponse(name=pod.name, containers=list(pod.containers)) for pod in pods],
         total=len(pods),
     )
+
+
+@router.get("/{asset_id}/connectable-accounts")
+async def connectable_accounts(
+    asset_id: int,
+    db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(require_permission("assets:read")),
+) -> ConnectableAccounts:
+    from app.policy.repository import build_tenant_policy_service
+
+    asset = await _require_visible_asset(db, user, asset_id)
+    platform = await db.get(Platform, asset.platform_id)
+    if not asset.is_active or not platform or not platform.is_active:
+        return ConnectableAccounts(items=[])
+    scope = actor_scope_from_user(user)
+    policy = await build_tenant_policy_service(db, scope)
+    accounts = await db.scalars(
+        scoped_select(Account, scope)
+        .where(
+            Account.asset_id == asset.id,
+            Account.status == "active",
+            Account.protocol.in_(_platform_protocols(platform)),
+        )
+        .order_by(Account.id)
+    )
+    items = []
+    for account in accounts:
+        # Numeric selectors resolve to primary keys, never to numeric usernames.
+        selectors = [str(account.id)]
+        if not account.username.isdigit():
+            selectors.append(account.username)
+        for selector in selectors:
+            decision = policy.evaluate(_connect_request(user, asset, selector, account.protocol))
+            if decision.decision == PolicyDecision.ALLOW:
+                items.append(
+                    ConnectableAccount(
+                        account_id=selector,
+                        username=account.username,
+                        protocol=account.protocol,
+                        verify_status=account.verify_status,
+                    )
+                )
+                break
+    return ConnectableAccounts(items=items)
 
 
 @router.get("/{asset_id}", response_model=AssetResponse)
@@ -367,8 +549,25 @@ def _platform_protocols(platform: Platform | None) -> list[str]:
     return raw
 
 
+def _connect_request(
+    user: dict[str, Any], asset: Asset, account: str, protocol: str
+) -> PolicyDecisionRequest:
+    scope = actor_scope_from_user(user)
+    return PolicyDecisionRequest(
+        subject=SubjectRef(id=scope.user_id, tenant_id=scope.tenant_id),
+        action="session.connect",
+        resource=ResourceRef(id=str(asset.id), type="asset", tenant_id=scope.tenant_id),
+        context={
+            "account_id": account,
+            "protocol": protocol,
+            "group_ids": [str(group_id) for group_id in user.get("group_ids", ())],
+        },
+        connector_trusted=True,
+    )
+
+
 async def _connect_protocols_by_asset(
-    db: AsyncSession, user: dict[str, Any], assets: list[Asset]
+    db: AsyncSession, user: dict[str, Any], assets: list[Asset], *, account_id: str | None = None
 ) -> dict[int, list[str]]:
     if not assets:
         return {}
@@ -381,24 +580,15 @@ async def _connect_protocols_by_asset(
     except Exception:
         return {}
 
-    tenant_id = str(user.get("tenant_id") or "default")
-    group_ids = [str(group_id) for group_id in user.get("group_ids", ())]
     mapped: dict[int, list[str]] = {}
     for asset in assets:
         allowed: list[str] = []
-        for protocol in _platform_protocols(platforms.get(asset.platform_id)):
+        platform = platforms.get(asset.platform_id)
+        if platform and not platform.is_active:
+            continue
+        for protocol in _platform_protocols(platform):
             decision = policy.evaluate(
-                PolicyDecisionRequest(
-                    subject=SubjectRef(id=str(user["id"]), tenant_id=tenant_id),
-                    action="session.connect",
-                    resource=ResourceRef(id=str(asset.id), type="asset", tenant_id=tenant_id),
-                    context={
-                        "account_id": asset.username or "default",
-                        "protocol": protocol,
-                        "group_ids": group_ids,
-                    },
-                    connector_trusted=True,
-                )
+                _connect_request(user, asset, account_id or asset.username or "default", protocol)
             )
             if decision.decision == PolicyDecision.ALLOW:
                 allowed.append(protocol)

@@ -64,17 +64,17 @@
 
 | 菜单键 | 工作台 | 控制台 |
 |--------|--------|--------|
-| dashboard | 无独立路由 | 无独立路由 |
-| assets | `/workspace/assets` | `/console/assets` 还需超管或 `admin` |
+| 首页（不依赖 dashboard 菜单） | `/workspace/home` | `/console/overview` 需有控制台访问权 |
+| assets | `/workspace/assets` | `/console/assets`、`/console/platforms` 还需超管、`admin` 或 `assets:write` |
 | accounts | — | `/console/accounts` |
 | sessions | `/workspace/sessions` | `/console/sessions` 还需超管、`admin`、`audits` 菜单或 `audit:read` 权限之一 |
 | workflows | `/workspace/requests` | `/console/approvals`、`/console/jobs` |
 | tenancy | — | `/console/tenancy` |
 | audits | — | `/console/audits` |
 | settings | — | `/console/settings`、`/console/ssh-ca` |
-| rbac | — | `/console/settings` |
+| rbac | — | `/console/settings`、`/console/users` |
 
-- 进入控制台需超管、`admin` 或至少一个 `accounts`、`workflows`、`tenancy`、`audits`、`settings`、`rbac` 菜单。各页面仍需满足表中的条件。
+- 超管、`admin`、持有 `users:manage` 或拥有上述控制台菜单之一的用户可以切换空间。`/console/users` 对超管、`admin` 和拥有 `users:manage` 的用户也可见。页内用户写操作需要 `users:manage`，角色读取和变更分别需要 `rbac:read`、`rbac:manage`。
 - `/auth/me` 加载期间显示等待态。未获授权的链接转到当前空间允许的默认页，控制台无可用页面时退回工作台。没有业务菜单时显示「没有可访问的功能」，仍可访问 `/workspace/profile` 或退出登录。
 - system_admin 拥有全菜单。org_admin 有 rbac 菜单，可达 `/console/settings`，无 settings 菜单时不可达 `/console/ssh-ca`。auditor 的菜单为 dashboard/audits/sessions，普通用户为 dashboard/assets/sessions。
 - 移除过时的「Phase 3 MVP」标识（AppShell Tag）与登录页文案。

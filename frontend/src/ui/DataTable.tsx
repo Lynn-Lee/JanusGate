@@ -42,15 +42,19 @@ export function DensityToggle() {
     aria-pressed={density === 'compact'} onClick={() => setDensity(next)} /></Tooltip>;
 }
 
-export function RowActions({ actions }: { actions: {
-  label: string; onClick: () => void; danger?: boolean; disabled?: boolean; loading?: boolean
-}[] }) {
+export function RowActions({ actions, visible = 2 }: { actions: {
+  label: string; onClick: () => void; danger?: boolean; disabled?: boolean; loading?: boolean; disabledReason?: string
+}[]; visible?: 1 | 2 }) {
   const { t } = useI18n();
   return (
     <div className="jg-row">
-      {actions.slice(0, 2).map(({ label, ...props }) => <Button key={label} size="small" type="link" {...props}>{label}</Button>)}
-      {actions.length > 2 && <Dropdown trigger={['click']} menu={{
-        items: actions.slice(2).map(({ label, onClick, danger, disabled, loading }) =>
+      {actions.slice(0, visible).map(({ label, disabledReason, ...props }) => {
+        const button = <Button key={label} size="small" type="link" {...props}>{label}</Button>;
+        return props.disabled && disabledReason
+          ? <Tooltip key={label} title={disabledReason}><span tabIndex={0}>{button}</span></Tooltip> : button;
+      })}
+      {actions.length > visible && <Dropdown trigger={['click']} menu={{
+        items: actions.slice(visible).map(({ label, onClick, danger, disabled, loading }) =>
           ({ key: label, label, onClick, danger, disabled: disabled || loading }))
       }}><Button size="small" type="text" aria-label={t('common.actions.more')} icon={<MoreOutlined />} /></Dropdown>}
     </div>

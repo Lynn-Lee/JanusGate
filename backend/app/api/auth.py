@@ -792,6 +792,7 @@ async def get_me(
     )
     return UserMeResponse(
         id=db_user.id,
+        tenant_id=str(getattr(db_user, "tenant_id", None) or user.get("tenant_id") or "default"),
         username=db_user.username,
         display_name=db_user.display_name,
         email=db_user.email,

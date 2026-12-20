@@ -12,6 +12,7 @@ export type UserMeOrganization = {
 
 export type UserMe = {
   id: number;
+  tenant_id?: string;
   username: string;
   display_name: string;
   email: string;

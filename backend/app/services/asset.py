@@ -83,9 +83,12 @@ class AssetService:
 
     @staticmethod
     async def update_asset(
-        db: AsyncSession, asset_id: int, data: dict[str, Any]
+        db: AsyncSession, asset_id: int, data: dict[str, Any], *, tenant_id: str | None = None
     ) -> Asset | None:
-        result = await db.execute(select(Asset).where(Asset.id == asset_id))
+        query = select(Asset).where(Asset.id == asset_id)
+        if tenant_id is not None:
+            query = query.where(Asset.tenant_id == tenant_id)
+        result = await db.execute(query)
         asset = result.scalar_one_or_none()
         if not asset:
             return None

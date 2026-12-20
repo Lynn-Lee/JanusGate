@@ -1,78 +1,50 @@
+import { Card, Typography } from 'antd';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useI18n } from '../../i18n';
-import { Card, Empty, Space, Tree, Typography } from 'antd';
-import { useMemo, useState } from 'react';
-import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
-import { useApiData } from '../pageUtils';
-import type { AssetNode } from '../types';
-import { buildTree } from './treeUtils';
+import { QueryBlock } from '../QueryBlock';
+import { useResource } from '../queries';
+import type { AssetNode, ListResponse, TreeAsset } from '../types';
+import { AssetTree } from './AssetTree';
 import { CreateNodeButton } from './CreateNodeButton';
+import { Inventory } from './Inventory';
 import { NodeWorkspace } from './NodeWorkspace';
 
 export function AssetManagePanel() {
   const { t } = useI18n();
-  const { api } = useAuth();
-  const nodesQuery = useApiData(() => api.get<{ items: AssetNode[] }>('/api/v1/asset-nodes/'), []);
-  const [selectedId, setSelectedId] = useState<string>('');
+  const [params, setParams] = useSearchParams();
+  const [revision, setRevision] = useState(0);
+  const nodesQuery = useResource<ListResponse<AssetNode>>('/api/v1/asset-nodes/', revision);
+  const mapping = useResource<ListResponse<TreeAsset>>('/api/v1/asset-nodes/ungrouped-assets', revision);
   const [rightTab, setRightTab] = useState('assets');
   const [focusAssetId, setFocusAssetId] = useState<number | null>(null);
-  const nodes = useMemo(() => nodesQuery.data?.items ?? [], [nodesQuery.data]);
-  const selected = nodes.find((node) => node.id === selectedId) ?? nodes.find((node) => node.is_root);
-
-  const treeData = useMemo(() => buildTree(nodes), [nodes]);
-
-  const reloadAll = () => {
-    nodesQuery.reload();
-  };
-
-  return (
-    <div className="jg-asset-layout">
-      <Card className="jg-asset-tree" title={t('console.assets.tree')}>
-        {nodesQuery.loading ? <LoadingState /> : null}
-        {nodesQuery.error ? <ErrorState message={nodesQuery.error} requestId={nodesQuery.requestId} onRetry={nodesQuery.reload} /> : null}
-        {!nodesQuery.loading && nodes.length === 0 ? (
-          <Empty
-            description={t('console.assets.empty')}
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-          >
-            <CreateNodeButton parentId={null} onDone={reloadAll} />
-          </Empty>
-        ) : null}
-        {treeData.length ? (
-          <Tree
-            blockNode
-            selectedKeys={selected ? [selected.id] : []}
-            treeData={treeData}
-            defaultExpandAll
-            onSelect={(keys) => {
-              const id = String(keys[0] || '');
-              setSelectedId(id);
-              setFocusAssetId(null);
-              setRightTab('assets');
-            }}
-          />
-        ) : null}
-      </Card>
-      <Card>
-        {selected?.is_root ? (
-          <Space direction="vertical" size={16} style={{ width: '100%' }}>
-            <Typography.Paragraph>{t('console.assets.root')}</Typography.Paragraph>
-            <CreateNodeButton parentId={selected.id} onDone={reloadAll} />
-          </Space>
-        ) : selected ? (
-          <NodeWorkspace
-            node={selected}
-            nodes={nodes}
-            rightTab={rightTab}
-            focusAssetId={focusAssetId}
-            onTab={setRightTab}
-            onFocusAsset={setFocusAssetId}
-            onTreeChanged={reloadAll}
-          />
-        ) : (
-          <Empty description={t('console.assets.empty')} />
-        )}
-      </Card>
-    </div>
-  );
+  const nodes = nodesQuery.data?.items ?? [];
+  const node = nodes.find(n => n.id === params.get('node')) ?? nodes.find(n => n.is_root);
+  const reload = () => setRevision(v => v + 1);
+  const inventory = { nodes, node, revision, reload, action: params.get('action') ?? undefined,
+    assetId: params.get('assetId')?.match(/^\d+$/)?.[0],
+    change: (action?: string, id?: number) => {
+      const next = new URLSearchParams(params);
+      if (action) next.set('action', action);
+      else next.delete('action');
+      if (id) next.set('assetId', String(id));
+      else next.delete('assetId');
+      setParams(next, { replace: true });
+    } };
+  return <div className="jg-asset-layout">
+    <Card className="jg-asset-tree" title={t('console.assets.tree')}>
+      <QueryBlock query={nodesQuery}>
+        {nodes.length ? <AssetTree manage nodes={nodes} assets={mapping.data?.items ?? []} value={node?.id ?? ''}
+          onSelect={id => { setParams(id ? { node: id } : {}); setFocusAssetId(null); setRightTab('assets'); }} />
+          : <CreateNodeButton parentId={null} onDone={reload} />}
+      </QueryBlock>
+    </Card>
+    <Card>{node && !node.is_root ? <NodeWorkspace key={node.id} node={node} nodes={nodes}
+      rightTab={rightTab} focusAssetId={focusAssetId} onTab={setRightTab} onFocusAsset={setFocusAssetId}
+      onTreeChanged={reload} inventory={inventory} /> : <div className="jg-stack-md">
+      {node && <div className="jg-w2-between"><Typography.Text type="secondary">{t('console.assets.root')}</Typography.Text>
+        <CreateNodeButton parentId={node.id} onDone={reload} /></div>}
+      <Inventory {...inventory} />
+    </div>}</Card>
+  </div>;
 }

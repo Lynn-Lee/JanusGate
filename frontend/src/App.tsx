@@ -17,6 +17,7 @@ import './styles.css';
 import './ui/ui.css';
 import './components/shell/shell.css';
 import './pages/login.css';
+import './pages/wave2.css';
 
 const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
 const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })));
@@ -29,6 +30,10 @@ const JobsPage = lazy(() => import('./pages/JobsPage').then((m) => ({ default: m
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const WorkspaceHomePage = lazy(() => import('./pages/workspace/WorkspaceHomePage'));
+const ConsoleOverviewPage = lazy(() => import('./pages/console/ConsoleOverviewPage'));
+const PlatformsPage = lazy(() => import('./pages/console/PlatformsPage'));
+const UsersPage = lazy(() => import('./pages/console/UsersPage'));
 
 function RouteLoading() {
   const { t } = useI18n();
@@ -78,6 +83,10 @@ function Application() {
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route element={<ProtectedShell />}>
+                <Route path="/workspace/home" element={<LazyRoute><WorkspaceHomePage /></LazyRoute>} />
+                <Route path="/console/overview" element={<LazyRoute><ConsoleOverviewPage /></LazyRoute>} />
+                <Route path="/console/platforms" element={<LazyRoute><PlatformsPage /></LazyRoute>} />
+                <Route path="/console/users" element={<LazyRoute><UsersPage /></LazyRoute>} />
                 <Route path="/workspace/assets" element={<LazyRoute><AssetsPage /></LazyRoute>} />
                 <Route path="/workspace/requests" element={<LazyRoute><WorkflowPage /></LazyRoute>} />
                 <Route path="/workspace/sessions" element={<LazyRoute><SessionsPage /></LazyRoute>} />

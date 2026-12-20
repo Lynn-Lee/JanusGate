@@ -1,4 +1,5 @@
 export type Asset = {
+  asset_type?: string;
   id: number;
   name: string;
   address: string;
@@ -48,6 +49,7 @@ export type GatewayCandidate = {
 };
 
 export type Platform = {
+  asset_type?: string;
   id: number;
   name: string;
   category: string;

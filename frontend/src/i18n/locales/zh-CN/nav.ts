@@ -1,4 +1,8 @@
 export default {
+  'nav.menu.home': "工作台首页",
+  'nav.menu.overview': "控制台概览",
+  'nav.menu.platforms': "平台模板",
+  'nav.menu.users': "用户与角色",
   'nav.space.workspace': "工作台",
   'nav.space.console': "控制台",
   'nav.space.switch': "切换空间",
