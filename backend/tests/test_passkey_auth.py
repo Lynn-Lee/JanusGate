@@ -206,6 +206,13 @@ async def test_passkey_register_requires_login_challenge(
             },
         )
         listed = client.get("/api/v1/auth/passkeys/")
+        assert client.get("/api/v1/auth/capabilities").json()["passkey_enabled"] is True
+        key_url = f"/api/v1/auth/passkeys/{created.json()['id']}"
+        app.dependency_overrides[current_user] = lambda: {"id": 2, "tenant_id": "tenant-a"}
+        assert client.delete(key_url).status_code == 404
+        app.dependency_overrides[current_user] = lambda: {"id": 1, "tenant_id": "tenant-a"}
+        assert client.delete(key_url).status_code == 204
+        assert client.get("/api/v1/auth/passkeys/").json()["total"] == 0
     app.dependency_overrides.clear()
     assert created.status_code == 201
     assert public_key.hex() not in created.text

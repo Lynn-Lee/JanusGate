@@ -656,7 +656,7 @@ def test_c4_field_encryption_keyring_config_and_rotation_wiring() -> None:
         assert f'_encrypted_column({model}, "{column}")' in rotation_py
     assert "dry_run" in rotation_py
 
-    # C-4 不新增迁移；C-6 新增 c6v1a2b3c4d5；E-5a 新增 e5a1a2b3c4d5；E-5b 新增 e5b1a2b3c4d5；E-5d 新增 e5d1a2b3c4d5；E-6b 新增 e6b1a2b3c4d5 接在 e5d1 后，唯一 head 改为 e6b1a2b3c4d5。
+    # Wave 3 作业输出迁移接在 E-6b 之后，仍需唯一 head。
     # 不依赖 down_revision 的具体注解写法，也不硬编码版本条数。
     revisions: set[str] = set()
     children: set[str] = set()
@@ -669,7 +669,7 @@ def test_c4_field_encryption_keyring_config_and_rotation_wiring() -> None:
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"e6b1a2b3c4d5"}
+    assert revisions - children == {"w3a1a2b3c4d5"}
 
 
 def test_c5_compliance_guardrails_helm_exposure_and_outbox_transaction_boundary() -> None:
@@ -757,7 +757,7 @@ def test_c5_compliance_guardrails_helm_exposure_and_outbox_transaction_boundary(
             deliver_inside_session = True
     assert not deliver_inside_session, "外部投递不得在数据库事务/行锁持有期间发生"
 
-    # C-5 不新增迁移；E-6b 下线商业授权删表迁移后唯一 head 为 e6b1a2b3c4d5（接在 e5d1 后）。
+    # Wave 3 作业输出迁移接在 E-6b 之后。
     revisions: set[str] = set()
     children: set[str] = set()
     for path in (REPO_ROOT / "backend/alembic/versions").glob("*.py"):
@@ -769,7 +769,7 @@ def test_c5_compliance_guardrails_helm_exposure_and_outbox_transaction_boundary(
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"e6b1a2b3c4d5"}
+    assert revisions - children == {"w3a1a2b3c4d5"}
 
 
 def test_c6_connector_enrollment_trust_model_security_constraints() -> None:
@@ -1045,10 +1045,10 @@ def test_e1_playwright_e2e_and_coverage_gates_wired() -> None:
     assert "PLATFORM_FIXTURES" in fixtures
     permissions_spec = (frontend / "e2e/permissions.spec.ts").read_text()
     assert "platform_id" in permissions_spec
-    # C-7：仅允许 Wave 1 初始化语言和主题，不接受令牌键、动态键或其他写入。
+    # C-7：仅允许 Wave 1 和 Wave 3 矩阵初始化语言和主题，不接受令牌键、动态键或其他写入。
     for spec in [*e2e_specs, frontend / "e2e/fixtures.ts"]:
         source = spec.read_text()
-        if spec.name == "wave-one.spec.ts":
+        if spec.name in {"wave-one.spec.ts", "wave3-guardrails.spec.ts"}:
             for preference in ("locale", "theme"):
                 source = source.replace(f"localStorage.setItem('jg.{preference}', {preference});", "")
         assert not re.search(r"\b(?:localStorage|sessionStorage)\s*(?:\?\.|[.\[])", source), spec.name
@@ -1074,6 +1074,7 @@ def test_e1_playwright_e2e_and_coverage_gates_wired() -> None:
     # CI frontend-quality：保留 lint/typecheck/vitest/build，新增覆盖率与 E2E 步骤。
     frontend_steps = workflow["jobs"]["frontend-quality"]["steps"]
     frontend_runs = "\n".join(str(step.get("run", "")) for step in frontend_steps)
+    assert "npm run check:ui-guardrails" in frontend_runs
     assert "npm run lint" in frontend_runs
     assert "npm run typecheck" in frontend_runs
     assert "npm test" in frontend_runs
@@ -1594,15 +1595,14 @@ def test_e3b_accessibility_baseline_wired() -> None:
     assert "<Icon aria-hidden" in sidebar
 
     # 样式：focus-visible 可见焦点、skip link 平时隐藏聚焦可见、读屏隐藏文案、
-    # 分区容器 display:contents 保持卡片网格布局。
     styles = (src / "styles.css").read_text()
     theme = (src / "theme/variables.css").read_text()
     assert re.search(r":focus-visible\s*\{[^}]*outline:\s*[1-9]\d*px solid", theme)
     assert ".jg-skip-link" in styles
     assert ".jg-skip-link:focus-visible" in styles
     assert ".jg-visually-hidden" in styles
-    section_block = styles.split(".jg-settings-section", 1)[1].split("}", 1)[0]
-    assert "display: contents" in section_block
+    assert ".jg-settings-layout" in styles and ".jg-settings-sider" in styles
+    assert ".jg-settings-section" not in styles
 
     # 全局播报区与 toast 接线：useApiMessage 成功/失败均播报。
     live_region = (src / "components/LiveRegion.tsx").read_text()
@@ -1632,28 +1632,17 @@ def test_e3b_accessibility_baseline_wired() -> None:
     assert 'role="status"' in login
     assert "aria-hidden" in login
 
-    # Settings 分区导航：权限过滤、键盘、aria-controls/aria-current、滚动定位。
+    # Wave 3 selects one accessible section by URL. AntD Menu handles keyboard navigation.
     settings = (src / "pages/SettingsPage.tsx").read_text()
     assert "<nav aria-label={t('console.settings.sections')}" in settings
-    assert "aria-controls={section.id}" in settings
-    assert "aria-current={section.id === activeSection ? 'true' : undefined}" in settings
-    assert "ArrowRight" in settings and "ArrowLeft" in settings
-    assert "scrollIntoView" in settings
-    assert ".filter((section) => section.visible)" in settings
-    for section_id in (
-        "settings-overview",
-        "settings-sso",
-        "settings-governance",
-        "settings-deployment",
-        "settings-templates",
-        "settings-tickets",
-        "settings-notifications",
-        "settings-admins",
-        "settings-groups",
-        "settings-acls",
-    ):
-        assert f'id="{section_id}"' in settings, section_id
-        assert f"{{ id: '{section_id}'" in settings, section_id
+    assert "<Menu " in settings and "<Select " in settings
+    assert "'aria-controls': 'settings-panel'" in settings and 'id="settings-panel"' in settings
+    assert "'aria-current': key === current.key" in settings
+    assert "params.get('section')" in settings and "setParams({ section })" in settings
+    assert ".filter(section => section.visible)" in settings and "{current.content}" in settings
+    assert "scrollIntoView" not in settings and "AdminUserPanels" not in settings
+    for key in ("general", "sso", "zones", "acl", "templates", "flows", "labels", "notifications", "sql-reports"):
+        assert f"key: '{key}'" in settings
 
     # 管理/连接由空间切换器承载，展开与折叠时均须有可访问名称。
     assert "<SpaceSwitcher " in sidebar
@@ -2188,7 +2177,7 @@ def test_e4c_rls_assessment_invariants() -> None:
     """E-4c（Q-04/多租户）：RLS 仅评估不实施的不变式 + ADR 表清单事实核对。
 
     结构化门禁：运行时/迁移链不得出现 RLS 实施 DDL/GUC 注入（本期仅评估）、
-    迁移唯一 head 保持单一（E-4c 不新增迁移；E-6b 后为 e6b1a2b3c4d5）、ADR 的有/无 tenant_id 表计数与名单和
+    迁移唯一 head 保持单一（Wave 3 后为 w3a1a2b3c4d5）、ADR 的有/无 tenant_id 表计数与名单和
     模型定义动态一致（不硬编码统计）。反向注入（迁移/运行时加 RLS、篡改表数）应失败。
     """
     app_root = REPO_ROOT / "backend" / "app"
@@ -2225,7 +2214,7 @@ def test_e4c_rls_assessment_invariants() -> None:
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"e6b1a2b3c4d5"}, "迁移唯一 head 漂移（E-6b 删 license_configurations 迁移 e6b1a2b3c4d5 接在 e5d1 后）"
+    assert revisions - children == {"w3a1a2b3c4d5"}, "Wave 3 作业输出迁移必须是唯一 head"
 
     # ADR 表清单事实核对：动态解析模型 __tablename__ 与 tenant_id 列。
     models_dir = app_root / "models"
@@ -2293,7 +2282,7 @@ def test_e5a_notification_template_and_report_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"e6b1a2b3c4d5"}
+    assert revisions - children == {"w3a1a2b3c4d5"}
     script = (REPO_ROOT / "scripts/check-migrations.sh").read_text()
     assert "notification_templates" in script
     assert "uq_notification_templates_tenant_name" in script
@@ -2438,7 +2427,7 @@ def test_e5b_sql_report_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"e6b1a2b3c4d5"}
+    assert revisions - children == {"w3a1a2b3c4d5"}
     script = (REPO_ROOT / "scripts/check-migrations.sh").read_text()
     assert "sql_text" in script and "report_definitions" in script
 
@@ -2514,7 +2503,7 @@ def test_e5c_resource_label_invariants() -> None:
     assert "asset_ids: list[int]" in schemas
     assert "class LabelResourceBindingUpdate(BaseModel)" in schemas
 
-    # E-5c 本身不新增迁移（绑定表已通用）；唯一 head 动态解析，E-6b 后为 e6b1a2b3c4d5。
+    # E-5c 本身不新增迁移（绑定表已通用）；唯一 head 动态解析，Wave 3 后为 w3a1a2b3c4d5。
     model = (app_root / "models" / "governance.py").read_text()
     assert "resource_type: Mapped[str]" in model and "resource_id: Mapped[str]" in model
     revisions: set[str] = set()
@@ -2527,7 +2516,7 @@ def test_e5c_resource_label_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"e6b1a2b3c4d5"}, "迁移唯一 head 应为 e6b1a2b3c4d5（E-5c 本身不新增迁移）"
+    assert revisions - children == {"w3a1a2b3c4d5"}, "Wave 3 作业输出迁移必须是唯一 head"
 
     # 路由登记：通用绑定写路由走写库依赖。
     routing = (REPO_ROOT / "backend" / "tests" / "test_database_routing.py").read_text()
@@ -2579,7 +2568,7 @@ def test_e5d_organization_switch_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"e6b1a2b3c4d5"}
+    assert revisions - children == {"w3a1a2b3c4d5"}
 
     # 组织上下文服务：可访问集合（active/同租户/组织绑定/system_admin/superuser）与激活组织解析。
     service = (app_root / "services" / "organization_context.py").read_text()

@@ -1,3 +1,5 @@
+import { PreferencesCard as GovernancePreferenceCard } from '../profile/PreferencesCard';
+import { GovernanceReportCard } from './ReportCard';
 import { PreferencesProvider } from '../../theme/Preferences';
 import { I18nProvider } from '../../i18n';
 import { App as AntApp } from 'antd';
@@ -9,8 +11,6 @@ import { AuthProvider } from '../../auth/AuthContext';
 import {
   GovernanceLabelPanels,
   GovernanceLeakPasswordCard,
-  GovernancePreferenceCard,
-  GovernanceReportCard,
   GovernanceSettingCard
 } from './GovernancePanels';
 

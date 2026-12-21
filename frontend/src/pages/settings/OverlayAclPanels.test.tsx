@@ -81,8 +81,9 @@ function renderPanels(canWrite = true) {
 }
 
 async function openAddModal(index: number) {
+  await userEvent.click((await screen.findAllByRole('tab'))[index]);
   const buttons = await screen.findAllByRole('button', { name: /新\s*增/ });
-  await userEvent.click(buttons[index]);
+  await userEvent.click(buttons[0]);
   return screen.findByRole('dialog');
 }
 
@@ -111,6 +112,7 @@ describe('OverlayAclPanels', () => {
     renderPanels();
     expect(await screen.findByText('夜间拒绝')).toBeInTheDocument();
     expect(screen.getByText('alice')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: '资产登录 ACL' }));
     expect(screen.getByText('资产时段')).toBeInTheDocument();
     expect(screen.getByText('asset:5')).toBeInTheDocument();
     expect(screen.getByText('10.0.0.0/8')).toBeInTheDocument();
@@ -119,6 +121,7 @@ describe('OverlayAclPanels', () => {
     expect(screen.getByText('node:n-1')).toBeInTheDocument();
     expect(screen.getByText('任意 IP')).toBeInTheDocument();
     expect(screen.getByText('全天')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: '连接方式 ACL' }));
     expect(screen.getByText('禁 SFTP')).toBeInTheDocument();
     expect(screen.getByText('全部资产')).toBeInTheDocument();
     expect(screen.getAllByText('拒绝').length).toBeGreaterThan(0);
@@ -209,6 +212,7 @@ describe('OverlayAclPanels', () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
     renderPanels();
+    await userEvent.click(await screen.findByRole('tab', { name: '资产登录 ACL' }));
     const row = (await screen.findByText('资产时段')).closest('tr') as HTMLElement;
     await userEvent.click(within(row).getByRole('button', { name: '编辑' }));
     const dialog = await screen.findByRole('dialog');
@@ -224,6 +228,7 @@ describe('OverlayAclPanels', () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
     renderPanels();
+    await userEvent.click(await screen.findByRole('tab', { name: '资产登录 ACL' }));
     const assetRow = (await screen.findByText('全天任意')).closest('tr') as HTMLElement;
     await userEvent.click(within(assetRow).getByRole('button', { name: '删除' }));
     let confirm = await screen.findByRole('dialog');
@@ -233,6 +238,7 @@ describe('OverlayAclPanels', () => {
       expect(calls.some((call) => call.url.endsWith('/api/v1/login-asset-acls/aa-2') && call.method === 'DELETE')).toBe(true);
     });
 
+    await userEvent.click(screen.getByRole('tab', { name: '连接方式 ACL' }));
     const methodRow = (await screen.findByText('禁 SFTP')).closest('tr') as HTMLElement;
     await userEvent.click(within(methodRow).getByRole('button', { name: '删除' }));
     confirm = await screen.findByRole('dialog');

@@ -1,4 +1,11 @@
 export default {
+  'errors.page.notFoundTitle': "页面不存在",
+  'errors.page.notFoundDesc': "您访问的地址 {{path}} 不存在或已被移动。",
+  'errors.page.forbiddenTitle': "无权访问此页面",
+  'errors.page.forbiddenDesc': "当前账号缺少访问此功能所需的权限，请联系管理员分配角色。",
+  'errors.page.backHome': "返回首页",
+  'errors.page.goBack': "返回上一页",
+  'errors.page.workspace': "返回我的工作台",
   'errors.rbac.roleExists': "同作用域下已存在同名角色",
   'errors.rbac.bindingExists': "该主体已绑定此角色",
   'errors.api.platformDisabled': "平台已停用，请选择启用的平台。",

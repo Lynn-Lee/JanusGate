@@ -53,10 +53,10 @@
 
 ## 管理面
 
-设置页提供五块：
+进入 `/console/settings?section=notifications`，按权限选择以下标签页。编辑、删除和测试需要登录会话。
 
-- **通知渠道**：`webhooks:read` / `webhooks:write` 或 admin / 超管
-- **系统消息订阅**：`notifications:read` / `notifications:write` 或 admin / 超管
+- **通知渠道**：`webhooks:read` / `webhooks:write` 或 admin / 超管。编辑时留空凭据且不改目标会沿用原配置。点「测试投递」会向选中渠道排入一条真实的测试消息，202 表示入队成功。已有待投递或待重试消息时不能换目标或删除渠道，删除前还需解除规则和订阅引用。
+- **系统消息订阅**：`notifications:read` / `notifications:write` 或 admin / 超管。可在行操作中启停和删除。
 - **通知消息模板**（E-5a）：`notifications:read` 可见，`notifications:write` 可创建/编辑/启停/删除；表单内置白名单变量提示与不落库渲染预览
 - **通知投递报表**（E-5a）：`notifications:read` 可见；状态/渠道/事件/规则/时间窗口筛选、状态计数、尝试次数分布、最近失败与分页列表
 - **站内信**：登录用户即可查看自己的消息

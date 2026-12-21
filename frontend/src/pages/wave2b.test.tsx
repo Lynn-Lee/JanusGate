@@ -220,7 +220,8 @@ test('gates the full-screen route before contacting the session API', async () =
     String(input).endsWith('/auth/me') ? Response.json({ ...viewer, menu_permissions: ['audits'] }) : fetchMock(input, init)
   );
   open('/connect/id1');
-  await waitFor(() => expect(location.pathname).toBe('/workspace/home'));
+  expect(await screen.findByText('403')).toBeVisible();
+  expect(location.pathname).toBe('/connect/id1');
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/sessions/id1'))).toBe(false);
 });
 

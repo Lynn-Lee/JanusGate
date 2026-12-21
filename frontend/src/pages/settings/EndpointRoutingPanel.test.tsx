@@ -33,6 +33,8 @@ function installFetch() {
     if (url.includes('/api/v1/endpoints/') && method === 'GET') return Response.json({ items: endpoints, total: 2 });
     if (url.includes('/api/v1/endpoint-rules/') && method === 'GET') return Response.json({ items: rules, total: 2 });
     if (url.includes('/api/v1/connectors/') && method === 'GET') return Response.json({ items: connectors, total: 2 });
+    if (url.endsWith('/assets/')) return Response.json([{ id: 10, name: 'web-a' }, { id: 11, name: 'web-b' }]);
+    if (url.endsWith('/zones/')) return Response.json({ items: [{ id: 7, name: 'zone-a' }] });
     if (method === 'GET') return Response.json({ items: [], total: 0 });
     return Response.json({});
   });
@@ -92,7 +94,7 @@ describe('EndpointRoutingPanel', () => {
     });
   });
 
-  it('creates a routing rule parsing comma separated ids and dropping invalid ones', async () => {
+  it('creates a routing rule using real assets and zones', async () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
     renderPanel();
@@ -101,8 +103,10 @@ describe('EndpointRoutingPanel', () => {
     expect(within(dialog).getByText('新增端点路由规则')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('名称'), '新规则');
     await selectOption(within(dialog).getByRole('combobox', { name: '端点' }), '默认端点');
-    await userEvent.type(within(dialog).getByLabelText('资产 ID（逗号分隔）'), '10, 11, bad, -3');
-    await userEvent.type(within(dialog).getByLabelText('网域 ID（逗号分隔）'), '7');
+    const assets = within(dialog).getByRole('combobox', { name: '资产' });
+    await selectOption(assets, 'web-a');
+    fireEvent.click(await screen.findByText('web-b', { selector: '.ant-select-item-option-content' }));
+    await selectOption(within(dialog).getByRole('combobox', { name: '网域' }), 'zone-a');
     await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/endpoint-rules/') && call.method === 'POST');

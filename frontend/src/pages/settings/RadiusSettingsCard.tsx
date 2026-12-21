@@ -1,8 +1,8 @@
+import { DataState } from '../../ui';
 import { useI18n } from '../../i18n';
 import { Alert, Button, Card, Form, Input, InputNumber, Space, Switch, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData, useApiError, useApiMessage } from '../pageUtils';
 
 type RadiusSettings = {
@@ -66,8 +66,8 @@ export function RadiusSettingsCard() {
       <Typography.Paragraph type="secondary">
         {t('console.providers.radiusHint')}
       </Typography.Paragraph>
-      {settings.loading ? <LoadingState /> : null}
-      {settings.error ? <ErrorState message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
+      {settings.loading ? <DataState variant="loading" /> : null}
+      {settings.error ? <DataState variant="error" message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
       {submitError ? <Alert type="error" message={submitError} showIcon /> : null}
       <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
         <Form.Item label={t('console.jobs.enabled')} name="enabled" valuePropName="checked">

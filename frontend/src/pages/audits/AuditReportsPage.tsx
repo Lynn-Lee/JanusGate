@@ -6,7 +6,7 @@ import { PageHeader, StatusBadge } from '../../ui';
 import { useApiMessage } from '../pageUtils';
 import { useResource } from '../queries';
 import { QueryBlock } from '../QueryBlock';
-import { GovernanceReportCard } from '../settings/GovernancePanels';
+import { GovernanceReportCard } from '../settings/ReportCard';
 import { SqlReportPanel } from '../settings/SqlReportPanel';
 import { canReadReports, canWriteReports } from '../settings/permissions';
 import { download } from '../download';
@@ -123,8 +123,8 @@ export default function AuditReportsPage() {
                   return (
                     <Tooltip key={row.date} title={label} trigger={['hover', 'focus', 'click']}>
                       <div role="img" tabIndex={0} aria-label={label}>
-                        <span style={{ height: (row.total * 100) / peak + '%' }}>
-                          <span style={{ height: (row.high_critical * 100) / (row.total || 1) + '%' }} />
+                        <span style={/* jg-dynamic-style */ { height: (row.total * 100) / peak + '%' }}>
+                          <span style={/* jg-dynamic-style */ { height: (row.high_critical * 100) / (row.total || 1) + '%' }} />
                         </span>
                       </div>
                     </Tooltip>

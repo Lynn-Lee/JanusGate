@@ -25,6 +25,7 @@ from app.services.automation_worker import (
     JsonValue,
     _assert_no_sensitive_payload_keys,
 )
+from app.services.job_output import JobOutput
 
 JOB_KIND_PLAYBOOK = "playbook"
 JOB_KIND_ADHOC = "adhoc"
@@ -129,7 +130,7 @@ async def resolve_extra_vars(
     result = await session.execute(
         select(JobVariable)
         .where(JobVariable.tenant_id == tenant_id)
-        .where(JobVariable.name.in_(extra_var_names))
+        .where(JobVariable.name.in_(extra_var_names)).with_for_update(read=True)
     )
     rows = {row.name: row for row in result.scalars().all()}
     missing = [name for name in extra_var_names if name not in rows]
@@ -314,7 +315,7 @@ async def tick_due_jobs(
         .where(Job.interval_seconds.is_not(None))
         .where(Job.next_run_at.is_not(None))
         .where(Job.next_run_at <= current)
-        .order_by(Job.id.asc())
+        .order_by(Job.id.asc()).with_for_update(skip_locked=True)
     )
     executions: list[JobExecution] = []
     for job in result.scalars().all():
@@ -338,6 +339,7 @@ async def sync_job_execution(
     message_id: str,
     status: str,
     error_code: str | None,
+    output: JobOutput | None = None,
 ) -> None:
     """按 Redis message_id 回写 JobExecution；旧的 /playbooks 直入队路径无记录则忽略。
 
@@ -354,6 +356,14 @@ async def sync_job_execution(
             return
         execution.status = status
         execution.error_code = error_code
+        if status == "running":
+            execution.started_at = datetime.now(UTC)
+            execution.finished_at = None
+        else:
+            execution.finished_at = datetime.now(UTC)
+        execution.stdout = output.stdout if output else None
+        execution.stderr = output.stderr if output else None
+        execution.exit_code = output.exit_code if output else None
         await session.commit()
 
 

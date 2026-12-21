@@ -17,11 +17,13 @@ from app.api.cas import router as cas_router
 from app.api.connectors import router as connectors_router
 from app.api.endpoints import router as endpoints_router
 from app.api.governance import router as governance_router
+from app.api.job_center import router as job_center_router
 from app.api.notification_deliveries import router as notification_deliveries_router
 from app.api.notification_rules import router as notification_rules_router
 from app.api.notification_subscriptions import router as notification_subscriptions_router
 from app.api.notification_templates import router as notification_templates_router
 from app.api.passkeys import router as passkeys_router
+from app.api.personal import router as personal_router
 from app.api.radius import router as radius_router
 from app.api.saml import router as saml_router
 from app.api.session_recordings import router as session_recordings_router
@@ -58,6 +60,12 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/assets/platforms"),
     ("GET", "/assets/{asset_id}/k8s/pods"),
     ("GET", "/assets/{asset_id}"),
+    ("GET", "/auth/password/policy"),
+    ("GET", "/job-center/executions/"),
+    ("GET", "/job-center/executions/{execution_id}"),
+    ("GET", "/job-center/jobs/"),
+    ("GET", "/job-center/playbooks/"),
+    ("GET", "/job-center/variables/"),
     ("GET", "/auth/me"),
     ("GET", "/auth/apikeys"),
     ("GET", "/auth/passkeys/"),
@@ -143,6 +151,7 @@ SESSION_SHARING_DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
 
 GET_ROUTE_ROUTING_INVENTORY = (
     DB_BACKED_GET_ROUTE_ROUTING_INVENTORY
+    | {("GET", "/auth/capabilities"), ("GET", "/auth/sessions")}
     | AUDIT_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY
     | GRAPHICAL_RECORDING_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY
     | SESSION_SHARING_DB_BACKED_GET_ROUTE_ROUTING_INVENTORY
@@ -164,6 +173,8 @@ ROUTERS_WITH_GET_ROUTES = [
     connectors_router,
     endpoints_router,
     governance_router,
+    job_center_router,
+    personal_router,
     notification_deliveries_router,
     notification_rules_router,
     notification_subscriptions_router,

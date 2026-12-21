@@ -1,8 +1,8 @@
+import { DataState } from '../../ui';
 import { useI18n } from '../../i18n';
 import { Alert, Button, Card, Form, Input, Space, Switch, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData, useApiError, useApiMessage } from '../pageUtils';
 
 type OidcSettings = {
@@ -80,11 +80,11 @@ export function OidcSettingsCard() {
 
   return (
     <Card title="OIDC">
-      {settings.loading ? <LoadingState /> : null}
-      {settings.error ? <ErrorState message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
+      {settings.loading ? <DataState variant="loading" /> : null}
+      {settings.error ? <DataState variant="error" message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
       {!settings.loading && !settings.error ? (
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+        <Space direction="vertical" size="middle" className="jg-wide">
+          <Typography.Paragraph type="secondary" className="jg-flush">
             {t('console.providers.oidcHint')}
           </Typography.Paragraph>
           {submitError ? <Alert showIcon type="error" message={submitError} /> : null}
@@ -125,7 +125,7 @@ export function OidcSettingsCard() {
               <Input placeholder="openid profile email" />
             </Form.Item>
             <Form.Item label={t('console.providers.callback')}>
-              <Space.Compact style={{ width: '100%' }}>
+              <Space.Compact className="jg-wide">
                 <Input readOnly value={callbackUrl} />
                 <Button
                   onClick={() => {

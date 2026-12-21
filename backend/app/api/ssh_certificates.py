@@ -4,10 +4,10 @@ import logging
 from datetime import UTC, datetime
 from functools import lru_cache
 from hashlib import sha256
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.ssh_certificate_schemas import (
@@ -54,19 +54,24 @@ def get_ssh_certificate_signer(
 
 @router.get("/", response_model=SshCertificateListResponse)
 async def list_ssh_certificates(
+    status_filter: Annotated[Literal["issued", "revoked"] | None, Query(alias="status")] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(current_user),
 ) -> SshCertificateListResponse:
     _require_ssh_certificate_permission(user, "ssh-certificates:read")
     scoped_accounts = scoped_select(Account, actor_scope_from_user(user)).subquery()
-    result = await db.execute(
-        select(SshCertificate)
+    query = (select(SshCertificate)
         .join(scoped_accounts, scoped_accounts.c.id == SshCertificate.account_id)
-        .order_by(SshCertificate.id)
-    )
+        .where(SshCertificate.tenant_id == str(user.get("tenant_id") or "default")))
+    if status_filter:
+        query = query.where(SshCertificate.status == status_filter)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    result = await db.execute(query.order_by(SshCertificate.id.desc()).limit(limit).offset(offset))
     certificates = result.scalars().all()
     items = [_certificate_response(certificate) for certificate in certificates]
-    return SshCertificateListResponse(items=items, total=len(items))
+    return SshCertificateListResponse(items=items, total=total or 0)
 
 
 @router.post(

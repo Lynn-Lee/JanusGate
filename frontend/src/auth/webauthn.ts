@@ -35,6 +35,7 @@ type AssertionOptions = {
 };
 
 type RegistrationOptions = {
+  passkey?: boolean;
   challenge: string;
   rpId: string;
   rpName: string;
@@ -123,7 +124,9 @@ export async function createSecurityKey(options: RegistrationOptions): Promise<R
           displayName: options.userDisplayName
         },
         pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-        authenticatorSelection: {
+        authenticatorSelection: options.passkey ? {
+          residentKey: 'required', userVerification: 'required'
+        } : {
           authenticatorAttachment: 'cross-platform',
           residentKey: 'discouraged',
           userVerification: 'discouraged'

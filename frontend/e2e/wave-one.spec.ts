@@ -109,13 +109,12 @@ test('English asset tree, request form and job tables include localized guidance
   await expect(drawer).not.toContainText(/\p{Script=Han}/u);
   await expect(main).not.toContainText(/\p{Script=Han}/u);
   await page.goto('/console/jobs');
-  for (const title of ['No playbooks', 'No job variables', 'No jobs', 'No executions']) {
+  for (const [tab, title] of [['Playbooks', 'No playbooks'], ['Variables', 'No job variables'], ['Executions', 'No executions'], ['Jobs', 'No jobs']]) {
+    await main.getByRole('tab', { name: tab, exact: true }).click();
     await expect(main.getByText(title, { exact: true })).toBeVisible();
   }
-  await expect(main.getByRole('button', { name: 'Create Job' })).toBeVisible();
-  const execute = main.getByRole('switch').filter({ hasText: 'Execute' });
-  await expect(execute).toHaveCSS('background-color', 'rgb(100, 116, 139)');
-  await expect(execute.getByText('Execute')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await main.getByRole('button', { name: 'New Job' }).click();
+  await expect(page.getByRole('dialog').getByRole('switch').first()).not.toBeChecked();
   await expect(main).not.toContainText(/\p{Script=Han}/u);
 });
 
@@ -141,7 +140,7 @@ test('English 5xx errors keep the request ID and retry without leaking server co
 
 test('English preferences and settings preserve the user menu density control', async ({ page }) => {
   await workspace(page);
-  await page.goto('/workspace/profile');
+  await page.goto('/workspace/profile?tab=keys');
   await expect(page.getByText('No security keys yet')).toBeVisible();
   await page.getByRole('button', { name: 'User menu' }).click();
   await page.getByRole('menuitem', { name: 'Compact' }).click();
@@ -149,9 +148,12 @@ test('English preferences and settings preserve the user menu density control', 
   await page.goto('/console/settings');
   const main = page.locator('main');
   await expect(main.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
-  await expect(main.getByText('Notification Delivery Report')).toBeVisible();
-  await expect(main.getByText(/Allowed variables are \{\{ event_type \}\}/)).toBeVisible();
+  await main.getByRole('menuitem', { name: 'Zones & Routing' }).click();
   await expect(main.getByText('Add Routing Rule')).toBeVisible();
+  await main.getByRole('menuitem', { name: 'Notifications', exact: true }).click();
+  await expect(main.getByRole('tab', { name: 'Notification Delivery Report' })).toBeVisible();
+  await main.getByRole('tab', { name: 'Notification Templates' }).click();
+  await expect(main.getByText(/Allowed variables are \{\{ event_type \}\}/)).toBeVisible();
   const templates = main.locator('.ant-card').filter({ hasText: 'No notification templates yet' });
   await templates.getByRole('button', { name: 'Create Template' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Create Notification Template' });

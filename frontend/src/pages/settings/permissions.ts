@@ -60,7 +60,7 @@ export function canWriteLabels(isSuperuser: boolean, permissions: string[]): boo
 }
 
 export function canManageGovernance(isSuperuser: boolean, permissions: string[]): boolean {
-  return isSuperuser || permissions.includes('admin');
+  return isSuperuser || permissions.includes('admin') || permissions.includes('governance:manage');
 }
 
 export function canReadReports(isSuperuser: boolean, permissions: string[]): boolean {

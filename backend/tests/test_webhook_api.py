@@ -288,3 +288,59 @@ async def test_notification_delivery_api_rejects_unmatched_rule_event_type(
 
     assert response.status_code == 400
     assert response.json()["code"] == "NOTIFICATION_EVENT_NOT_ALLOWED"
+
+
+async def test_channel_and_subscription_changes(session_factory):
+    install_db(session_factory)
+    permissions = ["webhooks:write", "notifications:write", "notifications:read"]
+    install_user(tenant_id="a", permissions=permissions)
+    with TestClient(app) as client:
+        base = "/api/v1/webhook-endpoints/"
+        channel = client.post(base, json={"name": "in", "channel_type": "inbox", "event_types": ["login"]}).json()
+        url = base + str(channel["id"])
+        assert client.patch(url, json={"name": "inbox"}).json()["name"] == "inbox"
+        assert client.post(url + "/test").status_code == 202
+        subscription = client.post("/api/v1/notification-subscriptions/", json={
+            "name": "notify", "event_types": ["login"], "webhook_endpoint_id": channel["id"],
+            "recipient_user_id": "1",
+        }).json()
+        sub = f"/api/v1/notification-subscriptions/{subscription['id']}"
+        assert client.delete(url).status_code == 409
+        install_user(tenant_id="b", permissions=permissions)
+        assert client.delete(sub).status_code == client.post(url + "/test").status_code == 404
+        install_user(tenant_id="a", permissions=permissions)
+        assert client.patch(sub, json={"status": "disabled"}).json()["status"] == "disabled"
+        assert client.delete(sub).status_code == 204
+        unused = client.post(base, json={"name": "other", "channel_type": "inbox", "event_types": ["login"]}).json()
+        assert client.delete(base + str(unused["id"])).status_code == 204
+
+
+async def test_channel_revalidates_target_and_audits_without_values(session_factory, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.api import resource_changes
+
+    audit = AsyncMock()
+    monkeypatch.setattr(resource_changes, "record_operate_after_commit", audit)
+    install_db(session_factory)
+    install_user(tenant_id="a", permissions=["webhooks:write"])
+    with TestClient(app) as client:
+        path = "/api/v1/webhook-endpoints/"
+        created = client.post(path, json={
+            "name": "out", "event_types": ["login"], "url": "https://example.test/hooks"
+        })
+        url = path + str(created.json()["id"])
+        assert client.patch(url, json={"url": "http://example.test"}).status_code == 400
+        assert client.patch(url, json={"tenant_id": "b"}).status_code == 422
+        assert not audit.called
+        changed = client.patch(url, json={
+            "url": "https://example.test/updated", "status": "disabled",
+            "event_types": ["auth"], "signing_secret": "example-secret-value",
+        })
+        assert changed.json()["signing_secret_configured"]
+        assert "example-secret-value" not in changed.text
+        assert client.post(url + "/test").status_code == 409
+        audit.assert_awaited_once()
+        assert audit.await_args.kwargs["action"] == "webhook_endpoint.update"
+        assert "example-secret-value" not in str(audit.await_args)
+        assert "https" not in str(audit.await_args)

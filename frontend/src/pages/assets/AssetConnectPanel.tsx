@@ -1,5 +1,6 @@
+import { DetailDrawer, Overlay } from '../../ui/Overlay';
 import { AppstoreOutlined, ApartmentOutlined, ReloadOutlined, TableOutlined } from '@ant-design/icons';
-import { Button, Card, Drawer, Input, Segmented, Select, Switch, Tag, Tooltip } from 'antd';
+import { Button, Card, Input, Segmented, Select, Switch, Tag, Tooltip } from 'antd';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
@@ -86,7 +87,7 @@ export function AssetConnectPanel() {
       value={protocol} onChange={v => set('protocol', v)} options={[...new Set(all.flatMap(protocols))].map(value => ({ value, label: value.toUpperCase() }))} />
     {!!labels.data?.items.length && <Select allowClear aria-label={t('workspace.assets.filterLabel')} placeholder={t('workspace.assets.filterLabel')}
       value={label} onChange={v => set('label', v)} options={labels.data.items.map(l => ({ value: String(l.id),
-        label: <span><span className="jg-w2-dot" style={{ backgroundColor: l.color }} />{l.name}</span> }))} />}
+        label: <span><span className="jg-w2-dot" style={/* jg-dynamic-style */ { backgroundColor: l.color }} />{l.name}</span> }))} />}
     <Switch aria-label={t('workspace.assets.favorites')} checked={favorites} onChange={v => set('favorite', v ? '1' : '')} />
     {t('workspace.assets.favorites')}
   </>;
@@ -99,8 +100,9 @@ export function AssetConnectPanel() {
       : { title: t('workspace.assets.noMatch') }), action: <Button onClick={() => setParams({})}>{t('common.actions.reset')}</Button> };
   const query = assets.error || !favorites ? assets : starred;
   return <div className="jg-connect-layout">
-    {mobile ? <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" title={t('workspace.assets.toggleTree')}
-      width={280}>{tree}</Drawer> : !collapsed && <aside className="jg-asset-connect-tree">{tree}</aside>}
+    <DetailDrawer open={mobile && drawer} onClose={() => setDrawer(false)} placement="left" title={t('workspace.assets.toggleTree')}
+      width={280}>{tree}</DetailDrawer>
+    {!mobile && !collapsed && <aside className="jg-asset-connect-tree">{tree}</aside>}
     <Card>
       {labels.error && labels.failure?.status !== 403 && <DataState variant="error" message={labels.error} requestId={labels.requestId} onRetry={labels.reload} />}
       {platforms.error && <DataState variant="error" message={platforms.error} requestId={platforms.requestId} onRetry={platforms.reload} />}
@@ -133,6 +135,6 @@ export function AssetConnectPanel() {
               onClick: () => actions.open(a, platform.get(a.platform_id)) }]} /> : t('workspace.assets.permission') }
         ]} />}
     </Card>
-    {actions.selection && <ConnectDrawer {...actions.selection} onClose={actions.close} />}
+    <Overlay value={actions.selection}>{selection => <ConnectDrawer {...selection} onClose={actions.close} />}</Overlay>
   </div>;
 }

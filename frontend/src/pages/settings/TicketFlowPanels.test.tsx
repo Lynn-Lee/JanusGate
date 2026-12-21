@@ -101,7 +101,7 @@ describe('TicketFlowPanels', () => {
     await userEvent.click(await screen.findByRole('button', { name: '创建审批流' }));
     const modal = await screen.findByRole('dialog', { name: '创建审批流' });
     await userEvent.type(within(modal).getByLabelText('名称'), '空审批流');
-    await userEvent.click(within(modal).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
 
     expect(await screen.findByText('请选择审批人')).toBeInTheDocument();
     expect(calls.some((call) => call.method === 'POST' && call.url.includes('/api/v1/workflows/ticket-flows'))).toBe(false);
@@ -119,7 +119,7 @@ describe('TicketFlowPanels', () => {
     await userEvent.click(approverSelect);
     await userEvent.click(await screen.findByTitle('alice（爱丽丝）'));
     await userEvent.click(within(modal).getByRole('switch'));
-    await userEvent.click(within(modal).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
 
     expect((await screen.findAllByText('将停用当前启用的同类型审批流')).length).toBeGreaterThan(0);
     await userEvent.type(screen.getByLabelText('操作理由'), '审批流调整');
@@ -147,7 +147,7 @@ describe('TicketFlowPanels', () => {
     await userEvent.click(within(row).getByRole('button', { name: '编辑' }));
     const modal = await screen.findByRole('dialog', { name: '编辑审批流' });
     expect(within(modal).getByLabelText('名称')).toHaveValue('命令复核单级');
-    await userEvent.click(within(modal).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() =>
       expect(

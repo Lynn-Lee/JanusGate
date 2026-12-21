@@ -1,12 +1,12 @@
+import { DataState, DataTable } from '../../ui';
 import { notificationChannels } from './notificationChannels';
 import { useI18n } from '../../i18n';
 import { StatusBadge, TimeText } from '../../ui';
-import { Button, Card, DatePicker, Empty, Form, Input, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Card, DatePicker, Form, Input, Select, Space, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData } from '../pageUtils';
 
 type DeliveryItem = {
@@ -119,18 +119,18 @@ export function NotificationDeliveryReportPanel() {
       <Typography.Paragraph type="secondary">
         {t('console.delivery.hint')}
       </Typography.Paragraph>
-      <Form form={form} layout="inline" onFinish={applyFilters} style={{ marginBottom: 16 }}>
+      <Form form={form} layout="inline" onFinish={applyFilters} className="jg-block">
         <Form.Item name="status" label={t('common.table.status')}>
-          <Select allowClear options={statusOptions} style={{ width: 140 }} />
+          <Select allowClear options={statusOptions} className="jg-filter-field" />
         </Form.Item>
         <Form.Item name="channel_type" label={t('console.channels.channel')}>
-          <Select allowClear options={notificationChannels(t).options} style={{ width: 150 }} />
+          <Select allowClear options={notificationChannels(t).options} className="jg-filter-field" />
         </Form.Item>
         <Form.Item name="event_type" label={t('console.audit.type')}>
-          <Input allowClear placeholder="audit.event.created" style={{ width: 190 }} />
+          <Input allowClear placeholder="audit.event.created" className="jg-filter-field" />
         </Form.Item>
         <Form.Item name="rule_id" label={t('console.delivery.ruleId')}>
-          <Input allowClear placeholder={t('console.delivery.number')} style={{ width: 100 }} />
+          <Input allowClear placeholder={t('console.delivery.number')} className="jg-filter-field" />
         </Form.Item>
         <Form.Item name="created_from" label={t('console.delivery.from')}>
           <DatePicker showTime />
@@ -155,11 +155,11 @@ export function NotificationDeliveryReportPanel() {
           </Space>
         </Form.Item>
       </Form>
-      {report.loading ? <LoadingState /> : null}
-      {report.error ? <ErrorState message={report.error} requestId={report.requestId} onRetry={report.reload} /> : null}
+      {report.loading ? <DataState variant="loading" /> : null}
+      {report.error ? <DataState variant="error" message={report.error} requestId={report.requestId} onRetry={report.reload} /> : null}
       {!report.loading && !report.error && data ? (
         <>
-          <Space wrap style={{ marginBottom: 12 }}>
+          <Space wrap className="jg-block">
             <Tag>{t('console.delivery.total', { count: data.total ?? 0 })}</Tag>
             {statusOptions.map((option) => (
               <Tag key={option.value}>
@@ -177,20 +177,20 @@ export function NotificationDeliveryReportPanel() {
           {(data.recent_failures?.length ?? 0) > 0 ? (
             <>
               <Typography.Title level={5}>{t('console.delivery.recent')}</Typography.Title>
-              <Table
+              <DataTable
                 rowKey="id"
                 size="small"
                 pagination={false}
                 dataSource={data.recent_failures ?? []}
                 columns={failureColumns}
-                style={{ marginBottom: 16 }}
+                className="jg-block"
               />
             </>
           ) : null}
           {(data.items?.length ?? 0) === 0 ? (
-            <Empty description={t('console.delivery.empty')} />
+            <DataState variant="empty" title={t('console.delivery.empty')} />
           ) : (
-            <Table
+            <DataTable
               rowKey="id"
               dataSource={data.items ?? []}
               columns={columns}

@@ -5,14 +5,19 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
+from app.api.job_catalog import router as catalog_router
 from app.api.job_center_schemas import (
     JobCreate,
+    JobExecutionDetail,
     JobExecutionListResponse,
     JobExecutionResponse,
     JobListResponse,
@@ -21,13 +26,15 @@ from app.api.job_center_schemas import (
     JobPlaybookResponse,
     JobResponse,
     JobRunResponse,
+    JobUpdate,
     JobVariableCreate,
     JobVariableListResponse,
     JobVariableResponse,
     SchedulerTickResponse,
 )
+from app.api.resource_changes import commit_change, merged_update
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user, get_redis
+from app.core.deps import current_login_user, current_user, get_redis
 from app.models.job_center import Job, JobExecution, JobPlaybook, JobVariable
 from app.rbac.permissions import require_permission_or_403
 from app.services.automation_worker import AutomationJobQueue, RedisStreamClient
@@ -51,6 +58,9 @@ from app.services.job_center import (
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/job-center", tags=["作业中心"])
+
+
+router.include_router(catalog_router)
 
 
 def get_automation_job_queue(
@@ -80,7 +90,7 @@ async def list_job_playbooks(
 async def create_job_playbook(
     data: JobPlaybookCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> JobPlaybookResponse:
     _require_automation_permission(user, "automation:write")
     actor_scope = actor_scope_from_user(user)
@@ -117,7 +127,7 @@ async def list_job_variables(
 async def create_job_variable(
     data: JobVariableCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> JobVariableResponse:
     _require_automation_permission(user, "automation:write")
     actor_scope = actor_scope_from_user(user)
@@ -143,7 +153,7 @@ async def list_jobs(
 ) -> JobListResponse:
     _require_automation_permission(user, "automation:read")
     result = await db.execute(
-        scoped_select(Job, actor_scope_from_user(user)).order_by(Job.id.asc())
+        scoped_select(Job, actor_scope_from_user(user)).where(Job.deleted_at.is_(None)).order_by(Job.id.asc())
     )
     items = [_job_response(row) for row in result.scalars().all()]
     return JobListResponse(items=items, total=len(items))
@@ -153,10 +163,28 @@ async def list_jobs(
 async def create_job(
     data: JobCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> JobResponse:
     _require_automation_permission(user, "automation:write")
     actor_scope = actor_scope_from_user(user)
+    job = Job(tenant_id=actor_scope.tenant_id)
+    await _configure_job(db, user, job, data)
+    db.add(job)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="JOB_NAME_CONFLICT") from exc
+    await db.refresh(job)
+    return _job_response(job)
+
+
+async def _configure_job(
+    db: AsyncSession, user: dict[str, Any], job: Job, data: JobCreate
+) -> None:
+    actor_scope = actor_scope_from_user(user)
+    if not data.name.strip():
+        raise HTTPException(422, "JOB_NAME_REQUIRED")
     target_asset_ids = await ensure_active_assets(
         db,
         tenant_id=actor_scope.tenant_id,
@@ -180,7 +208,7 @@ async def create_job(
         if data.playbook_id is None:
             raise HTTPException(status_code=400, detail="JOB_PLAYBOOK_REQUIRED")
         playbook_result = await db.execute(
-            scoped_select(JobPlaybook, actor_scope).where(JobPlaybook.id == data.playbook_id)
+            scoped_select(JobPlaybook, actor_scope).where(JobPlaybook.id == data.playbook_id).with_for_update(read=True)
         )
         playbook = playbook_result.scalar_one_or_none()
         if playbook is None:
@@ -191,29 +219,76 @@ async def create_job(
             module=data.adhoc_module,
             args=data.adhoc_args,
         )
-    job = Job(
-        tenant_id=actor_scope.tenant_id,
-        name=data.name.strip(),
-        kind=data.kind,
-        playbook_id=playbook_id,
-        adhoc_module=adhoc_module,
-        adhoc_args=adhoc_args,
-        target_asset_ids=target_asset_ids,
-        extra_var_names=extra_var_names,
-        runas_account_id=runas_account_id,
-        interval_seconds=interval_seconds,
-        next_run_at=next_run_at_for_interval(interval_seconds),
-        enabled=data.enabled,
-        check_mode=data.check_mode,
-    )
-    db.add(job)
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(status_code=400, detail="JOB_NAME_CONFLICT") from exc
+    if not data.enabled:
+        job.next_run_at = None
+    elif job.interval_seconds != interval_seconds or not job.enabled:
+        job.next_run_at = next_run_at_for_interval(interval_seconds)
+    job.name = data.name.strip()
+    job.kind = data.kind
+    job.playbook_id = playbook_id
+    job.adhoc_module = adhoc_module
+    job.adhoc_args = adhoc_args
+    job.target_asset_ids = target_asset_ids
+    job.extra_var_names = extra_var_names
+    job.runas_account_id = runas_account_id
+    job.interval_seconds = interval_seconds
+    job.enabled = data.enabled
+    job.check_mode = data.check_mode
+
+
+async def _locked_job(db: AsyncSession, user: dict[str, Any], job_id: int) -> Job:
+    _require_automation_permission(user, "automation:write")
+    job = await db.scalar(scoped_select(Job, actor_scope_from_user(user))
+        .where(Job.id == job_id, Job.deleted_at.is_(None)).with_for_update())
+    if job is None:
+        raise HTTPException(404, "JOB_NOT_FOUND")
+    return job
+
+
+@router.patch("/jobs/{job_id}")
+async def edit_job(
+    job_id: int, data: JobUpdate, db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_login_user),
+) -> JobResponse:
+    job = await _locked_job(db, user, job_id)
+    if data.model_fields_set == {"enabled"} and data.enabled is False:
+        job.enabled = False
+        job.next_run_at = None
+    else:
+        await _configure_job(db, user, job, merged_update(JobCreate, _job_response(job), data))
+    await commit_change(db, user, "job", job_id, "update")
     await db.refresh(job)
     return _job_response(job)
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+async def delete_job(
+    job_id: int, db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_login_user),
+) -> None:
+    # Hard deletion would cascade to execution history and invalidate queued work.
+    job = await _locked_job(db, user, job_id)
+    job.deleted_at = datetime.now(UTC)
+    job.enabled = False
+    job.next_run_at = None
+    job.name = f"deleted-{uuid4().hex}"
+    job.playbook_id = None
+    job.extra_var_names = []
+    await commit_change(db, user, "job", job_id, "delete")
+
+
+@router.get("/executions/{execution_id}")
+async def execution_detail(
+    execution_id: int, db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> JobExecutionDetail:
+    _require_automation_permission(user, "automation:read")
+    row = await db.scalar(scoped_select(JobExecution, actor_scope_from_user(user))
+        .where(JobExecution.id == execution_id)
+        .options(undefer(JobExecution.stdout), undefer(JobExecution.stderr)))
+    if row is None:
+        raise HTTPException(404, "JOB_EXECUTION_NOT_FOUND")
+    return JobExecutionDetail.model_validate(row, from_attributes=True)
 
 
 @router.post(
@@ -225,14 +300,11 @@ async def run_job(
     job_id: int,
     db: AsyncSession = Depends(get_db),
     queue: AutomationJobQueue = Depends(get_automation_job_queue),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> JobRunResponse:
-    _require_automation_permission(user, "automation:write")
-    actor_scope = actor_scope_from_user(user)
-    result = await db.execute(scoped_select(Job, actor_scope).where(Job.id == job_id))
-    job = result.scalar_one_or_none()
-    if job is None:
-        raise HTTPException(status_code=404, detail="JOB_NOT_FOUND")
+    job = await _locked_job(db, user, job_id)
+    if not job.enabled:
+        raise HTTPException(409, "JOB_DISABLED")
     execution = await enqueue_job(
         session=db,
         queue=queue,
@@ -272,7 +344,7 @@ async def list_job_executions(
 async def tick_job_scheduler(
     db: AsyncSession = Depends(get_db),
     queue: AutomationJobQueue = Depends(get_automation_job_queue),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SchedulerTickResponse:
     """手动触发周期作业拾取；生产可由调度器周期调用同一入口。"""
 

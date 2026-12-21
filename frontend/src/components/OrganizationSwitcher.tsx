@@ -39,7 +39,7 @@ export function OrganizationSwitcher() {
   };
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+    <span className="jg-row">
       <Select
         aria-label={t('nav.org.switch')}
         prefix={<ApartmentOutlined />}

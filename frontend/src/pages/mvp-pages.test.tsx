@@ -211,7 +211,7 @@ function installFetch() {
     if (url.endsWith('/api/v1/ssh-certificate-authorities/trust-bundle')) {
       return Response.json(sshTrustBundle);
     }
-    if (url.endsWith('/api/v1/ssh-certificates/') && method === 'GET') {
+    if (url.startsWith('/api/v1/ssh-certificates/') && method === 'GET') {
       return Response.json({ items: [sshCertificate], total: 1 });
     }
     if (url.endsWith('/api/v1/ssh-certificates/5/revoke') && method === 'POST') {
@@ -324,11 +324,11 @@ describe('Wave 1 English business pages', () => {
       'The root node only organizes the tree. Add assets and grant access on child nodes.'], headers: [] },
     { path: '/workspace/requests', labels: ['New Access Request', 'Active Grants', 'Temporary Access'],
       headers: ['Request ID', 'Approval Progress', 'Host Key'] },
-    { path: '/console/jobs', labels: ['Create Playbook', 'Job Variables', 'No executions'],
-      headers: ['Filename', 'Job ID', 'Error Code'] },
+    { path: '/console/jobs?tab=executions', labels: ['Playbooks', 'Variables', 'No executions'],
+      headers: ['Job ID', 'Error Code'] },
     { path: '/console/accounts', labels: ['Create Account', 'deploy', 'passwd-user'],
       headers: ['Rotation Policy'] },
-    { path: '/console/ssh-ca', labels: ['Trust Bundle'], headers: ['Trusted Assets', 'Principal', 'Valid Until', 'Issued By'] }
+    { path: '/console/ssh-ca?tab=certificates', labels: ['Trust Bundle'], headers: ['Principal', 'Valid Until', 'Issued By'] }
   ])('translates $path with populated and empty sections', async ({ path, labels, headers }) => {
     localStorage.setItem('jg.locale', 'en-US');
     history.pushState(null, '', path);
@@ -612,33 +612,10 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('运行时状态')).toBeInTheDocument());
-    expect(screen.getByText('JWT Bearer 访问令牌')).toBeInTheDocument();
-    expect(screen.getByText('PostgreSQL / SQLAlchemy async')).toBeInTheDocument();
-    expect(await screen.findByText('安全配置摘要')).toBeInTheDocument();
-    // E-6b：商业授权下线后 Settings 不再渲染 License / Edition 卡片。
-    expect(screen.queryByText('License / Edition 边界')).not.toBeInTheDocument();
-    expect(await screen.findByText('账号模板')).toBeInTheDocument();
-    expect(screen.getByText('还没有账号模板')).toBeInTheDocument();
-    expect(await screen.findByText('审批流')).toBeInTheDocument();
-    expect(await screen.findByText('还没有审批流')).toBeInTheDocument();
-    expect(await screen.findByText('通知渠道')).toBeInTheDocument();
-    expect(await screen.findByText('还没有通知渠道')).toBeInTheDocument();
-    expect(await screen.findByText('系统消息订阅')).toBeInTheDocument();
-    expect(await screen.findByText('还没有系统消息订阅')).toBeInTheDocument();
-    expect(await screen.findByText('站内信')).toBeInTheDocument();
-    expect(await screen.findByText('还没有站内信')).toBeInTheDocument();
-    expect(await screen.findByText('用户组')).toBeInTheDocument();
-    expect(await screen.findByText('还没有用户组')).toBeInTheDocument();
-    expect(await screen.findByText('网域')).toBeInTheDocument();
-    expect(await screen.findByText('还没有网域')).toBeInTheDocument();
-    expect(await screen.findByText('登录 ACL')).toBeInTheDocument();
-    expect(await screen.findByText('资产登录 ACL')).toBeInTheDocument();
-    expect(await screen.findByText('连接方式 ACL')).toBeInTheDocument();
-    expect(screen.getByText('只限制从网页或客户端登录，用 API Key 访问不受影响。')).toBeInTheDocument();
-    expect(await screen.findByText('用户偏好')).toBeInTheDocument();
-    expect(await screen.findByText('资源标签')).toBeInTheDocument();
-    expect(screen.getByText('还没有资源标签')).toBeInTheDocument();
+    expect(await screen.findByText('系统运行状态')).toBeVisible();
+    expect(screen.queryByText(/JWT Bearer|SQLAlchemy|License \/ Edition|安全配置摘要|用户偏好/)).toBeNull();
+    expect(screen.queryByText('还没有账号模板')).toBeNull();
+    expect(screen.queryByText('还没有审批流')).toBeNull();
     expect(await screen.findByText('系统配置')).toBeInTheDocument();
     expect(await screen.findByText('泄露密码库')).toBeInTheDocument();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
@@ -666,7 +643,7 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    expect(await screen.findByText('运行时状态')).toBeInTheDocument();
+    expect(await screen.findByText('系统运行状态')).toBeInTheDocument();
     expect(screen.queryByText('用户组')).not.toBeInTheDocument();
     expect(screen.queryByText('网域')).not.toBeInTheDocument();
     expect(screen.queryByText('登录 ACL')).not.toBeInTheDocument();
@@ -677,7 +654,7 @@ describe('MVP pages', () => {
     expect(screen.queryByText('连接方式 ACL')).not.toBeInTheDocument();
     expect(screen.queryByText('通知渠道')).not.toBeInTheDocument();
     expect(screen.queryByText('系统消息订阅')).not.toBeInTheDocument();
-    expect(await screen.findByText('站内信')).toBeInTheDocument();
+    expect(screen.queryByText('站内信')).toBeNull();
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
   }, 20_000);
 
@@ -704,10 +681,12 @@ describe('MVP pages', () => {
 
     expect(screen.queryByText('账号模板')).not.toBeInTheDocument();
     expect(screen.queryByText('用户组')).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('menuitem', { name: '网域与端点路由' }));
     expect(await screen.findByText('网域')).toBeInTheDocument();
     expect(await screen.findByText('还没有网域')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '创建网域' })).not.toBeInTheDocument();
-    expect(await screen.findByText('登录 ACL')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('menuitem', { name: '访问控制策略' }));
+    expect(await screen.findByRole('tab', { name: '登录 ACL' })).toBeVisible();
     expect(await screen.findByText('资产登录 ACL')).toBeInTheDocument();
     expect(await screen.findByText('连接方式 ACL')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新增' })).not.toBeInTheDocument();
@@ -720,7 +699,9 @@ describe('MVP pages', () => {
 
     expect(await screen.findByRole('heading', { name: '组织与多租户' })).toBeInTheDocument();
     expect(await screen.findByText('Tenant A Ops')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: '团队' }));
     expect(await screen.findByText('Ops Team')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: '项目' }));
     expect(await screen.findByText('Production Project')).toBeInTheDocument();
   });
 
@@ -863,8 +844,10 @@ describe('MVP pages', () => {
 
     expect(await screen.findByRole('heading', { name: 'SSH 证书管理' })).toBeInTheDocument();
     expect(await screen.findByText('Tenant A SSH CA')).toBeInTheDocument();
-    expect(await screen.findByText('serial-5')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: '信任公钥包' }));
     expect(await screen.findByText('1 台受信资产')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: '临时证书' }));
+    expect(await screen.findByText('serial-5')).toBeInTheDocument();
     expect(screen.queryByText('private_key_secret_id')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: '撤销证书 serial-5' }));
@@ -1209,12 +1192,12 @@ describe('#t69 host key overlay and connect list', () => {
       }
       return fetchMock(input, init);
     });
-    history.pushState(null, '', '/settings');
+    history.pushState(null, '', '/settings?section=flows');
     render(<App />);
     expect(await screen.findByText('审批流')).toBeInTheDocument();
     expect(await screen.findByText('命令复核')).toBeInTheDocument();
     expect(screen.getByText('命令复核流')).toBeInTheDocument();
-    expect(screen.getByText('类型')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '类型' })).toBeInTheDocument();
   }, 20_000);
 
   it('shows Workflow command column with truncated command and locked copy strings on reject confirm path', async () => {
@@ -1419,8 +1402,9 @@ describe('Wave 1 route compatibility and high-risk decisions', () => {
     history.pushState(null, '', '/jobs');
     render(<App />);
     expect(await screen.findByRole('heading', { level: 1, name: '作业中心' })).toBeVisible();
-    for (const [label, path] of [['立即执行', 'jobs/5/run'], ['立即检查定时作业', 'scheduler/tick']]) {
-      await userEvent.click(await screen.findByRole('button', { name: label }));
+    for (const [label, path] of [['立即执行', 'jobs/5/run'], ['手动触发到期调度（运维）', 'scheduler/tick']]) {
+      if (path === 'scheduler/tick') await userEvent.click(screen.getAllByRole('button', { name: '更多操作' })[0]);
+      await userEvent.click(await screen.findByRole(path === 'scheduler/tick' ? 'menuitem' : 'button', { name: label }));
       const dialog = await screen.findByRole('dialog');
       const submit = within(dialog).getByRole('button', { name: '确认' });
       expect(submit).toBeDisabled();

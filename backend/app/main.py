@@ -37,6 +37,7 @@ from app.api import (
     oauth2,
     oidc,
     passkeys,
+    personal,
     protocols,
     radius,
     rbac,
@@ -118,6 +119,7 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(auth.users_router, prefix="/api/v1")
 app.include_router(oidc.router, prefix="/api/v1")
 app.include_router(oauth2.router, prefix="/api/v1")
+app.include_router(personal.router, prefix="/api/v1")
 app.include_router(passkeys.router, prefix="/api/v1")
 app.include_router(security_keys.router, prefix="/api/v1")
 app.include_router(security_keys.admin_router, prefix="/api/v1")

@@ -178,6 +178,10 @@ async def test_ssh_certificate_api_issues_and_revokes_temporary_certificate(
             },
         )
         list_response = client.get("/api/v1/ssh-certificates/")
+        base = "/api/v1/ssh-certificates/"
+        assert client.get(base + "?status=issued&limit=1&offset=1").json() == {"total": 1, "items": []}
+        assert client.get(base + "?status=revoked").json()["total"] == 0
+        assert client.get(base + "?limit=201").status_code == 422
         revoke_response = client.post(
             "/api/v1/ssh-certificates/1/revoke",
             json={"reason": "access ended"},

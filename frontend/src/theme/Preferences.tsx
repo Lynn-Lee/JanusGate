@@ -14,14 +14,22 @@ export function useMedia(query: string) {
 }
 
 const Preferences = createContext<{
+  timezone?: string;
+  setTimezone: (timezone: string) => void;
   theme: ThemePreference;
   mode: ThemeMode;
   density: DensityMode;
   setTheme: (theme: ThemePreference) => void;
   setDensity: (density: DensityMode) => void;
-}>({ theme: 'light', mode: 'light', density: 'default', setTheme: () => {}, setDensity: () => {} });
+}>({ setTimezone: () => {}, theme: 'light', mode: 'light', density: 'default', setTheme: () => {}, setDensity: () => {} });
 
 export function PreferencesProvider({ children }: { children: ReactNode }) {
+  const [timezone, setTimezone] = useState<string | undefined>(() => {
+    const saved = localStorage.getItem('jg.timezone');
+    if (!saved) return;
+    try { return new Intl.DateTimeFormat('en', { timeZone: saved }).resolvedOptions().timeZone; }
+    catch { return undefined; }
+  });
   const [theme, setTheme] = useState<ThemePreference>(() => {
     const saved = localStorage.getItem('jg.theme');
     return saved === 'system' || saved === 'dark' ? saved : 'light';
@@ -34,10 +42,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = mode;
     document.documentElement.dataset.density = density;
+    if (timezone) localStorage.setItem('jg.timezone', timezone);
     localStorage.setItem('jg.theme', theme);
     localStorage.setItem('jg.density', density);
-  }, [mode, theme, density]);
-  return <Preferences.Provider value={{ theme, mode, setTheme, density, setDensity }}>{children}</Preferences.Provider>;
+  }, [mode, theme, density, timezone]);
+  return <Preferences.Provider value={{ timezone, setTimezone, theme, mode, setTheme, density, setDensity }}>{children}</Preferences.Provider>;
 }
 
 export const usePreferences = () => useContext(Preferences);

@@ -166,7 +166,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
   );
   return (
     <>
-      <header className="jg-term-bar jg-replay-bar">
+      <header className="jg-term-bar jg-term-replay-bar">
         <a aria-label={t('sessions.actions.back')} href={'/sessions/' + encodeURIComponent(record.session_id)}>
           <ArrowLeftOutlined />
         </a>
@@ -216,7 +216,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
                   <Tooltip key={i} title={clock(m.ms) + ' ' + (m.label || t('replay.controls.mark'))}>
                     <button
                       className="jg-mark"
-                      style={{ left: Math.min(100, (m.ms / duration) * 100) + '%' }}
+                      style={/* jg-dynamic-style */ { left: Math.min(100, (m.ms / duration) * 100) + '%' }}
                       aria-label={t('replay.controls.seek') + ' ' + clock(m.ms)}
                       onClick={() => jump(m.ms)}
                     />

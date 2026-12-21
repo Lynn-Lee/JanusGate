@@ -1062,7 +1062,7 @@ def test_c7_token_storage_security_headers_and_menu_docs_are_wired() -> None:
         "/console/ssh-ca": "has('settings')",
         "/console/approvals": "has('workflows')",
         "/console/sessions": "has('sessions') && (admin || has('audits') || permissions.includes('audit:read'))",
-        "/console/jobs": "has('workflows')",
+        "/console/jobs": "has('workflows') && (admin || permissions.includes('automation:read'))",
         "/console/audits": "has('audits')",
         "/console/tenancy": "has('tenancy')",
         "/console/settings": "has('settings') || has('rbac')",
@@ -1597,7 +1597,7 @@ def test_e3b_accessibility_docs_are_wired() -> None:
     assert ":focus-visible" in admin_section
     assert "设置分区导航" in admin_section
     assert "aria-controls" in admin_section
-    assert "display:contents" in admin_section
+    assert "?section=" in admin_section and "aria-current" in admin_section
     assert "资产视图切换" in admin_section
     assert 'role="alert"' in admin_section
     assert "aria-live" in admin_section

@@ -8,7 +8,10 @@ const grant = { id: 'grant-a', subject_id: '1', asset_id: '101', protocol: 'ssh'
 
 const list = (items: unknown[]) => ({ items, total: items.length });
 const dialog = (page: Page) => page.getByRole('dialog');
-const save = async (page: Page) => dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+async function save(page: Page) {
+  await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog(page)).toBeHidden();
+}
 
 async function contrast(target: Locator) {
   return target.evaluate(element => {

@@ -244,3 +244,16 @@ class InAppMessageResponse(BaseModel):
 class InAppMessageListResponse(BaseModel):
     items: list[InAppMessageResponse]
     total: int
+
+
+class WebhookEndpointUpdate(BaseModel, extra="forbid"):
+    name: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
+    url: str | None = Field(default=None, min_length=1, max_length=512)
+    event_types: list[Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]] | None = Field(default=None, min_length=1)
+    signing_secret: str | None = Field(default=None, min_length=16, max_length=256)
+    credential: str | None = Field(default=None, min_length=1, max_length=512)
+    status: WebhookEndpointStatus | None = None
+
+
+class SubscriptionUpdate(BaseModel, extra="forbid"):
+    status: NotificationRuleStatus

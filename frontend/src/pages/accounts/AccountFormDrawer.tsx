@@ -1,5 +1,6 @@
+import { DetailDrawer } from '../../ui/Overlay';
 import { useState } from 'react';
-import { Button, Drawer, Form, Input, InputNumber, Select, Switch } from 'antd';
+import { Button, Form, Input, InputNumber, Select, Switch } from 'antd';
 import { useI18n } from '../../i18n';
 import { useMedia } from '../../theme/Preferences';
 import { useConfirm } from '../../hooks/useConfirm';
@@ -71,9 +72,8 @@ export function AccountFormDrawer({
       }
   };
   return (
-    <Drawer
+    <DetailDrawer
       rootClassName="jg-drawer"
-      open
       width={mobile ? '100%' : 520}
       title={t(a ? 'console.accounts.edit' : 'console.accounts.create')}
       onClose={close}
@@ -185,6 +185,6 @@ export function AccountFormDrawer({
           </>
         )}
       </Form>
-    </Drawer>
+    </DetailDrawer>
   );
 }

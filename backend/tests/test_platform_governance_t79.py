@@ -184,11 +184,16 @@ async def test_preferences_are_isolated_per_user(
     with TestClient(app) as client:
         saved = client.put(
             "/api/v1/governance/preferences",
-            json={"items": [{"key": "theme", "value": "dark"}]},
+            json={"items": [{"key": "theme", "value": "dark"}, {"key": "timezone", "value": "UTC"},
+                            {"key": "density", "value": "compact"}]},
         )
         assert saved.status_code == 200
         values = {item["key"]: item["value"] for item in saved.json()["items"]}
         assert values["theme"] == "dark"
+        assert values["timezone"] == "UTC" and values["density"] == "compact"
+        assert client.put("/api/v1/governance/preferences",
+                          json={"items": [{"key": "timezone", "value": "not/a/zone"}]}).status_code == 400
+        assert client.get("/api/v1/auth/password/policy").json()["min_length"] >= 8
 
         install_user(tenant_id="tenant-a", permissions=[], user_id="2", username="bob")
         other = client.get("/api/v1/governance/preferences")

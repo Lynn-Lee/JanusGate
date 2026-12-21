@@ -53,7 +53,6 @@ function LoginBrand() {
   );
 }
 
-// 当前服务没有公开的 Passkey 启用声明。只有显式能力声明才能开启该入口。
 export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { passkeyEnabled?: boolean } }) {
   const { t, locale } = useI18n();
   const {
@@ -74,7 +73,16 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
   const destination = /^\/(?![\\/])/.test(next) && !/^\/login(?:[/?#]|$)/.test(next) ? next : '/';
   const method = mfaMethod === 'email' || mfaMethod === 'sms' ? mfaMethod : 'totp';
   const keyStep = pendingTwoFa && mfaMethod === 'security_key';
-  const canShowPasskey = authCapabilities.passkeyEnabled === true &&
+  const [advertised, setAdvertised] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void api.get<{ passkey_enabled: boolean }>('/api/v1/auth/capabilities')
+      .then(data => { if (active) setAdvertised(data.passkey_enabled === true); })
+      .catch(() => { if (active) setAdvertised(false); });
+    return () => { active = false; };
+  }, [api]);
+  const passkeyEnabled = authCapabilities.passkeyEnabled ?? advertised;
+  const canShowPasskey = passkeyEnabled &&
     typeof window !== 'undefined' && Boolean(window.PublicKeyCredential);
 
   useEffect(() => {
@@ -255,7 +263,7 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
                     {t('auth.login.provider', { name: display_name })}
                   </Button>
                 ))}
-                {authCapabilities.passkeyEnabled === true && !canShowPasskey && <small>{t('auth.passkey.unsupported')}</small>}
+                {passkeyEnabled && !canShowPasskey && <small>{t('auth.passkey.unsupported')}</small>}
               </div>
             </>
           )}

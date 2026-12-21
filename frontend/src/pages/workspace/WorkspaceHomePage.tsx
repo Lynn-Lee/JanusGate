@@ -1,3 +1,4 @@
+import { Overlay } from '../../ui/Overlay';
 import { CloudServerOutlined, FileProtectOutlined } from '@ant-design/icons';
 import { Button, Card, Segmented, Tabs } from 'antd';
 import { useState } from 'react';
@@ -102,6 +103,6 @@ export default function WorkspaceHomePage() {
         </Card>}
       </div>
     </div>
-    {actions.selection && <ConnectDrawer {...actions.selection} onClose={actions.close} onRequested={requests.reload} />}
+    <Overlay value={actions.selection}>{selection => <ConnectDrawer {...selection} onClose={actions.close} onRequested={requests.reload} />}</Overlay>
   </section>;
 }

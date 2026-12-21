@@ -77,9 +77,9 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
 
     const nav = page.getByRole('navigation', { name: '设置分区导航' });
     await expect(nav).toBeVisible();
-    const buttons = nav.getByRole('button');
-    await expect(buttons).toHaveCount(10);
-    await expect(buttons.first()).toHaveAttribute('aria-current', 'true');
+    const buttons = nav.getByRole('menuitem');
+    await expect(buttons).toHaveCount(9);
+    await expect(buttons.first()).toHaveAttribute('aria-current', 'page');
 
     // 每个 aria-controls 指向真实分区容器。
     const controls = await buttons.evaluateAll((items) => items.map((item) => item.getAttribute('aria-controls')));
@@ -90,11 +90,11 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
 
     // 键盘：方向键在分区间移动焦点，Enter 激活，aria-current 跟随。
     await buttons.first().focus();
-    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowDown');
     await expect(buttons.nth(1)).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(buttons.nth(1)).toHaveAttribute('aria-current', 'true');
-    await expect(buttons.first()).not.toHaveAttribute('aria-current', 'true');
+    await expect(buttons.nth(1)).toHaveAttribute('aria-current', 'page');
+    await expect(buttons.first()).not.toHaveAttribute('aria-current', 'page');
   });
 
   test('受限用户 Settings 分区导航只保留获授分区', async ({ page }) => {
@@ -114,11 +114,11 @@ test.describe('无障碍基线 smoke（E-3b）', () => {
     await page.goto('/settings');
 
     const nav = page.getByRole('navigation', { name: '设置分区导航' });
-    await expect(nav.getByRole('button')).toHaveCount(4);
-    await expect(nav.getByRole('button', { name: '管理员维护' })).toHaveCount(0);
-    await expect(nav.getByRole('button', { name: '用户组管理' })).toHaveCount(0);
-    await expect(nav.getByRole('button', { name: '网域与 ACL' })).toHaveCount(0);
-    await expect(nav.getByRole('button', { name: '单点登录' })).toHaveCount(0);
+    await expect(nav.getByRole('menuitem')).toHaveCount(2);
+    await expect(nav.getByRole('menuitem', { name: '管理员维护' })).toHaveCount(0);
+    await expect(nav.getByRole('menuitem', { name: '用户组管理' })).toHaveCount(0);
+    await expect(nav.getByRole('menuitem', { name: '网域与 ACL' })).toHaveCount(0);
+    await expect(nav.getByRole('menuitem', { name: '单点登录' })).toHaveCount(0);
   });
 
   test('登录错误经 role="alert" 播报', async ({ page }) => {

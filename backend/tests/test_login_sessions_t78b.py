@@ -965,3 +965,23 @@ def test_logout_without_sid_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
         logout = client.post("/api/v1/auth/logout", headers=_auth(token))
         assert logout.status_code == 204, logout.text
         assert client.get("/api/v1/auth/me", headers=_auth(token)).status_code == 200
+
+
+async def test_self_sessions_are_owner_scoped(session_factory):
+    _bind_db(session_factory)
+    _install_redis()
+    for name in ("alice", "bob"):
+        await _add_user(session_factory, username=name, tenant_id="tenant-a", superuser=False)
+    with TestClient(app) as client:
+        first = _login(client, "alice")["access_token"]
+        other = _login(client, "bob")["access_token"]
+        current = _auth(_login(client, "alice")["access_token"])
+        path = "/api/v1/auth/sessions"
+        page = client.get(path, headers=current).json()
+        assert page["total"] == 2
+        assert {row["username"] for row in page["items"]} == {"alice"}
+        assert sum(row["current"] for row in page["items"]) == 1
+        for token, expected in ((other, 404), (first, 204)):
+            sid = decode_token(token)["sid"]
+            assert client.post(f"{path}/{sid}/revoke", headers=current).status_code == expected
+        assert client.get("/api/v1/auth/me", headers=_auth(first)).status_code == 401

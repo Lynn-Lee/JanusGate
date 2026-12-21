@@ -1,3 +1,4 @@
+import { Overlay } from '../../ui/Overlay';
 import { useI18n } from '../../i18n';
 import { StatusBadge, RowActions, DataTable, DataState, EntityRef } from '../../ui';
 import { Editor } from '../console/Editor';
@@ -7,7 +8,6 @@ import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { UserSelect } from '../../components/UserSelect';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData, useApiMessage } from '../pageUtils';
 import type { ListResponse, UserGroup } from '../types';
 
@@ -103,8 +103,8 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
         <Typography.Paragraph type="secondary">
           {t('console.users.groupHint')}
         </Typography.Paragraph>
-        {groups.loading && !groups.data ? <LoadingState /> : null}
-        {groups.error ? <ErrorState message={groups.error} requestId={groups.requestId} onRetry={groups.reload} /> : null}
+        {groups.loading && !groups.data ? <DataState variant="loading" /> : null}
+        {groups.error ? <DataState variant="error" message={groups.error} requestId={groups.requestId} onRetry={groups.reload} /> : null}
         {!groups.loading && !groups.error && items.length === 0 ? (
           <DataState variant="empty" title={t('console.users.noGroups')}
             action={canWrite && <Button onClick={openCreate}>{t('console.users.createGroup')}</Button>} />
@@ -114,7 +114,7 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
         ) : null}
       </Card>
 
-      {canWrite && editing !== undefined && <Editor<FormValues>
+      <Overlay value={canWrite ? editing : undefined}>{editing => <Editor<FormValues>
         title={editing ? t('console.users.editGroup') : t('console.users.createGroup')}
         width={560}
         initial={{ name: editing?.name ?? '', enabled: editing?.enabled ?? true,
@@ -165,7 +165,7 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
             }))}
           />
         </Form.Item>
-      </Editor>}
+      </Editor>}</Overlay>
     </>
   );
 }

@@ -1,12 +1,12 @@
+import { DataState, DataTable } from '../../ui';
+import { LIGHT_TOKENS } from '../../theme/tokens';
 import { useConfirm } from '../../hooks/useConfirm';
 import { TimeText } from '../../ui';
-import { usePreferences } from '../../theme/Preferences';
 import { useI18n } from '../../i18n';
-import { Button, Card, Empty, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Button, Card, ColorPicker, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData, useApiMessage } from '../pageUtils';
 
 type SettingItem = { key: string; value: boolean | number | string };
@@ -17,41 +17,8 @@ type LabelList = { items: LabelRecord[]; total: number };
 type LabelResourceType = 'asset' | 'account' | 'session';
 type LeakRecord = { id: number; sha256: string; created_at: string };
 type LeakList = { items: LeakRecord[]; total: number; builtin_count: number };
-type ReportRecord = {
-  id: number | null;
-  name: string;
-  template_key: string;
-  description: string;
-  builtin: boolean;
-};
-type ReportList = { items: ReportRecord[]; total: number };
-type ReportRun = { template_key: string; result: Record<string, unknown> };
-
 function settingValue(items: SettingItem[] | undefined, key: string): boolean | number | string | undefined {
   return items?.find((item) => item.key === key)?.value;
-}
-
-export function GovernancePreferenceCard() {
-  const { t, locale, setLocale } = useI18n();
-  const { theme, setTheme, density, setDensity } = usePreferences();
-  return (
-    <Card title={t('nav.preferences.title')}>
-      <Form layout="vertical">
-        <Form.Item label={t('nav.preferences.language')}>
-          <Select aria-label={t('nav.preferences.language')} value={locale} onChange={setLocale}
-            options={[{ value: 'zh-CN', label: '中文' }, { value: 'en-US', label: 'English' }]} />
-        </Form.Item>
-        <Form.Item label={t('nav.preferences.theme')}>
-          <Select aria-label={t('nav.preferences.theme')} value={theme} onChange={setTheme}
-            options={(['light', 'dark', 'system'] as const).map(value => ({ value, label: t(`nav.preferences.${value}`) }))} />
-        </Form.Item>
-        <Form.Item label={t('nav.preferences.density')}>
-          <Select aria-label={t('nav.preferences.density')} value={density} onChange={setDensity}
-            options={(['default', 'compact'] as const).map(value => ({ value, label: t(`nav.preferences.${value}`) }))} />
-        </Form.Item>
-      </Form>
-    </Card>
-  );
 }
 
 function labelIdsForType(record: LabelRecord, type: LabelResourceType): string[] {
@@ -187,19 +154,17 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
           ) : null
         }
       >
-        {labels.loading ? <LoadingState /> : null}
-        {labels.error ? <ErrorState message={labels.error} requestId={labels.requestId} onRetry={labels.reload} /> : null}
+        {labels.loading ? <DataState variant="loading" /> : null}
+        {labels.error ? <DataState variant="error" message={labels.error} requestId={labels.requestId} onRetry={labels.reload} /> : null}
         {!labels.loading && !labels.error && items.length === 0 ? (
-          <Empty description={t('console.governance.empty')}>
-            {canWrite ? (
+          <DataState variant="empty" title={t('console.governance.empty')} action={canWrite ? (
               <Button type="primary" onClick={() => setOpen(true)}>
                 {t('console.governance.create')}
               </Button>
-            ) : null}
-          </Empty>
+            ) : null} />
         ) : null}
         {!labels.loading && !labels.error && items.length > 0 ? (
-          <Table rowKey="id" pagination={false} dataSource={items} columns={columns} />
+          <DataTable rowKey="id" dataSource={items} columns={columns} />
         ) : null}
       </Card>
       <Modal
@@ -212,7 +177,7 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
         <Form
           form={form}
           layout="vertical"
-          initialValues={{ name: '', color: '#2563eb' }}
+          initialValues={{ name: '', color: LIGHT_TOKENS.brand.primary }}
           onFinish={async (values) => {
             await api.post('/api/v1/governance/labels/', values);
             messages.success(t('console.governance.created'));
@@ -223,8 +188,9 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
           <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label={t('console.governance.color')} name="color" rules={[{ required: true }]}>
-            <Input placeholder="#2563eb" />
+          <Form.Item label={t('console.governance.color')} name="color" getValueFromEvent={color => color.toHexString()} rules={[{ required: true }]}>
+            <ColorPicker showText disabledAlpha presets={[{ label: t('console.governance.color'),
+              colors: [LIGHT_TOKENS.brand.primary, ...Object.values(LIGHT_TOKENS.semantic).map(tone => tone.dot)] }]} />
           </Form.Item>
         </Form>
       </Modal>
@@ -239,8 +205,9 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
           <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, message: t('common.form.name') }]}>
             <Input />
           </Form.Item>
-          <Form.Item label={t('console.governance.color')} name="color" rules={[{ required: true }]}>
-            <Input placeholder="#2563eb" />
+          <Form.Item label={t('console.governance.color')} name="color" getValueFromEvent={color => color.toHexString()} rules={[{ required: true }]}>
+            <ColorPicker showText disabledAlpha presets={[{ label: t('console.governance.color'),
+              colors: [LIGHT_TOKENS.brand.primary, ...Object.values(LIGHT_TOKENS.semantic).map(tone => tone.dot)] }]} />
           </Form.Item>
         </Form>
       </Modal>
@@ -317,8 +284,8 @@ export function GovernanceSettingCard() {
 
   return (
     <Card title={t('console.governance.system')}>
-      {settings.loading ? <LoadingState /> : null}
-      {settings.error ? <ErrorState message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
+      {settings.loading ? <DataState variant="loading" /> : null}
+      {settings.error ? <DataState variant="error" message={settings.error} requestId={settings.requestId} onRetry={settings.reload} /> : null}
       {!settings.loading && !settings.error ? (
         <Form
           layout="vertical"
@@ -378,11 +345,11 @@ export function GovernanceLeakPasswordCard() {
           </Space>
         }
       >
-        {leaks.loading ? <LoadingState /> : null}
-        {leaks.error ? <ErrorState message={leaks.error} requestId={leaks.requestId} onRetry={leaks.reload} /> : null}
-        {!leaks.loading && !leaks.error && items.length === 0 ? <Empty description={t('console.governance.noHashes')} /> : null}
+        {leaks.loading ? <DataState variant="loading" /> : null}
+        {leaks.error ? <DataState variant="error" message={leaks.error} requestId={leaks.requestId} onRetry={leaks.reload} /> : null}
+        {!leaks.loading && !leaks.error && items.length === 0 ? <DataState variant="empty" title={t('console.governance.noHashes')} /> : null}
         {!leaks.loading && !leaks.error && items.length > 0 ? (
-          <Table
+          <DataTable
             rowKey="id"
             pagination={false}
             dataSource={items}
@@ -420,66 +387,5 @@ export function GovernanceLeakPasswordCard() {
         </Form>
       </Modal>
     </>
-  );
-}
-
-export function GovernanceReportCard() {
-  const { t } = useI18n();
-  const { api } = useAuth();
-  const messages = useApiMessage();
-  const reports = useApiData(() => api.get<ReportList>('/api/v1/governance/reports'), []);
-  const [runningKey, setRunningKey] = useState<string | null>(null);
-  const [lastRun, setLastRun] = useState<ReportRun | null>(null);
-  const items = reports.data?.items ?? [];
-
-  const columns = useMemo<ColumnsType<ReportRecord>>(
-    () => [
-      { title: t('common.table.name'), dataIndex: 'name' },
-      { title: t('console.reports.template'), dataIndex: 'template_key' },
-      {
-        title: t('common.table.type'),
-        render: (_: unknown, record: ReportRecord) => (record.builtin ? t('console.reports.builtin') : t('console.reports.saved'))
-      },
-      {
-        title: t('common.table.action'),
-        render: (_: unknown, record: ReportRecord) => (
-          <Button
-            type="link"
-            loading={runningKey === record.template_key + String(record.id)}
-            onClick={() => {
-              const key = record.template_key + String(record.id);
-              setRunningKey(key);
-              const body = record.id == null ? { template_key: record.template_key } : { report_id: record.id };
-              void api
-                .post<ReportRun>('/api/v1/governance/reports/run', body)
-                .then((result) => {
-                  setLastRun(result);
-                  messages.success(t('console.reports.generated'));
-                })
-                .catch((error: unknown) => messages.error(error))
-                .finally(() => setRunningKey(null));
-            }}
-          >
-            {t('console.reports.run')}
-          </Button>
-        )
-      }
-    ],
-    [api, messages, runningKey, t]
-  );
-
-  return (
-    <Card title={t('console.reports.title')}>
-      {reports.loading ? <LoadingState /> : null}
-      {reports.error ? <ErrorState message={reports.error} requestId={reports.requestId} onRetry={reports.reload} /> : null}
-      {!reports.loading && !reports.error ? (
-        <Table rowKey={(row) => `${row.template_key}-${row.id ?? 'builtin'}`} pagination={false} dataSource={items} columns={columns} />
-      ) : null}
-      {lastRun ? (
-        <Typography.Paragraph copyable style={{ marginTop: 12 }}>
-          {String(lastRun.result.report_signature ?? lastRun.result.total ?? lastRun.template_key)}
-        </Typography.Paragraph>
-      ) : null}
-    </Card>
   );
 }

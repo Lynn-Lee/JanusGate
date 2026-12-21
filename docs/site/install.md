@@ -539,7 +539,9 @@ E-5d 升级说明：迁移 `e5d1a2b3c4d5`（接在 `e5b1a2b3c4d5` 后，E-5d 当
 选择随之丢失，归属组织/角色绑定/权限版本不受影响）；回滚到 E-5d 之前后组织切换能力失效，回滚前请评估。
 详见 [RBAC](rbac.md)「组织切换（E-5d）」与[管理员手册](admin.md)「组织切换（E-5d）」。
 
-E-6b 升级说明：迁移 `e6b1a2b3c4d5`（当前唯一 head，接在 `e5d1a2b3c4d5` 后，51 versions）删除
+Wave 3 升级说明（52 versions）。先暂停作业调度并排空 worker，备份数据库，执行 `alembic upgrade head` 到唯一 head `w3a1a2b3c4d5`，再更新 API、worker 和前端。此迁移接在 `e6b1a2b3c4d5` 后，为执行记录增加输出和时间列，为作业增加删除标识。历史输出无法补录。升级失败时先停止写入，优先恢复备份。降级会丢失日志和删除标识，降级前须导出并处理已归档定义。
+
+E-6b 升级说明：迁移 `e6b1a2b3c4d5`（接在 `e5d1a2b3c4d5` 后）删除
 `license_configurations` 表。按产品负责人书面决策（2026-12-18），项目直接开源（Apache-2.0），
 `#t58` Edition/License 商业授权功能整体下线：`JANUSGATE_EDITION` 与全部 `JANUSGATE_LICENSE_*`
 配置项、`GET /api/v1/admin/license-summary`、`POST /api/v1/admin/license-config`、`license:manage`

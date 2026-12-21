@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.resource_changes import commit_change
 from app.api.webhook_schemas import (
     InAppMessageListResponse,
     InAppMessageResponse,
@@ -16,12 +17,13 @@ from app.api.webhook_schemas import (
     NotificationEventCreate,
     NotificationEventFanoutResponse,
     NotificationRuleStatus,
+    SubscriptionUpdate,
     SystemMessageSubscriptionCreate,
     SystemMessageSubscriptionListResponse,
     SystemMessageSubscriptionResponse,
 )
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user
 from app.models.webhook import InAppMessage, SystemMessageSubscription, WebhookEndpoint
 from app.rbac.permissions import require_permission_or_403
 from app.services.notification_channels import CHANNEL_INBOX, parse_event_types
@@ -65,7 +67,7 @@ async def list_notification_subscriptions(
 async def create_notification_subscription(
     data: SystemMessageSubscriptionCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SystemMessageSubscriptionResponse:
     """创建系统消息订阅。inbox 渠道必须指定 `recipient_user_id`。"""
 
@@ -154,7 +156,7 @@ async def _get_active_endpoint(
             WebhookEndpoint.id == endpoint_id,
             WebhookEndpoint.tenant_id == tenant_id,
             WebhookEndpoint.status == "active",
-        )
+        ).with_for_update(read=True)
     )
     endpoint = result.scalar_one_or_none()
     if endpoint is None:
@@ -199,3 +201,44 @@ def _as_utc(value: datetime | None) -> datetime | None:
     if value is None or value.tzinfo is not None:
         return value
     return value.replace(tzinfo=UTC)
+
+
+async def _subscription(
+    db: AsyncSession, user: dict[str, Any], key: int
+) -> SystemMessageSubscription:
+    _require_notification_permission(user, "notifications:write")
+    row = await db.scalar(select(SystemMessageSubscription).where(
+        SystemMessageSubscription.tenant_id == str(user.get("tenant_id") or "default"),
+        SystemMessageSubscription.id == key,
+    ).with_for_update())
+    if not row:
+        raise HTTPException(404, "SUBSCRIPTION_NOT_FOUND")
+    return row
+
+
+@router.delete("/notification-subscriptions/{key}", status_code=204)
+async def delete_subscription(
+    key: int, db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_login_user),
+) -> None:
+    row = await _subscription(db, user, key)
+    await db.delete(row)
+    await commit_change(db, user, "notification_subscription", key, "delete")
+
+
+@router.patch("/notification-subscriptions/{key}")
+async def edit_subscription(
+    key: int, data: SubscriptionUpdate, db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_login_user),
+) -> SystemMessageSubscriptionResponse:
+    row = await _subscription(db, user, key)
+    endpoint = await db.scalar(select(WebhookEndpoint).where(
+        WebhookEndpoint.tenant_id == row.tenant_id, WebhookEndpoint.id == row.webhook_endpoint_id,
+    ))
+    if not endpoint:
+        raise HTTPException(404, "WEBHOOK_ENDPOINT_NOT_FOUND")
+    row.status = data.status.value
+    await commit_change(db, user, "notification_subscription", key, "update")
+    await db.refresh(row)
+    await db.refresh(endpoint)
+    return _subscription_response(row, endpoint=endpoint)

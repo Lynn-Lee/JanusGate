@@ -24,6 +24,7 @@ export default defineConfig({
           if (!id.includes('node_modules')) {
             return undefined;
           }
+          if (id.includes('@ant-design/icons-svg/')) return 'vendor-icons';
           if (id.includes('@xterm/')) return 'vendor-xterm';
           if (id.includes('guacamole-common-js')) {
             return 'vendor-guacamole';

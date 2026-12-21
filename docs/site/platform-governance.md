@@ -53,7 +53,7 @@
 
 - `GET/PUT /api/v1/governance/preferences`
 
-登录用户只能读写自己的 `locale` / `page_size` / `theme`。同租户其他用户看不到。
+登录用户只能读写自己的 `locale` / `page_size` / `theme` / `density` / `timezone`。同租户其他用户看不到。密度值为 `default` 或 `compact`，时区使用 IANA 标识。进入 `/workspace/profile?tab=preferences` 时加载个人偏好，变更同步到浏览器缓存和服务端。
 
 ## 泄露密码库
 
@@ -98,7 +98,7 @@
 
 ## 控制台
 
-- 设置页：用户偏好、资源标签（按资源类型查看/维护 asset/account/session 绑定，标签创建/编辑/删除）、系统配置、泄露密码库
+- 设置页提供资源标签（按资源类型查看/维护 asset/account/session 绑定，标签创建/编辑/删除）、系统配置、泄露密码库
 - 审计页：报表中心、自定义 SQL 报表管理（按 `audit:read`/`audit:write` 显隐）
 
 ## 本地密码历史

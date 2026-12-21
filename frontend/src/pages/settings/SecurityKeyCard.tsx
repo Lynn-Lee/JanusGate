@@ -1,7 +1,10 @@
+import { useResource } from '../queries';
+import { QueryBlock } from '../QueryBlock';
+import { TimeText, DataTable } from '../../ui';
 import { translator, useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Alert, Button, Card, Form, Input, Modal, Space, Typography } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ApiError } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import {
@@ -36,13 +39,6 @@ type RegisterOptions = {
 
 type ModalMode = 'register' | 'delete';
 
-function formatRegisteredAt(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return date.toLocaleString(locale, { hour12: false });
-}
 
 function isHttpError(err: unknown): err is ApiError {
   return err instanceof Error && err.name === 'ApiError' && typeof (err as ApiError).status === 'number';
@@ -63,10 +59,11 @@ export function registerFailure(err: unknown, t = translator('zh-CN')): string {
 }
 
 export function SecurityKeyCard() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { api } = useAuth();
-  const [items, setItems] = useState<SecurityKeyItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const query = useResource<SecurityKeyList>('/api/v1/auth/security-keys/');
+  const items = query.data?.items ?? [];
+  const { reload } = query;
   const [open, setOpen] = useState(false);
   const { confirmLocal } = useConfirm();
   const [mode, setMode] = useState<ModalMode>('register');
@@ -81,21 +78,6 @@ export function SecurityKeyCard() {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<StepUpOptions | null>(null);
-
-  const reload = useCallback(async () => {
-    try {
-      const data = await api.get<SecurityKeyList>('/api/v1/auth/security-keys/');
-      setItems(Array.isArray(data?.items) ? data.items : []);
-    } catch {
-      setItems([]);
-    } finally {
-      setLoaded(true);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
 
   const closeModal = () => {
     setOpen(false);
@@ -280,14 +262,15 @@ export function SecurityKeyCard() {
 
   return (
     <Card title={t('console.audit.key')}>
-      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-        <Typography.Paragraph style={{ marginBottom: 0 }}>
+      <Space direction="vertical" size="middle" className="jg-wide">
+        <Typography.Paragraph className="jg-flush">
           {t('workspace.security.hint')}
         </Typography.Paragraph>
-        <Typography.Paragraph style={{ marginBottom: 0 }}>
+        <Typography.Paragraph className="jg-flush">
           {t('workspace.security.backup')}
         </Typography.Paragraph>
-        {loaded && items.length === 0 ? (
+        <QueryBlock query={query}>
+        {items.length === 0 ? (
           <Space>
             <Typography.Text>{t('workspace.security.none')}</Typography.Text>
             <Button type="primary" onClick={() => void openModal('register')}>
@@ -295,22 +278,18 @@ export function SecurityKeyCard() {
             </Button>
           </Space>
         ) : null}
-        {loaded && items.length > 0 ? (
+        {items.length > 0 ? (
           <Button type="primary" onClick={() => void openModal('register')}>
             {t('workspace.security.register')}
           </Button>
         ) : null}
-        {loaded && items.length > 0
-          ? items.map((item) => (
-            <Space key={item.id} style={{ width: '100%', justifyContent: 'space-between' }}>
-              <span>
-                {item.name}
-                <Typography.Text type="secondary"> {formatRegisteredAt(item.created_at, locale)}</Typography.Text>
-              </span>
-              <Button autoInsertSpace={false} onClick={() => void openModal('delete', item)}>{t('common.actions.delete')}</Button>
-            </Space>
-          ))
-          : null}
+        {items.length > 0 && <DataTable rowKey="id" dataSource={items} columns={[
+          { title: t('common.table.name'), dataIndex: 'name' },
+          { title: t('common.table.createdAt'), dataIndex: 'created_at', render: value => <TimeText value={value} /> },
+          { title: t('common.table.action'), render: (_, item) =>
+            <Button autoInsertSpace={false} danger onClick={() => void openModal('delete', item)}>{t('common.actions.delete')}</Button> }
+        ]} />}
+        </QueryBlock>
       </Space>
       <Modal
         open={open}
@@ -320,7 +299,7 @@ export function SecurityKeyCard() {
         destroyOnHidden
       >
         {step === 'verify' ? (
-          <Space direction="vertical" style={{ width: '100%' }}>
+          <Space direction="vertical" className="jg-wide">
             {prompt ? <Typography.Paragraph>{prompt}</Typography.Paragraph> : null}
             {verifyError ? <Alert type="error" message={verifyError} /> : null}
             {method === 'security_key' ? (
@@ -358,7 +337,7 @@ export function SecurityKeyCard() {
           </Space>
         ) : null}
         {step === 'name' ? (
-          <Space direction="vertical" style={{ width: '100%' }}>
+          <Space direction="vertical" className="jg-wide">
             {prompt ? <Typography.Paragraph>{prompt}</Typography.Paragraph> : null}
             {registerError ? <Alert type="error" message={registerError} /> : null}
             <Form

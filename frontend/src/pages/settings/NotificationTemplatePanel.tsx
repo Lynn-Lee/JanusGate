@@ -1,12 +1,12 @@
+import { DataState, DataTable } from '../../ui';
 import { notificationChannels } from './notificationChannels';
 import { useI18n } from '../../i18n';
 import { StatusBadge } from '../../ui';
 import { useConfirm } from '../../hooks/useConfirm';
-import { Alert, Button, Card, Empty, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Modal, Select, Space, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData, useApiError, useApiMessage } from '../pageUtils';
 import type { ListResponse } from '../types';
 
@@ -188,19 +188,17 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
         <Typography.Paragraph type="secondary">
           {t('console.templates.hint')}{t('console.templates.variables')}
         </Typography.Paragraph>
-        {templates.loading ? <LoadingState /> : null}
-        {templates.error ? <ErrorState message={templates.error} requestId={templates.requestId} onRetry={templates.reload} /> : null}
+        {templates.loading ? <DataState variant="loading" /> : null}
+        {templates.error ? <DataState variant="error" message={templates.error} requestId={templates.requestId} onRetry={templates.reload} /> : null}
         {!templates.loading && !templates.error && items.length === 0 ? (
-          <Empty description={t('console.templates.empty')}>
-            {canWrite ? (
+          <DataState variant="empty" title={t('console.templates.empty')} action={canWrite ? (
               <Button type="primary" onClick={openCreate}>
                 {t('console.settings.newTemplate')}
               </Button>
-            ) : null}
-          </Empty>
+            ) : null} />
         ) : null}
         {!templates.loading && !templates.error && items.length > 0 ? (
-          <Table rowKey="id" pagination={false} dataSource={items} columns={columns} />
+          <DataTable rowKey="id" dataSource={items} columns={columns} />
         ) : null}
       </Card>
 
@@ -267,16 +265,16 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
           </Form.Item>
           <Space>
             <Form.Item label={t('console.templates.event')} name="preview_event_type">
-              <Input style={{ width: 220 }} />
+              <Input className="jg-filter-field" />
             </Form.Item>
             <Form.Item label={t('console.templates.resource')} name="preview_resource_name">
-              <Input style={{ width: 180 }} />
+              <Input className="jg-filter-field" />
             </Form.Item>
           </Space>
           <Button onClick={() => void runPreview()}>{t('console.templates.preview')}</Button>
           {preview ? (
             <Alert
-              style={{ marginTop: 12 }}
+              className="jg-spaced"
               type="success"
               role="status"
               message={preview.title}
@@ -284,7 +282,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
             />
           ) : null}
           {previewError ? (
-            <Alert style={{ marginTop: 12 }} type="error" role="alert" message={previewError} />
+            <Alert className="jg-spaced" type="error" role="alert" message={previewError} />
           ) : null}
         </Form>
       </Modal>

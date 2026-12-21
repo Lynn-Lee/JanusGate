@@ -1,0 +1,74 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const root = fileURLToPath(new URL('../src/', import.meta.url));
+const palette = new Set([
+  'theme/tokens.ts', 'theme/variables.css', 'theme/terminal.css', 'pages/connect/terminalTheme.ts', 'ui/BrandLogo.tsx'
+]);
+const dynamic = new Map([
+  ['pages/audits/AuditReportsPage.tsx', 'height'],
+  ['pages/replay/ReplayPage.tsx', 'left'],
+  ['pages/assets/AssetConnectPanel.tsx', 'backgroundColor']
+]);
+let violations = 0;
+let checked = 0;
+let styles = 0;
+for (const path of readdirSync(root, { recursive: true }).sort()) {
+  if (!/\.(tsx?|css)$/.test(path) || /\.test\.tsx?$/.test(path)) continue;
+  const source = readFileSync(root + path, 'utf8');
+  checked++;
+  function fail(index, reason) {
+    console.error(path + ':' + source.slice(0, index).split('\n').length + ' ' + reason);
+    violations++;
+  }
+  if (!palette.has(path)) {
+    for (const hit of source.matchAll(/#[a-f\d]{3,8}\b|\brgba?\s*\(/ig)) fail(hit.index, 'G-02 hardcoded color');
+  }
+  if (path.endsWith('.css')) {
+    for (const hit of source.matchAll(/\.jg-(?:replay[\w-]*|card-grid|settings-nav(?:-item)?|settings-section)\b/g)) {
+      fail(hit.index, 'G-02 obsolete selector');
+    }
+    continue;
+  }
+  if (!path.endsWith('.tsx')) continue;
+  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  function visit(node) {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const name = node.tagName.getText(tree);
+      const attr = key => node.attributes.properties.find(item => ts.isJsxAttribute(item) && item.name.text === key);
+      if (name === 'Table' && path !== 'ui/DataTable.tsx') fail(node.getStart(), 'G-01 bare Table');
+      if (/^(select|progress|table|dialog)$/.test(name) ||
+          (/^(input|textarea)$/.test(name) && !/^(pages\/(connect|replay)|ui)\//.test(path))) {
+        fail(node.getStart(), 'G-03 native control');
+      }
+      const style = attr('style') ?? attr('styles');
+      if (style) {
+        const expr = style.initializer?.expression;
+        const property = expr && ts.isObjectLiteralExpression(expr) && expr.properties.length === 1 && expr.properties[0];
+        const value = property?.initializer;
+        if (!dynamic.has(path) || !style.getText().includes('/* jg-dynamic-style */') ||
+            !property || property.name?.getText() !== dynamic.get(path) || !value ||
+            !(ts.isBinaryExpression(value) || ts.isPropertyAccessExpression(value))) {
+          fail(style.getStart(), 'G-03 static or undocumented style');
+        } else styles++;
+      }
+      if (/(Drawer|Modal|Dialog)$/.test(name)) {
+        const open = attr('open');
+        if ((open && (!open.initializer || open.initializer.expression?.kind === ts.SyntaxKind.TrueKeyword)) ||
+            (!open && ['Drawer', 'Modal'].includes(name))) fail(node.getStart(), 'G-03 uncontrolled overlay');
+        for (let parent = node.parent; parent && !ts.isFunctionLike(parent); parent = parent.parent) {
+          if ((ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) ||
+              ts.isConditionalExpression(parent)) {
+            fail(node.getStart(), 'G-03 conditional overlay unmount');
+            break;
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+}
+console.log({ checked, dynamicStyleExpressions: styles, violations });
+if (violations) process.exitCode = 1;

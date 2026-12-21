@@ -1,3 +1,4 @@
+import { StatusPage } from './pages/StatusPage';
 import { lazy, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { ConfigProvider, App as AntApp, Spin } from 'antd';
 import enUS from 'antd/locale/en_US';
@@ -45,7 +46,7 @@ const UsersPage = lazy(() => import('./pages/console/UsersPage'));
 function RouteLoading() {
   const { t } = useI18n();
   return (
-    <div role="status" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 12, padding: 96 }}>
+    <div role="status" className="jg-route-loading">
       <Spin />
       <span>{t('nav.shell.loading')}</span>
     </div>
@@ -63,7 +64,7 @@ function ProtectedFullscreen() {
   const {t}=useI18n();
   if (restoring || (isAuthenticated && !user)) return <div className="jg-restoring jg-restoring-full" role="status"><BrandLogo variant="mark" size={32}/><Spin/>{t('nav.shell.restoring')}</div>;
   if (!isAuthenticated) return <Navigate to={'/login?next='+encodeURIComponent(pathname+search)} replace/>;
-  if (!user?.menu_permissions?.includes('sessions') && !(pathname.startsWith('/replay/') && user?.menu_permissions?.includes('audits'))) return <Navigate to="/workspace/home" replace/>;
+  if (!user?.menu_permissions?.includes('sessions') && !(pathname.startsWith('/replay/') && user?.menu_permissions?.includes('audits'))) return <StatusPage code="403" />;
   return <Outlet key={pathname+search}/>;
 }
 
@@ -123,7 +124,7 @@ function Application() {
                 <Route path="/console/audits" element={<LazyRoute><AuditsPage /></LazyRoute>} />
                 <Route path="/console/jobs" element={<LazyRoute><JobsPage /></LazyRoute>} />
                 <Route path="/console/settings" element={<LazyRoute><SettingsPage /></LazyRoute>} />
-                <Route path="*" element={null} />
+                <Route path="*" element={<StatusPage code="404" consoleHome="/console/overview" />} />
               </Route>
             </Routes>
           </BrowserRouter>

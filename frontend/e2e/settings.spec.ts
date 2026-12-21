@@ -16,6 +16,9 @@ test.describe('管理设置页关键视图', () => {
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole('heading', { name: '系统设置' })).toBeVisible();
 
+    await expect(page.getByText('0.1.0-e2e')).toBeVisible();
+    expect(state.requests.some(r => r.path === '/api/v1/webhook-endpoints/')).toBe(false);
+    await page.getByRole('link', { name: '前往用户与角色管理' }).click();
     // 用户列表面板：渲染夹具中的两行管理用户数据。
     for (const row of ADMIN_USER_ROWS) {
       await expect(page.getByRole('row', { name: new RegExp(row.username) })).toBeVisible();
@@ -23,6 +26,7 @@ test.describe('管理设置页关键视图', () => {
     await expect(page.getByRole('row', { name: /e2e-ldap-user/ }).getByText('LDAP', { exact: true })).toBeVisible();
     await expect(page.getByRole('row', { name: /e2e-admin/ }).getByText('本地', { exact: true })).toBeVisible();
 
+    await page.goto('/console/settings?section=notifications');
     // 通知渠道面板：渲染夹具渠道行。
     await expect(page.getByRole('row', { name: new RegExp(CHANNEL_ROWS[0].name) })).toBeVisible();
     await expect(page.getByText('通用 WebHook')).toBeVisible();
@@ -33,8 +37,6 @@ test.describe('管理设置页关键视图', () => {
     const channelsRequest = state.requests.find((request) => request.path === '/api/v1/webhook-endpoints/');
     expect(channelsRequest?.authorization).toMatch(/^Bearer ey/);
 
-    // 运行时状态卡展示 /health 契约数据。
-    await expect(page.getByText('0.1.0-e2e')).toBeVisible();
 
     // 夹具外的未知 API 路径不应出现（契约覆盖完整性自检）。
     expect(state.unknownPaths).toEqual([]);
@@ -58,7 +60,7 @@ test.describe('管理设置页关键视图', () => {
     await expect(page.getByRole('heading', { name: '系统设置' })).toBeVisible();
 
     // 无 admin/rbac 权限：用户/用户组面板不渲染，管理接口不被调用。
-    await expect(page.getByText('运行时状态')).toBeVisible();
+    await expect(page.getByText('系统运行状态')).toBeVisible();
     expect(state.requests.some((request) => request.path === '/api/v1/admin/users/')).toBe(false);
     expect(state.requests.some((request) => request.path === '/api/v1/user-groups/')).toBe(false);
   });

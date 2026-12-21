@@ -124,7 +124,7 @@ describe('NotificationChannelPanel', () => {
     const modal = await screen.findByRole('dialog', { name: '创建通知渠道' });
     await userEvent.type(within(modal).getByLabelText('名称'), '新渠道');
     await userEvent.type(within(modal).getByLabelText('HTTPS URL'), 'https://hooks.example.test/new');
-    await userEvent.click(within(modal).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() =>
       expect(
@@ -148,7 +148,7 @@ describe('NotificationChannelPanel', () => {
     const modal = await screen.findByRole('dialog', { name: '创建通知渠道' });
     await userEvent.type(within(modal).getByLabelText('名称'), '钉钉渠道');
     await userEvent.type(within(modal).getByLabelText('HTTPS URL'), 'https://evil.example.test/hook');
-    await userEvent.click(within(modal).getByRole('button', { name: 'OK' }));
+    await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
     expect(await screen.findByText('IM 只允许官方 host')).toBeInTheDocument();
   });
 
@@ -226,4 +226,38 @@ describe('InAppMessagePanel', () => {
     expect(within(row).getByText('session.created')).toBeInTheDocument();
     expect(within(row).getByText('2026-12-17 10:00:00')).toBeInTheDocument();
   });
+});
+
+
+it('edits without posting back a masked credential and queues one test delivery', async () => {
+  const { fetchMock, calls } = installFetch();
+  vi.stubGlobal('fetch', fetchMock);
+  renderWith(<NotificationChannelPanel canWrite />);
+  const channel = within(await screen.findByRole('row', { name: /ops-webhook/ }));
+  await userEvent.click(channel.getByRole('button', { name: /编\s*辑/ }));
+  const editor = within(await screen.findByRole('dialog'));
+  await userEvent.type(editor.getByLabelText('名称'), '-2');
+  await userEvent.click(editor.getByRole('button', { name: /保\s*存/ }));
+  await waitFor(() => expect(calls.some(c => c.method === 'PATCH')).toBe(true));
+  expect(JSON.parse(calls.find(c => c.method === 'PATCH')!.body!)).toEqual({
+    name: 'ops-webhook-2', status: 'active', event_types: ['audit.event.created']
+  });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await userEvent.click((await screen.findAllByRole('button', { name: '测试投递' }))[0]);
+  await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /确\s*认/ }));
+  await waitFor(() => expect(calls.filter(c => c.url.endsWith('/webhook-endpoints/9/test'))).toHaveLength(1));
+});
+
+it('confirms subscription disable and deletion', async () => {
+  const { fetchMock, calls } = installFetch();
+  vi.stubGlobal('fetch', fetchMock);
+  renderWith(<SystemMessageSubscriptionPanel canWrite />);
+  for (const [name, method] of [[/停\s*用/, 'PATCH'], [/删\s*除/, 'DELETE']] as const) {
+    await userEvent.click(await screen.findByRole('button', { name }));
+    const modal = within(await screen.findByRole('dialog'));
+    await userEvent.type(modal.getByLabelText('操作理由'), 'review');
+    await userEvent.click(modal.getByRole('button', { name: /确\s*认/ }));
+    await waitFor(() => expect(calls.some(c => c.method === method && c.url.endsWith('/notification-subscriptions/5'))).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  }
 });

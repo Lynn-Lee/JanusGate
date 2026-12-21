@@ -566,3 +566,18 @@ async def test_verify_api_key_throttles_last_used_writes(
             await session.execute(select(ApiKey).where(ApiKey.key_id == key["key_id"]))
         ).scalar_one()
         assert third.last_used_at > first_used
+
+
+async def test_wave3_sensitive_routes_reject_api_keys_even_for_admin(api, session_factory):
+    admin = await _seed_user(session_factory, username="root", is_superuser=True)
+    key = _header(await _issue_key(session_factory, admin.id))
+    for method, path in (
+        ("GET", "auth/sessions"), ("POST", "auth/sessions/other/revoke"),
+        ("DELETE", "auth/passkeys/1"), ("DELETE", "job-center/jobs/1"),
+        ("DELETE", "job-center/playbooks/1"), ("DELETE", "job-center/variables/1"),
+        ("DELETE", "webhook-endpoints/1"), ("POST", "webhook-endpoints/1/test"),
+        ("DELETE", "notification-subscriptions/1"), ("DELETE", "endpoints/1"),
+        ("DELETE", "endpoint-rules/1"),
+    ):
+        denied = api.request(method, "/api/v1/" + path, headers=key)
+        assert denied.status_code == 403 and "API Key" in denied.json()["detail"], path

@@ -1,4 +1,5 @@
-import { Button, Descriptions, Drawer, Select, Tabs, Tag } from 'antd';
+import { Overlay, DetailDrawer } from '../../ui';
+import { Button, Descriptions, Select, Tabs, Tag } from 'antd';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
@@ -152,11 +153,12 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
             } }) }
         ]} /> }
       ]} />
-    {action === 'create' || (item && action === 'edit') ?
-      <AssetEditor asset={action === 'create' ? undefined : item ?? undefined} close={close} node={node} reload={reload} /> :
-      assetId && <Drawer title={t('console.assets.detail')} open width={mobile ? '100%' : 560} onClose={close}>
+    <Overlay value={action === 'create' ? null : action === 'edit' ? item ?? undefined : undefined}>
+      {asset => <AssetEditor asset={asset ?? undefined} close={close} node={node} reload={reload} />}
+    </Overlay>
+    <DetailDrawer title={t('console.assets.detail')} open={!!assetId && action !== 'edit' && action !== 'create'} width={mobile ? '100%' : 560} onClose={close}>
         <QueryBlock query={detail}>{item && <Details nodes={nodes} zones={zones.data?.items ?? []}
           item={item} edit={() => change('edit', item.id)} test={() => void test(item)} />}</QueryBlock>
-      </Drawer>}
+      </DetailDrawer>
   </>;
 }

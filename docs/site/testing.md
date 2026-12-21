@@ -43,6 +43,15 @@ E-3a 把 `SettingsPage.tsx`/`AssetsPage.tsx` 拆为 `pages/settings/*`、`pages/
 - E2E：`e2e/route-chunks.spec.ts` 在镜像 nginx 的 CSP 下断言按路由动态 chunk 增量加载（未访问路由 chunk 不提前加载）、全部同源 200、无 CSP 拦截，深链 `/settings` 经 cookie 恢复后正常渲染。
 - 构建 chunk 口径：`npm run build` 输出入口与各路由/vendor chunk 清单；入口 JS 由拆分前单文件约 1536 kB 降至约 24 kB，最大 chunk 为 `vendor-antd`（约 1069 kB），`chunkSizeWarningLimit` 按实测留余量（1200 kB）。vendor 拆分见 `vite.config.ts` `manualChunks`。
 
+## Wave 3 UI 一致性门禁
+
+在 `frontend` 目录运行以下检查。CI 沿用 `frontend-quality` 作业和现有覆盖率阈值。
+
+- G-01 运行 `npm run lint`，页面使用 DataTable，确认弹窗走 useConfirm 或 ConfirmAction。
+- G-02 和 G-03 运行 `npm run check:ui-guardrails`。检查颜色、废弃样式、原生控件、静态样式和条件卸载。仅图表高度、时间轴位置和标签数据色允许标注 `jg-dynamic-style`。
+- G-04 和 G-05 运行 `npm run test:coverage`，检查中英文词典、插值参数、权限、深链和状态页。
+- G-06 至 G-08 运行 `npm run test:e2e`。Playwright 在 8417 端口预览生产构建，使用接口夹具。分别检查 1440、1024 和 390 像素视口下双主题双语页面的溢出、异常、文字对比度，并检查抽屉退出动画。浏览器用例不验证真实 SSH、邮件、短信或 WebAuthn 硬件。
+
 ## 无障碍基线与管理界面分区（E-3b）
 
 E-3b 的无障碍基线与管理界面分区体验（口径与已知未做项见 [管理员手册](admin.md)「无障碍基线与管理界面分区（E-3b）」），测试与门禁如下：
@@ -52,7 +61,7 @@ E-3b 的无障碍基线与管理界面分区体验（口径与已知未做项见
   - `src/components/LiveRegion.test.tsx`：全局 polite 播报区、`useApiMessage` 成功/失败反馈同步播报、卸载后不再接收。
   - `src/components/StatusView.test.tsx` 扩展：加载/空态 `role="status"`、错误态 `role="alert"`。
   - `src/pages/LoginPage.a11y.test.tsx`：label 关联输入框、登录错误 `role="alert"`、提交状态 `role="status"` 出现与移除、标题层级。
-  - `src/pages/SettingsPage.sections.test.tsx`：分区导航按权限显隐（超级管理员 10 分区/受限用户 4 分区）、`aria-controls` 指向真实分区容器、键盘 Enter 激活并滚动定位到分区首卡、方向键移动焦点、`aria-current` 跟随、既有卡片渲染不回归、设置页 button 均有可访问名称。
+  - `src/pages/SettingsPage.sections.test.tsx` 检查权限过滤、分区深链、单面板加载和按钮名称。键盘激活和方向键回归由 `e2e/a11y.spec.ts` 覆盖。
   - `src/pages/AssetsPage.a11y.test.tsx`：Segmented 可访问名称与 `aria-checked` 当前态、资产页 button 均有可访问名称。
 - E2E：`e2e/a11y.spec.ts` 新增 5 条基础 a11y smoke（landmark 存在、skip link 键盘聚焦可见并跳转、9 个核心路由无未命名 button、Settings 分区导航键盘可用且 `aria-controls` 有效、受限用户分区显隐、登录错误 `role="alert"`），E2E 14→19 条，既有 14 条保持通过，CSP 下正常。
 - 覆盖率：阈值不降（整体 75/81/70/75，管理端 `src/pages/settings/**`+AppShell/UserSelect/StatusView 90/81/83/90）。E-3b 后实测整体 87.57/85.58/85.11/87.57、settings 目录 96.01/88.03/90.08/96.01（statements/branches/functions/lines），均高于阈值。

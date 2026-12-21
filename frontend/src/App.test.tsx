@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { legacyRoutes } from './components/shell/navConfig';
 import { fullPageAsyncTimeout, warmPageModules } from './test/warmPages';
 
 const ALL_MENUS = ['dashboard', 'assets', 'accounts', 'sessions', 'audits', 'workflows', 'tenancy', 'rbac', 'settings'];
@@ -261,7 +262,25 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     });
   }
 
-  it('regular user sees only assets/sessions and is redirected from unauthorized routes', async () => {
+  it.each(Object.entries(legacyRoutes))('preserves %s bookmarks and query strings', async (source, target) => {
+    vi.stubGlobal('fetch', sessionFetch(adminMe({})));
+    history.pushState(null, '', source + '?ref=old#link');
+    render(<App />);
+    await waitFor(() => expect(location.pathname).toBe(target));
+    expect(location.search + location.hash).toBe('?ref=old#link');
+  });
+
+  it('keeps unknown paths and offers a way home', async () => {
+    vi.stubGlobal('fetch', sessionFetch(adminMe({})));
+    history.pushState(null, '', '/not-a-real-route');
+    render(<App />);
+    expect(await screen.findByText('404')).toBeVisible();
+    expect(screen.getByText('/not-a-real-route')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: '返回首页' }));
+    await waitFor(() => expect(location.pathname).toBe('/workspace/home'));
+  });
+
+  it('regular user sees 403 for direct settings links', async () => {
     vi.stubGlobal(
       'fetch',
       sessionFetch(
@@ -274,7 +293,7 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
         })
       )
     );
-    history.pushState(null, '', '/settings');
+    history.pushState(null, '', '/console/settings');
     render(<App />);
 
     await waitFor(() => expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument());
@@ -283,7 +302,8 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     expect(screen.queryByRole('menuitem', { name: /系统设置/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /审计日志/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /多租户/ })).not.toBeInTheDocument();
-    // 无控制台权限时回到工作台首页。
+    expect(await screen.findByText('403')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: '返回我的工作台' }));
     expect(await screen.findByRole('heading', { name: /好，普通用户/ })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/workspace/home');
   });
@@ -369,8 +389,7 @@ it('downgrades a direct console link without mounting admin content', async () =
   localStorage.setItem('jg.locale', 'zh-CN');
   history.pushState(null, '', '/console/audits');
   render(<App />);
-  expect(await screen.findByRole('heading', { name: /好，管理员/ })).toBeVisible();
-  expect(location.pathname).toBe('/workspace/home');
-  expect(screen.queryByText('控制台')).toBeNull();
+  expect(await screen.findByText('403')).toBeVisible();
+  expect(location.pathname).toBe('/console/audits');
   expect(fetcher.mock.calls.some(([url]) => String(url).includes('/audits/'))).toBe(false);
 });

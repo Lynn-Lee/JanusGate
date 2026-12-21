@@ -1,11 +1,11 @@
+import { DataState, DataTable } from '../../ui';
 import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
-import { Button, Card, Form, Input, Modal, Select, Space, Table, TimePicker, Typography } from 'antd';
+import { Button, Card, Form, Input, Modal, Select, Space, Tabs, TimePicker, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { UserSelect } from '../../components/UserSelect';
 import { fetchAllDirectoryUsers } from '../../api/directory';
 import { useApiData, useApiMessage } from '../pageUtils';
@@ -240,7 +240,8 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
 
   return (
     <>
-      <Card
+      <Tabs items={[
+        { key: 'login', label: t('console.acl.login'), children: <Card
         title={t('console.acl.login')}
         extra={writeButtons(() => {
           setLoginEditing(null);
@@ -251,11 +252,11 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
         <Typography.Paragraph type="secondary">
           {t('console.acl.hint')}
         </Typography.Paragraph>
-        {loginAcls.loading ? <LoadingState /> : null}
-        {loginAcls.error ? <ErrorState message={loginAcls.error} requestId={loginAcls.requestId} onRetry={loginAcls.reload} /> : null}
-        <Table rowKey="id" pagination={false} dataSource={loginAcls.data?.items ?? []} columns={loginColumns} />
-      </Card>
-      <Card
+        {loginAcls.loading ? <DataState variant="loading" /> : null}
+        {loginAcls.error ? <DataState variant="error" message={loginAcls.error} requestId={loginAcls.requestId} onRetry={loginAcls.reload} /> : null}
+        <DataTable rowKey="id" dataSource={loginAcls.data?.items ?? []} columns={loginColumns} />
+      </Card> },
+        { key: 'asset', label: t('console.acl.asset'), children: <Card
         title={t('console.acl.asset')}
         extra={writeButtons(() => {
           setAssetEditing(null);
@@ -263,11 +264,11 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
           setAssetOpen(true);
         })}
       >
-        {loginAssetAcls.loading ? <LoadingState /> : null}
-        {loginAssetAcls.error ? <ErrorState message={loginAssetAcls.error} requestId={loginAssetAcls.requestId} onRetry={loginAssetAcls.reload} /> : null}
-        <Table rowKey="id" pagination={false} dataSource={loginAssetAcls.data?.items ?? []} columns={assetColumns} />
-      </Card>
-      <Card
+        {loginAssetAcls.loading ? <DataState variant="loading" /> : null}
+        {loginAssetAcls.error ? <DataState variant="error" message={loginAssetAcls.error} requestId={loginAssetAcls.requestId} onRetry={loginAssetAcls.reload} /> : null}
+        <DataTable rowKey="id" dataSource={loginAssetAcls.data?.items ?? []} columns={assetColumns} />
+      </Card> },
+        { key: 'method', label: t('console.acl.method'), children: <Card
         title={t('console.acl.method')}
         extra={writeButtons(() => {
           setMethodEditing(null);
@@ -275,10 +276,11 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
           setMethodOpen(true);
         })}
       >
-        {connectMethodAcls.loading ? <LoadingState /> : null}
-        {connectMethodAcls.error ? <ErrorState message={connectMethodAcls.error} requestId={connectMethodAcls.requestId} onRetry={connectMethodAcls.reload} /> : null}
-        <Table rowKey="id" pagination={false} dataSource={connectMethodAcls.data?.items ?? []} columns={methodColumns} />
-      </Card>
+        {connectMethodAcls.loading ? <DataState variant="loading" /> : null}
+        {connectMethodAcls.error ? <DataState variant="error" message={connectMethodAcls.error} requestId={connectMethodAcls.requestId} onRetry={connectMethodAcls.reload} /> : null}
+        <DataTable rowKey="id" dataSource={connectMethodAcls.data?.items ?? []} columns={methodColumns} />
+      </Card> }
+      ]} />
 
       <Modal
         title={loginEditing ? t('console.acl.editLogin') : t('console.acl.addLogin')}

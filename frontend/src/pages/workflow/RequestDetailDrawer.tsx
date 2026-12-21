@@ -1,4 +1,5 @@
-import { Alert, Button, Drawer, Descriptions, Timeline, Typography } from 'antd';
+import { DetailDrawer } from '../../ui/Overlay';
+import { Alert, Button, Descriptions, Timeline, Typography } from 'antd';
 import { useI18n } from '../../i18n';
 import { useMedia } from '../../theme/Preferences';
 import { StatusBadge, EntityRef, TimeText } from '../../ui';
@@ -85,8 +86,7 @@ export function RequestDetailDrawer({
       )
     });
   return (
-    <Drawer
-      open
+    <DetailDrawer
       rootClassName="jg-drawer"
       width={mobile ? '100%' : 560}
       onClose={close}
@@ -148,6 +148,6 @@ export function RequestDetailDrawer({
         <strong>{t('workflow.drawer.timeline')}</strong>
         <Timeline items={nodes} />
       </div>
-    </Drawer>
+    </DetailDrawer>
   );
 }

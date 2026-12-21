@@ -424,3 +424,80 @@ async def test_enqueue_and_tick_call_json_queue_directly(
             )
         ).scalar_one()
     assert stored.status == "completed"
+
+
+async def test_job_changes_and_execution_detail(session_factory):
+    install_db(session_factory)
+    install_user(tenant_id="tenant-a", permissions=["admin"])
+    install_queue(RecordingRedisStream())
+    await seed_assets(session_factory)
+    base = "/api/v1/job-center"
+    with TestClient(app) as client:
+        book = _create_playbook(client)
+        path = f"{base}/playbooks/{book}"
+        assert client.patch(path, json={"name": "check"}).json()["name"] == "check"
+        var = client.post(f"{base}/variables/", json={"name": "region"}).json()
+        variable = f"{base}/variables/{var['id']}"
+        assert client.patch(variable, json={"extra_vars": {"key": 2}}).status_code == 200
+        job = client.post(f"{base}/jobs/", json={
+            "name": "check", "kind": "playbook", "playbook_id": book,
+            "extra_var_names": ["region"], "target_asset_ids": [1],
+        }).json()
+        url = f"{base}/jobs/{job['id']}"
+        assert client.delete(path).status_code == client.delete(variable).status_code == 409
+        assert client.patch(variable, json={"name": "renamed"}).status_code == 409
+        assert client.patch(path, json={"filename": "../run.yml"}).status_code == 400
+        assert client.patch(variable, json={"extra_vars": {"password": "sensitive"}}).status_code == 400
+        assert client.patch(url, json={"name": None}).status_code == 422
+        assert client.patch(url, json={"tenant_id": "b"}).status_code == 422
+        assert client.patch(url, json={"target_asset_ids": [2]}).status_code == 400
+        assert client.patch(url, json={"enabled": False}).json()["enabled"] is False
+        assert client.post(url + "/run").status_code == 409
+        assert client.patch(url, json={"name": "renamed", "enabled": True}).json()["name"] == "renamed"
+        assert client.post(url + "/run").status_code == 202
+        item = client.get(f"{base}/executions/").json()["items"][0]
+        detail = f"{base}/executions/{item['id']}"
+        assert "stdout" not in item
+        assert client.get(detail).json()["stdout"] is None
+        install_user(tenant_id="tenant-b", permissions=["admin"])
+        assert client.get(detail).status_code == client.delete(url).status_code == 404
+        install_user(tenant_id="tenant-a", permissions=["automation:read"])
+        assert client.patch(url, json={"enabled": False}).status_code == 403
+        install_user(tenant_id="tenant-a", permissions=["admin"])
+        assert client.delete(url).status_code == 204
+        assert client.get(f"{base}/jobs/").json()["total"] == 0
+        assert client.get(detail).status_code == 200
+        assert client.delete(path).status_code == client.delete(variable).status_code == 204
+
+
+async def test_job_output_redacted_bounded_and_persisted(session_factory, tmp_path):
+    import sys
+
+    from app.services.ansible_playbook import AnsibleProcessLimits, _run_ansible_command
+    from app.services.job_center import sync_job_execution
+    from app.services.job_output import JobExecutionError, checked_output
+
+    install_db(session_factory)
+    install_user(tenant_id="tenant-a", permissions=["admin"])
+    install_queue(RecordingRedisStream())
+    await seed_assets(session_factory)
+    result = await _run_ansible_command(
+        [sys.executable, "-c", "import sys;print('ok');print('password=hush');print('x'*150000);print('bad',file=sys.stderr);sys.exit(2)"],
+        cwd=tmp_path, env={}, process_limits=AnsibleProcessLimits(),
+    )
+    assert result.stdout.startswith("ok") and "hush" not in result.stdout
+    assert len(result.stdout) <= 65536 and result.stdout.endswith("[truncated]")
+    with pytest.raises(JobExecutionError, match="ANSIBLE_ADHOC_FAILED"):
+        checked_output(result, "ANSIBLE_ADHOC_FAILED")
+    with TestClient(app) as client:
+        base = "/api/v1/job-center"
+        job = client.post(f"{base}/jobs/", json={
+            "name": "ping", "kind": "adhoc", "adhoc_args": "uptime", "target_asset_ids": [1],
+        }).json()
+        mid = client.post(f"{base}/jobs/{job['id']}/run").json()["message_id"]
+        await sync_job_execution(session_factory, message_id=mid, status="running", error_code=None)
+        await sync_job_execution(session_factory, message_id=mid, status="failed",
+                                 error_code="ANSIBLE_ADHOC_FAILED", output=result)
+        item = client.get(f"{base}/executions/1").json()
+        assert item["exit_code"] == 2 and item["stderr"].strip() == "bad"
+        assert item["started_at"] and item["finished_at"] and item["stdout"] == result.stdout

@@ -108,3 +108,36 @@ class JobRunResponse(BaseModel):
 class SchedulerTickResponse(BaseModel):
     queued: int
     items: list[JobRunResponse]
+
+
+class JobExecutionDetail(JobExecutionResponse):
+    stdout: str | None
+    stderr: str | None
+    exit_code: int | None
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class JobUpdate(BaseModel, extra="forbid"):
+    name: str | None = None
+    kind: Literal["playbook", "adhoc"] | None = None
+    playbook_id: int | None = None
+    adhoc_module: str | None = None
+    adhoc_args: str | None = None
+    target_asset_ids: list[int] | None = None
+    extra_var_names: list[str] | None = None
+    runas_account_id: int | None = None
+    interval_seconds: int | None = None
+    enabled: bool | None = None
+    check_mode: bool | None = None
+
+
+class PlaybookUpdate(BaseModel, extra="forbid"):
+    name: str | None = None
+    filename: str | None = None
+    content: str | None = None
+
+
+class VariableUpdate(BaseModel, extra="forbid"):
+    name: str | None = None
+    extra_vars: dict[str, Any] | None = None

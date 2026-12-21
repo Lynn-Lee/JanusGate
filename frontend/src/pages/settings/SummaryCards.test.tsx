@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../../auth/AuthContext';
-import { DeploymentSummaryCard, RuntimeStatusCard, SecuritySummaryCard } from './RuntimeSummaryCards';
+import { RuntimeStatusCard } from './RuntimeSummaryCards';
 
 function installFetch(options?: { failHealth?: boolean; totp?: boolean }) {
   const calls: { url: string; method: string; body?: string }[] = [];
@@ -45,30 +45,13 @@ beforeEach(() => {
   vi.stubGlobal('fetch', installFetch().fetchMock);
 });
 
-describe('RuntimeStatusCard / SecuritySummaryCard / DeploymentSummaryCard', () => {
-  it('renders health, security and deployment summaries', async () => {
-    renderCards(
-      <>
-        <RuntimeStatusCard />
-        <SecuritySummaryCard />
-        <DeploymentSummaryCard />
-      </>
-    );
-    expect(await screen.findByText('运行时状态')).toBeInTheDocument();
+describe('RuntimeStatusCard', () => {
+  it('shows the version from health without development notes', async () => {
+    renderCards(<RuntimeStatusCard />);
+    expect(await screen.findByText('系统运行状态')).toBeInTheDocument();
     expect(await screen.findByText('0.1.0')).toBeInTheDocument();
     expect(screen.getByText('正常')).toBeInTheDocument();
-    expect(screen.getByText('同源 / Vite 代理')).toBeInTheDocument();
-    expect(screen.getByText('MFA 未启用')).toBeInTheDocument();
-    expect(screen.getByText('JWT Bearer 访问令牌')).toBeInTheDocument();
-    expect(screen.getByText('PostgreSQL / SQLAlchemy async')).toBeInTheDocument();
-    expect(screen.getByText('不展示或编辑真实密钥、Token、连接串')).toBeInTheDocument();
-  });
-
-  it('shows MFA enabled tag when the user has TOTP', async () => {
-    const { fetchMock } = installFetch({ totp: true });
-    vi.stubGlobal('fetch', fetchMock);
-    renderCards(<SecuritySummaryCard />);
-    expect(await screen.findByText('MFA 已启用')).toBeInTheDocument();
+    expect(screen.queryByText(/JWT Bearer|SQLAlchemy/)).not.toBeInTheDocument();
   });
 
   it('surfaces health errors with a retry that reloads', async () => {
