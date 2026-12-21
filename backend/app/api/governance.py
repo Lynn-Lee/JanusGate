@@ -42,7 +42,7 @@ from app.api.governance_schemas import (
     SqlReportUpdate,
 )
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.governance import (
@@ -420,7 +420,7 @@ async def get_preferences(
 async def put_preferences(
     data: PreferenceUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> PreferenceListResponse:
     actor_scope = actor_scope_from_user(user)
     updates = {item.key: item.value for item in data.items}

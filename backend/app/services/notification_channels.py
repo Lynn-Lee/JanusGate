@@ -18,6 +18,8 @@ from app.core.field_encryption import FieldDecryptionError
 from app.core.security import decrypt_field, encrypt_field
 from app.models.webhook import InAppMessage, NotificationDelivery, WebhookEndpoint
 from app.services.notification_delivery_worker import NotificationDeliverySender
+from app.services.webhook_http import ChannelValidationError as ChannelValidationError
+from app.services.webhook_http import post_webhook, resolve_webhook_target, webhook_http_client
 
 CHANNEL_WEBHOOK = "webhook"
 CHANNEL_DINGTALK = "dingtalk"
@@ -76,14 +78,6 @@ def rendered_template_from_payload(payload: dict[str, object]) -> dict[str, str]
     return {"title": title, "body": body}
 
 
-class ChannelValidationError(ValueError):
-    """渠道 URL / 凭据校验失败，`args[0]` 为稳定业务错误码。"""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
 @dataclass(frozen=True)
 class SanitizedChannelTarget:
     """对外可回显的 URL 与仅内存/落库密文的凭据。"""
@@ -137,10 +131,13 @@ def sanitize_channel_target(
         return SanitizedChannelTarget(public_url="", credential=None)
 
     raw = (url or "").strip()
-    parsed = urlparse(raw)
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        raise ChannelValidationError("INVALID_WEBHOOK_URL") from None
     if parsed.scheme != "https" or not parsed.hostname:
         raise ChannelValidationError("INVALID_WEBHOOK_URL")
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise ChannelValidationError("INVALID_WEBHOOK_URL")
 
     host = parsed.hostname.lower()
@@ -151,10 +148,11 @@ def sanitize_channel_target(
     query_pairs = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)]
     path = parsed.path or ""
     if channel_type == CHANNEL_WEBHOOK:
-        # 通用 WebHook 保留业务 query（含 SIEM 签名参数），只禁止 userinfo。
+        # 通用 WebHook 保留业务 query（含 SIEM 签名参数）。
         public_url = urlunparse(
             ("https", parsed.netloc.lower(), path, "", urlencode(query_pairs), "")
         )
+        resolve_webhook_target(public_url)
         return SanitizedChannelTarget(public_url=public_url.rstrip("?"), credential=None)
 
     extracted: str | None = (credential or "").strip() or None
@@ -267,10 +265,12 @@ class ChannelNotificationSender(NotificationDeliverySender):
         self,
         *,
         http_client: httpx.AsyncClient | None = None,
+        webhook_client: httpx.AsyncClient | None = None,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
         timeout_seconds: float = 5.0,
     ) -> None:
-        self._client = http_client or httpx.AsyncClient(timeout=timeout_seconds)
+        self._client = http_client or httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=False)
+        self._webhook_client = webhook_client or http_client or webhook_http_client(timeout_seconds)
         self._session_factory = session_factory
 
     async def send(
@@ -336,7 +336,10 @@ class ChannelNotificationSender(NotificationDeliverySender):
             if secret:
                 headers["Authorization"] = f"Bearer {secret}"
         try:
-            response = await self._client.post(target, json=body, headers=headers)
+            if channel_type == CHANNEL_WEBHOOK:
+                response = await post_webhook(self._webhook_client, target, body=body, headers=headers)
+            else:
+                response = await self._client.post(target, json=body, headers=headers, follow_redirects=False)
         except httpx.HTTPError as exc:
             raise RuntimeError(_STABLE_TRANSPORT_ERROR) from exc
         if response.status_code < 200 or response.status_code >= 300:

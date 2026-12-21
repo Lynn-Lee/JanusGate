@@ -273,6 +273,7 @@ export async function installApiFixtures(page: Page, user: FixtureUser = ADMIN_U
     if (method === 'GET' && path === '/api/v1/auth/me') {
       if (state.loggedIn && request.headers()['authorization'] === `Bearer ${state.accessToken}`) {
         await fulfillJson(route, 200, {
+          auth_type: 'local',
           ...user,
           active_organization_id: state.activeOrganizationId,
           organizations: user.organizations ?? []
@@ -323,6 +324,23 @@ export async function installApiFixtures(page: Page, user: FixtureUser = ADMIN_U
     }
 
     const getFixtures: Record<string, unknown> = {
+      '/api/v1/auth/capabilities': { passkey_enabled: true },
+      '/api/v1/auth/password/policy': { min_length: 8 },
+      '/api/v1/auth/passkeys/': emptyList,
+      '/api/v1/auth/apikeys': [],
+      '/api/v1/auth/sessions': emptyPagedList,
+      '/api/v1/auth/cas/settings': { enabled: false, server_url: '', display_name: '', callback_url: '' },
+      '/api/v1/auth/saml/settings': { enabled: false, sso_url: '', display_name: '', acs_url: '', certificate_configured: false },
+      '/api/v1/job-center/jobs/': emptyList,
+      '/api/v1/job-center/executions/': emptyList,
+      '/api/v1/job-center/playbooks/': emptyList,
+      '/api/v1/job-center/variables/': emptyList,
+      '/api/v1/tenancy/teams': emptyList,
+      '/api/v1/tenancy/projects': emptyList,
+      '/api/v1/accounts/': emptyList,
+      '/api/v1/ssh-certificate-authorities/': emptyList,
+      '/api/v1/ssh-certificate-authorities/trust-bundle': emptyList,
+      '/api/v1/ssh-certificates/': emptyList,
       '/api/v1/assets/': url.searchParams.has('favorite') ? ASSET_FIXTURES.filter(a => a.is_favorite) : ASSET_FIXTURES,
       '/api/v1/admin/assets/': { items: ASSET_FIXTURES.map(a => ({ ...a, labels: [], node_id: null,
         platform: PLATFORM_FIXTURES.find(p => p.id === a.platform_id) })), total: ASSET_FIXTURES.length },

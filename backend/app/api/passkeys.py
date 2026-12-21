@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -14,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import issue_login_tokens
+from app.api.resource_changes import commit_change
 from app.api.security_keys import security_key_login_response
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
@@ -66,6 +68,7 @@ class PasskeyLoginRequest(BaseModel):
 
 
 class PasskeyItem(BaseModel):
+    created_at: datetime | None = None
     id: int
     name: str
 
@@ -82,11 +85,27 @@ async def list_passkeys(
 ) -> PasskeyListResponse:
     result = await db.execute(
         select(PasskeyCredential)
-        .where(PasskeyCredential.user_id == int(user["id"]))
+        .where(PasskeyCredential.user_id == int(user["id"]),
+               PasskeyCredential.tenant_id == str(user["tenant_id"]))
         .order_by(PasskeyCredential.id)
     )
-    items = [PasskeyItem(id=row.id, name=row.name) for row in result.scalars().all()]
+    items = [PasskeyItem(id=row.id, name=row.name, created_at=row.created_at) for row in result.scalars().all()]
     return PasskeyListResponse(items=items, total=len(items))
+
+
+@router.delete("/{key_id}", status_code=204)
+async def remove_passkey(
+    key_id: int, db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_login_user),
+) -> None:
+    key = await db.scalar(select(PasskeyCredential).where(
+        PasskeyCredential.id == key_id, PasskeyCredential.user_id == int(user["id"]),
+        PasskeyCredential.tenant_id == str(user["tenant_id"]),
+    ).with_for_update())
+    if key is None:
+        raise HTTPException(404, "PASSKEY_NOT_FOUND")
+    await db.delete(key)
+    await commit_change(db, user, "passkey", key_id, "delete")
 
 
 @router.post("/register/options", response_model=PasskeyOptionsResponse)
@@ -152,7 +171,7 @@ async def register_passkey(
     db.add(row)
     await db.commit()
     await db.refresh(row)
-    return PasskeyItem(id=row.id, name=row.name)
+    return PasskeyItem(id=row.id, name=row.name, created_at=row.created_at)
 
 
 @router.post(
@@ -205,6 +224,7 @@ async def login_passkey(
         found = await db.execute(
             select(PasskeyCredential).where(
                 PasskeyCredential.user_id == account.id,
+                PasskeyCredential.tenant_id == str(account.tenant_id or "default"),
                 PasskeyCredential.credential_id == credential_id,
             )
         )

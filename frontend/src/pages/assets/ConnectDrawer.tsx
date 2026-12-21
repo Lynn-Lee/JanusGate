@@ -1,5 +1,6 @@
+import { DetailDrawer } from '../../ui/Overlay';
 import { CodeOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Drawer, Form, Input, Radio, Segmented, Select, Tooltip } from 'antd';
+import { Alert, Button, Checkbox, Form, Input, Radio, Segmented, Select, Tooltip } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ApiError } from '../../api/client';
@@ -112,7 +113,7 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
   const disabled = !asset.is_active || !isWiredConnectProtocol(protocol) || accounts.loading || grants.loading ||
     !!grants.error || !!blocked || (!review && k8s && (!pod || pods.loading || !!pods.error)) ||
     ((review || !grant) && !reason.trim());
-  return <Drawer open destroyOnHidden width={mobile ? '100%' : 480} title={t('workspace.connect.title')}
+  return <DetailDrawer destroyOnHidden width={mobile ? '100%' : 480} title={t('workspace.connect.title')}
     keyboard={!busy} maskClosable={!busy} closable={!busy} onClose={onClose}
     footer={<div className="jg-w2-footer">
       <Button onClick={onClose} disabled={busy}>{t(ready || pending ? 'common.actions.dismiss' : 'common.actions.cancel')}</Button>
@@ -199,5 +200,5 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
             </section>}
         </Form>}
     </div>
-  </Drawer>;
+  </DetailDrawer>;
 }

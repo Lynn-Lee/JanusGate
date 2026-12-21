@@ -99,6 +99,15 @@ Approval policy DSL 当前支持 `context_equals`、`context_in`、`context_numb
 
 当前切片定义后端 worker 队列写入、单轮消费循环、最小调度 API、`asset.scan` worker handler、`credential.rotate` worker handler 与 `ansible.playbook` worker handler 契约。`AutomationJobQueue` 使用 Redis Streams 风格 `xadd` 写入 `janusgate:automation:jobs`，字段均为字符串，payload 以 `payload_json` 保存，并显式标记 `payload_format=json`。`AutomationWorker` 通过 Redis Streams consumer group 读取消息，按 `job_type` 分发到显式注册的 handler，并仅在 handler 成功后 ack。`AssetScanWorkerHandler` 消费 `asset.scan` 消息时会按当前租户和 active 状态确认资产存在，并只把资产 ID、租户、名称、地址、端口和平台 ID 传给扫描执行器，不传递 legacy credential 字段。`CredentialRotateWorkerHandler` 消费 `credential.rotate` 消息时会按当前租户和 active account 边界确认账号存在，创建 `CredentialRotation` 记录并调用显式改密执行器；队列 payload 只携带 account id 与可选 reason，不携带 secret 引用之外的凭据材料。`AnsiblePlaybookWorkerHandler` 消费 `ansible.playbook` 消息时会按当前租户和 active asset 边界确认全部目标资产存在，并只把 playbook 名称、check mode、请求人和不含 legacy credential 的目标摘要传给显式 runner 契约。`LocalAnsiblePlaybookRunner` 会把 playbook 名称收敛到配置的 playbook root 内相对 `.yml/.yaml` 文件，渲染不含凭据的临时 JSON inventory，在临时 runtime 目录执行 `ansible-playbook`，仅传递去敏后的基础环境变量，并通过 `ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS` 限制执行时间；超时时会返回 `ANSIBLE_PLAYBOOK_TIMED_OUT` 并回收本地子进程。后端可通过 `ANSIBLE_PLAYBOOK_ROOT`、`ANSIBLE_RUNTIME_ROOT`、`ANSIBLE_PLAYBOOK_EXECUTABLE`、`ANSIBLE_PLAYBOOK_TIMEOUT_SECONDS`、`ANSIBLE_PLAYBOOK_MEMORY_LIMIT_MB` 和 `ANSIBLE_PLAYBOOK_CPU_LIMIT_SECONDS` 装配该 runner；CPU/内存限制在支持 POSIX `setrlimit` 的本地执行环境中应用于子进程。`AutomationJobRun` 会持久化 `ansible.playbook` 的 running/completed/failed 状态、Redis message id、请求人、playbook 名称、check mode、目标数量和脱敏错误码，不保存 inventory、stdout、stderr 或 secret payload；`GET /api/v1/automation/jobs/runs` 可按当前租户只读查询这些执行状态元数据。
 
+## Wave 3 作业、设置与个人安全
+
+本轮新增路由、权限和冲突处理见[API 文档](site/api.md)。控制台写入需要 JWT 登录会话。
+
+- `GET /api/v1/job-center/executions/{execution_id}` 按租户及 `automation:read` 返回执行记录和可空的 `stdout`、`stderr`、`started_at`、`finished_at`、`exit_code`。输出仅在执行详情中提供，列表和终态审计不含输出。
+- 作业、Playbook、变量集、端点、路由规则、通知渠道与订阅均支持 PATCH 和 DELETE。作业删除保留执行历史，删除被引用的配置会返回 409。通知渠道 PATCH 省略字段保留原值，显式 null 返回 422。停用后 pending 和 failed 消息转为 dead_letter，重新启用不补发。
+- `POST /api/v1/webhook-endpoints/{channel_id}/test` 要求登录会话和 `webhooks:write`。202 返回 `delivery_id`，送达状态以投递报表为准。停用返回 409。同一租户同一渠道 30 秒内重复测试返回 429 `CHANNEL_TEST_RATE_LIMITED` 和 `Retry-After: 30`。
+- `GET /api/v1/auth/sessions` 只列出当前账号的登录会话。使用 `POST /api/v1/auth/sessions/{sid}/revoke` 下线本人会话。当前租户的密码最短长度由 `GET /api/v1/auth/password/policy` 返回。
+
 ## Phase 5 Database Read Routing（#t53）
 
 可配置只读副本通过 `DATABASE_READ_REPLICA_URL` 装配；未配置时 read session factory 复用 writer engine，不改变本地开发和单副本部署行为。资产列表、资产详情、平台列表、账号列表、账号轮换列表、会话列表、会话录制命令时间线、命令检索、Tenancy Organization/Team/Project 列表、WebHook endpoint 列表、通知规则列表、通知投递列表、Connector 列表、SSH CA 列表、SSH CA trust bundle、SSH certificate 列表、Automation job run 列表、approval policy 列表、认证态用户详情 `/api/v1/auth/me`、Workflow request 列表/详情以及 active JIT grant 列表 GET 路由已通过 read database dependency 或 read session service factory 读取。审计事件已持久化（#t61）：`AuditService` 自管读写会话，写入走 writer engine、读取走 read session factory（配置 `DATABASE_READ_REPLICA_URL` 时走只读副本），故 `GET /api/v1/audits/events`、`GET /api/v1/audits/reports/summary` 与 `GET /api/v1/audits/reports/compliance` 不挂请求级 `get_read_db` 依赖，而是通过审计服务内部的 read session factory 读取 `audit_events` 表；`tests/test_database_routing.py` 已把这些 audit 路由登记为「自管会话、无请求级 DB 依赖」，并覆盖所有 GET 路由必须被归类。图形录像播放相关 GET（#t70）同样经 `GraphicalRecordingCoordinator` 自管 session factory 读取，不挂请求级 `get_db`/`get_read_db`：`GET /api/v1/session-recordings/{recording_id}/graphical-manifest`、`graphical-content`、`graphical-playback`、`GET /api/v1/session-recordings/graphical-replayable`、`GET /api/v1/sessions/{session_id}/graphical-recording`；`tests/test_database_routing.py` 将其登记为「图形录像自管会话」库存。会话生命周期状态也已持久化（#t62）：`SessionGatewayService` 经自管会话的 `SqlAlchemySessionStore` 落库到 `sessions` 表，会话跨副本共享、重启不丢；参与写流程的读（关闭前 `get`、按 JIT grant 撤销前列举）走主库以避免只读副本延迟漏掉刚变更的会话，仅面向用户的会话列表走只读副本；会话 create/close 路由仍经 `get_session_gateway_service` 装配 writer session（供 Workflow store 与 grant 消费共用请求事务），列表经 `get_read_session_gateway_service`。登录、2FA、refresh token、MFA/密码/API key 变更、Session connection token 签发、Session 创建和关闭，以及 Workflow request 创建、提交、审批、拒绝、撤销继续使用 writer session，以保证 token 消费、状态机变更、grant 生成、审计和 session revoke 相关路径强一致。
@@ -708,6 +717,7 @@ template=soc2-access
 - signing secret 只以 digest 形式持久化；响应不返回 signing secret 明文或摘要。
 - IM 机器人凭据从 URL 剥离后 AES-256-GCM 落库；响应 URL 不含 token，只暴露 `credential_configured`。
 - endpoint URL 必须使用 `https://`，明文 HTTP 或 userinfo 返回 `400 INVALID_WEBHOOK_URL`。
+- 通用 WebHook 在保存目标和投递前检查 IP 和全部 DNS 结果。默认拒绝非公网地址，目标不合规返回 `400 CHANNEL_HOST_NOT_ALLOWED`，DNS 解析失败返回 `400 INVALID_WEBHOOK_URL`。内网开关与投递限制见[通知渠道](site/notification-channels.md)。
 - IM 非官方 host 返回 `400 CHANNEL_HOST_NOT_ALLOWED`；IM/网关缺凭据返回 `400 CHANNEL_CREDENTIAL_REQUIRED`。
 - 只允许创建当前租户 endpoint；跨租户读取不会返回该 endpoint。
 - 站内信 `channel_type=inbox` 不外呼，公开 URL 为空。
@@ -1568,6 +1578,8 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 
 用途：返回当前登录用户租户内可见的临时 SSH 证书列表。
 
+查询参数为 `limit`（默认 20，范围 1 至 200）、`offset`（默认 0）和可选 `status`（issued 或 revoked）。按 id 降序分页，total 为授权和状态筛选后的总数。
+
 鉴权：需要登录态；`admin` 或 `ssh-certificates:read` 权限可访问。
 
 响应只返回证书正文、公钥、serial、有效期和撤销状态等证书材料，不返回 CA 私钥明文或 CA 私钥 secret 引用。
@@ -2260,6 +2272,8 @@ metadata，不记录 token 或 secret 明文。
 | GET, POST | `/api/v1/auth/saml/start`、`acs`、`exchange` | 拒绝未签名断言和 DOCTYPE |
 | POST | `/api/v1/auth/passkeys/register`、`register/options`、`login`、`login/options` | ES256。挑战码只用一次。`login` 与 `login/options` 在签发或消费挑战之前按 IP 限流 |
 | GET | `/api/v1/auth/passkeys/` | 只列出当前用户的公钥记录 |
+| GET | `/api/v1/auth/capabilities` | 公开的 passkey_enabled 开关 |
+| DELETE | `/api/v1/auth/passkeys/{key_id}` | 仅限本人登录会话，成功返回 204 |
 | GET | `/api/v1/auth/security-keys/` | 只返回 id、名称、登记时间。不含 credential id 或公钥 |
 | POST | `/api/v1/auth/security-keys/step-up/options`、`step-up/send`、`step-up` | 登记或删除前再验证当前第二因子。未启用 MFA 时登记可直接拿到一次性 step-up |
 | POST | `/api/v1/auth/security-keys/register/options`、`register` | ES256、cross-platform、residentKey 与 userVerification 均为 discouraged。重复密钥返回「这把安全密钥已登记」。登记成功后按会话 id 作废其它登录会话和 refresh（含同一秒的其它会话），保留当前会话。截止线是 `sessions_revoked_at`，不改 `password_changed_at`。当前会话的访问令牌、refresh，以及用该 refresh 换出的新访问令牌共用 `sid`。Redis 保留时间不少于 refresh 的 7 天寿命；连接失败时访问校验和 refresh 返回 401。审计 `security_key.sessions_revoked` 不含令牌 |

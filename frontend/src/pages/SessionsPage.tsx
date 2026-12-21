@@ -1,3 +1,4 @@
+import { Overlay } from '../ui/Overlay';
 import { useEffect, useState } from 'react';
 import { Button, Select, Switch, Tabs } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -250,7 +251,7 @@ export function SessionsPage() {
           }
         ]}
       />
-      {sharing !== undefined && <ShareDialog sessionId={sharing} close={() => setSharing(undefined)} />}
+      <Overlay value={sharing}>{sharing => <ShareDialog sessionId={sharing} close={() => setSharing(undefined)} />}</Overlay>
     </div>
   );
 }

@@ -4,6 +4,7 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 
 class WebhookEndpointStatus(StrEnum):
@@ -244,3 +245,21 @@ class InAppMessageResponse(BaseModel):
 class InAppMessageListResponse(BaseModel):
     items: list[InAppMessageResponse]
     total: int
+
+
+_ChannelName = Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]
+_ChannelValue = Annotated[str, Field(min_length=1, max_length=512)]
+
+
+class WebhookEndpointUpdate(BaseModel, extra="forbid"):
+    # None represents an omitted field internally. Explicit null is an invalid update.
+    name: _ChannelName | SkipJsonSchema[None] = None
+    url: _ChannelValue | SkipJsonSchema[None] = None
+    event_types: Annotated[list[_ChannelName], Field(min_length=1)] | SkipJsonSchema[None] = None
+    signing_secret: Annotated[str, Field(min_length=16, max_length=256)] | SkipJsonSchema[None] = None
+    credential: _ChannelValue | SkipJsonSchema[None] = None
+    status: WebhookEndpointStatus | SkipJsonSchema[None] = None
+
+
+class SubscriptionUpdate(BaseModel, extra="forbid"):
+    status: NotificationRuleStatus

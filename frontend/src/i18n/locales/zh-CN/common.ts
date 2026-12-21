@@ -1,4 +1,10 @@
 export default {
+  'common.duration.hours': "{{count}} 小时",
+  'common.duration.minutes': "{{count}} 分钟",
+  'common.duration.seconds': "{{count}} 秒",
+  'common.table.createdAt': "创建时间",
+  'common.table.finishedAt': "完成时间",
+  'common.actions.download': "下载日志",
   'common.actions.save': "保存",
   'common.actions.confirm': "确认",
   'common.actions.cancel': "取消",

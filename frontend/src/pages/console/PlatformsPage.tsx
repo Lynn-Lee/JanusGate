@@ -1,5 +1,6 @@
+import { DetailDrawer, Overlay } from '../../ui/Overlay';
 import { PlusOutlined } from '@ant-design/icons';
-import { Button, Card, Checkbox, Drawer, Form, Input, Select, Switch, Tag } from 'antd';
+import { Button, Card, Checkbox, Form, Input, Select, Switch, Tag } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useConfirm } from '../../hooks/useConfirm';
@@ -27,7 +28,7 @@ function PlatformDetail({ row, close }: { row: Platform; close: () => void }) {
   const types = useAssetTypes();
   const mobile = useMedia('(max-width: 767px)');
   const protocols = useResource<ListResponse<PlatformProtocol>>(path + '/' + row.id + '/protocols');
-  return <Drawer open width={mobile ? '100%' : 560} onClose={close} title={t('console.platforms.protocolsTitle')}>
+  return <DetailDrawer width={mobile ? '100%' : 560} onClose={close} title={t('console.platforms.protocolsTitle')}>
     <div className="jg-stack-md">
       <div className="jg-row"><EntityRef kind="platform" id={row.id} name={row.name}
         meta={types.find(o => o.value === row.category)?.label ?? row.category} />
@@ -41,7 +42,7 @@ function PlatformDetail({ row, close }: { row: Platform; close: () => void }) {
         ]} />
       </QueryBlock>
     </div>
-  </Drawer>;
+  </DetailDrawer>;
 }
 
 function PlatformFields({ editing }: { editing: boolean }) {
@@ -101,8 +102,8 @@ export default function PlatformsPage() {
           }) }] : [])
         ]} /> }
       ]} /></Card>
-    {detail && <PlatformDetail row={detail} close={() => setDetail(undefined)} />}
-    {write && edit !== undefined && <Editor<Draft> title={t(edit ? 'console.platforms.edit' : 'console.platforms.create')}
+    <Overlay value={detail}>{detail => <PlatformDetail row={detail} close={() => setDetail(undefined)} />}</Overlay>
+    <Overlay value={write ? edit : undefined}>{edit => <Editor<Draft> title={t(edit ? 'console.platforms.edit' : 'console.platforms.create')}
       initial={edit ? { ...edit, protocols: connectProtocolsForPlatform(edit) } : { asset_type: 'host', category: 'host', is_active: true }}
       onClose={() => setEdit(undefined)} onSave={async ({ asset_type, protocols, ...rest }) => {
         if (!protocols?.length) throw new Error(t('console.platforms.choose'));
@@ -112,6 +113,6 @@ export default function PlatformsPage() {
         query.reload();
       }}>
       <PlatformFields editing={!!edit} />
-    </Editor>}
+    </Editor>}</Overlay>
   </section>;
 }

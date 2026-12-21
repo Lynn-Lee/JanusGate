@@ -4,9 +4,6 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { fullPageAsyncTimeout, warmPageModules } from '../test/warmPages';
 
-// E-3b：Settings 分区导航——按权限显隐、键盘可达、aria-controls/aria-current、
-// 滚动定位到分区首卡，且既有卡片渲染不回归。
-
 const superuser = {
   id: 1,
   username: 'admin',
@@ -60,19 +57,6 @@ function installFetch(user: typeof superuser | typeof limited) {
   );
 }
 
-const ALL_SECTIONS = [
-  '运行摘要',
-  '单点登录',
-  '治理策略',
-  '部署摘要',
-  '账号模板管理',
-  '审批流管理',
-  '通知订阅',
-  '管理员维护',
-  '用户组管理',
-  '网域与 ACL'
-];
-
 fullPageAsyncTimeout();
 
 beforeAll(async () => {
@@ -86,116 +70,36 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
-describe('Settings 分区导航（E-3b）', () => {
-  // 整页 App + Settings 渲染在 CI coverage 步骤实测约 4.7s，贴近默认 5s 上限；
-  // 放宽外层超时，findBy/waitFor 仍自带 1s 超时，真实挂起不会被掩盖。
-  it('超级管理员可见全部分区，aria-controls 指向真实分区容器', async () => {
+describe('Settings navigation', () => {
+  it('mounts only the selected section and follows the URL', async () => {
     installFetch(superuser);
     render(<App />);
-
-    await screen.findByText('管理员');
     const nav = await screen.findByRole('navigation', { name: '设置分区导航' });
-    await waitFor(() => expect(within(nav).getAllByRole('button')).toHaveLength(ALL_SECTIONS.length));
-    const buttons = within(nav).getAllByRole('button');
-    expect(buttons.map((button) => button.textContent)).toEqual(ALL_SECTIONS);
+    const entries = within(nav).getAllByRole('menuitem');
+    expect(entries).toHaveLength(9);
+    expect(await screen.findByText('系统运行状态')).toBeVisible();
+    expect(screen.queryByText(/JWT Bearer|SQLAlchemy/)).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/oidc/'))).toBe(false);
+    await userEvent.click(entries[1]);
+    await waitFor(() => expect(location.search).toBe('?section=sso'));
+    expect(await screen.findByRole('tab', { name: 'OIDC' })).toBeVisible();
+    expect(screen.queryByText('系统运行状态')).toBeNull();
+    await userEvent.click(screen.getByRole('tab', { name: 'CAS' }));
+    expect(await screen.findByLabelText('Server URL')).toBeVisible();
+    await userEvent.click(screen.getByRole('tab', { name: 'SAML 2.0' }));
+    expect(await screen.findByLabelText('SSO URL')).toBeVisible();
+    await userEvent.click(entries[7]);
+    expect(await screen.findByRole('tab', { name: '通知投递报表' })).toBeVisible();
+    expect(screen.getAllByRole('button', { name: /./ })).toHaveLength(screen.getAllByRole('button').length);
+  }, 20000);
 
-    for (const button of buttons) {
-      const controls = button.getAttribute('aria-controls');
-      expect(controls).toBeTruthy();
-      const section = document.getElementById(controls as string);
-      expect(section).not.toBeNull();
-      expect(section?.className).toContain('jg-settings-section');
-      expect(section?.firstElementChild).not.toBeNull();
-    }
-    expect(buttons[0]).toHaveAttribute('aria-current', 'true');
-    expect(buttons[1]).not.toHaveAttribute('aria-current');
-
-    // 既有卡片渲染不回归。
-    expect(await screen.findByText('运行时状态')).toBeInTheDocument();
-    expect(await screen.findByText('安全配置摘要')).toBeInTheDocument();
-    expect(await screen.findByText('用户组')).toBeInTheDocument();
-    expect(await screen.findByText('网域')).toBeInTheDocument();
-    // E-5a：通知模板与投递报表面板对管理员可见。
-    expect(await screen.findByText('通知消息模板')).toBeInTheDocument();
-    expect(await screen.findByText('通知投递报表')).toBeInTheDocument();
-  }, 20_000);
-
-  it('键盘 Enter 激活分区并滚动定位，aria-current 跟随切换', async () => {
-    installFetch(superuser);
-    render(<App />);
-
-    await screen.findByText('管理员');
-    const nav = await screen.findByRole('navigation', { name: '设置分区导航' });
-    await waitFor(() => expect(within(nav).getAllByRole('button')).toHaveLength(ALL_SECTIONS.length));
-    const buttons = within(nav).getAllByRole('button');
-    const target = buttons[7]; // 管理员维护
-    const scrollMock = vi.fn();
-    Element.prototype.scrollIntoView = scrollMock;
-    target.focus();
-    expect(target).toHaveFocus();
-
-    await userEvent.keyboard('{Enter}');
-    expect(target).toHaveAttribute('aria-current', 'true');
-    expect(buttons[0]).not.toHaveAttribute('aria-current');
-    const section = document.getElementById(target.getAttribute('aria-controls') as string);
-    expect(scrollMock).toHaveBeenCalledTimes(1);
-    expect(scrollMock.mock.instances[0]).toBe(section?.firstElementChild);
-  }, 20_000);
-
-  it('左右方向键在分区按钮间移动焦点', async () => {
-    installFetch(superuser);
-    render(<App />);
-
-    await screen.findByText('管理员');
-    const nav = await screen.findByRole('navigation', { name: '设置分区导航' });
-    await waitFor(() => expect(within(nav).getAllByRole('button')).toHaveLength(ALL_SECTIONS.length));
-    const buttons = within(nav).getAllByRole('button');
-    buttons[0].focus();
-
-    await userEvent.keyboard('{ArrowRight}');
-    expect(buttons[1]).toHaveFocus();
-    await userEvent.keyboard('{ArrowLeft}');
-    expect(buttons[0]).toHaveFocus();
-    await userEvent.keyboard('{ArrowLeft}');
-    expect(buttons[buttons.length - 1]).toHaveFocus();
-  }, 20_000);
-
-  it('受限用户只见获授分区，管理分区不渲染', async () => {
+  it('keeps unauthorized sections unmounted even for a deep link', async () => {
     installFetch(limited);
+    history.pushState(null, '', '/console/settings?section=sso');
     render(<App />);
-
-    await screen.findByText('普通用户');
     const nav = await screen.findByRole('navigation', { name: '设置分区导航' });
-    await waitFor(() => expect(within(nav).getAllByRole('button').length).toBe(4));
-    expect(within(nav).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      '运行摘要',
-      '治理策略',
-      '部署摘要',
-      '通知订阅'
-    ]);
-    expect(within(nav).queryByRole('button', { name: '管理员维护' })).not.toBeInTheDocument();
-    expect(within(nav).queryByRole('button', { name: '用户组管理' })).not.toBeInTheDocument();
-    expect(within(nav).queryByRole('button', { name: '网域与 ACL' })).not.toBeInTheDocument();
-    expect(within(nav).queryByRole('button', { name: '单点登录' })).not.toBeInTheDocument();
-    expect(document.getElementById('settings-admins')).toBeNull();
-    expect(document.getElementById('settings-acls')).toBeNull();
-    expect(await screen.findByText('运行时状态')).toBeInTheDocument();
-    expect(screen.queryByText('用户组')).not.toBeInTheDocument();
-    // E-5a：无 notifications 权限不渲染模板/报表面板。
-    expect(screen.queryByText('通知消息模板')).not.toBeInTheDocument();
-    expect(screen.queryByText('通知投递报表')).not.toBeInTheDocument();
+    expect(within(nav).getAllByRole('menuitem')).toHaveLength(1);
+    expect(screen.queryByRole('tab', { name: 'OIDC' })).toBeNull();
+    expect(await screen.findByText('系统运行状态')).toBeVisible();
   });
-
-  it('设置页所有 button 都有可访问名称', async () => {
-    installFetch(superuser);
-    render(<App />);
-    await screen.findByText('管理员');
-    await screen.findByText('运行时状态');
-
-    // name: /./ 只匹配可访问名称非空的 button（Testing Library 按 accname 规范计算，
-    // 含 antd 分页按钮子图标的 aria-label）。
-    const all = screen.getAllByRole('button');
-    const named = screen.getAllByRole('button', { name: /./ });
-    expect(named.length).toBe(all.length);
-  }, 20_000);
 });

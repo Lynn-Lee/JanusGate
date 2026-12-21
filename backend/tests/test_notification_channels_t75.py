@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import socket
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core.config import settings
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
 from app.main import app
@@ -89,6 +91,7 @@ def test_sanitize_strips_dingtalk_token_and_rejects_unofficial_host() -> None:
     assert exc_info.value.code == "CHANNEL_HOST_NOT_ALLOWED"
 
 
+@pytest.mark.usefixtures("webhook_dns")
 def test_sanitize_keeps_webhook_query_but_rejects_userinfo() -> None:
     target = sanitize_channel_target(
         channel_type="webhook",
@@ -101,6 +104,74 @@ def test_sanitize_keeps_webhook_query_but_rejects_userinfo() -> None:
             url="https://user:pass@siem.example.test/janusgate",
         )
     assert exc_info.value.code == "INVALID_WEBHOOK_URL"
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_webhook_rechecks_all_records_before_sending(webhook_dns, mixed):
+    url = "https://siem.example.test/notify"
+    target = sanitize_channel_target(channel_type="webhook", url=url)
+    public = webhook_dns.return_value
+    private = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fd00::1", 443, 0, 0))]
+    webhook_dns.return_value = public + private if mixed else private
+    with pytest.raises(ChannelValidationError, match="CHANNEL_HOST_NOT_ALLOWED"):
+        sanitize_channel_target(channel_type="webhook", url=url)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail("sent"))) as client:
+        sender = ChannelNotificationSender(http_client=client)
+        for stored in (target.public_url, "https://169.254.169.254/", "https://[::1]/"):
+            with pytest.raises(ChannelValidationError, match="CHANNEL_HOST_NOT_ALLOWED"):
+                await sender.send(
+                    endpoint=WebhookEndpoint(channel_type="webhook", url=stored),
+                    delivery=NotificationDelivery(tenant_id="a", event_type="login"), payload={},
+                )
+
+
+@pytest.mark.parametrize("address", ["93.184.216.34", "2606:4700:4700::1111"])
+async def test_webhook_pins_ip_preserves_tls_host_and_never_redirects(webhook_dns, address):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    webhook_dns.return_value = [(family, socket.SOCK_STREAM, 6, "", (address, 8443))]
+    seen = []
+
+    def redirect(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(307, headers={"Location": "https://redirect.test/"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(redirect), follow_redirects=True) as client:
+        sender = ChannelNotificationSender(http_client=client)
+        with pytest.raises(RuntimeError, match="307"):
+            await sender.send(
+                endpoint=WebhookEndpoint(url="https://siem.example.test:8443/notify?source=core"),
+                delivery=NotificationDelivery(tenant_id="a", event_type="login"), payload={},
+            )
+    webhook_dns.assert_called_once()
+    assert len(seen) == 1
+    request = seen[0]
+    assert request.url.host == address and request.url.port == 8443
+    assert request.url.raw_path == b"/notify?source=core"
+    assert request.headers["host"] == "siem.example.test:8443"
+    assert request.extensions["sni_hostname"] == "siem.example.test"
+
+
+async def test_webhook_intranet_opt_in_is_limited_to_private_networks(monkeypatch, webhook_dns):
+    assert settings.NOTIFICATION_WEBHOOK_ALLOW_PRIVATE_NETWORKS is False
+    monkeypatch.setattr(settings, "NOTIFICATION_WEBHOOK_ALLOW_PRIVATE_NETWORKS", True)
+    webhook_dns.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.20.30.40", 443))]
+    seen = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.host)
+        return httpx.Response(204)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(accept)) as client:
+        for host in ("intranet.test", "192.168.0.5", "[fd00::1]"):
+            target = sanitize_channel_target(channel_type="webhook", url=f"https://{host}/")
+            await ChannelNotificationSender(http_client=client).send(
+                endpoint=WebhookEndpoint(url=target.public_url),
+                delivery=NotificationDelivery(tenant_id="a", event_type="login"), payload={},
+            )
+    assert seen == ["10.20.30.40", "192.168.0.5", "fd00::1"]
+    for host in ("127.0.0.1", "169.254.169.254", "[fe80::1]"):
+        with pytest.raises(ChannelValidationError):
+            sanitize_channel_target(channel_type="webhook", url=f"https://{host}/")
 
 
 def test_sanitize_slack_path_secret_and_redact_payload() -> None:
@@ -212,6 +283,7 @@ async def test_subscription_requires_inbox_recipient(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("webhook_dns")
 async def test_fanout_redacts_payload_and_isolates_tenant(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:

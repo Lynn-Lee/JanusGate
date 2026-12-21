@@ -22,6 +22,8 @@ from app.worker.notifications import (
 )
 from app.worker.redis_stream import RedisStreamAdapter
 
+pytestmark = pytest.mark.usefixtures("webhook_dns")
+
 
 class _LockRedis:
     def __init__(self) -> None:
@@ -145,7 +147,8 @@ async def test_tick_delivers_due_notifications_when_holding_lock(
     assert result.delivered == 1
     assert redis.values[NOTIFICATION_SCHEDULER_LOCK_KEY] == "pod-a"
     assert len(seen) == 1
-    assert str(seen[0].url) == "https://siem.example.test/janusgate"
+    assert str(seen[0].url) == "https://93.184.216.34/janusgate"
+    assert seen[0].headers["host"] == seen[0].extensions["sni_hostname"] == "siem.example.test"
     async with session_factory() as session:
         delivery = await session.get(NotificationDelivery, delivery_id)
     assert delivery is not None
@@ -279,6 +282,7 @@ async def test_cancellation_closes_http_client_and_leaves_rows_pending(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert loop._client.is_closed
+    assert loop._webhook_client.is_closed
     async with session_factory() as session:
         delivery = await session.get(NotificationDelivery, delivery_id)
     assert delivery is not None

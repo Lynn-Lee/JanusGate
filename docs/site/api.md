@@ -7,6 +7,24 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 - 默认输出：`docs/site/openapi.json`
 - 静态发布包：`scripts/build-docs-site.sh dist/docs-site`
 
+## Wave 3 设置、作业与个人安全
+
+以下路径均以 `/api/v1` 为前缀。新写接口要求登录会话，API Key 不能执行这些操作。跨租户或非本人资源返回 404。操作审计保留资源标识和动作，不记录凭据或命令输出。
+
+| 请求 | 权限和行为 |
+| --- | --- |
+| GET `/job-center/executions/{execution_id}` | `automation:read`。详情包含可空的 stdout、stderr、started_at、finished_at 和 exit_code。列表不含输出。 |
+| PATCH、DELETE `/job-center/jobs/{job_id}` | `automation:write`。PATCH 接受创建字段的子集。传入 `{"enabled":false}` 后不再调度或手动执行。删除归档定义，不取消已入队作业。 |
+| PATCH、DELETE `/job-center/playbooks/{key}` 和 `/job-center/variables/{key}` | `automation:write`。更新会影响后续执行。被引用的条目不能删除，已引用变量集不能改名。 |
+| PATCH、DELETE `/webhook-endpoints/{channel_id}` | `webhooks:write`。省略字段保留原值，显式 null 返回 422。通用 WebHook 默认只允许公网 HTTPS。停用会将 pending、failed 转为 dead_letter。规则、订阅或待投递消息仍在引用时禁止删除。 |
+| POST `/webhook-endpoints/{channel_id}/test` | `webhooks:write`。测试只对选中渠道创建一条投递，202 返回 delivery_id。停用时返回 409。同一租户的同一渠道 30 秒内重复测试返回 429 `CHANNEL_TEST_RATE_LIMITED`，响应头 `Retry-After` 为 30 秒。 |
+| PATCH、DELETE `/notification-subscriptions/{key}` | `notifications:write`。PATCH 接受 status，取值 active 或 disabled。 |
+| PATCH、DELETE `/endpoints/{key}` 和 `/endpoint-rules/{key}` | `endpoints:write`。路由规则按租户验证端点、资产和网域，须先删除引用规则才能删除端点。 |
+| GET `/auth/sessions`，POST `/auth/sessions/{sid}/revoke` | 仅本人登录会话，先按租户和用户过滤再分页。撤销同时使对应的访问和刷新令牌失效。 |
+| GET `/auth/capabilities`，DELETE `/auth/passkeys/{key_id}` | 能力接口公开返回 passkey_enabled，删除仅限当前用户。 |
+| GET `/auth/password/policy`，GET、PUT `/governance/preferences` | 密码策略返回当前租户的 min_length。偏好 items 按 key 更新，支持 locale、theme、density、timezone 和原有 page_size。 |
+| GET `/ssh-certificates/?limit=20&offset=0&status=issued` | `ssh-certificates:read`。按可见账号和租户过滤，可选状态 issued 或 revoked。limit 为 1 至 200，默认 20。total 为过滤后分页前的记录数。 |
+
 ## Wave 2B 会话、回放与报表
 
 以下路径均使用 `/api/v1` 前缀。新写入接口、票据签发、会话关闭、强制下线、审批决定与账号运维需要登录会话。API Key 不能执行这些操作。跨租户资源返回 404。组织受限时，按授权时的组织记录限制会话可见性，历史记录缺少组织快照时按所属用户的组织判断。

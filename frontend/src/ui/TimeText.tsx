@@ -1,7 +1,13 @@
 import { Tooltip, Typography } from 'antd';
 import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc';
+import timezonePlugin from 'dayjs/plugin/timezone';
+import { usePreferences } from '../theme/Preferences';
 import { useI18n } from '../i18n';
 import { relativeTime } from '../i18n/format';
+
+dayjs.extend(utc);
+dayjs.extend(timezonePlugin);
 
 export interface TimeTextProps {
   /** ISO 字符串、时间戳（ms）或 Date；null/undefined 渲染占位符 */
@@ -17,8 +23,10 @@ export interface TimeTextProps {
 
 export function TimeText({ value, mode = 'datetime', showSeconds = true, emptyText = '—', copyable }: TimeTextProps) {
   const { locale } = useI18n();
-  const date = dayjs(value);
-  if (value == null || !date.isValid()) return <>{emptyText}</>;
+  const { timezone } = usePreferences();
+  const raw = dayjs(value);
+  if (value == null || !raw.isValid()) return <>{emptyText}</>;
+  const date = timezone ? raw.tz(timezone) : raw;
   const iso = typeof value === 'string' && value.endsWith('Z') ? value : date.toISOString();
   const delta = date.diff(dayjs());
   const format = mode === 'date' ? 'YYYY-MM-DD' : mode === 'datetime' && showSeconds

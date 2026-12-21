@@ -1,5 +1,6 @@
+import { DetailDrawer } from '../../ui/Overlay';
 import { useState } from 'react';
-import { Button, Drawer, Form, Input, InputNumber, Radio, Select } from 'antd';
+import { Button, Form, Input, InputNumber, Radio, Select } from 'antd';
 import { useMedia } from '../../theme/Preferences';
 import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
@@ -83,8 +84,7 @@ export function CreateRequestDrawer({
     }
   }
   return (
-    <Drawer
-      open
+    <DetailDrawer
       rootClassName="jg-drawer"
       width={mobile ? '100%' : 520}
       title={t('workflow.drawer.createTitle')}
@@ -194,6 +194,6 @@ export function CreateRequestDrawer({
           />
         </Form.Item>
       </Form>
-    </Drawer>
+    </DetailDrawer>
   );
 }

@@ -250,6 +250,7 @@ async def _get_active_rule_and_endpoint(
             NotificationRule.status == "active",
             WebhookEndpoint.status == "active",
         )
+        .with_for_update(read=True, of=WebhookEndpoint)
     )
     row = result.one_or_none()
     if row is None:

@@ -1,3 +1,4 @@
+import { Overlay } from '../../ui/Overlay';
 import { Button, Card, Descriptions, Select, Tabs } from 'antd';
 import { useState } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
@@ -202,7 +203,7 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
           </>
         )}
       </QueryBlock>
-      {share && (
+      <Overlay value={share ? true : undefined}>{() => (
         <ShareDialog
           sessionId={sid}
           close={() => {
@@ -210,7 +211,7 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
             source.reload();
           }}
         />
-      )}
+      )}</Overlay>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { Overlay } from '../ui/Overlay';
 import { useState } from 'react';
 import { Button, Select, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -132,7 +133,7 @@ export function AccountsPage() {
         subtitle={t('console.accounts.subtitle')}
         actions={
           write && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit(null)}>
+            <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => setEdit(null)}>
               {t('console.accounts.create')}
             </Button>
           )
@@ -206,7 +207,7 @@ export function AccountsPage() {
           }
         ]}
       />
-      {selected && (
+      <Overlay value={selected}>{selected => (
         <AccountDetailDrawer
           key={selected.id}
           account={selected}
@@ -217,8 +218,8 @@ export function AccountsPage() {
           close={() => setDetail(undefined)}
           reload={() => refresh((v) => v + 1)}
         />
-      )}
-      {edit !== undefined && (
+      )}</Overlay>
+      <Overlay value={edit}>{edit => (
         <AccountFormDrawer
           account={edit}
           assets={assets}
@@ -228,7 +229,7 @@ export function AccountsPage() {
             refresh((v) => v + 1);
           }}
         />
-      )}
+      )}</Overlay>
     </div>
   );
 }

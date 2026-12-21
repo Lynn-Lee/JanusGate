@@ -245,6 +245,7 @@ class Settings(BaseSettings):
 
     # ── Notification delivery（worker 进程内的独立定时循环）──
     NOTIFICATION_DELIVERY_ENABLED: bool = True
+    NOTIFICATION_WEBHOOK_ALLOW_PRIVATE_NETWORKS: bool = False
     NOTIFICATION_DELIVERY_INTERVAL_SECONDS: float = 30.0
     NOTIFICATION_DELIVERY_BATCH_SIZE: int = 20
     NOTIFICATION_DELIVERY_TIMEOUT_SECONDS: float = 5.0

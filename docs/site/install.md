@@ -346,6 +346,7 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 同一 worker 进程还运行通知投递定时循环（`app/worker/notifications.py`），消费 `notification_deliveries` 队列（WebHook / 官方 IM / HTTPS 网关 / 站内信）。它与自动化消费循环并行，不占用消费循环的心跳 slice，探针语义不变。
 
 - 开关 `NOTIFICATION_DELIVERY_ENABLED` 默认 **true**，但只在 worker 进程里生效。Helm 经 `config.notificationDeliveryEnabled` 暴露（默认 true）；`worker.enabled=false` 时整个 worker 不渲染，投递队列保持 pending、不外呼。Compose 在 `worker` profile 下同理。
+- 通用 WebHook 默认仅允许公网 HTTPS。升级前检查已有内网目标。自托管环境如需向内网发消息，先用出口策略限定可达服务，再在 API 和 worker 同时设置 `NOTIFICATION_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`（Helm 用 `config.notificationWebhookAllowPrivateNetworks`，默认 false）。此开关对部署内所有租户生效，仅额外允许 RFC 1918 和 IPv6 ULA。关闭后下一次投递会重新校验。通用 WebHook 直连经校验的 IP，不使用环境代理，证书须匹配原主机名。
 - 只有持有 Redis 单例锁 `janusgate:notification-delivery:scheduler-lock`（与自动化调度锁 `janusgate:automation:scheduler-lock` 分开）的副本投递，多副本安全。
 - 调优环境变量：`NOTIFICATION_DELIVERY_INTERVAL_SECONDS`（默认 30）、`NOTIFICATION_DELIVERY_BATCH_SIZE`（20）、`NOTIFICATION_DELIVERY_TIMEOUT_SECONDS`（5）、`NOTIFICATION_DELIVERY_MAX_ATTEMPTS`（3）、`NOTIFICATION_DELIVERY_RETRY_DELAY_SECONDS`（300）、`NOTIFICATION_DELIVERY_LOCK_TTL_MS`（120000）。启动校验强制锁 TTL 大于 batch × timeout × 1000，避免批处理中途锁过期。
 - 投递是 at-least-once：发出后、提交前进程退出时同一 `delivery_id` 重启后重投，接收方按 `delivery_id` 去重。失败重试 3 次、间隔 300 秒后转 `dead_letter`；单轮异常只记异常类名，不终止循环。SIGTERM 时循环随消费循环停止，未提交投递保持 pending。
@@ -539,7 +540,9 @@ E-5d 升级说明：迁移 `e5d1a2b3c4d5`（接在 `e5b1a2b3c4d5` 后，E-5d 当
 选择随之丢失，归属组织/角色绑定/权限版本不受影响）；回滚到 E-5d 之前后组织切换能力失效，回滚前请评估。
 详见 [RBAC](rbac.md)「组织切换（E-5d）」与[管理员手册](admin.md)「组织切换（E-5d）」。
 
-E-6b 升级说明：迁移 `e6b1a2b3c4d5`（当前唯一 head，接在 `e5d1a2b3c4d5` 后，51 versions）删除
+Wave 3 升级说明（52 versions）。先暂停作业调度并排空 worker，备份数据库，执行 `alembic upgrade head` 到唯一 head `w3a1a2b3c4d5`，再更新 API、worker 和前端。此迁移接在 `e6b1a2b3c4d5` 后，为执行记录增加输出和时间列，为作业增加删除标识。历史输出无法补录。升级失败时先停止写入，优先恢复备份。降级会丢失日志和删除标识，降级前须导出并处理已归档定义。
+
+E-6b 升级说明：迁移 `e6b1a2b3c4d5`（接在 `e5d1a2b3c4d5` 后）删除
 `license_configurations` 表。按产品负责人书面决策（2026-12-18），项目直接开源（Apache-2.0），
 `#t58` Edition/License 商业授权功能整体下线：`JANUSGATE_EDITION` 与全部 `JANUSGATE_LICENSE_*`
 配置项、`GET /api/v1/admin/license-summary`、`POST /api/v1/admin/license-config`、`license:manage`

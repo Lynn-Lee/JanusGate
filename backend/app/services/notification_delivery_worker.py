@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.webhook import NotificationDelivery, NotificationRule, WebhookEndpoint
 from app.services.stored_public_error import stored_public_error
+from app.services.webhook_http import post_webhook, webhook_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ class HttpWebhookNotificationSender(NotificationDeliverySender):
         http_client: httpx.AsyncClient | None = None,
         timeout_seconds: float = 5.0,
     ) -> None:
-        self._client = http_client or httpx.AsyncClient(timeout=timeout_seconds)
+        self._client = http_client or webhook_http_client(timeout_seconds)
 
     async def send(
         self,
@@ -76,9 +77,10 @@ class HttpWebhookNotificationSender(NotificationDeliverySender):
         payload: dict[str, object],
     ) -> None:
         try:
-            response = await self._client.post(
+            response = await post_webhook(
+                self._client,
                 endpoint.url,
-                json={
+                body={
                     "event_type": delivery.event_type,
                     "delivery_id": delivery.id,
                     "payload": payload,
@@ -182,6 +184,8 @@ class NotificationDeliveryWorker:
             )
             .order_by(NotificationDelivery.id)
             .limit(self._batch_size)
+            # A concurrent disable must not be overwritten by a stale retry.
+            .with_for_update(of=NotificationDelivery, skip_locked=True)
         )
         return [(delivery, endpoint) for delivery, endpoint in result.all()]
 

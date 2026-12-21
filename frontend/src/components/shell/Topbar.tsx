@@ -18,7 +18,7 @@ export function Topbar({ user, space, current, onOpen }: {
         <Button type="text" aria-label={t('nav.shell.open')} icon={<MenuOutlined />} onClick={onOpen} />
         <BrandLogo variant="mark" size={24} />
       </div> : <Breadcrumb aria-label={t('nav.shell.breadcrumb')} items={[
-        { title: t(`nav.space.${space}`) }, { title: current && t(current) }
+        { title: t(`nav.space.${space}`) }, ...(current ? [{ title: t(current) }] : [])
       ]} />}
       <div className="jg-top-controls">
         {!onOpen && <OrganizationSwitcher />}

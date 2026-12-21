@@ -1,5 +1,6 @@
+import { DetailDrawer } from '../../ui/Overlay';
 import { useEffect, useState } from 'react';
-import { Button, Drawer, Descriptions, Tabs, Tooltip } from 'antd';
+import { Button, Descriptions, Tabs, Tooltip } from 'antd';
 import { EyeOutlined, EyeInvisibleOutlined, CopyOutlined } from '@ant-design/icons';
 import { useMedia } from '../../theme/Preferences';
 import { useAuth } from '../../auth/AuthContext';
@@ -62,8 +63,7 @@ export function AccountDetailDrawer({
   };
   const allowed = [...jobs, a.last_verify_message_id, a.last_gateway_verify_message_id];
   return (
-    <Drawer
-      open
+    <DetailDrawer
       rootClassName="jg-drawer"
       title={a.username}
       width={mobile ? '100%' : 600}
@@ -200,6 +200,6 @@ export function AccountDetailDrawer({
           ]}
         />
       )}
-    </Drawer>
+    </DetailDrawer>
   );
 }

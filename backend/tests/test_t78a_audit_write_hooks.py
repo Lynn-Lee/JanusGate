@@ -724,8 +724,10 @@ def test_slice_does_not_touch_auth_or_add_migrations() -> None:
     # E-5a 通知模板表与投递报表复合索引增加 e5a1a2b3c4d5，接在 c6v1 之后，为 48。
     # E-5b 自定义 SQL 报表 report_definitions.sql_text 增加 e5b1a2b3c4d5，接在 e5a1 之后，为 49。
     # E-5d 组织切换 users.active_organization_id 增加 e5d1a2b3c4d5，接在 e5b1 之后，为 50。
-    # E-6b 下线商业授权删 license_configurations 增加 e6b1a2b3c4d5，接在 e5d1 之后，现为 51。
-    assert len(versions) == 51
+    # E-6b 下线商业授权删 license_configurations 增加 e6b1a2b3c4d5，接在 e5d1 之后，为 51。
+    # Wave 3 作业输出迁移 w3a1a2b3c4d5 接在 e6b1 后，为 52。
+    assert len(versions) == 52
+    assert any("w3a1a2b3c4d5" in path.name for path in versions)
     assert any("t20w1a2b3c4d5" in path.name for path in versions)
     assert any("t76n1a2b3c4d5" in path.name for path in versions)
     assert any("t76w1a2b3c4d5" in path.name for path in versions)

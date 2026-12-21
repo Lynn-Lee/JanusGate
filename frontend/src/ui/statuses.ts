@@ -150,7 +150,8 @@ const tones = {
 } satisfies Record<Extract<TranslationKey, `status.${string}`>, StatusTone>;
 
 export function statusKey(domain: StatusDomain, value: string) {
-  const status = value.toLowerCase();
+  const raw = value.toLowerCase();
+  const status = raw === 'succeeded' ? 'success' : raw;
   const key = `status.${domain}.${status}`;
   const fallback = `status.generic.${status}`;
   const known = (key: string): key is keyof typeof tones => Object.hasOwn(tones, key);

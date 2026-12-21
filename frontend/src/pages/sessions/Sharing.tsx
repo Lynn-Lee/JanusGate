@@ -1,5 +1,6 @@
+import { ShareModal } from '../../ui/Overlay';
 import { useEffect, useState } from 'react';
-import { Button, Input, Modal, Alert, Form } from 'antd';
+import { Button, Input, Alert, Form } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { UserSelect } from '../../components/UserSelect';
 import { useAuth } from '../../auth/AuthContext';
@@ -49,8 +50,7 @@ export function ShareDialog({ sessionId, close }: { sessionId?: string; close: (
     }
   };
   return (
-    <Modal
-      open
+    <ShareModal
       title={t(sessionId ? 'workspace.sessions.createShare' : 'sessions.actions.joinShared')}
       onCancel={close}
       confirmLoading={busy}
@@ -83,7 +83,7 @@ export function ShareDialog({ sessionId, close }: { sessionId?: string; close: (
           </>
         )}
       </Form>
-    </Modal>
+    </ShareModal>
   );
 }
 

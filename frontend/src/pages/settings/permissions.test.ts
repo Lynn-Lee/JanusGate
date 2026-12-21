@@ -62,7 +62,7 @@ describe('settings permission helpers', () => {
     { name: 'canWriteUserGroups', fn: canWriteUserGroups, grants: ['rbac:manage'] },
     { name: 'canReadLabels', fn: canReadLabels, grants: ['assets:read', 'assets:write'] },
     { name: 'canWriteLabels', fn: canWriteLabels, grants: ['assets:write'] },
-    { name: 'canManageGovernance', fn: canManageGovernance, grants: [] },
+    { name: 'canManageGovernance', fn: canManageGovernance, grants: ['governance:manage'] },
     { name: 'canReadTicketFlows', fn: canReadTicketFlows, grants: ['workflow:admin'] },
     { name: 'canWriteTicketFlows', fn: canWriteTicketFlows, grants: ['workflow:admin'] },
     { name: 'canReadWebhooks', fn: canReadWebhooks, grants: ['webhooks:read', 'webhooks:write'] },

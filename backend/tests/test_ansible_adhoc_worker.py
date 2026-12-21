@@ -21,6 +21,7 @@ from app.services.ansible_adhoc import (
     LocalAnsibleAdhocRunner,
 )
 from app.services.ansible_playbook import AnsiblePlaybookTarget, AnsibleProcessLimits
+from app.services.job_output import JobOutput
 
 
 @pytest.fixture
@@ -38,8 +39,9 @@ class RecordingAdhocRunner:
     def __init__(self) -> None:
         self.calls: list[AnsibleAdhocRun] = []
 
-    async def run(self, adhoc: AnsibleAdhocRun) -> None:
+    async def run(self, adhoc: AnsibleAdhocRun) -> JobOutput:
         self.calls.append(adhoc)
+        return JobOutput(0, "task completed", "")
 
 
 async def seed(session_factory: async_sessionmaker[AsyncSession]) -> None:
@@ -126,6 +128,9 @@ async def test_adhoc_handler_runs_without_credentials_and_syncs_execution(
                 select(JobExecution).where(JobExecution.message_id == "1700000000000-0")
             )
         ).scalar_one()
+        await session.refresh(execution, ["stdout", "stderr"])
+        assert execution.stdout == "task completed" and execution.stderr == ""
+        assert execution.exit_code == 0 and execution.started_at and execution.finished_at
     assert run is not None
     assert run.job_type == "job.adhoc"
     assert run.status == "completed"

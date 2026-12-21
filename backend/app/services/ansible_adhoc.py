@@ -40,6 +40,7 @@ from app.services.ansible_playbook import (
 )
 from app.services.automation_worker import JsonValue, _assert_no_sensitive_payload_keys
 from app.services.job_center import sync_job_execution, validate_adhoc_command
+from app.services.job_output import JobExecutionError, JobOutput, checked_output
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ class AnsibleAdhocRun:
 
 
 class AnsibleAdhocRunner(Protocol):
-    def run(self, adhoc: AnsibleAdhocRun) -> Awaitable[None]: ...
+    def run(self, adhoc: AnsibleAdhocRun) -> Awaitable[JobOutput | None]: ...
 
 
 class LocalAnsibleAdhocRunner:
@@ -76,7 +77,7 @@ class LocalAnsibleAdhocRunner:
         self._timeout_seconds = timeout_seconds
         self._process_limits = process_limits or AnsibleProcessLimits()
 
-    async def run(self, adhoc: AnsibleAdhocRun) -> None:
+    async def run(self, adhoc: AnsibleAdhocRun) -> JobOutput:
         module, args = validate_adhoc_command(module=adhoc.module, args=adhoc.args)
         self._runtime_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
@@ -123,8 +124,7 @@ class LocalAnsibleAdhocRunner:
                 )
             except TimeoutError as exc:
                 raise ValueError("ANSIBLE_ADHOC_TIMED_OUT") from exc
-            if result != 0:
-                raise ValueError("ANSIBLE_ADHOC_FAILED")
+            return checked_output(result, "ANSIBLE_ADHOC_FAILED")
 
 
 def build_local_ansible_adhoc_runner(
@@ -227,7 +227,7 @@ class AnsibleAdhocWorkerHandler:
             error_code=None,
         )
         try:
-            await self._runner.run(run)
+            output = await self._runner.run(run)
         except Exception as exc:
             error_code = _safe_error_code(exc)
             await self._record_run(
@@ -245,6 +245,7 @@ class AnsibleAdhocWorkerHandler:
                 message_id=message_id,
                 status="failed",
                 error_code=error_code,
+                output=exc.output if isinstance(exc, JobExecutionError) else None,
             )
             raise
         await self._record_run(
@@ -262,6 +263,7 @@ class AnsibleAdhocWorkerHandler:
             message_id=message_id,
             status="completed",
             error_code=None,
+            output=output,
         )
 
     async def _record_run(

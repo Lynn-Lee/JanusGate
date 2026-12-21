@@ -21,6 +21,7 @@ from app.services.notification_delivery_worker import (
     NotificationDeliveryWorker,
     NotificationDeliveryWorkerResult,
 )
+from app.services.webhook_http import webhook_http_client
 from app.worker.redis_stream import RedisStreamAdapter
 
 logger = logging.getLogger(__name__)
@@ -46,9 +47,11 @@ class NotificationDeliveryLoop:
         self._consumer_name = consumer_name
         self._interval_seconds = interval_seconds
         self._lock_ttl_ms = lock_ttl_ms
-        self._client = httpx.AsyncClient(timeout=timeout_seconds)
+        self._client = httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=False)
+        self._webhook_client = webhook_http_client(timeout_seconds)
         sender = ChannelNotificationSender(
             http_client=self._client,
+            webhook_client=self._webhook_client,
             session_factory=session_factory,
         )
         self._worker = NotificationDeliveryWorker(
@@ -98,3 +101,4 @@ class NotificationDeliveryLoop:
                     continue
         finally:
             await self._client.aclose()
+            await self._webhook_client.aclose()

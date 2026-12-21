@@ -52,3 +52,19 @@ class EndpointRuleResponse(BaseModel):
 class EndpointRuleListResponse(BaseModel):
     items: list[EndpointRuleResponse]
     total: int
+
+
+class EndpointUpdate(BaseModel, extra="forbid"):
+    name: str | None = None
+    connector_id: int | None = None
+    protocol: str | None = None
+
+
+class EndpointRuleUpdate(BaseModel, extra="forbid"):
+    name: str | None = None
+    endpoint_id: str | None = None
+    priority: int | None = None
+    protocol: str | None = None
+    asset_ids: list[int] | None = None
+    zone_ids: list[int] | None = None
+    enabled: bool | None = None

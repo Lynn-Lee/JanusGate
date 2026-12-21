@@ -1,5 +1,6 @@
+import { DetailDrawer, Overlay } from '../../ui/Overlay';
 import { PlusOutlined } from '@ant-design/icons';
-import { Button, Card, Descriptions, Drawer, Form, Input, Select, Switch, Tabs, Tag, Tooltip } from 'antd';
+import { Button, Card, Descriptions, Form, Input, Select, Switch, Tabs, Tag, Tooltip } from 'antd';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
@@ -26,7 +27,7 @@ function Profile({ row, close, rbac }: { row: AdminUser; close: () => void; rbac
   const mobile = useMedia('(max-width: 767px)');
   const message = useApiMessage();
   const groups = rbac.groups.data?.items ?? [];
-  return <Drawer open onClose={close} width={mobile ? '100%' : 520} title={t('common.actions.details')}>
+  return <DetailDrawer onClose={close} width={mobile ? '100%' : 520} title={t('common.actions.details')}>
     <div className="jg-stack-md">
       <Descriptions column={1} size="small" bordered items={[
         { label: t('common.table.username'), children: <EntityRef kind="user" id={row.id} name={row.username} /> },
@@ -52,7 +53,7 @@ function Profile({ row, close, rbac }: { row: AdminUser; close: () => void; rbac
             .then(rbac.reload).catch(message.error)} />}
       </>}
     </div>
-  </Drawer>;
+  </DetailDrawer>;
 }
 
 function Users() {
@@ -126,8 +127,8 @@ function Users() {
         { title: t('console.audit.secondFactor'), render: (_, u) => mfaLabel(u, t) },
         { title: t('common.table.action'), fixed: 'right', render: (_, u) => <RowActions actions={actions(u)} /> }
       ]} />
-    {detail && <Profile row={detail} rbac={rbac} close={() => setDetail(undefined)} />}
-    {edit !== undefined && <Editor<Partial<AdminUser> & { password?: string }>
+    <Overlay value={detail}>{detail => <Profile row={detail} rbac={rbac} close={() => setDetail(undefined)} />}</Overlay>
+    <Overlay value={edit}>{edit => <Editor<Partial<AdminUser> & { password?: string }>
       title={t(edit ? 'console.users.edit' : 'console.users.create')} initial={edit ?? { is_active: true }}
       onClose={() => setEdit(undefined)} onSave={async ({ username, ...values }) => {
         if (edit) await api.patch(base + edit.id, values);
@@ -143,13 +144,13 @@ function Users() {
           <Input.Password autoComplete="new-password" /></Form.Item>
         <Form.Item name="is_active" label={t('common.table.status')} valuePropName="checked"><Switch /></Form.Item>
       </>}
-    </Editor>}
-    {reset && <Editor<{ new_password: string }> title={t('console.users.resetPassword')} onClose={() => setReset(undefined)}
+    </Editor>}</Overlay>
+    <Overlay value={reset}>{reset => <Editor<{ new_password: string }> title={t('console.users.resetPassword')} onClose={() => setReset(undefined)}
       onSave={async values => { await api.post(base + reset.id + '/reset-password', values); users.reload(); }}>
       <EntityRef kind="user" id={reset.id} name={reset.username} />
       <Form.Item name="new_password" label={t('console.users.password')} rules={[{ required: true }]} extra={t('console.users.policy')}>
         <Input.Password autoComplete="new-password" /></Form.Item>
-    </Editor>}
+    </Editor>}</Overlay>
   </Card>;
 }
 

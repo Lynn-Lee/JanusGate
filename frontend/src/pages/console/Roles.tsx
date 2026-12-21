@@ -1,3 +1,4 @@
+import { Overlay } from '../../ui/Overlay';
 import { Button, Card, Checkbox, Form, Input, Select, Tag } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -96,7 +97,7 @@ export function Roles() {
         } }
       ]} /></Card>
     <Card title={t('console.roles.bindings')}><Bindings rbac={rbac} /></Card>
-    {edit !== undefined && <Editor<Role> title={t(readOnly ? 'common.actions.details' : edit ? 'console.roles.edit' : 'console.roles.create')}
+    <Overlay value={edit}>{edit => <Editor<Role> title={t(readOnly ? 'common.actions.details' : edit ? 'console.roles.edit' : 'console.roles.create')}
       width={600} initial={edit ?? { scope_type: 'system', permissions: [], menu_permissions: [] }}
       onClose={() => setEdit(undefined)} onSave={readOnly ? undefined : async ({ name, scope_type, organization_id, ...body }) => {
         if (edit) await api.patch('/api/v1/roles/' + edit.id, body);
@@ -105,6 +106,6 @@ export function Roles() {
       }}>
       {edit?.is_builtin && <p>{t('console.roles.builtinImmutable')}</p>}
       <RoleFields edit={!!edit} organizations={organizations.data?.items ?? []} />
-    </Editor>}
+    </Editor>}</Overlay>
   </>;
 }

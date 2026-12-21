@@ -1,10 +1,10 @@
+import { DataState, DataTable } from '../../ui';
 import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
-import { Button, Card, Empty, Form, Input, Modal, Select, Space, Table } from 'antd';
+import { Button, Card, Form, Input, Modal, Select, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData, useApiMessage } from '../pageUtils';
 import type { GatewayCandidate, ListResponse, Zone } from '../types';
 
@@ -91,19 +91,17 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
           ) : null
         }
       >
-        {zones.loading ? <LoadingState /> : null}
-        {zones.error ? <ErrorState message={zones.error} requestId={zones.requestId} onRetry={zones.reload} /> : null}
+        {zones.loading ? <DataState variant="loading" /> : null}
+        {zones.error ? <DataState variant="error" message={zones.error} requestId={zones.requestId} onRetry={zones.reload} /> : null}
         {!zones.loading && !zones.error && items.length === 0 ? (
-          <Empty description={t('console.zones.none')}>
-            {canWrite ? (
+          <DataState variant="empty" title={t('console.zones.none')} action={canWrite ? (
               <Button type="primary" onClick={openCreate}>
                 {t('console.zones.create')}
               </Button>
-            ) : null}
-          </Empty>
+            ) : null} />
         ) : null}
         {!zones.loading && !zones.error && items.length > 0 ? (
-          <Table rowKey="id" pagination={false} dataSource={items} columns={columns} />
+          <DataTable rowKey="id" dataSource={items} columns={columns} />
         ) : null}
       </Card>
 

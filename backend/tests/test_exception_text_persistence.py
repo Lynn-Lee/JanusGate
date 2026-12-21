@@ -264,6 +264,7 @@ async def test_notification_last_error_hides_leaks_from_row_and_api(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("webhook_dns")
 async def test_http_webhook_failure_stores_stable_code(
     session_factory: async_sessionmaker[AsyncSession],
     caplog: pytest.LogCaptureFixture,

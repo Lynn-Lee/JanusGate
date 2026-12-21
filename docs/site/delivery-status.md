@@ -37,7 +37,7 @@ E-6b 为许可口径落地与商业授权下线切片：删除 license 模块/�
 | 后端全量通过率 / 覆盖率 | 2696 passed / 1 failed（既有 flaky `test_concurrent_last_key_deletes_lock_the_user_row`，单跑复测 3 连过）/ 20 skipped（真库集成，本机无 PG/Redis）/ 覆盖率 85.27%（E-6b 本机锁定环境实测） | 本切片复核：`pytest --cov=app --cov-report=json -q -p no:cacheprovider`（uv 锁定环境）；flaky 见「已知边界」 |
 | 管理端覆盖率门禁 | 9 个模块组阈值 70% 通过（最低 rbac 72.00%） | 本切片复核：`scripts/check-admin-coverage.sh /tmp/janusgate-e6b-coverage.json`（消费本切片全量 coverage.json） |
 | 前端单测 / 覆盖率 / E2E | 284 条单测（E-6b 移除 6 条 License 用例）；整体覆盖率 88.24/85.3/85.71/88.24、settings 管理端目录 96.00/86.76/90.23/96.00（审核复算口径，阈值不降）；E2E 21 条（Playwright chromium，契约夹具） | 本切片复核：`npm --prefix frontend run test:coverage` / `run test:e2e` |
-| 迁移 | 唯一 head `e6b1a2b3c4d5`，51 versions | 本切片复核：`scripts/check-migrations.sh`（sqlite 链路） |
+| 迁移 | E-6b 时唯一 head `e6b1a2b3c4d5`，51 versions。Wave 3 工作区为 `w3a1a2b3c4d5`，52 versions | 本切片复核：`scripts/check-migrations.sh`（sqlite 链路） |
 | OpenAPI | `docs/site/openapi.json` 216 路径 / 293 操作，sha256 `5f4eaea85aa39cd353cc8ce760a9dae66f6f6e53d04e9b39a5cb420dbb9e8d5f` | 本切片复核：`scripts/export-openapi-json.sh` 两次导出 sha256 一致（E-6b 移除 license 两路径与 LicenseSummary/LicenseConfigRequest schema） |
 | 后端依赖锁定 | uv lock 122 包 | 本切片复核：`backend/` 下 `uv lock --check` |
 | 文档站 | 35 页（manifest==实际 md，死链 0） | 本切片复核：`scripts/build-docs-site.sh <输出目录>` |

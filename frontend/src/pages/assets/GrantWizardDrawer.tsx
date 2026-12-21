@@ -1,5 +1,6 @@
+import { DetailDrawer, Overlay } from '../../ui/Overlay';
 import { useState } from 'react';
-import { Alert, Button, DatePicker, Descriptions, Drawer, Form, Input, Radio, Select, Steps, TreeSelect } from 'antd';
+import { Alert, Button, DatePicker, Descriptions, Form, Input, Radio, Select, Steps, TreeSelect } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { DirectoryUserSelect } from '../../components/UserSelect';
 import { fetchAllDirectoryUsers } from '../../api/directory';
@@ -17,7 +18,7 @@ import type { ApiError } from '../../api/client';
 type Props = { open: boolean; nodeId: string; assetId: number | null; onClose: () => void; onDone: () => void };
 type Rules = ListResponse<{ enabled: boolean }>;
 export function GrantWizardDrawer(props: Props) {
-  return props.open ? <Wizard {...props} /> : null;
+  return <Overlay value={props.open ? props : undefined}>{data => <Wizard {...data} />}</Overlay>;
 }
 
 function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
@@ -105,8 +106,7 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
   };
   const query = step === 0 ? (group ? groups : users) : step === 1 ? (byNode ? nodes : inventory) : undefined;
   return (
-    <Drawer
-      open
+    <DetailDrawer
       rootClassName="jg-drawer"
       title={t('console.grants.wizardTitle')}
       width={mobile ? '100%' : 680}
@@ -340,6 +340,6 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
           )}
         </Form>
       </div>
-    </Drawer>
+    </DetailDrawer>
   );
 }

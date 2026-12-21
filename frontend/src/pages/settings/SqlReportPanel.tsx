@@ -1,10 +1,10 @@
+import { DataState, DataTable } from '../../ui';
 import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
-import { Alert, Button, Card, Empty, Form, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Modal, Space, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData, useApiMessage } from '../pageUtils';
 
 type ReportRecord = {
@@ -147,29 +147,27 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
         ) : null
       }
     >
-      <Alert type="info" showIcon style={{ marginBottom: 12 }} message={t('console.reports.rules')} description={t('console.reports.sqlHint')} />
-      {reports.loading ? <LoadingState /> : null}
-      {reports.error ? <ErrorState message={reports.error} requestId={reports.requestId} onRetry={reports.reload} /> : null}
+      <Alert type="info" showIcon className="jg-block" message={t('console.reports.rules')} description={t('console.reports.sqlHint')} />
+      {reports.loading ? <DataState variant="loading" /> : null}
+      {reports.error ? <DataState variant="error" message={reports.error} requestId={reports.requestId} onRetry={reports.reload} /> : null}
       {!reports.loading && !reports.error && items.length === 0 ? (
-        <Empty description={t('console.reports.empty')}>
-          {canWrite ? (
+        <DataState variant="empty" title={t('console.reports.empty')} action={canWrite ? (
             <Button type="primary" onClick={openCreate}>
               {t('console.reports.create')}
             </Button>
-          ) : null}
-        </Empty>
+          ) : null} />
       ) : null}
       {!reports.loading && !reports.error && items.length > 0 ? (
-        <Table rowKey="id" pagination={false} dataSource={items} columns={columns} />
+        <DataTable rowKey="id" dataSource={items} columns={columns} />
       ) : null}
       {lastRun ? (
-        <div style={{ marginTop: 16 }}>
-          <Space style={{ marginBottom: 8 }}>
+        <div className="jg-spaced">
+          <Space className="jg-block">
             <Typography.Text strong>{lastRun.name}</Typography.Text>
             <Tag>{t('console.reports.rows', { count: lastRun.result.row_count })}</Tag>
             {lastRun.result.truncated ? <Tag color="warning">{t('console.reports.truncated')}</Tag> : null}
           </Space>
-          <Table
+          <DataTable
             rowKey="__key"
             size="small"
             pagination={false}

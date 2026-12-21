@@ -25,6 +25,7 @@ from app.models.automation import AutomationJobRun
 from app.models.job_center import JobPlaybook
 from app.services.automation_worker import JsonValue, _assert_no_sensitive_payload_keys
 from app.services.job_center import sync_job_execution
+from app.services.job_output import JobExecutionError, JobOutput, checked_output, read_output
 from app.services.persisted_error_code import persisted_error_code
 
 
@@ -57,7 +58,7 @@ class AnsibleProcessLimits:
 
 
 class AnsiblePlaybookRunner(Protocol):
-    def run(self, playbook: AnsiblePlaybookRun) -> Awaitable[None]: ...
+    def run(self, playbook: AnsiblePlaybookRun) -> Awaitable[JobOutput | None]: ...
 
 
 class AnsibleCommandRunner(Protocol):
@@ -68,7 +69,7 @@ class AnsibleCommandRunner(Protocol):
         cwd: Path,
         env: dict[str, str],
         process_limits: AnsibleProcessLimits,
-    ) -> Awaitable[int]: ...
+    ) -> Awaitable[JobOutput | int]: ...
 
 
 class LocalAnsiblePlaybookRunner:
@@ -89,7 +90,7 @@ class LocalAnsiblePlaybookRunner:
         self._timeout_seconds = timeout_seconds
         self._process_limits = process_limits or AnsibleProcessLimits()
 
-    async def run(self, playbook: AnsiblePlaybookRun) -> None:
+    async def run(self, playbook: AnsiblePlaybookRun) -> JobOutput:
         self._runtime_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
             prefix=f"janusgate-ansible-{playbook.tenant_id}-",
@@ -134,8 +135,7 @@ class LocalAnsiblePlaybookRunner:
                 )
             except TimeoutError as exc:
                 raise ValueError("ANSIBLE_PLAYBOOK_TIMED_OUT") from exc
-            if result != 0:
-                raise ValueError("ANSIBLE_PLAYBOOK_FAILED")
+            return checked_output(result, "ANSIBLE_PLAYBOOK_FAILED")
 
     def _resolve_playbook(self, playbook_name: str) -> Path:
         candidate = Path(playbook_name)
@@ -267,7 +267,7 @@ class AnsiblePlaybookWorkerHandler:
             error_code=None,
         )
         try:
-            await self._runner.run(run)
+            output = await self._runner.run(run)
         except Exception as exc:
             error_code = _safe_error_code(exc)
             await self._record_run(
@@ -285,6 +285,7 @@ class AnsiblePlaybookWorkerHandler:
                 message_id=message_id,
                 status="failed",
                 error_code=error_code,
+                output=exc.output if isinstance(exc, JobExecutionError) else None,
             )
             raise
         await self._record_run(
@@ -302,6 +303,7 @@ class AnsiblePlaybookWorkerHandler:
             message_id=message_id,
             status="completed",
             error_code=None,
+            output=output,
         )
 
     async def _record_run(
@@ -500,22 +502,25 @@ async def _run_ansible_command(
     cwd: Path,
     env: dict[str, str],
     process_limits: AnsibleProcessLimits,
-) -> int:
+) -> JobOutput:
     process = await asyncio.create_subprocess_exec(
         *args,
         cwd=cwd,
         env=env,
         start_new_session=True,
         preexec_fn=_build_process_limit_preexec(process_limits),
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
     try:
-        return await process.wait()
+        code, stdout, stderr = await asyncio.gather(
+            process.wait(), read_output(process.stdout), read_output(process.stderr)
+        )
+        return JobOutput(code, stdout, stderr)
     except asyncio.CancelledError:
         _kill_subprocess_tree(process)
         with contextlib.suppress(ProcessLookupError):
-            await process.wait()
+            await process.communicate()
         raise
 
 

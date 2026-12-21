@@ -1,6 +1,7 @@
-import { App, Button, Drawer, Spin } from 'antd';
+import { StatusPage } from '../pages/StatusPage';
+import { Drawer, Spin } from 'antd';
 import { useEffect, useState } from 'react';
-import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, type UserMe } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { tokenPermissions } from '../pages/settings/permissions';
@@ -22,10 +23,8 @@ export function AppShell() {
 }
 
 function Shell({ user }: { user: UserMe }) {
-  const { token, logout } = useAuth();
-  const { message } = App.useApp();
+  const { token } = useAuth();
   const { t } = useI18n();
-  const navigate = useNavigate();
   const { pathname, search, hash, state } = useLocation();
   const mobile = useMedia('(max-width: 767px)');
   const tablet = useMedia('(max-width: 1279px)');
@@ -40,24 +39,23 @@ function Shell({ user }: { user: UserMe }) {
   const target = detail ? (consoleDetail ? '/console/sessions' : user.menu_permissions?.includes('sessions') ? '/workspace/sessions' : '/console/audits') : legacyRoutes[path] ?? path;
   const space = target === '/console' || target.startsWith('/console/') ? 'console' : 'workspace';
   const current = nav[space].find(item => item[2] === target);
-  const denied = space === 'console' && !nav.consoleHome;
+  const denied = !current && (detail || nav.paths.has(target));
   const noBusinessMenu = !(user.menu_permissions ?? []).length && !user.permissions?.includes('users:manage');
   const workspaceHome = nav.workspaceHome;
   const remembered = localStorage.getItem('jg.lastSpace') === 'console' && nav.consoleHome;
   const home = space === 'console' ? nav.consoleHome ?? workspaceHome
     : target.startsWith('/workspace/') ? workspaceHome : remembered || workspaceHome;
   const showEmpty = noBusinessMenu && target === workspaceHome;
-  const destination = detail && current ? path : current ? target : home;
+  const destination = path === '/' || path === '/dashboard' || path === '/console' || path === '/workspace'
+    ? home : legacyRoutes[path] ? (current ? target : home) : pathname;
 
   const activePath = current?.[2];
   useEffect(() => {
     setDrawer(false);
-    if (denied) {
-      void message.info({ key: 'console-denied', content: t('nav.space.denied') });
-    } else if (activePath && nav.consoleHome) {
+    if (activePath && nav.consoleHome) {
       localStorage.setItem('jg.lastSpace', space);
     }
-  }, [denied, message, t, pathname, space, nav.consoleHome, activePath]);
+  }, [pathname, space, nav.consoleHome, activePath]);
 
   if (pathname !== destination) {
     return <Navigate to={{ pathname: destination, search, hash }} state={state} replace />;
@@ -71,10 +69,11 @@ function Shell({ user }: { user: UserMe }) {
         main?.focus();
         main?.scrollIntoView?.();
       }}>{t('nav.shell.skip')}</a>
-      {mobile ? <Drawer destroyOnHidden open={drawer} placement="left" width={280} zIndex={900} closable={false}
-        styles={{ body: { padding: 0 } }} onClose={() => setDrawer(false)} aria-label={t('nav.shell.primary')}>
-        <Sidebar nav={nav} space={space} collapsed={false} onSelect={() => setDrawer(false)} />
-      </Drawer> : <Sidebar nav={nav} space={space} collapsed={tablet ? !expanded : collapsed} onToggle={() => {
+      <Drawer destroyOnHidden open={mobile && drawer} placement="left" width={280} zIndex={900} closable={false}
+        rootClassName="jg-navigation-drawer" onClose={() => setDrawer(false)} aria-label={t('nav.shell.primary')}>
+        <Sidebar nav={nav} space={nav.consoleHome ? space : 'workspace'} collapsed={false} onSelect={() => setDrawer(false)} />
+      </Drawer>
+      {!mobile && <Sidebar nav={nav} space={nav.consoleHome ? space : 'workspace'} collapsed={tablet ? !expanded : collapsed} onToggle={() => {
         if (tablet) setExpanded(!expanded);
         else {
           localStorage.setItem('jg.siderCollapsed', String(!collapsed));
@@ -82,14 +81,10 @@ function Shell({ user }: { user: UserMe }) {
         }
       }} />}
       <div className="jg-frame">
-        <Topbar space={space} user={user} current={current && `nav.menu.${current[1]}`}
+        <Topbar space={nav.consoleHome ? space : 'workspace'} user={user} current={current && `nav.menu.${current[1]}`}
           onOpen={mobile ? () => setDrawer(true) : undefined} />
         <main id="jg-main-content" className="jg-content" tabIndex={-1}>
-          {showEmpty ? <div className="jg-empty">
-            <h1>{t('nav.space.empty')}</h1>
-            <p>{t('nav.space.contact')}</p>
-            <Button onClick={() => void logout().finally(() => navigate('/login'))}>{t('nav.user.logout')}</Button>
-          </div> : <Outlet key={user.active_organization_id ?? 'no-org'} />}
+          {showEmpty ? <StatusPage code="empty" /> : denied ? <StatusPage code="403" /> : <Outlet key={user.active_organization_id ?? 'no-org'} />}
         </main>
       </div>
     </div>

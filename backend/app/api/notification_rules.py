@@ -84,7 +84,7 @@ async def _get_active_webhook_endpoint(
             WebhookEndpoint.id == endpoint_id,
             WebhookEndpoint.tenant_id == tenant_id,
             WebhookEndpoint.status == "active",
-        )
+        ).with_for_update(read=True)
     )
     endpoint = result.scalar_one_or_none()
     if endpoint is None:

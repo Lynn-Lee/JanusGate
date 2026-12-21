@@ -126,7 +126,7 @@
   background: var(--jg-danger-fg);
 }
 .jg-restoring-full {
-  background: var(--jg-term-chrome-bg, #111622);
+  background: var(--jg-term-chrome-bg, var(--jg-bg-canvas));
   color: var(--jg-text-inverse);
 }
 html[data-theme] .ant-dropdown .ant-dropdown-menu li.ant-dropdown-menu-item.ant-dropdown-menu-item-danger {

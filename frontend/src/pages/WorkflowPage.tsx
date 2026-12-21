@@ -1,3 +1,4 @@
+import { Overlay } from '../ui/Overlay';
 import { useState } from 'react';
 import { Button, Alert, Badge, Select, Space, Switch, Tabs, Typography } from 'antd';
 import { useLocation } from 'react-router-dom';
@@ -40,7 +41,7 @@ function FlowProgress({ request }: { request: WorkflowRequest }) {
   const total = request.total_levels ?? steps.length;
   const currentStep = steps.find((step) => step.level === current);
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <div className="jg-stack-sm">
       <Typography.Text>{t('workspace.requests.level', { current, total })}</Typography.Text>
       <Typography.Text type="secondary">
         {t('workspace.requests.approvers', {
@@ -317,8 +318,8 @@ export function WorkflowPage() {
           ]}
         />
       )}
-      {detail && <RequestDetailDrawer request={detail} close={() => setDetail(undefined)} actions={actions(detail)} />}
-      {creating && !approvals && (
+      <Overlay value={detail}>{detail => <RequestDetailDrawer request={detail} close={() => setDetail(undefined)} actions={actions(detail)} />}</Overlay>
+      <Overlay value={creating && !approvals ? true : undefined}>{() => (
         <CreateRequestDrawer
           assets={inventory}
           seed={location.state}
@@ -329,10 +330,10 @@ export function WorkflowPage() {
             refresh();
           }}
         />
-      )}
-      {connect && assetFor(connect.asset_id) && (
+      )}</Overlay>
+      <Overlay value={connect && assetFor(connect.asset_id) ? connect : undefined}>{connect => (
         <ConnectDrawer asset={assetFor(connect.asset_id)!} grant={connect} onClose={() => setConnect(undefined)} />
-      )}
+      )}</Overlay>
     </section>
   );
 }

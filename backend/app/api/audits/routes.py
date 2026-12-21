@@ -192,12 +192,20 @@ async def list_tenant_login_sessions(
     """当前租户在线登录会话，按签发时间倒序，``limit``/``offset`` 分页。"""
 
     require_audit_permission("audit:read", user)
+    return await login_session_page(user, redis, limit, offset, personal=False)
+
+
+async def login_session_page(
+    user: dict[str, Any], redis: Redis, limit: int, offset: int, *, personal: bool
+) -> LoginSessionList:
     tenant_id = str(user["tenant_id"])
     caller_sid = user.get("sid") if isinstance(user.get("sid"), str) else None
     try:
         sessions = await list_login_sessions(redis, tenant_id=tenant_id)
     except LoginSessionUnavailableError:
         raise _session_store_unavailable() from None
+    if personal:
+        sessions = [s for s in sessions if str(s.get("user_id")) == str(user["id"])]
     page = sessions[offset : offset + limit]
     items = [
         LoginSession(
@@ -223,12 +231,19 @@ async def revoke_tenant_login_session(
     """管理员强制下线。其它租户或不存在都是 404。可以踢自己的当前会话。"""
 
     _require_admin(user)
+    await revoke_session(sid, user, redis, personal=False)
+
+
+async def revoke_session(
+    sid: str, user: dict[str, Any], redis: Redis, *, personal: bool
+) -> None:
     tenant_id = str(user["tenant_id"])
     try:
         session = await load_login_session(redis, sid)
     except LoginSessionUnavailableError:
         raise _session_store_unavailable() from None
-    if session is None or str(session.get("tenant_id") or "") != tenant_id:
+    if (session is None or str(session.get("tenant_id") or "") != tenant_id
+            or (personal and str(session.get("user_id")) != str(user["id"]))):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="会话不存在")
     try:
         await revoke_login_sid(redis, sid)

@@ -1,4 +1,10 @@
 export default {
+  'common.duration.hours': "{{count}} h",
+  'common.duration.minutes': "{{count}} min",
+  'common.duration.seconds': "{{count}} s",
+  'common.table.createdAt': "Created",
+  'common.table.finishedAt': "Finished",
+  'common.actions.download': "Download log",
   'common.actions.save': "Save",
   'common.actions.confirm': "Confirm",
   'common.actions.cancel': "Cancel",

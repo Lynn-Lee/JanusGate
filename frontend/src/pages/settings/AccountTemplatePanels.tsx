@@ -1,10 +1,10 @@
+import { DataState, DataTable } from '../../ui';
 import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
-import { Button, Card, Empty, Form, Input, Modal, Space, Table } from 'antd';
+import { Button, Card, Form, Input, Modal, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { useApiData, useApiMessage } from '../pageUtils';
 import type { AccountTemplate, ListResponse } from '../types';
 
@@ -81,19 +81,17 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
           ) : null
         }
       >
-        {templates.loading ? <LoadingState /> : null}
-        {templates.error ? <ErrorState message={templates.error} requestId={templates.requestId} onRetry={templates.reload} /> : null}
+        {templates.loading ? <DataState variant="loading" /> : null}
+        {templates.error ? <DataState variant="error" message={templates.error} requestId={templates.requestId} onRetry={templates.reload} /> : null}
         {!templates.loading && !templates.error && items.length === 0 ? (
-          <Empty description={t('console.settings.noTemplates')}>
-            {canWrite ? (
+          <DataState variant="empty" title={t('console.settings.noTemplates')} action={canWrite ? (
               <Button type="primary" onClick={openCreate}>
                 {t('console.settings.newTemplate')}
               </Button>
-            ) : null}
-          </Empty>
+            ) : null} />
         ) : null}
         {!templates.loading && !templates.error && items.length > 0 ? (
-          <Table rowKey="id" pagination={false} dataSource={items} columns={columns} />
+          <DataTable rowKey="id" dataSource={items} columns={columns} />
         ) : null}
       </Card>
 

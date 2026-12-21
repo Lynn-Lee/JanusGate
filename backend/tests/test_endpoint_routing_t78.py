@@ -143,6 +143,18 @@ async def test_endpoint_api_scopes_connectors_and_rules_to_tenant(
         )
         assert foreign_connector.status_code == 404
         assert foreign_connector.json()["detail"] == "CONNECTOR_NOT_FOUND"
+        url = f"/api/v1/endpoints/{endpoint_id}"
+        target = f"/api/v1/endpoint-rules/{rule.json()['id']}"
+        assert client.patch(url, json={"connector_id": 3}).status_code == 404
+        assert client.patch(url, json={"name": "east"}).json()["name"] == "east"
+        assert client.patch(target, json={"asset_ids": [999]}).status_code == 404
+        assert client.patch(target, json={"priority": 50}).json()["priority"] == 50
+        assert client.delete(url).status_code == 409
+        install_admin("tenant-b")
+        assert client.delete(target).status_code == client.delete(url).status_code == 404
+        install_admin()
+        assert client.delete(target).status_code == 204
+        assert client.delete(url).status_code == 204
 
 
 @pytest.mark.asyncio

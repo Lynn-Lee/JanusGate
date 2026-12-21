@@ -6,6 +6,7 @@ import {
 import type { UserMe } from '../../auth/AuthContext';
 
 export const legacyRoutes: Record<string, string> = {
+  '/home': '/workspace/home',
   '/users': '/console/users', '/platforms': '/console/platforms',
   '/assets': '/workspace/assets', '/workflow': '/workspace/requests', '/sessions': '/workspace/sessions',
   '/accounts': '/console/accounts', '/tenancy': '/console/tenancy', '/ssh-ca': '/console/ssh-ca',
@@ -46,7 +47,7 @@ export function navigation(user: UserMe, permissions: string[]) {
     ['governance', 'approvals', '/console/approvals', CheckCircleOutlined, has('workflows')],
     ['governance', 'monitor', '/console/sessions', FundProjectionScreenOutlined,
       has('sessions') && (admin || has('audits') || permissions.includes('audit:read'))],
-    ['governance', 'jobs', '/console/jobs', CodeOutlined, has('workflows')],
+    ['governance', 'jobs', '/console/jobs', CodeOutlined, has('workflows') && (admin || permissions.includes('automation:read'))],
     ['compliance', 'audits', '/console/audits', AuditOutlined, has('audits')],
     ['compliance', 'auditReports', '/console/audits/reports', BarChartOutlined, has('audits')],
     ['administration', 'tenancy', '/console/tenancy', ApartmentOutlined, has('tenancy')],
@@ -56,6 +57,7 @@ export function navigation(user: UserMe, permissions: string[]) {
   const allowed = canAccessConsole(user, permissions) ? consoleItems.filter(item => item[4]) : [];
   const landing = ['overview', 'manage', 'approvals', 'audits', 'settings'].map(key => allowed.find(item => item[1] === key)).find(Boolean);
   return {
+    paths: new Set<string>([...workspace, ...consoleItems].map(item => item[2])),
     workspace: workspace.filter(item => item[4]),
     workspaceHome: '/workspace/home',
     console: allowed,

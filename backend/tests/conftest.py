@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -36,6 +38,14 @@ from app.api.audits.service import audit_service, repository  # noqa: E402
 from app.core.database import Base  # noqa: E402
 from app.main import app  # noqa: E402
 from app.observability.metrics import metrics_registry  # noqa: E402
+
+
+@pytest.fixture
+def webhook_dns(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Give the reserved .test webhook fixtures a deterministic public DNS answer."""
+    lookup = Mock(return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))])
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    return lookup
 
 
 @pytest.fixture(autouse=True)

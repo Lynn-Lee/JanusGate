@@ -1,11 +1,11 @@
+import { DataState } from '../../ui';
 import { useI18n } from '../../i18n';
 import { useMedia } from '../../theme/Preferences';
 import { useConfirm } from '../../hooks/useConfirm';
 import { TimeText, StatusBadge, DataTable, RowActions } from '../../ui';
-import { Button, Empty, Space } from 'antd';
+import { Button, Space } from 'antd';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from '../../auth/AuthContext';
-import { ErrorState, LoadingState } from '../../components/StatusView';
 import { fetchAllDirectoryUsers } from '../../api/directory';
 import { useApiData } from '../pageUtils';
 import type { AssetGrant, AssetNode, ListResponse, UserGroup } from '../types';
@@ -58,7 +58,7 @@ export function WhoCanConnectTab({
       return {
         text: (
           <Space>
-            <span style={disabled ? { color: 'var(--jg-text-disabled)' } : undefined}>{t('console.assets.groupName', { name })}</span>
+            <span className={disabled ? 'jg-muted' : undefined}>{t('console.assets.groupName', { name })}</span>
             {disabled ? <StatusBadge status="disabled" /> : null}
           </Space>
         ),
@@ -86,13 +86,13 @@ export function WhoCanConnectTab({
   };
 
   return (
-    <Space direction="vertical" style={{ width: '100%' }}>
+    <Space direction="vertical" className="jg-wide">
       <Button type="primary" onClick={() => setOpen(true)}>
         {t('common.actions.add')}
       </Button>
-      {loading ? <LoadingState /> : null}
-      {error ? <ErrorState message={error} requestId={requestId} onRetry={onReload} /> : null}
-      {!loading && !error && items.length === 0 ? <Empty description={t('console.assets.noAccess')} /> : null}
+      {loading ? <DataState variant="loading" /> : null}
+      {error ? <DataState variant="error" message={error} requestId={requestId} onRetry={onReload} /> : null}
+      {!loading && !error && items.length === 0 ? <DataState variant="empty" title={t('console.assets.noAccess')} /> : null}
       {!loading && !error && items.length > 0 ? (
         <DataTable
           rowKey="id"

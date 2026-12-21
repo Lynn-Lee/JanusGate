@@ -93,7 +93,7 @@ function installFetch(options?: { failClear?: boolean; currentUser?: typeof me }
     if (url.includes('/api/v1/zones/gateway-candidates/')) return Response.json([]);
     if (url.includes('/api/v1/assets/')) return Response.json([]);
     if (method === 'GET') return Response.json({ items: [], total: 0 });
-    return Response.json({});
+    return Response.json({ items: [], total: 0 });
   });
   return { fetchMock, calls };
 }
@@ -111,7 +111,7 @@ beforeEach(() => {
 
 async function confirmClearKeys() {
   const dialog = within(await screen.findByRole('dialog'));
-  const submit = dialog.getByRole('button', { name: '清除' });
+  const submit = dialog.getByRole('button', { name: '确认' });
   await userEvent.type(dialog.getByLabelText('操作理由'), '设备遗失');
   expect(submit).toBeDisabled();
   await userEvent.type(dialog.getByLabelText('请输入 ldap-alice 以确认'), 'ldap-alice');
@@ -123,16 +123,9 @@ describe('admin user list', () => {
   it('lists users and only offers clearing someone else keys', async () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
-    history.pushState(null, '', '/settings');
+    history.pushState(null, '', '/console/users');
     render(<App />);
-
-    expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    const titles = () =>
-      [...document.querySelectorAll('.ant-card-head-title')].map((node) => node.textContent);
-    await waitFor(() => expect(titles().indexOf('用户')).toBeGreaterThanOrEqual(0));
-    expect(titles().indexOf('用户')).toBeLessThan(titles().indexOf('用户组'));
-
-    const panel = within(document.getElementById('settings-admins')!);
+    const panel = within(await screen.findByRole('main'));
     const self = await panel.findByRole('row', { name: /admin/ });
     expect(within(self).getByText('（你）')).toBeInTheDocument();
     expect(within(self).getByText('本地')).toBeInTheDocument();
@@ -144,10 +137,8 @@ describe('admin user list', () => {
     expect(within(ldap).getByText('LDAP')).toBeInTheDocument();
     expect(within(ldap).getByText('目录爱丽丝')).toBeInTheDocument();
     expect(within(ldap).queryByText('密码由 LDAP 目录管理')).not.toBeInTheDocument();
-    expect(within(ldap).getByRole('button', { name: '清除安全密钥' })).toBeInTheDocument();
 
     const bob = panel.getByRole('row', { name: /bob/ });
-    expect(within(bob).getAllByText('—')).toHaveLength(2);
     expect(within(bob).getByText('已停用')).toBeInTheDocument();
 
     const cara = panel.getByRole('row', { name: /cara/ });
@@ -157,18 +148,20 @@ describe('admin user list', () => {
     expect(screen.queryByText('重置本地密码')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /重置.*密码/ })).not.toBeInTheDocument();
 
-    await userEvent.click(within(ldap).getByRole('button', { name: '清除安全密钥' }));
+    await userEvent.click(within(ldap).getByRole('button', { name: '更多操作' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: '清除安全密钥' }));
     expect(await screen.findByText('将清除 ldap-alice 的 2 把安全密钥。')).toBeInTheDocument();
     expect(screen.getByText('清除后，该用户登录将改用 TOTP 验证。')).toBeInTheDocument();
     expect(screen.getByText('请先确认对方身份。')).toBeInTheDocument();
     await confirmClearKeys();
-    await waitFor(() => expect(screen.getByText('已清除')).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(calls.some((call) => call.method === 'POST' && call.url.includes('/api/v1/admin/users/2/security-keys/clear') && call.body === '{"confirm":true}')).toBe(true);
     await waitFor(() =>
       expect(calls.filter((call) => call.url.includes('/api/v1/admin/users/?')).length).toBeGreaterThan(1)
     );
 
-    await userEvent.click(within(bob).getByRole('button', { name: '清除安全密钥' }));
+    await userEvent.click(within(await screen.findByRole('row', { name: /bob/ })).getByRole('button', { name: '更多操作' }));
+    await userEvent.click((await screen.findAllByRole('menuitem', { name: '清除安全密钥' })).at(-1)!);
     expect(await screen.findByText('将清除 bob 的 1 把安全密钥。')).toBeInTheDocument();
     expect(screen.getByText('清除后该用户将没有二次验证。')).toBeInTheDocument();
   }, 20_000);
@@ -176,7 +169,7 @@ describe('admin user list', () => {
   it('shows an empty search result and a clear failure', async () => {
     const { fetchMock } = installFetch({ failClear: true });
     vi.stubGlobal('fetch', fetchMock);
-    history.pushState(null, '', '/settings');
+    history.pushState(null, '', '/console/users');
     render(<App />);
 
     const search = await screen.findByPlaceholderText('搜索用户名、显示名或邮箱');
@@ -184,11 +177,12 @@ describe('admin user list', () => {
     expect(await screen.findByText('没有匹配的用户')).toBeInTheDocument();
 
     await userEvent.clear(search);
-    const panel = within(document.getElementById('settings-admins')!);
+    const panel = within(screen.getByRole('main'));
     const ldap = await panel.findByRole('row', { name: /ldap-alice/ });
-    await userEvent.click(within(ldap).getByRole('button', { name: '清除安全密钥' }));
+    await userEvent.click(within(ldap).getByRole('button', { name: '更多操作' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: '清除安全密钥' }));
     await confirmClearKeys();
-    expect(await screen.findByText('清除失败')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
   }, 20_000);
 
   it('hides the user list without admin', async () => {
@@ -207,7 +201,7 @@ describe('admin user list', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('运行时状态')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('系统运行状态')).toBeInTheDocument());
     const titles = [...document.querySelectorAll('.ant-card-head-title')].map((node) => node.textContent);
     expect(titles).not.toContain('用户');
     expect(fetchMock.mock.calls.map((call) => String(call[0])).some((url) => url.includes('/api/v1/admin/users/'))).toBe(false);

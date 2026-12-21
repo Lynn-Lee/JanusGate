@@ -1,4 +1,11 @@
 export default {
+  'errors.page.notFoundTitle': "Page Not Found",
+  'errors.page.notFoundDesc': "The path {{path}} does not exist or has been moved.",
+  'errors.page.forbiddenTitle': "Access Denied",
+  'errors.page.forbiddenDesc': "Your account lacks permission to view this page. Contact an administrator to request access.",
+  'errors.page.backHome': "Back to Home",
+  'errors.page.goBack': "Go Back",
+  'errors.page.workspace': "Back to Workspace",
   'errors.rbac.roleExists': "A role with this name already exists in this scope",
   'errors.rbac.bindingExists': "This role is already assigned to the subject",
   'errors.api.platformDisabled': "This platform is disabled. Select an active platform.",

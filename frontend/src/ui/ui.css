@@ -13,7 +13,7 @@
 .jg-page > .jg-page-header { margin-bottom: 0; }
 .jg-page-header h1 { margin: 0; font: 600 20px/28px var(--jg-font-sans); letter-spacing: -0.015em; }
 .jg-subtitle { margin-top: 4px; font-size: 13px; line-height: 20px; color: var(--jg-text-secondary); }
-.jg-page-header nav, .jg-page-footer { flex-basis: 100%; }
+.jg-page-header nav, .jg-page-footer { flex-basis: 100%; min-width: 0; max-width: 100%; }
 .jg-status {
   display: inline-flex;
   align-items: center;

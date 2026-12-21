@@ -8,9 +8,8 @@
   justify-content: space-between;
   padding: 48px clamp(40px, 5vw, 72px);
   border-right: 1px solid var(--jg-border-default);
-  background: #EEF3FA;
+  background: var(--jg-bg-brand-panel);
 }
-[data-theme='dark'] .jg-login-brand { background: #0E1525; }
 .jg-login-brand > svg { position: absolute; width: 120%; right: -50%; bottom: -15%; color: var(--jg-brand-text); opacity: 0.06; z-index: -1; }
 .jg-login-brand h2, .jg-login-card h1 { margin: 0; font: 600 24px/32px var(--jg-font-sans); letter-spacing: -0.02em; }
 .jg-login-page p { margin: 8px 0 24px; color: var(--jg-text-secondary); }

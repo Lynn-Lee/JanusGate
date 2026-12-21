@@ -46,12 +46,14 @@ it('switches language, theme and density, then restores the saved preferences', 
     <StatusBadge domain="session" status="ACTIVE" />
     <StatusBadge domain="grant" status="active" />
     <StatusBadge domain="verify" status={null} />
+    <StatusBadge domain="job" status="succeeded" />
     <DataTable rowKey="id" dataSource={[{ id: 1 }]} columns={[{ dataIndex: 'id' }]} />
   </AntApp></PreferencesProvider></I18nProvider>;
   const { unmount } = render(tree);
   expect(screen.getByText('进行中')).toHaveAttribute('data-tone', 'success');
   expect(screen.getByText('生效中')).toBeVisible();
   expect(screen.getByText('未校验')).toBeVisible();
+  expect(screen.getByText('执行成功')).toHaveAttribute('data-tone', 'success');
   expect(dayjs.locale()).toBe('zh-cn');
   await userEvent.click(screen.getByRole('button', { name: '主题' }));
   await userEvent.click(await screen.findByText('深色'));
@@ -64,6 +66,7 @@ it('switches language, theme and density, then restores the saved preferences', 
   render(tree);
   expect(screen.getAllByText('Active')).toHaveLength(2);
   expect(screen.getByText('Unverified')).toBeVisible();
+  expect(screen.getByText('Succeeded')).toHaveAttribute('data-tone', 'success');
   expect(document.documentElement.lang).toBe('en-US');
   expect(dayjs.locale()).toBe('en');
   expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', density: 'compact' });

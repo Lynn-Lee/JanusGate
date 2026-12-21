@@ -18,6 +18,10 @@ export type UserMe = {
   email: string;
   is_superuser: boolean;
   totp_enabled: boolean;
+  sms_mfa_enabled?: boolean;
+  email_mfa_enabled?: boolean;
+  auth_type?: string;
+  timezone?: string;
   permissions?: string[];
   menu_permissions?: string[];
   // E-5d：当前有效激活组织与可访问组织列表（后端 /auth/me 返回）。

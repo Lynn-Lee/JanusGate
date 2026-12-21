@@ -1,3 +1,4 @@
+/** @deprecated Use ui/DataState directly. */
 import { DataState, type DataStateProps } from '../ui/DataState';
 
 export function LoadingState({ title }: { title?: string }) {

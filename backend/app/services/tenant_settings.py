@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +39,8 @@ SETTING_SPECS: dict[str, dict[str, Any]] = {
 }
 
 PREFERENCE_SPECS: dict[str, dict[str, Any]] = {
+    "density": {"value_type": "str", "choices": ("default", "compact"), "default": "default"},
+    "timezone": {"value_type": "str", "max_length": 64, "default": "Asia/Singapore"},
     "locale": {
         "value_type": "str",
         "choices": ("zh-CN", "en-US"),
@@ -242,6 +245,11 @@ async def upsert_preferences(
     for key, raw_value in updates.items():
         spec = PREFERENCE_SPECS[key]
         new_value = coerce_spec_value(spec, raw_value)
+        if key == "timezone":
+            try:
+                ZoneInfo(str(new_value))
+            except (ValueError, ZoneInfoNotFoundError):
+                raise ValueError("SETTING_VALUE_INVALID") from None
         encoded = dump_setting_value(new_value)
         row = rows.get(key)
         if row is None:

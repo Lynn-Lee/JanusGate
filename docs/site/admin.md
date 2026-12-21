@@ -4,6 +4,15 @@
 
 配套截图证据见 `admin-screenshots.md`，用于确认管理员手册中的审计报表、会话回放、Tenancy、账号轮换和 SSH CA 说明都能对应到真实控制台状态与回归测试。
 
+## Wave 3 控制台和工作台
+
+- 系统设置支持书签，例如 `/console/settings?section=sso`。安全与认证包含常规策略、运行状态和五类单点登录配置。访问与网络提供网域、端点路由和三类 ACL。审批与模板提供审批流、账号模板和标签。通知与报表提供渠道、订阅、模板、投递报表、站内信和 SQL 报表。用户和用户组统一在 `/console/users` 管理。
+- 在通知渠道点「测试投递」会向该渠道发出一条真实测试消息，每个渠道每 30 秒可测试一次。接受请求只表示消息已入队，请在投递报表确认结果。站内信测试发给当前登录用户。停用渠道会将待投递和待重试的消息转为死信，重新启用不会补发。内网目标配置见[通知渠道](notification-channels.md)。
+- 在 `/console/jobs` 选择作业、执行记录、Playbook 库或变量集。确认执行前核对资产和演练模式。手动触发到期调度位于更多操作中。执行记录可按作业和状态筛选，开启自动刷新后每 15 秒更新列表。展开详情可复制或下载输出。历史记录可能没有日志。每条流最多读取前 64 KiB 作为展示内容，常见凭据字段会被遮盖。超长单行保留脱敏后的开头并追加 `[truncated]`。避免在任务输出中打印敏感数据，下载的日志按内部文件管理。
+- `/workspace/profile` 管理外观、显示时区、本地密码、TOTP、短信和邮件验证、安全密钥、通行密钥、个人 API 密钥和登录设备。新密钥仅展示一次。外部身份源账号请到对应身份提供商修改密码。
+- 在 `/console/tenancy` 查看组织、团队和项目，有写权限时可创建。当前不提供更名或删除。在 `/console/ssh-ca` 创建 CA 时填写私钥引用，签发时选择受信资产和对应账号。停用 CA 须输入名称，撤销证书须说明理由。
+- 登录后直接打开未知路径会看到 404，访问没有权限的功能会看到 403，可返回工作台。旧地址继续按权限和用户上次空间跳转。
+
 ## 登录与权限
 
 - 所有受保护 API 默认使用 Bearer access token。
@@ -31,8 +40,8 @@
 - 「用户组」可维护成员和角色。「角色与绑定」可创建系统级或组织级角色，勾选业务权限与菜单，再分配给用户或组。内置角色只读，删除自定义角色前须撤销所有绑定。旧入口 `/users`、`/platforms` 指向相应控制台页面。
 
 - 工作台提供我的资产、我的申请、我的会话和个人安全与偏好。旧书签 `/assets`、`/workflow`、`/sessions` 分别转到 `/workspace/assets`、`/workspace/requests`、`/workspace/sessions`，保留查询参数与应用内传入的申请信息。
-- 有管理、审批或审计权限时，可在侧栏切换控制台。资产管理和平台模板需资产菜单及资产写权限。工单审批入口为 `/console/approvals`，会话监控展示租户在线会话。原 `/accounts`、`/ssh-ca`、`/jobs`、`/audits`、`/tenancy`、`/settings` 保留，转到同名 `/console/*` 路径。无控制台权限时退回工作台首页。
-- 顶栏可切换中英文和主题（浅色、深色、跟随系统）。在用户菜单或表格工具栏切换默认或紧凑密度。偏好、侧栏折叠和上次空间保存在当前浏览器。首次使用按浏览器语言选择中英文。界面翻译保留资源名称、命令和审计原文。业务时间按本地时区显示，日期时间默认精确到秒。窄屏点左上角菜单切换组织和空间，可在会话表内横向滑动查看操作和回放时间线各列。
+- 有管理、审批或审计权限时，可在侧栏切换控制台。资产管理和平台模板需资产菜单及资产写权限。工单审批入口为 `/console/approvals`，会话监控展示租户在线会话。原 `/accounts`、`/ssh-ca`、`/jobs`、`/audits`、`/tenancy`、`/settings` 保留，转到同名 `/console/*` 路径。无控制台权限时，旧入口退回工作台首页。
+- 顶栏可切换中英文和主题（浅色、深色、跟随系统）。在用户菜单或表格工具栏切换默认或紧凑密度。个人中心修改的偏好会同步到服务端，浏览器缓存外观、侧栏折叠和上次空间。首次使用按浏览器语言选择中英文。界面翻译保留资源名称、命令和审计原文。业务时间按选定时区显示，未指定时使用本地时区，日期时间默认精确到秒。窄屏点左上角菜单切换组织和空间，可在会话表内横向滑动查看操作和回放时间线各列。
 - 审计日志、各分类日志和登录会话按服务端分页，每页 50 条。「全部事件」支持按会话编号、操作人、起止时间、分类、严重程度、结果和关键词组合查询，先筛选再分页。翻页保留 URL 中的条件，修改条件后回到第一页。
 - 审批、拒绝、撤销授权、吊销证书、关闭会话和调度凭据轮换需要输入理由。只支持本地确认的操作（如删除目录节点、立即执行作业）会在弹窗内说明服务端不记录理由。删除节点和管理员清除安全密钥还需输入目标名称。请求失败时可复制请求 ID 排查。
 - 当前服务没有向前端声明启用通行密钥登录，入口默认隐藏。即使声明启用，也需要浏览器支持 WebAuthn。硬件安全密钥二次验证仍可使用。
@@ -1111,7 +1120,7 @@
 - 审计页「报表中心」可运行 `audit-summary` / `soc2-access` 模板，结果不含 metadata / message / resource_id / session_id。
 - SOC2 合规报表导出只返回事件 ID、hash chain 边界、签名和 WORM 归档元数据，不返回原始 metadata、message、resource_id 或 session_id 明细。
 - 正式 #t54 云签章配置 `COMPLIANCE_REPORT_SIGNER_PROVIDER=aws-kms`（AWS KMS MAC）。`external-hmac` / `COMPLIANCE_REPORT_EXTERNAL_HMAC_SECRET` 仅开发边界，**不算**云 KMS 签章；C-5 起生产（`APP_ENV=production`）强制 `aws-kms`，配置 `local-hmac`/`external-hmac` 启动即失败。篡改报表摘要后 `verify` 必须失败。
-- 设置页提供用户偏好、资源标签、白名单系统配置和泄露密码库（只展示 SHA-256）。
+- 个人偏好移至工作台，设置页提供资源标签、白名单系统配置和泄露密码库（只展示 SHA-256）。
 - 本地密码历史：自助改密与管理员重置本地影子时拒绝复用当前或近 5 条；错误文案「不能使用最近用过的密码」；响应不回显 hash。
 
 ### 审计账本加固（C-3）
@@ -1163,9 +1172,9 @@ E-3b（评估基线 Q-05）在 E-3a 拆分后的模块结构上补齐控制台�
 
 - `Sidebar` 提供「主导航」，当前链接带 `aria-current="page"`。`AppShell` 的「跳到主要内容」链接（`.jg-skip-link`）在键盘聚焦时可见，回车把焦点移入 `<main id="jg-main-content" tabindex="-1">`。全局 `:focus-visible` 提供可见焦点环。路由加载时使用 `role="status"`，会话恢复时用 `aria-live="polite"` 播报「正在恢复登录状态…」。可访问名称随界面语言切换。
 - 收藏星标按钮带 `aria-label`（收藏/取消收藏），账号托管和 SSH CA 等操作按钮带 `aria-label` 或可见文字。装饰性图标与菜单图标使用 `aria-hidden`，避免读屏重复播报。资产视图切换由侧栏「切换空间」单选组提供，工作台用于连接，控制台用于管理。侧栏折叠时，切换按钮读出目标空间。
-- 表单与反馈：登录页表单 label 由 antd Form 正确关联，错误提示 `role="alert"`，提交期间有 `role="status"` 可读状态；加载/空态 `role="status"`（`StatusView`），错误态 `role="alert"`。所有经 `useApiMessage` 的保存/操作 toast（SSO 保存、通知渠道等）同步播报到全局 `aria-live="polite"` 区（`components/LiveRegion.tsx`），视觉提示不丢失。弹窗/抽屉均有可访问名称；图形重放弹层用隐藏标题头（`title="图形会话重放窗口"` + `styles.header display:none`）给 `role="dialog"` 命名，外观不变。
-- Settings 分区导航：系统设置页顶部新增 `<nav aria-label="设置分区导航">`，分区按钮带 `aria-controls` 指向分区容器、当前分区 `aria-current="true"`；键盘 Tab 聚焦、Enter 激活、左右方向键在分区间移动焦点；激活后滚动定位到分区第一张卡片。分区按既有权限判定过滤显隐（运行摘要/治理策略/部署摘要/通知订阅常显；单点登录、账号模板管理、审批流管理、管理员维护、用户组管理、网域与 ACL 按权限显示）。分区容器 `.jg-settings-section` 用 `display:contents`，卡片仍是原网格布局项，**全部既有卡片渲染顺序、权限过滤与行为不变**。分区 id：`settings-overview`、`settings-sso`、`settings-governance`、`settings-deployment`、`settings-templates`、`settings-tickets`、`settings-notifications`、`settings-admins`、`settings-groups`、`settings-acls`。
-- 已知未做项：不做全站 WCAG 2.1 AA 逐条审计与 axe 类自动扫描（列后续，避免新增依赖与范围膨胀）；屏幕阅读器（NVDA/VoiceOver）真实设备、高对比模式、移动端触控/响应式未现场验收；未做动态对比度/全页面人工无障碍走查。测试口径见 [测试指南](testing.md)「无障碍基线与管理界面分区（E-3b）」。
+- 表单与反馈：登录页表单 label 由 antd Form 正确关联，错误提示 `role="alert"`，提交期间有 `role="status"` 可读状态；加载/空态 `role="status"`（`DataState`），错误态 `role="alert"`。所有经 `useApiMessage` 的保存/操作 toast（SSO 保存、通知渠道等）同步播报到全局 `aria-live="polite"` 区（`components/LiveRegion.tsx`），视觉提示不丢失。弹窗/抽屉均有可访问名称；图形重放弹层用隐藏标题头（`title="图形会话重放窗口"` + `styles.header display:none`）给 `role="dialog"` 命名，外观不变。
+- Wave 3 设置分区导航按权限显示，`?section=` 标记当前分区。桌面使用上下方向键和 Enter 操作菜单，`aria-controls` 指向当前内容区，选中项标注 `aria-current`。小屏使用分组下拉框。
+- 已知未做项：Wave 3 检查渲染文本的对比度，尚未做全站 WCAG 逐条审计或 axe 全规则扫描；屏幕阅读器（NVDA/VoiceOver）真实设备、高对比模式、移动端触控/响应式未现场验收；未做动态对比度/全页面人工无障碍走查。测试口径见 [测试指南](testing.md)「无障碍基线与管理界面分区（E-3b）」。
 
 ## 运维门禁
 
