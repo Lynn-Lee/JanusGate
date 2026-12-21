@@ -10,10 +10,13 @@ from datetime import UTC, datetime
 from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import String, cast, or_, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.asset_tree_schemas import (
+    BatchResult,
     ConnectImpactResponse,
+    GrantBatch,
     HangAsset,
     NodeCreate,
     NodeListResponse,
@@ -27,8 +30,11 @@ from app.api.asset_tree_schemas import (
     TreeAssetResponse,
     UngroupAsset,
 )
+from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
+from app.api.audits.service import audit_service
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user
+from app.models.account import Account
 from app.models.acl import ConnectMethodAclModel, LoginAssetAclModel
 from app.models.asset import Asset
 from app.models.asset_tree import (
@@ -37,6 +43,7 @@ from app.models.asset_tree import (
     AssetPermissionModel,
     NodeModel,
 )
+from app.models.user import User
 from app.models.user_group import UserGroupModel
 from app.policy.asset_permission import is_root, parse_ancestor_ids
 from app.policy.asset_tree_ops import (
@@ -440,7 +447,7 @@ async def create_node_permission(
     node_id: str,
     data: PermissionCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> PermissionResponse:
     _require_assets_permission(user, "assets:write")
     actor_scope = actor_scope_from_user(user)
@@ -495,7 +502,7 @@ async def create_asset_permission(
     asset_id: int,
     data: PermissionCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> PermissionResponse:
     _require_assets_permission(user, "assets:write")
     actor_scope = actor_scope_from_user(user)
@@ -512,7 +519,7 @@ async def create_asset_permission(
 async def delete_asset_permission(
     permission_id: str,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> Response:
     _require_assets_permission(user, "assets:write")
     actor_scope = actor_scope_from_user(user)
@@ -689,3 +696,104 @@ async def _ungroup_lost(
         permissions=permissions,
         tenant_id=actor_scope.tenant_id,
     )
+
+
+@router.post("/asset-permissions/batch", status_code=201)
+async def grant_batch(
+    data: GrantBatch,
+    user: dict[str, Any] = Depends(current_login_user),
+    db: AsyncSession = Depends(get_db),
+) -> BatchResult:
+    _require_assets_permission(user, "assets:write")
+    scope = actor_scope_from_user(user)
+    ids = []
+    # Lock subjects in a stable order before checking grants, including first-time grants.
+    subjects = {(item.subject_type, item.subject_id) for item in data.items}
+    for kind, subject_id in sorted(subjects):
+        if kind == "user":
+            if not await db.scalar(
+                scoped_select(User, scope)
+                .where(cast(User.id, String) == subject_id, User.is_active.is_(True))
+                .with_for_update()
+            ):
+                _not_found("USER_NOT_FOUND")
+        elif not await db.scalar(
+            scoped_select(UserGroupModel, scope)
+            .where(UserGroupModel.id == subject_id, UserGroupModel.enabled.is_(True))
+            .with_for_update()
+        ):
+            _not_found("USER_GROUP_NOT_FOUND")
+    permission = AssetPermissionModel
+    fields = (
+        permission.subject_type,
+        permission.subject_id,
+        permission.resource_type,
+        permission.resource_id,
+        permission.account_id,
+        permission.protocol,
+    )
+    keys = [
+        (i.subject_type, i.subject_id, i.resource_type, i.resource_id, i.account_id, i.protocol)
+        for i in data.items
+    ]
+    existing = await db.execute(
+        scoped_select(permission, scope)
+        .with_only_columns(*fields)
+        .where(
+            permission.action == "connect",
+            or_(permission.expires_at.is_(None), permission.expires_at > datetime.now(UTC)),
+            tuple_(*fields).in_(keys),
+        )
+        .distinct()
+    )
+    seen = {tuple(row) for row in existing}
+    for item, key in zip(data.items, keys, strict=True):
+        expiry = _as_utc(item.expires_at)
+        if item.action != "connect" or (expiry and expiry <= datetime.now(UTC)):
+            raise HTTPException(422, "INVALID_GRANT")
+        if item.resource_type == "node":
+            if item.account_id or is_root(await _get_node(db, scope, item.resource_id)):
+                raise HTTPException(400, "INVALID_NODE_SCOPE")
+        else:
+            if (
+                not item.resource_id.isdecimal()
+                or len(item.resource_id) > 10
+                or int(item.resource_id) > 2_147_483_647
+                or str(int(item.resource_id)) != item.resource_id
+            ):
+                _not_found("ASSET_NOT_FOUND")
+            asset = await _get_asset(db, scope, int(item.resource_id))
+            if item.account_id:
+                stmt = scoped_select(Account, scope).where(
+                    Account.asset_id == asset.id,
+                    (cast(Account.id, String) if item.account_id.isdecimal() else Account.username)
+                    == item.account_id,
+                    Account.status == "active",
+                )
+                if item.protocol:
+                    stmt = stmt.where(Account.protocol == item.protocol)
+                if not await db.scalar(stmt):
+                    _not_found("ACCOUNT_NOT_FOUND")
+        if key in seen:
+            continue
+        seen.add(key)
+        rid = new_permission_id()
+        ids.append(rid)
+        db.add(AssetPermissionModel(id=rid, tenant_id=scope.tenant_id, **item.model_dump()))
+    if not ids:
+        return BatchResult(created=0, skipped=len(data.items), ids=[])
+    await audit_service.stage_event(
+        db,
+        AuditEventCreate(
+            event_type="asset.permission.batch",
+            category=AuditCategory.operate,
+            action="grant",
+            resource_type="asset_permission",
+            resource_id=ids[0],
+            severity=AuditSeverity.high,
+            metadata={"permission_ids": ids, "count": len(ids)},
+        ),
+        user,
+    )
+    await db.commit()
+    return BatchResult(created=len(ids), skipped=len(data.items) - len(ids), ids=ids)

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { App } from 'antd';
 import type { ApiError } from '../api/client';
-import { useAuth } from '../auth/AuthContext';
 import { announceStatus } from '../components/LiveRegion';
 import { translator, useI18n, type Locale } from '../i18n';
 import { errorText } from '../i18n/errors';
@@ -65,19 +64,4 @@ export function useApiMessage() {
       void message.error(text);
     }
   };
-}
-
-export function useSessionCache() {
-  const { user } = useAuth();
-  const key = `janusgate-console-sessions:${user?.id ?? 'anonymous'}`;
-
-  const read = () => {
-    try {
-      return JSON.parse(localStorage.getItem(key) || '[]') as import('./types').SessionRecord[];
-    } catch {
-      return [];
-    }
-  };
-  const write = (items: import('./types').SessionRecord[]) => localStorage.setItem(key, JSON.stringify(items));
-  return { read, write };
 }

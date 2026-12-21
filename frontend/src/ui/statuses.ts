@@ -2,6 +2,8 @@ import type { TranslationKey } from '../i18n';
 import type { StatusDomain, StatusTone } from './StatusBadge';
 
 const tones = {
+  'status.session.issued':'info',
+  'status.session.expired':'neutral',
   'status.generic.removed': 'neutral',
   'status.generic.recorded': 'success',
   'status.generic.recording': 'info',

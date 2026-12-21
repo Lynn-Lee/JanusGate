@@ -25,7 +25,7 @@ from app.api.account_schemas import (
 )
 from app.api.audits.typed import record_operate_after_commit
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user, get_redis
+from app.core.deps import current_login_user, current_user, get_redis
 from app.models.account import Account, AccountBackup, AccountTemplate, CredentialRotation
 from app.models.asset import Asset
 from app.models.tenancy import Organization, Project, Team
@@ -88,7 +88,7 @@ async def list_accounts(
 async def create_account(
     data: AccountCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AccountResponse:
     _require_account_permission(user, "accounts:write")
     tenant_id = str(user.get("tenant_id") or "default")
@@ -104,6 +104,8 @@ async def create_account(
         team_id=data.team_id,
         project_id=data.project_id,
     )
+    if asset.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="ASSET_NOT_FOUND")
     template_id = await _validate_template_id(
         db=db, tenant_id=tenant_id, template_id=data.template_id
     )
@@ -148,7 +150,7 @@ async def update_account(
     account_id: int,
     data: AccountUpdate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AccountResponse:
     _require_account_permission(user, "accounts:write")
     account = await _get_scoped_account(db=db, user=user, account_id=account_id)
@@ -203,7 +205,7 @@ async def trigger_account_verify(
     account_id: int,
     db: AsyncSession = Depends(get_db),
     queue: AutomationJobQueue = Depends(get_automation_job_queue),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AccountVerifyJobResponse:
     """手动触发 account.verify（仅 SSH）；载荷不含凭据。"""
 
@@ -245,7 +247,7 @@ async def trigger_account_push(
     account_id: int,
     db: AsyncSession = Depends(get_db),
     queue: AutomationJobQueue = Depends(get_automation_job_queue),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AccountPushJobResponse:
     """手动触发 account.push（仅 key-type SSH）；载荷不含凭据。"""
 
@@ -279,7 +281,7 @@ async def trigger_account_gateway_verify(
     account_id: int,
     db: AsyncSession = Depends(get_db),
     queue: AutomationJobQueue = Depends(get_automation_job_queue),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AccountGatewayVerifyJobResponse:
     """手动触发 account.verify_gateway。载荷只含 account_id。"""
 
@@ -323,7 +325,7 @@ async def trigger_account_backup(
     account_id: int,
     db: AsyncSession = Depends(get_db),
     queue: AutomationJobQueue = Depends(get_automation_job_queue),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AccountBackupJobResponse:
     """手动触发 account.backup。响应不包含密文或明文。"""
 
@@ -382,7 +384,7 @@ async def restore_account_backup_route(
     account_id: int,
     backup_id: int,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> AccountBackupRestoreResponse:
     """把封存备份写回 Vault。响应只有新的 secret_id。"""
 
@@ -429,7 +431,7 @@ async def schedule_credential_rotation(
     account_id: int,
     data: CredentialRotationCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> CredentialRotationResponse:
     _require_account_permission(user, "accounts:rotate")
     account = await _get_scoped_account(db=db, user=user, account_id=account_id)
@@ -552,6 +554,7 @@ def _account_response(account: Account) -> AccountResponse:
         ),
         template_id=getattr(account, "template_id", None),
         verify_status=str(getattr(account, "verify_status", None) or "unverified"),
+        last_gateway_verify_message_id=account.last_gateway_verify_message_id,
         last_verify_message_id=getattr(account, "last_verify_message_id", None),
         credential_type=getattr(account, "credential_type", None),
         gateway_verify_status=str(getattr(account, "gateway_verify_status", None) or "unverified"),

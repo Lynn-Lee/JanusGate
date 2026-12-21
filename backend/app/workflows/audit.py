@@ -1,4 +1,5 @@
 """Workflow/JIT audit event helpers."""
+
 import asyncio
 from typing import Any
 
@@ -29,6 +30,20 @@ class WorkflowAuditSink:
 
     async def publish(self, event: dict[str, Any]) -> None:
         event_type = str(event.get("type", ""))
+        if event_type in {"session.authorized", "session.closed"}:
+            await self._audit_service.create_event(
+                AuditEventCreate(
+                    event_type=event_type,
+                    category=AuditCategory.session,
+                    action=event_type,
+                    resource_type="session",
+                    resource_id=event["session_id"],
+                    session_id=event["session_id"],
+                    metadata=dict(event),
+                ),
+                {"id": event["subject_id"], "tenant_id": event["tenant_id"]},
+            )
+            return
         if event_type not in WORKFLOW_AUDIT_EVENTS:
             return
         workflow_request_id = str(event.get("workflow_request_id") or "")

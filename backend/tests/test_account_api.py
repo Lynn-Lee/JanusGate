@@ -64,7 +64,7 @@ def install_user(
 async def seed_inventory_and_tenancy(session_factory: async_sessionmaker[AsyncSession]) -> None:
     async with session_factory() as session:
         session.add(Platform(id=1, name="Linux", category="host", protocols='["ssh"]'))
-        session.add(Asset(id=1, name="prod-linux", address="203.0.113.10", platform_id=1))
+        session.add(Asset(id=1,tenant_id="tenant-a", name="prod-linux", address="203.0.113.10", platform_id=1))
         session.add(Organization(id="org-a", tenant_id="tenant-a", name="Tenant A Ops"))
         session.add(Team(id="team-a", tenant_id="tenant-a", organization_id="org-a", name="Ops"))
         session.add(
@@ -126,6 +126,7 @@ async def test_account_api_creates_and_lists_accounts_with_tenant_scope(
         "template_id": None,
         "verify_status": "unverified",
         "last_verify_message_id": None,
+        "last_gateway_verify_message_id": None,
         "credential_type": None,
         "gateway_verify_status": "unverified",
     }

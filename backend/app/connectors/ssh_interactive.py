@@ -236,6 +236,9 @@ class SshInteractiveSession:
             raise
         return session
 
+    async def resize(self, columns: int, rows: int) -> None:
+        self._process.change_terminal_size(columns, rows)
+
     async def run_command(self, command_line: str) -> CommandEvent:
         """在交互 shell 中执行一条命令，投递命令事件并返回它。
 

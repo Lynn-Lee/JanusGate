@@ -14,7 +14,7 @@ from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, WebSocket, WebSocketException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -56,6 +56,20 @@ _UNAUTHORIZED = HTTPException(
     status_code=status.HTTP_401_UNAUTHORIZED,
     detail="无法验证凭据",
 )
+
+
+async def require_ws_origin(websocket: WebSocket) -> None:
+    origins = websocket.headers.getlist("origin")
+    if not origins:
+        return
+    host = websocket.headers.get("host", "").lower()
+    origin = origins[0].lower()
+    if len(origins) == 1 and origin.startswith(("http://", "https://")):
+        if host and origin in (f"http://{host}", f"https://{host}"):
+            return
+        if any(origin == allowed.lower().rstrip("/") for allowed in settings.CORS_ORIGINS):
+            return
+    raise WebSocketException(code=4403)
 
 
 async def get_redis() -> AsyncGenerator[Redis, None]:

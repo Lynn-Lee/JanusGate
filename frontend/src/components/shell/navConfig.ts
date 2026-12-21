@@ -1,5 +1,5 @@
 import {
-  ApartmentOutlined, AuditOutlined, CheckCircleOutlined, CloudServerOutlined, ClusterOutlined, CodeOutlined,
+  BarChartOutlined, ApartmentOutlined, AuditOutlined, CheckCircleOutlined, CloudServerOutlined, ClusterOutlined, CodeOutlined,
   DesktopOutlined, FileProtectOutlined, FundProjectionScreenOutlined, KeyOutlined, SafetyCertificateOutlined,
   SettingOutlined, UserOutlined, AppstoreOutlined, TeamOutlined, HomeOutlined, DashboardOutlined
 } from '@ant-design/icons';
@@ -48,6 +48,7 @@ export function navigation(user: UserMe, permissions: string[]) {
       has('sessions') && (admin || has('audits') || permissions.includes('audit:read'))],
     ['governance', 'jobs', '/console/jobs', CodeOutlined, has('workflows')],
     ['compliance', 'audits', '/console/audits', AuditOutlined, has('audits')],
+    ['compliance', 'auditReports', '/console/audits/reports', BarChartOutlined, has('audits')],
     ['administration', 'tenancy', '/console/tenancy', ApartmentOutlined, has('tenancy')],
     ['administration', 'users', '/console/users', TeamOutlined, admin || has('rbac') || permissions.includes('users:manage')],
     ['administration', 'settings', '/console/settings', SettingOutlined, has('settings') || has('rbac')]

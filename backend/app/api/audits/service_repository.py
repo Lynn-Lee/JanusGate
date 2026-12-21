@@ -4,8 +4,9 @@ from collections import Counter
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.api.audits.schemas import (
     AuditCategory,
@@ -117,8 +118,9 @@ class AuditEventRepository:
         limit: int = 50,
         offset: int = 0,
         newest_first: bool = False,
+        filters: tuple[ColumnElement[bool], ...] = (),
     ) -> tuple[list[AuditEvent], int]:
-        conditions = [AuditEventModel.tenant_id == tenant_id]
+        conditions = [AuditEventModel.tenant_id == tenant_id, *filters]
         if event_type is not None:
             conditions.append(AuditEventModel.event_type == event_type)
         if severity is not None:
@@ -127,8 +129,9 @@ class AuditEventRepository:
             conditions.append(AuditEventModel.category.in_(categories))
         sequence = AuditEventModel.sequence_number
         ordering = (sequence.desc(),) if newest_first else (sequence.asc(),)
-        total = len(
-            (await db.execute(select(AuditEventModel.id).where(*conditions))).scalars().all()
+        total = (
+            await db.scalar(select(func.count()).select_from(AuditEventModel).where(*conditions))
+            or 0
         )
         result = await db.execute(
             select(AuditEventModel)
@@ -140,9 +143,11 @@ class AuditEventRepository:
         items = [_to_audit_event(model) for model in result.scalars().all()]
         return items, total
 
-    async def summary(self, db: AsyncSession, *, tenant_id: str) -> AuditReportSummary:
+    async def summary(
+        self, db: AsyncSession, *, tenant_id: str, filters: tuple[ColumnElement[bool], ...] = ()
+    ) -> AuditReportSummary:
         result = await db.execute(
-            select(AuditEventModel).where(AuditEventModel.tenant_id == tenant_id)
+            select(AuditEventModel).where(AuditEventModel.tenant_id == tenant_id, *filters)
         )
         matches = result.scalars().all()
         severity_counts = Counter(model.severity for model in matches)
@@ -161,11 +166,16 @@ class AuditEventRepository:
         )
 
     async def compliance_report(
-        self, db: AsyncSession, *, tenant_id: str, template: str
+        self,
+        db: AsyncSession,
+        *,
+        tenant_id: str,
+        template: str,
+        filters: tuple[ColumnElement[bool], ...] = (),
     ) -> AuditComplianceReport:
         result = await db.execute(
             select(AuditEventModel)
-            .where(AuditEventModel.tenant_id == tenant_id)
+            .where(AuditEventModel.tenant_id == tenant_id, *filters)
             .order_by(AuditEventModel.sequence_number.asc())
         )
         matches = result.scalars().all()

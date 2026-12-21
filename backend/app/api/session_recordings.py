@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -27,10 +30,11 @@ from app.api.session_recording_schemas import (
     SessionRecordingCreate,
     SessionRecordingResponse,
 )
+from app.api.sessions.access import load_session, org_condition, scoped_organization
 from app.api.sessions.routes import get_graphical_recording_coordinator
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user
 from app.graphical.recording import (
     GraphicalPlaybackSession,
     GraphicalRecordingCoordinator,
@@ -47,7 +51,11 @@ from app.policy.schemas import (
     ResourceRef,
     SubjectRef,
 )
-from app.rbac.permissions import require_permission_or_403
+from app.rbac.permissions import (
+    has_any_permission,
+    require_any_permission_or_403,
+    require_permission_or_403,
+)
 from app.services.command_search import (
     CommandSearchBackendError,
     ElasticsearchCommandSearchBackend,
@@ -59,6 +67,7 @@ from app.tenancy.scope import actor_scope_from_user
 
 router = APIRouter(tags=["会话录制"])
 logger = logging.getLogger(__name__)
+COMMAND_SEARCH_LIMIT = 200
 
 
 def _graphical_http_status(code: str) -> int:
@@ -100,7 +109,7 @@ async def create_session_recording(
     session_id: str,
     data: SessionRecordingCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionRecordingResponse:
     _require_recording_permission(user, "session-recordings:write")
     recording = SessionRecording(
@@ -128,7 +137,7 @@ async def append_session_command_event(
     recording_id: int,
     data: SessionCommandEventCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionCommandEventResponse:
     _require_recording_permission(user, "session-recordings:write")
     recording = await _get_scoped_recording(db=db, user=user, recording_id=recording_id)
@@ -168,12 +177,14 @@ async def list_session_recording_commands(
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(current_user),
 ) -> SessionCommandEventListResponse:
-    _require_recording_permission(user, "session-recordings:read")
-    recording = await _get_scoped_recording(db=db, user=user, recording_id=recording_id)
+    recording = await readable_recording(db, user, recording_id)
     result = await db.execute(
         select(SessionCommandEvent)
         .where(SessionCommandEvent.tenant_id == recording.tenant_id)
-        .where(SessionCommandEvent.recording_id == recording.id)
+        .where(
+            SessionCommandEvent.recording_id == recording.id,
+            SessionCommandEvent.session_id == recording.session_id,
+        )
         .order_by(SessionCommandEvent.sequence.asc(), SessionCommandEvent.id.asc())
     )
     events = result.scalars().all()
@@ -188,7 +199,7 @@ async def list_session_recording_commands(
 async def close_session_recording(
     recording_id: int,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionRecordingResponse:
     _require_recording_permission(user, "session-recordings:write")
     recording = await _get_scoped_recording(db=db, user=user, recording_id=recording_id)
@@ -213,8 +224,26 @@ async def list_graphical_replayable(
 ) -> GraphicalReplayableMapResponse:
     """批量查询哪些会话有可重放图形录像；用于列表行显示「重放」。"""
 
-    _require_recording_permission(user, "session-recordings:read")
     ids = [part.strip() for part in session_ids.split(",") if part.strip()]
+    if scoped_organization(user) or not has_any_permission(
+        user.get("permissions", []), "audit:read", "session-recordings:read"
+    ):
+        async with coordinator.session_factory() as db:
+            ids = list(
+                await db.scalars(
+                    select(SessionRecording.session_id).where(
+                        *recording_scope(user),
+                        SessionRecording.session_id.in_(ids),
+                        *(
+                            []
+                            if has_any_permission(
+                                user.get("permissions", ()), "session-recordings:read", "audit:read"
+                            )
+                            else [SessionRecording.subject_id == str(user["id"])]
+                        ),
+                    )
+                )
+            )
     mapping = await coordinator.list_replayable_session_ids(
         ids, tenant_id=str(user.get("tenant_id") or "default")
     )
@@ -227,9 +256,9 @@ async def search_session_commands(
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(current_user),
 ) -> SessionCommandEventListResponse:
-    _require_recording_permission(user, "session-recordings:read")
+    require_any_permission_or_403(user, "audit:read", "session-recordings:read")
     tenant_id = str(user.get("tenant_id") or "default")
-    if settings.COMMAND_SEARCH_BACKEND == "elasticsearch":
+    if settings.COMMAND_SEARCH_BACKEND == "elasticsearch" and not scoped_organization(user):
         backend = ElasticsearchCommandSearchBackend(
             endpoint=settings.COMMAND_SEARCH_ENDPOINT,
             index=settings.COMMAND_SEARCH_INDEX,
@@ -237,7 +266,9 @@ async def search_session_commands(
             timeout_seconds=settings.COMMAND_SEARCH_TIMEOUT_SECONDS,
         )
         try:
-            search_result = await backend.search(tenant_id=tenant_id, query=query, limit=200)
+            search_result = await backend.search(
+                tenant_id=tenant_id, query=query, limit=COMMAND_SEARCH_LIMIT
+            )
         except CommandSearchBackendError as exc:
             raise HTTPException(
                 status_code=503,
@@ -260,14 +291,20 @@ async def search_session_commands(
         return SessionCommandEventListResponse(items=items, total=search_result.total)
     dialect_name = db.get_bind().dialect.name
     result = await db.execute(
-        select(SessionCommandEvent)
+        select(SessionCommandEvent, func.count().over())
         .where(SessionCommandEvent.tenant_id == tenant_id)
+        .where(
+            SessionCommandEvent.recording_id.in_(
+                select(SessionRecording.id).where(*recording_scope(user))
+            )
+        )
         .where(_build_command_search_filter(query=query, dialect_name=dialect_name))
         .order_by(SessionCommandEvent.occurred_at.desc(), SessionCommandEvent.id.desc())
+        .limit(COMMAND_SEARCH_LIMIT)
     )
-    events = result.scalars().all()
-    items = [_command_response(event) for event in events]
-    return SessionCommandEventListResponse(items=items, total=len(items))
+    rows = result.all()
+    items = [_command_response(event) for event, _ in rows]
+    return SessionCommandEventListResponse(items=items, total=rows[0][1] if rows else 0)
 
 
 @router.get(
@@ -281,7 +318,7 @@ async def get_graphical_recording_manifest(
 ) -> GraphicalRecordingManifestResponse:
     """返回同租户已完成图形录像的脱敏播放 manifest。"""
 
-    _require_recording_permission(user, "session-recordings:read")
+    await authorize_graphical(coordinator, user, recording_id)
     try:
         manifest = await coordinator.get_playback_manifest(
             recording_id, tenant_id=str(user.get("tenant_id") or "default")
@@ -308,7 +345,7 @@ async def download_graphical_recording(
 ) -> Response:
     """下载同租户已完成图形录像，文件名不携带本地路径或租户内部布局。"""
 
-    _require_recording_permission(user, "session-recordings:read")
+    await authorize_graphical(coordinator, user, recording_id)
     try:
         content = await coordinator.read_playback_content(
             recording_id, tenant_id=str(user.get("tenant_id") or "default")
@@ -333,7 +370,7 @@ async def get_graphical_playback_session(
 ) -> GraphicalPlaybackSessionResponse:
     """控制台内重放：同租户 + completed + hash 一致才返回；跨租户 404。"""
 
-    _require_recording_permission(user, "session-recordings:read")
+    await authorize_graphical(coordinator, user, recording_id)
     try:
         session = await coordinator.get_playback_session(
             recording_id, tenant_id=str(user.get("tenant_id") or "default")
@@ -354,7 +391,11 @@ async def get_session_graphical_recording(
 ) -> GraphicalPlaybackSessionResponse:
     """会话/审计行「重放」入口：无可重放录像时 404（不存在）。"""
 
-    _require_recording_permission(user, "session-recordings:read")
+    if scoped_organization(user) or not has_any_permission(
+        user.get("permissions", []), "audit:read", "session-recordings:read"
+    ):
+        async with coordinator.session_factory() as db:
+            await load_session(db, user, session_id)
     session = await coordinator.find_replayable_by_session(
         session_id, tenant_id=str(user.get("tenant_id") or "default")
     )
@@ -493,7 +534,7 @@ async def _get_scoped_recording(
     result = await db.execute(
         select(SessionRecording)
         .where(SessionRecording.id == recording_id)
-        .where(SessionRecording.tenant_id == tenant_id)
+        .where(SessionRecording.tenant_id == tenant_id, *recording_scope(user))
     )
     recording = result.scalar_one_or_none()
     if recording is None:
@@ -568,9 +609,9 @@ def _command_response(event: SessionCommandEvent) -> SessionCommandEventResponse
         recording_id=event.recording_id,
         session_id=event.session_id,
         sequence=event.sequence,
-        command=event.command,
+        command=_redact_command_excerpt(event.command),
         exit_code=event.exit_code,
-        output_excerpt=event.output_excerpt,
+        output_excerpt=_redact_command_excerpt(event.output_excerpt),
         occurred_at=_as_utc(event.occurred_at),
     )
 
@@ -583,3 +624,123 @@ def _as_utc(value: datetime | None) -> datetime | None:
     if value is None or value.tzinfo is not None:
         return value
     return value.replace(tzinfo=UTC)
+
+
+def recording_scope(user: dict[str, Any]) -> list[ColumnElement[bool]]:
+    tenant = str(user.get("tenant_id") or "default")
+    conditions: list[ColumnElement[bool]] = [SessionRecording.tenant_id == tenant]
+    if org := scoped_organization(user):
+        conditions.append(
+            org_condition(
+                org,
+                tenant,
+                SessionRecording.subject_id.expression,
+                SessionRecording.session_id.expression,
+            )
+        )
+    return conditions
+
+
+async def readable_recording(
+    db: AsyncSession, user: dict[str, Any], recording_id: int
+) -> SessionRecording:
+    rec = await _get_scoped_recording(db=db, user=user, recording_id=recording_id)
+    if rec.subject_id != str(user["id"]):
+        require_any_permission_or_403(
+            user, "session-recordings:read", "audit:read", "sessions:manage"
+        )
+    return rec
+
+
+async def authorize_graphical(
+    coordinator: GraphicalRecordingCoordinator, user: dict[str, Any], recording_id: int
+) -> None:
+    if scoped_organization(user) or not has_any_permission(
+        user.get("permissions", ()), "session-recordings:read", "audit:read"
+    ):
+        async with coordinator.session_factory() as db:
+            await readable_recording(db, user, recording_id)
+
+
+@router.get("/sessions/{session_id}/recordings")
+async def recordings_for_session(
+    session_id: str,
+    db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> list[SessionRecordingResponse]:
+    session = await load_session(db, user, session_id)
+    records = await db.scalars(
+        select(SessionRecording)
+        .where(
+            *recording_scope(user),
+            SessionRecording.session_id == session_id,
+            SessionRecording.subject_id == session.subject_id,
+        )
+        .order_by(SessionRecording.id.desc())
+    )
+    return [_recording_response(rec).model_copy(update={"storage_uri": ""}) for rec in records]
+
+
+@router.get("/session-recordings/{recording_id}")
+async def recording_detail(
+    recording_id: int,
+    db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> SessionRecordingResponse:
+    return _recording_response(await readable_recording(db, user, recording_id)).model_copy(
+        update={"storage_uri": ""}
+    )
+
+
+@router.get(
+    "/session-recordings/{recording_id}/cast",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"application/x-asciicast": {}}}},
+)
+async def cast_recording(
+    recording_id: int,
+    db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> StreamingResponse:
+    rec = await readable_recording(db, user, recording_id)
+    if rec.protocol not in {"ssh", "k8s", "kubernetes"}:
+        raise HTTPException(404, "CAST_UNAVAILABLE")
+
+    # Never open storage_uri: it may have been supplied by an external recorder.
+    async def frames() -> AsyncIterator[str]:
+        started = _as_utc(rec.started_at) or datetime.now(UTC)
+        yield (
+            json.dumps(
+                {
+                    "version": 2,
+                    "width": 100,
+                    "height": 30,
+                    "timestamp": int(started.timestamp()),
+                    "mode": "commands",
+                }
+            )
+            + "\n"
+        )
+        events = await db.stream_scalars(
+            select(SessionCommandEvent)
+            .where(
+                SessionCommandEvent.recording_id == rec.id,
+                SessionCommandEvent.tenant_id == rec.tenant_id,
+                SessionCommandEvent.session_id == rec.session_id,
+            )
+            .order_by(SessionCommandEvent.occurred_at, SessionCommandEvent.id)
+            .execution_options(yield_per=200)
+        )
+        async for event in events:
+            seconds = max(0, ((_as_utc(event.occurred_at) or started) - started).total_seconds())
+            text = f"$ {event.command}\r\n{event.output_excerpt}\r\n"
+            yield json.dumps([seconds, "o", _redact_command_excerpt(text)]) + "\n"
+
+    return StreamingResponse(
+        frames(),
+        media_type="application/x-asciicast",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="recording-{rec.id}.cast"',
+        },
+    )

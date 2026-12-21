@@ -1,4 +1,5 @@
 export default {
+  'nav.menu.auditReports': "Compliance Reports",
   'nav.menu.home': "Home",
   'nav.menu.overview': "Overview",
   'nav.menu.platforms': "Platforms",

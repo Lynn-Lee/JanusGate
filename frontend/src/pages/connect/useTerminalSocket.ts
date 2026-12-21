@@ -1,0 +1,148 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Terminal } from '@xterm/xterm';
+import type { ApiError } from '../../api/client';
+import { useAuth } from '../../auth/AuthContext';
+import { socketUrl, type WsTicket } from './transport';
+
+type SocketState = 'connecting' | 'connected' | 'retry' | 'offline' | 'terminated' | 'missing' | 'unauthorized';
+
+export function useTerminalSocket(id: string, observe: boolean, term: React.RefObject<Terminal | null>) {
+  const { api } = useAuth();
+  const [state, setState] = useState<SocketState>('connecting');
+  const [rtt, setRtt] = useState<number>();
+  const [sim, setSim] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  const [requestId, setRequestId] = useState<string>();
+  const [forced, setForced] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const stop = useRef(() => {});
+  useEffect(() => {
+    let socket: WebSocket | undefined,
+      attempts = 0,
+      disposed = false;
+    let retryTimer: number, pingTimer: number;
+    const send = (data: object) => {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
+    };
+    const resize = () => send({ type: 'resize', cols: term.current?.cols, rows: term.current?.rows });
+    const input = term.current?.onData((data) => {
+      if (!observe) send({ type: 'input', data });
+    });
+    const subscription = term.current?.onResize(resize);
+    const lost = (code: number) => {
+      window.clearInterval(pingTimer);
+      setRtt(undefined);
+      if (disposed) return;
+      if ([4401, 4403, 401, 403].includes(code)) {
+        setState('unauthorized');
+        return;
+      }
+      if ([4409, 4410, 409].includes(code)) {
+        if (code === 4410) setForced(true);
+        setState('terminated');
+        return;
+      }
+      if ([404, 501, 4501].includes(code)) {
+        setState('missing');
+        return;
+      }
+      if (attempts >= 5 || code === 1000) {
+        setState('offline');
+        return;
+      }
+      let left = 2 ** attempts++;
+      setAttempt(attempts);
+      setSeconds(left);
+      setState('retry');
+      retryTimer = window.setInterval(() => {
+        setSeconds(--left);
+        if (!left) {
+          window.clearInterval(retryTimer);
+          void connect();
+        }
+      }, 1000);
+    };
+    async function connect() {
+      setState('connecting');
+      try {
+        const ticket = await api.post<WsTicket>(
+          observe ? '/api/v1/session-sharing/sessions/' + id + '/admin-observe' : '/api/v1/sessions/' + id + '/ws-ticket'
+        );
+        if (disposed) return;
+        setSim(!!ticket.simulation);
+        const ws = new WebSocket(socketUrl('/api/v1/sessions/' + id + '/terminal/ws', ticket.ws_ticket));
+        socket = ws;
+        ws.binaryType = 'arraybuffer';
+        ws.onopen = () => {
+          if (disposed) return;
+          setState('connected');
+          resize();
+          term.current?.focus();
+          let pending = false;
+          const ping = () => {
+            if (pending) setRtt(Infinity);
+            pending = true;
+            send({ type: 'ping', ts: Date.now() });
+          };
+          ping();
+          pingTimer = window.setInterval(ping, 10000);
+          ws.onmessage = (e) => {
+            if (disposed) return;
+            if (e.data instanceof ArrayBuffer) {
+              term.current?.write(new Uint8Array(e.data));
+              return;
+            }
+            try {
+              const frame = JSON.parse(e.data);
+              if (frame.type === 'output') term.current?.write(frame.data);
+              if (frame.type === 'pong') {
+                setRtt(Math.max(0, Date.now() - frame.ts));
+                pending = false;
+                attempts = 0;
+              }
+              if (frame.type === 'terminated') {
+                setRequestId(frame.request_id);
+                setForced(frame.reason === 'ADMIN_TERMINATED');
+                setState('terminated');
+              }
+            } catch {
+              ws.close(4400);
+            }
+          };
+        };
+        ws.onclose = (e) => lost(e.code);
+      } catch (e) {
+        if (!disposed) {
+          setRequestId((e as ApiError).requestId);
+          lost((e as ApiError).status || 0);
+        }
+      }
+    }
+    void connect();
+    const dispose = () => {
+      disposed = true;
+      window.clearInterval(retryTimer);
+      window.clearInterval(pingTimer);
+      input?.dispose();
+      subscription?.dispose();
+      socket?.close();
+    };
+    stop.current = () => {
+      dispose();
+      setState('offline');
+    };
+    return dispose;
+  }, [id, api, observe, revision, term]);
+  return {
+    state,
+    rtt,
+    sim,
+    forced,
+    attempt,
+    seconds,
+    requestId,
+    stop: () => stop.current(),
+    retry: () => setRevision((x) => x + 1)
+  };
+}

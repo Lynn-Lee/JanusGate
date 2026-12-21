@@ -92,6 +92,8 @@ vi.mock(import('../theme/antdTheme'), async (importOriginal) => {
 
 vi.mock('guacamole-common-js', () => {
   class FakeDisplay {
+    getWidth(){return 1280}
+    getHeight(){return 720}
     getElement() {
       const el = document.createElement('div');
       el.className = 'guacamole-display';
@@ -113,6 +115,7 @@ vi.mock('guacamole-common-js', () => {
     getDisplay() {
       return new FakeDisplay();
     }
+    abort() {}
     getDuration() {
       return 4000;
     }
@@ -142,3 +145,27 @@ vi.mock('guacamole-common-js', () => {
     }
   };
 });
+
+vi.mock('@xterm/xterm',()=>({
+ Terminal:class {
+  cols=80; rows=24; options={};
+  private host?:HTMLElement;
+  private input?:(s:string)=>void;
+  open(el:HTMLElement){this.host=el}
+  loadAddon(){}
+  onData(fn:(s:string)=>void){this.input=fn;return {dispose(){}}}
+  onResize(){return {dispose(){}}}
+  paste(text:string){this.input?.(text)}
+  attachCustomKeyEventHandler(){}
+  focus(){this.host?.focus()}
+  write(text:string){this.host?.append(text)}
+  clear(){this.host?.replaceChildren()}
+  reset(){this.clear()}
+  dispose(){this.clear()}
+ }
+}));
+vi.mock('@xterm/addon-fit',()=>({FitAddon:class {fit(){}}}));
+vi.mock('@xterm/addon-web-links',()=>({WebLinksAddon:class {}}));
+vi.mock('@xterm/addon-search',()=>({SearchAddon:class {onDidChangeResults(){} findPrevious(){} findNext(){} clearDecorations(){}}}));
+
+if (!globalThis.ResizeObserver) globalThis.ResizeObserver=class { observe(){} unobserve(){} disconnect(){} };

@@ -1,4 +1,5 @@
 import { useI18n } from '../../i18n';
+import { useMedia } from '../../theme/Preferences';
 import { useConfirm } from '../../hooks/useConfirm';
 import { TimeText, StatusBadge, DataTable, RowActions } from '../../ui';
 import { Button, Empty, Space } from 'antd';
@@ -27,6 +28,7 @@ export function WhoCanConnectTab({
   requestId?: string;
   onReload: () => void;
 }) {
+  const mobile = useMedia('(max-width: 767px)');
   const { confirmLocal } = useConfirm();
   const { t } = useI18n();
   const { api } = useAuth();
@@ -101,6 +103,8 @@ export function WhoCanConnectTab({
               title: t('console.audit.subject'),
               render: (_: unknown, record: AssetGrant) => subjectLabel(record).text
             },
+            { title: t('common.table.account'), render: (_, grant) => grant.account_id || t('console.grants.all') },
+            { title: t('common.table.protocol'), render: (_, grant) => grant.protocol?.toUpperCase() || t('console.grants.allProtocols') },
             {
               title: t('console.assets.source'),
               render: (_: unknown, record: AssetGrant) =>
@@ -114,7 +118,7 @@ export function WhoCanConnectTab({
                 record.expired ? <StatusBadge domain="grant" status="expired" /> : <TimeText value={record.expires_at} emptyText={t('console.assets.permanent')} />
             },
             {
-              title: t('common.table.action'), fixed: 'right',
+              title: t('common.table.action'), fixed: mobile ? false : 'right',
               render: (_: unknown, record: AssetGrant) =>
                 record.inherited ? null : <RowActions actions={[{ label: t('common.actions.remove'), danger: true,
                   onClick: () => void remove(record) }]} />

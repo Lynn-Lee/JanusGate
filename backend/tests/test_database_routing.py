@@ -26,6 +26,7 @@ from app.api.radius import router as radius_router
 from app.api.saml import router as saml_router
 from app.api.session_recordings import router as session_recordings_router
 from app.api.session_sharing import router as session_sharing_router
+from app.api.sessions.management import router as management_router
 from app.api.sessions.routes import router as sessions_router
 from app.api.ssh_certificate_authorities import router as ssh_ca_router
 from app.api.ssh_certificates import router as ssh_certificates_router
@@ -88,6 +89,11 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/session-recordings/{recording_id}/commands"),
     ("GET", "/session-recordings/commands"),
     ("GET", "/sessions/"),
+    ("GET","/admin/sessions/"),
+    ("GET","/sessions/{session_id}"),
+    ("GET","/sessions/{session_id}/recordings"),
+    ("GET","/session-recordings/{recording_id}"),
+    ("GET","/session-recordings/{recording_id}/cast"),
     ("GET", "/ssh-certificate-authorities/"),
     ("GET", "/ssh-certificate-authorities/trust-bundle"),
     ("GET", "/ssh-certificates/"),
@@ -109,6 +115,8 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
 # （独立 append-only 账本），故这些路由不挂请求级 get_db/get_read_db 依赖。
 AUDIT_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/api/v1/audits/events"),
+    ("GET","/api/v1/audits/events/export"),
+    ("GET","/api/v1/audits/reports/trends"),
     ("GET", "/api/v1/audits/operate-logs"),
     ("GET", "/api/v1/audits/activity-logs"),
     ("GET", "/api/v1/audits/file-transfers"),
@@ -163,6 +171,7 @@ ROUTERS_WITH_GET_ROUTES = [
     session_recordings_router,
     session_sharing_router,
     sessions_router,
+    management_router,
     ssh_ca_router,
     ssh_certificates_router,
     tenancy_router,

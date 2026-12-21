@@ -6,14 +6,16 @@ import { buildAntdTheme } from './theme/antdTheme';
 import { I18nProvider, useI18n } from './i18n';
 import './theme/variables.css';
 import zhCN from 'antd/locale/zh_CN';
-import { Navigate, useLocation, Route, BrowserRouter, Routes } from 'react-router-dom';
+import { Outlet, Navigate, useLocation, Route, BrowserRouter, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { AppShell, RestoringSession } from './components/AppShell';
 import { LiveRegion } from './components/LiveRegion';
 // 登录页保留在入口 chunk：未认证首屏即登录页，避免再等一次动态加载；
 // 其余页面按路由 React.lazy 拆独立 chunk（E-3a）。
 import { LoginPage } from './pages/LoginPage';
+import {BrandLogo} from './ui/BrandLogo';
 import './styles.css';
+import './pages/wave2b.css';
 import './ui/ui.css';
 import './components/shell/shell.css';
 import './pages/login.css';
@@ -28,6 +30,11 @@ const SshCaPage = lazy(() => import('./pages/SshCaPage').then((m) => ({ default:
 const AuditsPage = lazy(() => import('./pages/AuditsPage').then((m) => ({ default: m.AuditsPage })));
 const JobsPage = lazy(() => import('./pages/JobsPage').then((m) => ({ default: m.JobsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+
+const ConnectDispatcherPage = lazy(() => import('./pages/connect/ConnectDispatcherPage'));
+const ReplayPage = lazy(() => import('./pages/replay/ReplayPage'));
+const SessionDetailPage = lazy(() => import('./pages/sessions/SessionDetailPage'));
+const AuditReportsPage = lazy(() => import('./pages/audits/AuditReportsPage'));
 
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const WorkspaceHomePage = lazy(() => import('./pages/workspace/WorkspaceHomePage'));
@@ -48,6 +55,16 @@ function RouteLoading() {
 // 每个路由独立 Suspense 边界：懒加载期间保留 AppShell 导航，不整页闪烁。
 function LazyRoute({ children }: { children: ReactNode }) {
   return <Suspense fallback={<RouteLoading />}>{children}</Suspense>;
+}
+
+function ProtectedFullscreen() {
+  const {user, restoring, isAuthenticated} = useAuth();
+  const {pathname, search} = useLocation();
+  const {t}=useI18n();
+  if (restoring || (isAuthenticated && !user)) return <div className="jg-restoring jg-restoring-full" role="status"><BrandLogo variant="mark" size={32}/><Spin/>{t('nav.shell.restoring')}</div>;
+  if (!isAuthenticated) return <Navigate to={'/login?next='+encodeURIComponent(pathname+search)} replace/>;
+  if (!user?.menu_permissions?.includes('sessions') && !(pathname.startsWith('/replay/') && user?.menu_permissions?.includes('audits'))) return <Navigate to="/workspace/home" replace/>;
+  return <Outlet key={pathname+search}/>;
 }
 
 function ProtectedShell() {
@@ -82,7 +99,13 @@ function Application() {
             <LiveRegion />
             <Routes>
               <Route path="/login" element={<LoginPage />} />
+              <Route element={<ProtectedFullscreen />}>
+                <Route path="/connect/:sessionId" element={<LazyRoute><ConnectDispatcherPage /></LazyRoute>} />
+                <Route path="/replay/:id" element={<LazyRoute><ReplayPage /></LazyRoute>} />
+              </Route>
               <Route element={<ProtectedShell />}>
+                <Route path="/sessions/:id" element={<LazyRoute><SessionDetailPage /></LazyRoute>} />
+                <Route path="/console/audits/reports" element={<LazyRoute><AuditReportsPage /></LazyRoute>} />
                 <Route path="/workspace/home" element={<LazyRoute><WorkspaceHomePage /></LazyRoute>} />
                 <Route path="/console/overview" element={<LazyRoute><ConsoleOverviewPage /></LazyRoute>} />
                 <Route path="/console/platforms" element={<LazyRoute><PlatformsPage /></LazyRoute>} />

@@ -88,14 +88,16 @@ it('renders graphical leases without displaying or persisting tickets', async ()
   mount('/assets', {
     '/assets/': [{ ...asset, connect_protocols: ['rdp'] }], '/assets/1/connectable-accounts': list(),
     '/workflows/grants/active': list({ ...grant, account_id: 'deploy', protocol: 'rdp' }),
-    '/sessions/graphical-token': { lease_id: 'lease-123', graphical_ticket: 'ticket-private', expires_at: grant.expires_at }
+    '/sessions/graphical-token': { lease_id: 'lease-123', session_id:'desktop-123', graphical_ticket: 'ticket-private', expires_at: grant.expires_at }
   });
   await userEvent.click(await screen.findByRole('button', { name: 'Connect' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Start Session' }));
   expect(await screen.findByText('lease-123')).toBeVisible();
   expect(document.body).not.toHaveTextContent('ticket-private');
   expect(JSON.stringify(localStorage)).not.toContain('ticket-private');
-  expect(screen.getByRole('button', { name: 'Open Web Terminal' })).toBeDisabled();
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  await userEvent.click(screen.getByRole('button', { name: 'Open Web Terminal' }));
+  expect(open).toHaveBeenCalledWith('/connect/desktop-123?protocol=rdp','_blank','noopener');
 });
 
 it('does not query audit, account or inventory data for an approvals-only overview', async () => {

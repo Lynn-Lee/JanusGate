@@ -29,6 +29,7 @@ async def sync_graphical_session(
     jit_grant_id: str = "",
     workflow_request_id: str = "",
     actor_username: str = "",
+    organization_id: str = "",
     event_type: str,
     message: str,
 ) -> None:
@@ -38,7 +39,7 @@ async def sync_graphical_session(
         return
     now = datetime.now(UTC)
     async with session_factory() as db:
-        model = await db.get(SessionModel, session_id)
+        model = await db.get(SessionModel, session_id,with_for_update=True)
         if model is None:
             model = SessionModel(
                 id=session_id,
@@ -55,6 +56,8 @@ async def sync_graphical_session(
                 updated_at=now,
             )
             db.add(model)
+        elif model.closed_at is not None:
+            return
         else:
             model.status = status
             model.updated_at = now
@@ -77,7 +80,12 @@ async def sync_graphical_session(
             session_id=session_id,
             severity=AuditSeverity.medium if status == "failed" else AuditSeverity.low,
             message=message,
-            metadata={"protocol": protocol, "asset_id": asset_id, "account_id": account_id},
+            metadata={
+                "organization_id": organization_id,
+                "protocol": protocol,
+                "asset_id": asset_id,
+                "account_id": account_id,
+            },
         ),
         {
             "id": subject_id,

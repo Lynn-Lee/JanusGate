@@ -56,6 +56,7 @@ class AccountResponse(BaseModel):
     template_id: int | None = None
     verify_status: str = "unverified"
     last_verify_message_id: str | None = None
+    last_gateway_verify_message_id: str | None = None
     credential_type: str | None = None
     gateway_verify_status: str = "unverified"
 

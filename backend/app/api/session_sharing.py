@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
@@ -37,13 +38,15 @@ from app.api.session_sharing_schemas import (
     SessionShareListResponse,
     SessionShareResponse,
 )
+from app.api.sessions.access import visible
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user, require_ws_origin
 from app.models.session import SessionModel
 from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.user import User
 from app.rbac.permissions import has_permission
 from app.services.session_observation import session_observation_broker
+from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/session-sharing", tags=["会话共享"])
 
@@ -74,12 +77,12 @@ def _utc(value: datetime) -> datetime:
 
 
 async def _load_session(
-    db: AsyncSession, *, session_id: str, tenant_id: str
+    db: AsyncSession, *, session_id: str, tenant_id: str, user:dict[str,Any]|None=None
 ) -> SessionModel:
     result = await db.execute(
         select(SessionModel)
         .where(SessionModel.id == session_id)
-        .where(SessionModel.tenant_id == tenant_id)
+        .where(SessionModel.tenant_id == tenant_id,*(visible(user) if user else []))
     )
     session = result.scalar_one_or_none()
     if session is None:
@@ -134,11 +137,11 @@ async def create_session_share(
     session_id: str,
     data: SessionShareCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionShareResponse:
     """为当前租户内一个 active 会话签发指定观察者的短期分享 token。"""
 
-    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user))
+    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user),user=user)
     if not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     if session.status != "active":
@@ -147,7 +150,7 @@ async def create_session_share(
         raise HTTPException(status_code=400, detail="SESSION_SHARE_PARTICIPANT_INVALID")
 
     participant_result = await db.execute(
-        select(User)
+        scoped_select(User,actor_scope_from_user(user))
         .where(User.id == data.participant_user_id)
         .where(User.tenant_id == _tenant_id(user))
         .where(User.is_active.is_(True))
@@ -193,7 +196,7 @@ async def list_session_shares(
 ) -> SessionShareListResponse:
     """列出会话分享元数据；永不返回原始 token。"""
 
-    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user))
+    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user),user=user)
     if not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     result = await db.execute(
@@ -210,12 +213,12 @@ async def list_session_shares(
 async def revoke_session_share(
     share_id: str,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionShareResponse:
     """撤销尚未失效的分享，并结束其仍 active 的观察记录。"""
 
     share = await _load_share(db, share_id=share_id, tenant_id=_tenant_id(user))
-    session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id)
+    session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id,user=user)
     if not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     now = datetime.now(UTC)
@@ -251,7 +254,7 @@ async def join_shared_session(
     data: SessionShareJoinRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionJoinResponse:
     """验证一次分享 token 并建立不携带连接材料的观察 join 记录。"""
 
@@ -271,7 +274,7 @@ async def join_shared_session(
     if share.status != "active":
         raise HTTPException(status_code=409, detail="SESSION_SHARE_NOT_ACTIVE")
 
-    session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id)
+    session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id,user=user)
     if session.status != "active":
         raise HTTPException(status_code=410, detail="SESSION_NOT_ACTIVE")
     existing_result = await db.execute(
@@ -318,7 +321,7 @@ async def list_session_joins(
 ) -> SessionJoinListResponse:
     """列出当前会话的观察 join 记录，不返回连接信息。"""
 
-    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user))
+    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user),user=user)
     if not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     result = await db.execute(
@@ -335,7 +338,7 @@ async def list_session_joins(
 async def leave_shared_session(
     join_id: str,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionJoinResponse:
     """结束观察 join；重复 leave 保持幂等返回。"""
 
@@ -348,7 +351,7 @@ async def leave_shared_session(
     if join is None:
         raise HTTPException(status_code=404, detail="SESSION_JOIN_NOT_FOUND")
     share = await _load_share(db, share_id=join.share_id, tenant_id=join.tenant_id)
-    session = await _load_session(db, session_id=join.session_id, tenant_id=join.tenant_id)
+    session = await _load_session(db, session_id=join.session_id, tenant_id=join.tenant_id,user=user)
     if join.participant_subject_id != _actor_id(user) and not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_JOIN_FORBIDDEN")
     if join.status == "active":
@@ -366,7 +369,7 @@ async def leave_shared_session(
     return _join_response(join)
 
 
-@router.websocket("/joins/{join_id}/ws")
+@router.websocket("/joins/{join_id}/ws", dependencies=[Depends(require_ws_origin)])
 async def observe_shared_session(
     websocket: WebSocket,
     join_id: str,
@@ -395,23 +398,60 @@ async def observe_shared_session(
         await websocket.close(code=4403)
         return
     session = await _load_session(db, session_id=join.session_id, tenant_id=join.tenant_id)
-    if session.status != "active":
+    if session.status != "active" or session.closed_at:
         await websocket.close(code=4409)
         return
 
+    # Release the handshake transaction. Read the primary to avoid replica lag on revocation.
+    check = (
+        select(
+            SessionModel.status,
+            SessionModel.closed_at,
+            SessionModel.failure_reason,
+            SessionShare.expires_at,
+        )
+        .join(SessionShare, SessionShare.session_id == SessionModel.id)
+        .join(SessionJoinRecord, SessionJoinRecord.share_id == SessionShare.id)
+        .where(
+            SessionModel.id == join.session_id,
+            SessionModel.tenant_id == join.tenant_id,
+            SessionShare.tenant_id == join.tenant_id,
+            SessionShare.id == share.id,
+            SessionShare.status == "active",
+            SessionJoinRecord.id == join_id,
+            SessionJoinRecord.tenant_id == join.tenant_id,
+            SessionJoinRecord.session_id == join.session_id,
+            SessionJoinRecord.status == "active",
+        )
+    )
+    await db.close()
     await websocket.accept()
     subscription = await session_observation_broker.subscribe(join.session_id)
     try:
         await websocket.send_json(
             {"type": "session.observation.ready", "session_id": join.session_id, "join_id": join.id}
         )
+        heartbeat = monotonic() + 30
         while True:
             try:
-                event = await subscription.receive(timeout=30.0)
+                event = await subscription.receive(timeout=1.0)
             except TimeoutError:
-                await websocket.send_json({"type": "session.observation.keepalive"})
+                event = None
+            async with AsyncSession(bind=db.bind) as monitor:
+                row = (await monitor.execute(check)).one_or_none()
+            if (
+                not row
+                or row.status != "active"
+                or row.closed_at
+                or _utc(row.expires_at) <= datetime.now(UTC)
+            ):
+                forced = row and row.failure_reason == "ADMIN_TERMINATED"
+                await websocket.close(code=4410 if forced else 4409)
+                return
+            if event is None and monotonic() < heartbeat:
                 continue
-            await websocket.send_json(event)
+            await websocket.send_json(event or {"type": "session.observation.keepalive"})
+            heartbeat = monotonic() + 30
     except WebSocketDisconnect:
         return
     finally:

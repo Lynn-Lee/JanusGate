@@ -26,6 +26,13 @@ class InMemoryConnectionTokenStore:
         self._tokens_by_digest: dict[str, ConnectionToken] = {}
 
     async def issue(self, token: ConnectionToken) -> ConnectionTokenIssue:
+        if len(self._tokens_by_digest) >= 1024:
+            now = datetime.now(UTC)
+            self._tokens_by_digest = {
+                key: value
+                for key, value in self._tokens_by_digest.items()
+                if _comparable_datetime(value.expires_at, now) > now
+            }
         raw_token = self._token_id_factory()
         token_digest = self._digest(raw_token)
         self._tokens_by_digest[token_digest] = token.model_copy(update={"token_id": token_digest})

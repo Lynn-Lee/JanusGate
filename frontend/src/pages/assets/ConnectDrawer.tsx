@@ -1,5 +1,5 @@
 import { CodeOutlined } from '@ant-design/icons';
-import { Alert, Button, Drawer, Form, Input, Radio, Segmented, Select, Tooltip } from 'antd';
+import { Alert, Button, Checkbox, Drawer, Form, Input, Radio, Segmented, Select, Tooltip } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ApiError } from '../../api/client';
@@ -11,12 +11,13 @@ import { useMedia } from '../../theme/Preferences';
 import { DataState, EntityRef, StatusBadge, TimeText } from '../../ui';
 import { CopyId } from '../../ui/CopyId';
 import { useResource } from '../queries';
+import { webProtocols } from '../connect/transport';
 import type { Asset, JitGrant, ListResponse } from '../types';
 import { isWiredConnectProtocol, isK8sProtocol, k8sConnectBlockedCopy } from './connectProtocols';
 
 type Candidate = { username: string; account_id: string; protocol: string; verify_status: string };
 type Pod = { name: string; containers: string[] };
-type Ready = { id: string; expires: string; url?: string };
+type Ready = { sessionId?:string; id: string; expires: string; url?: string };
 type Props = { asset: Asset; grant?: JitGrant; onClose: () => void; onRequested?: () => void };
 
 function reviewRequired(e?: Partial<ApiError>) {
@@ -45,6 +46,9 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
+  const [autoOpen, setAutoOpen] = useState(false);
+  const canOpen = !!user?.menu_permissions?.includes('sessions') && webProtocols.includes(protocol);
+  const uri = (id: string) => '/connect/' + encodeURIComponent(id) + '?protocol=' + encodeURIComponent(protocol);
   const [ready, setReady] = useState<Ready>();
   const [submitted, setSubmitted] = useState<'review' | 'access'>();
   const [draft, setDraft] = useState<string>();
@@ -69,6 +73,15 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
     setBusy(true);
     setError(undefined);
     const target = { asset_id: String(asset.id), account_id: accountId, protocol };
+    const tab = autoOpen && canOpen && grant && !review ? window.open('about:blank', '_blank') : null;
+    if (tab) tab.opener = null;
+    const finish = (result: Ready) => {
+      setReady(result);
+      if (tab && !tab.closed) {
+        if (result.sessionId) tab.location.replace(uri(result.sessionId));
+        else tab.close();
+      }
+    };
     const extras = k8s ? { pod, container, k8s_stream_mode: mode } : {};
     try {
       if (review || !grant) {
@@ -86,14 +99,14 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
         if (!review) grants.reload();
         onRequested?.();
       } else if (['rdp', 'vnc'].includes(protocol)) {
-        const lease = await api.post<{ lease_id: string; expires_at: string }>('/api/v1/sessions/graphical-token',
+        const lease = await api.post<{ session_id?: string; lease_id: string; expires_at: string }>('/api/v1/sessions/graphical-token',
           { ...target, jit_grant_id: grant.id });
-        setReady({ id: lease.lease_id, expires: lease.expires_at });
+        finish({ sessionId:lease.session_id,id: lease.lease_id, expires: lease.expires_at });
       } else {
         const session = await createSessionWithConnectionToken(api, grant, extras);
-        setReady({ id: session.id, url: session.connection_url, expires: grant.expires_at });
+        finish({ sessionId:session.id,id: session.id, url: session.connection_url, expires: grant.expires_at });
       }
-    } catch (e) { setError(e as ApiError); }
+    } catch (e) { tab?.close(); setError(e as ApiError); }
     finally { setBusy(false); }
   };
   const disabled = !asset.is_active || !isWiredConnectProtocol(protocol) || accounts.loading || grants.loading ||
@@ -103,7 +116,7 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
     keyboard={!busy} maskClosable={!busy} closable={!busy} onClose={onClose}
     footer={<div className="jg-w2-footer">
       <Button onClick={onClose} disabled={busy}>{t(ready || pending ? 'common.actions.dismiss' : 'common.actions.cancel')}</Button>
-      {ready ? user?.menu_permissions?.includes('sessions') && <Button type="primary" onClick={() => navigate('/workspace/sessions')}>
+      {ready ? user?.menu_permissions?.includes('sessions') && <Button onClick={() => navigate('/workspace/sessions')}>
         {t('workspace.connect.goSessions')}</Button> : pending ?
         user?.menu_permissions?.includes('workflows') && <Button type="primary" onClick={() => navigate('/workspace/requests')}>{t('nav.menu.requests')}</Button> :
         <Button loading={busy} type="primary" disabled={disabled} onClick={() => void submit()}>
@@ -122,9 +135,10 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
           <div>{ready.id}<CopyId id={ready.id} /></div>
           {ready.url && <><strong>{t('workspace.connect.url')}</strong><div>{ready.url}<CopyId id={ready.url} /></div></>}
         </section>
-        <Tooltip title={t('workspace.connect.webTerminalComing')}><span tabIndex={0}>
-          <Button disabled icon={<CodeOutlined aria-hidden />}>{t('workspace.connect.openWebTerminal')}</Button>
-        </span></Tooltip>
+        {canOpen &&
+          <Button type="primary" disabled={!ready.sessionId} icon={<CodeOutlined aria-hidden />}
+            onClick={()=>window.open(uri(ready.sessionId!), '_blank', 'noopener')}>
+            {t('workspace.connect.openWebTerminal')}</Button>}
       </> : pending ? <>
         <Alert type="success" message={t('workspace.requests.submitted')} />
         {grants.error && <DataState variant="error" message={grants.error} requestId={grants.requestId} />}
@@ -172,6 +186,7 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
                 <TimeText value={grant.expires_at} /> · <TimeText value={grant.expires_at} mode="relative" /></div>
               <Form.Item label={t('workspace.connect.noteLabel')} extra={t('workspace.connect.noteLocalHint')} htmlFor="session-note">
                 <Input.TextArea id="session-note" rows={2} maxLength={200} /></Form.Item>
+              {canOpen && <Checkbox checked={autoOpen} onChange={event => setAutoOpen(event.target.checked)}>{t('connect.chrome.autoOpen')}</Checkbox>}
             </> : <section className="jg-w2-request">
               <strong>{t(review ? 'workspace.connect.review' : 'workspace.connect.grantRequired')}</strong>
               {!review && <Form.Item label={t('workspace.connect.duration')}>

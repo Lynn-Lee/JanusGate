@@ -34,7 +34,10 @@ function Shell({ user }: { user: UserMe }) {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('jg.siderCollapsed') === 'true');
   const nav = navigation(user, user.permissions ?? tokenPermissions(token));
   const path = pathname.replace(/\/+$/, '') || '/';
-  const target = legacyRoutes[path] ?? path;
+  const detail = /^\/sessions\/[^/]+$/.test(path);
+  const source = new URLSearchParams(search).get('space') ?? state?.fromSpace;
+  const consoleDetail = (source === 'console' || !source) && nav.console.some(item => item[1] === 'monitor');
+  const target = detail ? (consoleDetail ? '/console/sessions' : user.menu_permissions?.includes('sessions') ? '/workspace/sessions' : '/console/audits') : legacyRoutes[path] ?? path;
   const space = target === '/console' || target.startsWith('/console/') ? 'console' : 'workspace';
   const current = nav[space].find(item => item[2] === target);
   const denied = space === 'console' && !nav.consoleHome;
@@ -44,7 +47,7 @@ function Shell({ user }: { user: UserMe }) {
   const home = space === 'console' ? nav.consoleHome ?? workspaceHome
     : target.startsWith('/workspace/') ? workspaceHome : remembered || workspaceHome;
   const showEmpty = noBusinessMenu && target === workspaceHome;
-  const destination = current ? target : home;
+  const destination = detail && current ? path : current ? target : home;
 
   const activePath = current?.[2];
   useEffect(() => {

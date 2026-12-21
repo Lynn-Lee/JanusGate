@@ -31,6 +31,7 @@ from app.connectors.k8s_exec import K8sCredential, K8sExecChannel, K8sTarget, Na
 from app.connectors.k8s_interactive import (
     K8sAttachSession,
     K8sPtySession,
+    K8sStreamingSession,
     K8sStreamMode,
     normalize_k8s_stream_mode,
 )
@@ -448,7 +449,6 @@ class ConnectorSessionRuntime:
             session_factory=self._session_factory,
         )
 
-
     async def _open_sqlserver_channel(
         self,
         spec: SessionConnectionSpec,
@@ -476,7 +476,6 @@ class ConnectorSessionRuntime:
             session_id=request.session_id,
             session_factory=self._session_factory,
         )
-
 
     async def _open_oracle_channel(
         self,
@@ -529,6 +528,18 @@ class ConnectorRuntimeScheduler:
             "connector_session_id": record.connector_session_id,
             "connection_url": f"connector-runtime://{record.connector_session_id}{mode}",
         }
+
+    def terminal_channel(
+        self, connector_session_id: str, session_id: str
+    ) -> SshInteractiveSession | K8sStreamingSession | None:
+        record = self._runtime.get(connector_session_id)
+        if (
+            record
+            and record.gateway_session_id == session_id
+            and isinstance(record.channel, (SshInteractiveSession, K8sStreamingSession))
+        ):
+            return record.channel
+        return None
 
     async def release(self, connector_session_id: str) -> None:
         await self._runtime.close(connector_session_id)
@@ -623,6 +634,7 @@ def build_production_connector_scheduler(
         host_keys=host_keys,
         scanner=scanner,
     )
+
     def transfer_sink_factory(request: ConnectorDispatchRequest) -> FileTransferEventSink:
         from app.connectors.file_transfer_sink import AuditServiceFileTransferSink
 

@@ -1512,7 +1512,7 @@ def test_e3a_page_split_and_route_lazy_loading_wired() -> None:
     assert limit, "chunkSizeWarningLimit 缺失"
     assert 0 < int(limit.group(1)) <= 1400
 
-    # Wave 1 显式依赖 dayjs 处理本地化时间，不引入额外路由或分包依赖。
+    # Wave 2B 仅新增终端及其三个插件，仍严格校验全部依赖。
     package = json.loads((frontend / "package.json").read_text())
     assert set(package["dependencies"]) == {
         "@ant-design/icons",
@@ -1520,6 +1520,10 @@ def test_e3a_page_split_and_route_lazy_loading_wired() -> None:
         "antd",
         "dayjs",
         "guacamole-common-js",
+        "@xterm/xterm",
+        "@xterm/addon-fit",
+        "@xterm/addon-search",
+        "@xterm/addon-web-links",
         "react",
         "react-dom",
         "react-router-dom",
@@ -1656,10 +1660,21 @@ def test_e3b_accessibility_baseline_wired() -> None:
     assert "<Segmented<SpaceName> aria-label={t('nav.space.switch')}" in sidebar
     assert "value={space} onChange={change}" in sidebar
     assert "<Button aria-label={label} icon={<SwapOutlined" in sidebar
-    for page in ("AuditsPage.tsx", "SessionsPage.tsx"):
-        content = (src / "pages" / page).read_text()
-        assert "title={t('workspace.sessions.window')}" in content, page
-        assert "header: { display: 'none' }" in content, page
+    # Wave 2B moves playback out of the hidden-header dialog into a named main landmark.
+    replay = (src / "pages/replay/ReplayPage.tsx").read_text()
+    assert "aria-label={t('workspace.sessions.window')}" in replay
+    assert "replay.controls.timeline" in replay
+    assert "replay.controls.seek" in replay
+    assert '<Route element={<ProtectedFullscreen />}>' in app
+    for page, module in (
+        ("ConnectDispatcherPage", "connect/ConnectDispatcherPage"),
+        ("ReplayPage", "replay/ReplayPage"),
+        ("SessionDetailPage", "sessions/SessionDetailPage"),
+        ("AuditReportsPage", "audits/AuditReportsPage"),
+    ):
+        assert f"const {page} = lazy(() => import('./pages/{module}')" in app
+        assert f"<LazyRoute><{page} " in app
+        assert len((src / "pages" / f"{module}.tsx").read_text().splitlines()) <= 450
 
     # 组件测试与 E2E a11y smoke wiring。
     for name in (
@@ -1685,6 +1700,10 @@ def test_e3b_accessibility_baseline_wired() -> None:
         "antd",
         "dayjs",
         "guacamole-common-js",
+        "@xterm/xterm",
+        "@xterm/addon-fit",
+        "@xterm/addon-search",
+        "@xterm/addon-web-links",
         "react",
         "react-dom",
         "react-router-dom",
@@ -2446,8 +2465,8 @@ def test_e5b_sql_report_invariants() -> None:
     assert (settings_dir / "SqlReportPanel.test.tsx").is_file()
     permissions = (settings_dir / "permissions.ts").read_text()
     assert "canReadReports" in permissions and "canWriteReports" in permissions
-    audits = (REPO_ROOT / "frontend" / "src" / "pages" / "AuditsPage.tsx").read_text()
-    assert "SqlReportPanel" in audits
+    audits = (REPO_ROOT / "frontend" / "src" / "pages" / "audits" / "AuditReportsPage.tsx").read_text()
+    assert "SqlReportPanel" in audits and "canReadReports" in audits and "canWriteReports" in audits
     package = json.loads((REPO_ROOT / "frontend" / "package.json").read_text())
     assert "sqlparse" not in json.dumps(package)
 

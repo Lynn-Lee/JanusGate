@@ -21,6 +21,8 @@ class PolicyDeniedError(PermissionError):
 
 
 class SessionStatus(StrEnum):
+    ISSUED = "issued"
+    EXPIRED = "expired"
     REQUESTED = "requested"
     AUTHORIZED = "authorized"
     CONNECTING = "connecting"
@@ -31,6 +33,8 @@ class SessionStatus(StrEnum):
 
 
 ALLOWED_TRANSITIONS: dict[SessionStatus, set[SessionStatus]] = {
+    SessionStatus.EXPIRED: set(),
+    SessionStatus.ISSUED: {SessionStatus.CLOSING, SessionStatus.CLOSED},
     SessionStatus.REQUESTED: {SessionStatus.AUTHORIZED, SessionStatus.FAILED, SessionStatus.CLOSED},
     SessionStatus.AUTHORIZED: {
         SessionStatus.CONNECTING,
@@ -46,6 +50,8 @@ ALLOWED_TRANSITIONS: dict[SessionStatus, set[SessionStatus]] = {
 
 
 class ConnectionToken(BaseModel):
+    session_id: str = ""
+    organization_id: str = ""
     token_id: str
     subject_id: str
     tenant_id: str = ""
