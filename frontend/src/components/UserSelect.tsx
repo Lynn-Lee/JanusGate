@@ -57,7 +57,7 @@ export function DirectoryUserSelect({
       showSearch
       optionFilterProp="label"
       filterOption={(input, option) =>
-        String(option?.username ?? option?.label ?? '').toLowerCase().includes(input.trim().toLowerCase())
+        String(option?.label ?? option?.username ?? '').toLowerCase().includes(input.trim().toLowerCase())
       }
       className="jg-w2-wide"
     />

@@ -389,21 +389,27 @@ describe('WhoCanConnectTab / AddGrantModal', () => {
     });
   });
 
+  async function submitWizard(panel: HTMLElement) {
+    for (let i=0;i<3;i++) fireEvent.click(within(panel).getByRole('button',{name:'下一步'}));
+    expect(within(panel).getByText(/预计创建 1 条/)).toBeVisible();
+    fireEvent.click(within(panel).getByRole('button',{name:'确认授予权限'}));
+  }
+
   it('adds a user grant to the node and a group grant to a focused asset', async () => {
     const { fetchMock, calls } = installFetch();
     vi.stubGlobal('fetch', fetchMock);
     await openGrantsTab();
     await userEvent.click(await screen.findByRole('button', { name: /添\s*加/ }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('谁能连接')).toBeInTheDocument();
+    expect(within(dialog).getByText('授予连接权限')).toBeInTheDocument();
     fireEvent.mouseDown(within(dialog).getByRole('combobox', { name: '用户' }));
     const option = await screen.findByText('alice（爱丽丝）', { selector: '.ant-select-item-option-content' });
     fireEvent.click(option);
-    await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await submitWizard(dialog);
     await waitFor(() => {
-      const post = calls.find((call) => call.url.endsWith('/api/v1/asset-nodes/n-1/permissions') && call.method === 'POST');
+      const post = calls.find((call) => call.url.endsWith('/api/v1/asset-permissions/batch') && call.method === 'POST');
       expect(post).toBeTruthy();
-      expect(JSON.parse(post!.body!)).toMatchObject({ subject_id: '2', subject_type: 'user', expires_at: null, from_ticket: null });
+      expect(JSON.parse(post!.body!).items[0]).toMatchObject({ resource_type:'node',resource_id:'n-1',subject_id: '2', subject_type: 'user', expires_at: null, from_ticket: null });
     });
 
     // 聚焦资产后走 by-asset 授权路径，主体切换为用户组（只列启用组）。
@@ -413,18 +419,16 @@ describe('WhoCanConnectTab / AddGrantModal', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: '谁能连' }));
     await userEvent.click(await screen.findByRole('button', { name: /添\s*加/ }));
     const assetDialog = await screen.findByRole('dialog');
-    fireEvent.mouseDown(within(assetDialog).getByRole('combobox', { name: '主体' }));
-    const groupOption = await screen.findByText('用户组', { selector: '.ant-select-item-option-content' });
-    fireEvent.click(groupOption);
+    fireEvent.click(within(assetDialog).getByRole('radio',{name:'用户组'}));
     fireEvent.mouseDown(within(assetDialog).getByRole('combobox', { name: '用户组' }));
-    expect(await screen.findByText('组 运维组', { selector: '.ant-select-item-option-content' })).toBeInTheDocument();
-    expect(screen.queryByText('组 停用组', { selector: '.ant-select-item-option-content' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('组 运维组', { selector: '.ant-select-item-option-content' }));
-    await userEvent.click(within(assetDialog).getByRole('button', { name: 'OK' }));
+    expect(await screen.findByText(/运维组/, { selector: '.ant-select-item-option-content' })).toBeInTheDocument();
+    expect(screen.queryByText(/停用组/, { selector: '.ant-select-item-option-content' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText(/运维组/, { selector: '.ant-select-item-option-content' }));
+    await submitWizard(assetDialog);
     await waitFor(() => {
-      const post = calls.find((call) => call.url.endsWith('/api/v1/asset-permissions/by-asset/5') && call.method === 'POST');
+      const post = calls.filter(call => call.url.endsWith('/api/v1/asset-permissions/batch'))[1];
       expect(post).toBeTruthy();
-      expect(JSON.parse(post!.body!)).toMatchObject({ subject_id: 'grp-1', subject_type: 'user_group' });
+      expect(JSON.parse(post!.body!).items[0]).toMatchObject({ resource_type:'asset',resource_id:'5',subject_id: 'grp-1', subject_type: 'user_group' });
     });
   });
 
@@ -434,12 +438,11 @@ describe('WhoCanConnectTab / AddGrantModal', () => {
     await openGrantsTab();
     await userEvent.click(await screen.findByRole('button', { name: /添\s*加/ }));
     const dialog = await screen.findByRole('dialog');
-    // 主体 Select 在前，UserSelect（用户）在后且不转发 id，按序取第二个 combobox。
-    fireEvent.mouseDown(within(dialog).getAllByRole('combobox')[1]);
+    fireEvent.mouseDown(within(dialog).getByRole('combobox',{name:'用户'}));
     const option = await screen.findByText('bob', { selector: '.ant-select-item-option-content' });
     fireEvent.click(option);
-    await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await submitWizard(dialog);
     expect(await screen.findByText('授权失败')).toBeInTheDocument();
-    expect(screen.getByText('谁能连接')).toBeInTheDocument();
+    expect(screen.getByText('授予连接权限')).toBeInTheDocument();
   });
 });

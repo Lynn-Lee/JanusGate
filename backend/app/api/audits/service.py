@@ -19,6 +19,7 @@ from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.api.audits.schemas import (
     AuditComplianceReport,
@@ -72,6 +73,7 @@ from app.api.audits.service_repository import (
 )
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, ReadAsyncSessionLocal
+from app.models.audit import AuditEventModel
 
 logger = logging.getLogger(__name__)
 
@@ -211,57 +213,65 @@ class AuditService:
     ) -> AuditEvent:
         """单次追加尝试：锁链尾 → 算 HMAC → 落库事件/投递状态/锚定 → 提交。"""
         async with self._session_factory() as db:
-            # 锁住该租户链尾，串行化序号与 previous_event_hash 的计算，避免并发追加撕裂链。
-            last = await self._repository.latest_for_update(db, tenant_id=tenant_id)
-            sequence_number = last.sequence_number + 1 if last is not None else 1
-            previous_hash = last.event_hash if last is not None else None
-            event = AuditEvent(
-                tenant_id=tenant_id,
-                actor_id=str(actor["id"]),
-                actor_username=str(actor.get("username", "")),
-                event_type=payload.event_type,
-                category=payload.category,
-                action=payload.action,
-                resource_type=payload.resource_type,
-                resource_id=payload.resource_id,
-                session_id=payload.session_id,
-                severity=payload.severity,
-                message=payload.message,
-                metadata=redact_metadata(payload.metadata),
-                sequence_number=sequence_number,
-                previous_event_hash=previous_hash,
-                event_hash="",
-                hash_algorithm=HASH_ALGORITHM_HMAC_SHA256,
-            )
-            event.event_hash = calculate_event_hash(event)
-            model = self._repository.add(db, event)
-            # C-3 outbox：注入的已配置客户端 → pending（尝试 0，worker 异步投递）；
-            # 内置桩 is_configured=False → not_configured：不建待投递语义、不写错误、
-            # 不写重试时间、尝试次数保持 0。锁内/写事务内不做任何外部调用。
-            if getattr(self._siem_client, "is_configured", True):
-                event.siem_delivery_status = SiemDeliveryStatus.pending
-            else:
-                event.siem_delivery_status = SiemDeliveryStatus.not_configured
-            model.siem_delivery_status = event.siem_delivery_status.value
-            model.siem_delivery_error = event.siem_delivery_error
-            model.siem_delivery_attempts = event.siem_delivery_attempts
-            model.siem_next_retry_at = event.siem_next_retry_at
-            # C-3 锚定：首条与每 N 条在同事务写链头检查点，事后删尾/回滚/重写可被发现。
-            anchor_every = settings.AUDIT_CHAIN_ANCHOR_EVERY_N_EVENTS
-            if sequence_number == 1 or sequence_number % anchor_every == 0:
-                previous_anchor = await self._repository.latest_anchor(db, tenant_id=tenant_id)
-                self._repository.add_anchor(
-                    db,
-                    tenant_id=tenant_id,
-                    sequence_number=sequence_number,
-                    event_hash=event.event_hash,
-                    previous_anchor_hash=(
-                        previous_anchor.anchor_hash if previous_anchor is not None else None
-                    ),
-                )
+            model = await self.stage_event(db, payload, actor)
             await db.commit()
             await db.refresh(model)
             return _to_audit_event(model)
+
+    async def stage_event(
+        self, db: AsyncSession, payload: AuditEventCreate, actor: dict[str, Any]
+    ) -> AuditEventModel:
+        """Stage the event and anchor in the caller's transaction."""
+        tenant_id = str(actor["tenant_id"])
+        # 锁住该租户链尾，串行化序号与 previous_event_hash 的计算，避免并发追加撕裂链。
+        last = await self._repository.latest_for_update(db, tenant_id=tenant_id)
+        sequence_number = last.sequence_number + 1 if last is not None else 1
+        previous_hash = last.event_hash if last is not None else None
+        event = AuditEvent(
+            tenant_id=tenant_id,
+            actor_id=str(actor["id"]),
+            actor_username=str(actor.get("username", "")),
+            event_type=payload.event_type,
+            category=payload.category,
+            action=payload.action,
+            resource_type=payload.resource_type,
+            resource_id=payload.resource_id,
+            session_id=payload.session_id,
+            severity=payload.severity,
+            message=payload.message,
+            metadata=redact_metadata(payload.metadata),
+            sequence_number=sequence_number,
+            previous_event_hash=previous_hash,
+            event_hash="",
+            hash_algorithm=HASH_ALGORITHM_HMAC_SHA256,
+        )
+        event.event_hash = calculate_event_hash(event)
+        model = self._repository.add(db, event)
+        # C-3 outbox：注入的已配置客户端 → pending（尝试 0，worker 异步投递）；
+        # 内置桩 is_configured=False → not_configured：不建待投递语义、不写错误、
+        # 不写重试时间、尝试次数保持 0。锁内/写事务内不做任何外部调用。
+        if getattr(self._siem_client, "is_configured", True):
+            event.siem_delivery_status = SiemDeliveryStatus.pending
+        else:
+            event.siem_delivery_status = SiemDeliveryStatus.not_configured
+        model.siem_delivery_status = event.siem_delivery_status.value
+        model.siem_delivery_error = event.siem_delivery_error
+        model.siem_delivery_attempts = event.siem_delivery_attempts
+        model.siem_next_retry_at = event.siem_next_retry_at
+        # C-3 锚定：首条与每 N 条在同事务写链头检查点，事后删尾/回滚/重写可被发现。
+        anchor_every = settings.AUDIT_CHAIN_ANCHOR_EVERY_N_EVENTS
+        if sequence_number == 1 or sequence_number % anchor_every == 0:
+            previous_anchor = await self._repository.latest_anchor(db, tenant_id=tenant_id)
+            self._repository.add_anchor(
+                db,
+                tenant_id=tenant_id,
+                sequence_number=sequence_number,
+                event_hash=event.event_hash,
+                previous_anchor_hash=(
+                    previous_anchor.anchor_hash if previous_anchor is not None else None
+                ),
+            )
+        return model
 
     async def list_events(
         self,
@@ -273,6 +283,7 @@ class AuditService:
         offset: int,
         categories: list[str] | None = None,
         newest_first: bool = False,
+        filters: tuple[ColumnElement[bool], ...] = (),
     ) -> tuple[list[AuditEvent], int]:
         async with self._read_session_factory() as db:
             return await self._repository.list(
@@ -284,16 +295,24 @@ class AuditService:
                 limit=limit,
                 offset=offset,
                 newest_first=newest_first,
+                filters=filters,
             )
 
-    async def report_summary(self, *, tenant_id: str) -> AuditReportSummary:
-        async with self._read_session_factory() as db:
-            return await self._repository.summary(db, tenant_id=tenant_id)
+    def read_session(self) -> AsyncSession:
+        return self._read_session_factory()
 
-    async def compliance_report(self, *, tenant_id: str, template: str) -> AuditComplianceReport:
+    async def report_summary(
+        self, *, tenant_id: str, filters: tuple[ColumnElement[bool], ...] = ()
+    ) -> AuditReportSummary:
+        async with self._read_session_factory() as db:
+            return await self._repository.summary(db, tenant_id=tenant_id, filters=filters)
+
+    async def compliance_report(
+        self, *, tenant_id: str, template: str, filters: tuple[ColumnElement[bool], ...] = ()
+    ) -> AuditComplianceReport:
         async with self._read_session_factory() as db:
             return await self._repository.compliance_report(
-                db, tenant_id=tenant_id, template=template
+                db, tenant_id=tenant_id, template=template, filters=filters
             )
 
 

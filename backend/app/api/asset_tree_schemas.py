@@ -39,6 +39,23 @@ class PermissionCreate(BaseModel):
     from_ticket: str | None = Field(default=None, max_length=128)
 
 
+class BatchItem(PermissionCreate):
+    resource_type: Literal["node", "asset"]
+    resource_id: str = Field(min_length=1, max_length=64)
+    account_id: str = Field("", max_length=128)
+    protocol: Literal["", "ssh", "k8s", "sftp", "rdp", "vnc"] = ""
+
+
+class GrantBatch(BaseModel):
+    items: list[BatchItem] = Field(min_length=1, max_length=200)
+
+
+class BatchResult(BaseModel):
+    created: int
+    skipped: int
+    ids: list[str]
+
+
 class NodeResponse(BaseModel):
     id: str
     tenant_id: str

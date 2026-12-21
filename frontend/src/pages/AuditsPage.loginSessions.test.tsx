@@ -236,12 +236,13 @@ describe('AuditsPage login activity and sessions', () => {
     expect(older).toBeGreaterThan(newer);
   });
 
-  it('renames the PAM tab and lists login sessions for an admin', async () => {
+  it('leaves PAM monitoring on its own page and lists login sessions for an admin', async () => {
     installFetch();
     history.pushState(null, '', '/audits');
     render(<App />);
 
-    expect(await screen.findByRole('tab', { name: '在线 PAM 会话' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: '登录会话' })).toBeVisible();
+    expect(screen.queryByRole('tab', { name: '在线 PAM 会话' })).toBeNull();
     expect(screen.queryByRole('tab', { name: '在线会话' })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('tab', { name: '登录会话' }));

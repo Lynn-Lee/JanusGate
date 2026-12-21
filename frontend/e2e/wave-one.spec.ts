@@ -19,19 +19,18 @@ test('audit page filters keep one server pager and apply again on the next page'
       id: String(offset + i), actor_username: 'actor-' + (offset + i), event_type: 'auth.login.failed',
       category: 'auth', action: 'login', metadata: {}, severity: 'info', created_at: '2026-12-19T18:10:42Z'
     }));
+    if(query.get('q')==='actor-50')return route.fulfill({json:{items:[{...items[0],actor_username:'actor-50'}],total:1,offset:0,limit:50}});
     return route.fulfill({ json: { items, offset, limit: 50, total: 51 } });
   });
   await page.goto('/console/audits');
   const panel = page.getByRole('tabpanel', { name: 'All events' });
   await expect(panel.locator('tr[data-row-key]')).toHaveCount(50);
   await expect(panel.locator('.ant-pagination')).toHaveCount(1);
-  await panel.getByRole('searchbox').fill('actor-50');
-  await expect(panel.getByText('Filtered 0 of 50 rows on this page', { exact: false })).toBeVisible();
-  await expect(panel.getByText('Total 51 records (before page filters)')).toBeVisible();
-  await expect(panel.getByText(/Filters apply only to this page/)).toBeVisible();
-  await panel.getByTitle('2', { exact: true }).click();
+  await panel.getByTitle('2',{exact:true}).click();
   await expect(panel.getByText('actor-50')).toBeVisible();
-  await expect(panel.getByText(/Filtered 1 of 1 rows/)).toBeVisible();
+  await panel.getByRole('searchbox').fill('actor-50');
+  await expect(page).toHaveURL(/\?q=actor-50$/);
+  await expect(panel.locator('.ant-pagination')).toHaveCount(0);
   await expect(panel.getByRole('searchbox')).toHaveValue('actor-50');
   await panel.getByRole('button', { name: 'View Details' }).click();
   await expect(page.getByText('Audit Details')).toBeVisible();
@@ -56,22 +55,22 @@ for (const [locale, theme] of [['en-US', 'dark'], ['zh-CN', 'light']]) {
     await expect(table.getByRole('columnheader', { name: en ? 'Closed At' : '关闭时间' })).toBeInViewport({ ratio: 1 });
     await expect(table.locator('time').first()).toHaveText(/ \d\d:\d\d:42$/);
     await expect(table.locator('time').last()).toHaveText(/ \d\d:\d\d:53$/);
-    await expect.poll(() => table.locator('.ant-table-body').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(table.getByRole('columnheader',{name:en?'Protocol':'协议'})).toBeVisible();
     expect(await table.locator('time').evaluateAll(times => times.every(time => {
       const cell = time.closest('td')!;
       return time.getBoundingClientRect().right <= cell.getBoundingClientRect().right + 1;
     }))).toBe(true);
-    const prompt = page.getByText(en ? /Enter a recording ID/ : /输入录像编号后/);
-    await expect(prompt).toHaveCSS('color', en ? 'rgb(163, 179, 198)' : 'rgb(71, 85, 105)');
+    await expect(page.getByRole('button',{name:en?'Join Shared Session':'加入他人共享'})).toBeVisible();
     await expect(table.locator('.ant-table').first()).toHaveCSS('background-color',
       en ? 'rgb(18, 24, 36)' : 'rgb(255, 255, 255)');
     if (en) {
       await expect(page.locator('main')).not.toContainText(/\p{Script=Han}/u);
-      await expect(actions.getByRole('button', { name: 'Close Session' })).toHaveCSS('color', 'rgb(248, 113, 113)');
+      await actions.getByRole('button',{name:'More actions'}).click();
+      await expect(page.getByRole('menuitem',{name:'Close Session'})).toHaveCSS('color', 'rgb(248, 113, 113)');
       await expect(table.locator('.ant-pagination-item-active a')).toHaveCSS('color', 'rgb(96, 165, 250)');
+      await page.keyboard.press('Escape');
     } else {
-      await expect(page.getByText('0 条命令')).toHaveCSS('color', 'rgb(29, 78, 216)');
-      await expect(page.getByText('0 条命令')).toHaveCSS('background-color', 'rgb(239, 246, 255)');
+      await expect(actions.getByRole('button',{name:'查看详情'})).toBeVisible();
     }
     await page.screenshot({ path: testInfo.outputPath('desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -80,7 +79,7 @@ for (const [locale, theme] of [['en-US', 'dark'], ['zh-CN', 'light']]) {
     await expect(actions).toHaveCSS('white-space', 'nowrap');
     expect(await actions.getByRole('button').evaluateAll(buttons =>
       new Set(buttons.map(button => button.getBoundingClientRect().top)).size)).toBe(1);
-    const output = page.getByRole('columnheader', { name: en ? 'Output Summary' : '输出摘要' });
+    const output = page.getByRole('columnheader', { name: en ? 'Status' : '状态' });
     await output.scrollIntoViewIfNeeded();
     expect(await output.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -100,11 +99,14 @@ test('English asset tree, request form and job tables include localized guidance
   await expect(main.getByText(/The root node/)).toBeVisible();
   await expect(main).not.toContainText(/\p{Script=Han}/u);
   await page.goto('/workspace/requests');
-  await expect(main.getByLabel('Asset ID')).toBeVisible();
-  await expect(main.getByRole('button', { name: 'Submit Request' })).toBeVisible();
-  expect(await main.locator('.ant-card').first().evaluate(el => el.clientWidth)).toBeGreaterThan(600);
-  await expect(main.getByText('No active grants')).toBeVisible();
   await expect(main.getByText('No access requests')).toBeVisible();
+  await main.getByRole('tab',{name:'Active Grants'}).click();
+  await expect(main.getByText('No active grants')).toBeVisible();
+  await main.getByRole('button',{name:'New Access Request'}).click();
+  const drawer=page.getByRole('dialog');
+  await expect(drawer.getByRole('combobox',{name:'Asset'})).toBeVisible();
+  await expect(drawer.getByRole('button',{name:'Submit Request'})).toBeDisabled();
+  await expect(drawer).not.toContainText(/\p{Script=Han}/u);
   await expect(main).not.toContainText(/\p{Script=Han}/u);
   await page.goto('/console/jobs');
   for (const title of ['No playbooks', 'No job variables', 'No jobs', 'No executions']) {

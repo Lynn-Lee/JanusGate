@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.graphical.failure_reason import coerce_graphical_failure_reason
@@ -171,7 +171,14 @@ class GraphicalSessionLeaseService:
                 lease.closed_at = self._now()
                 expired = True
             else:
-                lease.status = GraphicalLeaseStatus.CONNECTING.value
+                # SQLite ignores FOR UPDATE. Compare-and-set the same digest as well as the state.
+                claimed=await session.scalar(update(GraphicalSessionLease).where(
+                    GraphicalSessionLease.id==lease_id,
+                    GraphicalSessionLease.ticket_digest==self._digest(ticket),
+                    GraphicalSessionLease.status==GraphicalLeaseStatus.ISSUED.value,
+                ).values(status=GraphicalLeaseStatus.CONNECTING.value).returning(GraphicalSessionLease.id))
+                if claimed is None:
+                    raise GraphicalLeaseError("GRAPHICAL_TICKET_ALREADY_CONSUMED")
         if expired:
             raise GraphicalLeaseError("GRAPHICAL_TICKET_EXPIRED")
         return lease

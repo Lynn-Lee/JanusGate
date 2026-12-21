@@ -147,10 +147,12 @@ class GuacamoleWebSocketProxy:
             asyncio.create_task(tcp_to_websocket()),
             asyncio.create_task(websocket_to_tcp()),
         }
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         for task in done:
             exception = task.exception()
             if exception is not None and not isinstance(exception, ConnectionError):

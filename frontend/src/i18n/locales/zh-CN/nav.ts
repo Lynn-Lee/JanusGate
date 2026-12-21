@@ -1,4 +1,5 @@
 export default {
+  'nav.menu.auditReports': "合规报表",
   'nav.menu.home': "工作台首页",
   'nav.menu.overview': "控制台概览",
   'nav.menu.platforms': "平台模板",

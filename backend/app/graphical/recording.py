@@ -221,7 +221,10 @@ class LocalGraphicalRecordingStore:
         tenant_key = self._tenant_key(tenant_id)
         _temp_path, final_path, _manifest_path = self._paths(tenant_key, recording_id)
         data = await asyncio.to_thread(final_path.read_bytes)
-        if len(data) != manifest.byte_count or hashlib.sha256(data).hexdigest() != manifest.content_sha256:
+        if (
+            len(data) != manifest.byte_count
+            or hashlib.sha256(data).hexdigest() != manifest.content_sha256
+        ):
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_INTEGRITY_ERROR")
         return data
 
@@ -283,6 +286,10 @@ class GraphicalRecordingCoordinator:
     ) -> None:
         self._session_factory = session_factory
         self._store = store
+
+    @property
+    def session_factory(self) -> async_sessionmaker[AsyncSession]:
+        return self._session_factory
 
     async def begin(
         self,
@@ -404,7 +411,10 @@ class GraphicalRecordingCoordinator:
 
         manifest = await self.get_playback_manifest(recording_id, tenant_id=tenant_id)
         data = await self._store.read_playback_content(recording_id, tenant_id=tenant_id)
-        if len(data) != manifest.byte_count or hashlib.sha256(data).hexdigest() != manifest.content_sha256:
+        if (
+            len(data) != manifest.byte_count
+            or hashlib.sha256(data).hexdigest() != manifest.content_sha256
+        ):
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_INTEGRITY_ERROR")
         return data
 

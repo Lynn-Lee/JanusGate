@@ -101,6 +101,7 @@ class SessionGatewayServiceCore:
         pod: str = "",
         container: str = "",
         k8s_stream_mode: str = "pty",
+        organization_id: str = "",
     ) -> SessionRecord:
         now = self.now()
         session = SessionRecord(
@@ -196,7 +197,16 @@ class SessionGatewayServiceCore:
             session.connection_token_id = token.token_id
             self._transition(session, SessionStatus.AUTHORIZED)
             session.connector_id = token.connector_id
-            await self._publish("session.authorized", session)
+            await self._publish(
+                "session.authorized",
+                session,
+                context={
+                    "organization_id": organization_id,
+                    "pod": pod,
+                    "container": container,
+                    "k8s_stream_mode": k8s_stream_mode,
+                },
+            )
 
             if jit_grant_id:
                 await self.jit_grant_client.mark_session_bound(
@@ -239,21 +249,23 @@ class SessionGatewayServiceCore:
             raise
 
     async def close_session(
-        self, *, session_id: str, subject_id: str, reason: str
+        self, *, session_id: str, subject_id: str, reason: str, tenant_id: str | None = None
     ) -> SessionRecord:
         session = await self.session_store.get(session_id)
-        if session is None:
+        if session is None or (tenant_id and tenant_id != session.tenant_id):
             raise ValueError("SESSION_NOT_FOUND")
         if session.subject_id != subject_id:
             raise PermissionError("SESSION_OWNER_MISMATCH")
         if session.status not in {
+            SessionStatus.ISSUED,
             SessionStatus.AUTHORIZED,
             SessionStatus.CONNECTING,
             SessionStatus.ACTIVE,
         }:
             raise ValueError("SESSION_NOT_CLOSABLE")
 
-        self._transition(session, SessionStatus.CLOSING)
+        if session.status != SessionStatus.AUTHORIZED:
+            self._transition(session, SessionStatus.CLOSING)
         await self._publish("session.closing", session, reason_code=reason)
         self._transition(session, SessionStatus.CLOSED)
         await self._release_connector(session)
@@ -340,8 +352,10 @@ class SessionGatewayServiceCore:
         session: SessionRecord,
         *,
         reason_code: str = "",
+        context: dict[str, str] | None = None,
     ) -> None:
         event = {
+            **(context or {}),
             "id": uuid.uuid4().hex,
             "type": event_type,
             "session_id": session.id,

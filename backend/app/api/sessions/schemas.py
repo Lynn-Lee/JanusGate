@@ -1,4 +1,5 @@
 """Session Gateway request/response schemas."""
+
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
@@ -34,6 +35,8 @@ class GraphicalSessionTokenRequest(BaseModel):
 
 class GraphicalSessionTokenResponse(BaseModel):
     lease_id: str
+    session_id: str
+    ws_ticket: str
     graphical_ticket: str
     expires_at: str
     workflow_request_id: str
@@ -67,7 +70,7 @@ class SessionConnectionTokenResponse(BaseModel):
 
 
 class SessionCloseRequest(BaseModel):
-    reason: str = Field(default="user_requested", min_length=1, max_length=100)
+    reason: str = Field(default="user_requested", min_length=1, max_length=200)
 
 
 class SessionResponse(BaseModel):
@@ -84,6 +87,7 @@ class SessionResponse(BaseModel):
     updated_at: str
     closed_at: str | None = None
     audit_event_ids: list[str]
+    recording_ids: list[int]=Field(default_factory=list)
 
     @classmethod
     def from_record(cls, session: SessionRecord) -> SessionResponse:

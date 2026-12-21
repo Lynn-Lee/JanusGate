@@ -47,6 +47,7 @@ export function buildAntdTheme(mode: ThemeMode, density: DensityMode = 'default'
       controlOutlineWidth: 2
     },
     components: {
+      Dropdown: { colorError: t.semantic.danger.fg },
       Layout: {
         bodyBg: t.bg.canvas,
         headerBg: t.bg.surface,
@@ -98,6 +99,8 @@ export function buildAntdTheme(mode: ThemeMode, density: DensityMode = 'default'
         defaultBg: t.bg.surface,
         defaultBorderColor: t.border.control,
         defaultColor: t.text.primary,
+        defaultHoverColor: t.brand.text,
+        defaultActiveColor: t.brand.text,
         primaryShadow: 'none',
         dangerShadow: 'none',
         defaultShadow: 'none'

@@ -1,6 +1,6 @@
 export interface BrandLogoProps {
   variant?: 'mark' | 'lockup';
-  size?: 24 | 28 | 32 | 36;
+  size?: 20 | 24 | 28 | 32 | 36;
   badge?: string;
 }
 

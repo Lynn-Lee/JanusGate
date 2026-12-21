@@ -1,4 +1,6 @@
 export default {
+  'status.session.issued': "已签发",
+  'status.session.expired': "已过期",
   'status.session.active': "进行中",
   'status.session.connecting': "连接中",
   'status.session.closed': "已关闭",

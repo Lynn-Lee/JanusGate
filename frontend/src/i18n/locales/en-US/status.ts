@@ -1,4 +1,6 @@
 export default {
+  'status.session.issued': "Issued",
+  'status.session.expired': "Expired",
   'status.session.active': "Active",
   'status.session.connecting': "Connecting",
   'status.session.closed': "Closed",

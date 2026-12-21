@@ -1,0 +1,68 @@
+import Guacamole from 'guacamole-common-js';
+
+// The gateway speaks binary guacd instructions, not the text-only Guacamole servlet tunnel.
+export function gatewayTunnel(url: string, protocol: string, stage: HTMLElement, ready: () => void, fail: () => void) {
+  const tunnel = new Guacamole.WebSocketTunnel(url);
+  const parser = new Guacamole.Parser();
+  const encoder = new TextEncoder(),
+    decoder = new TextDecoder();
+  let socket: WebSocket;
+  let closed = false;
+  const send = (...parts: unknown[]) => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    socket.send(
+      encoder.encode(
+        parts
+          .map(String)
+          .map((x) => Array.from(x).length + '.' + x)
+          .join(',') + ';'
+      )
+    );
+  };
+  tunnel.sendMessage = send;
+  tunnel.disconnect = () => {
+    closed = true;
+    socket?.close();
+    tunnel.state = Guacamole.Tunnel.State.CLOSED;
+  };
+  tunnel.connect = () => {
+    socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    socket.onopen = () => send('select', protocol);
+    socket.onerror = socket.onclose = () => {
+      if (!closed) fail();
+    };
+    socket.onmessage = (e) => {
+      if (!(e.data instanceof ArrayBuffer)) {
+        fail();
+        return;
+      }
+      try {
+        parser.receive(decoder.decode(e.data, { stream: true }));
+      } catch {
+        fail();
+      }
+    };
+  };
+  parser.oninstruction = (opcode, args) => {
+    if (opcode === 'args') {
+      send('size', stage.clientWidth, stage.clientHeight, 96);
+      send('audio');
+      send('video');
+      send('image', 'image/png', 'image/jpeg');
+      send('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
+      send('connect');
+    } else if (opcode === 'ready') {
+      tunnel.state = Guacamole.Tunnel.State.OPEN;
+      tunnel.onstatechange?.(tunnel.state);
+      ready();
+    } else tunnel.oninstruction?.(opcode, args);
+  };
+  return tunnel;
+}
+
+export function fitDisplay(display: Guacamole.Display, host: HTMLElement, native = false) {
+  const w = display.getWidth(),
+    h = display.getHeight();
+  if (w && h) display.scale(native ? 1 : Math.min(host.clientWidth / w, host.clientHeight / h));
+}

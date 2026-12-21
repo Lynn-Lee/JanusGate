@@ -1,0 +1,332 @@
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Modal, Popover, Tooltip } from 'antd';
+import {
+  SearchOutlined,
+  ClearOutlined,
+  ReloadOutlined,
+  PoweroffOutlined,
+  FontSizeOutlined,
+  ArrowUpOutlined,
+  ArrowDownOutlined,
+  CloseOutlined
+} from '@ant-design/icons';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { SearchAddon } from '@xterm/addon-search';
+import '@xterm/xterm/css/xterm.css';
+import { BrandLogo, RequestId } from '../../ui';
+import { CopyId } from '../../ui/CopyId';
+import { useConfirm } from '../../hooks/useConfirm';
+import { useAuth } from '../../auth/AuthContext';
+import { useI18n } from '../../i18n';
+import { JANUS_TERMINAL_THEME as theme } from './terminalTheme';
+import { clock, type ConnectionProps } from './transport';
+import { useTerminalSocket } from './useTerminalSocket';
+
+const risky = /\brm\s+-\w*[rf]\w*\s|\b(mkfs|shutdown|reboot)\b|dd\s+if=|:\(\)\s*\{|curl.*\|\s*(?:ba)?sh/i;
+const sizeKey = 'jg.terminal.fontSize';
+
+export default function TerminalPage({ session: s, observe }: ConnectionProps) {
+  const { t } = useI18n();
+  const { api } = useAuth();
+  const { confirm } = useConfirm();
+  const host = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLElement>(null);
+  const term = useRef<Terminal | null>(null);
+  const fit = useRef<FitAddon | null>(null);
+  const search = useRef<SearchAddon | null>(null);
+  const [font, setFont] = useState(() => Math.max(12, Math.min(20, Number(localStorage.getItem(sizeKey)) || 14)));
+  const [show, setShow] = useState(false);
+  const [query, setQuery] = useState('');
+  const [regex, setRegex] = useState(false);
+  const [match, setMatch] = useState(false);
+  const [count, setCount] = useState('');
+  const [paste, setPaste] = useState('');
+  const [time, setTime] = useState(Date.now);
+  const focus = () => requestAnimationFrame(() => term.current?.focus());
+  useEffect(() => {
+    const el = host.current!;
+    const x = new Terminal({
+      theme,
+      minimumContrastRatio: 4.5,
+      fontFamily: 'ui-monospace, Menlo, monospace',
+      cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+      disableStdin: observe,
+      screenReaderMode: true
+    });
+    term.current = x;
+    const fitter = new FitAddon(),
+      finder = new SearchAddon();
+    fit.current = fitter;
+    search.current = finder;
+    x.loadAddon(fitter);
+    x.loadAddon(finder);
+    x.loadAddon(new WebLinksAddon());
+    x.open(el);
+    finder.onDidChangeResults((e) => setCount(e.resultIndex + 1 + ' / ' + e.resultCount));
+    let timer: number;
+    const resize = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => fitter.fit(), 120);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    window.addEventListener('resize', resize);
+    const guard = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData('text/plain') ?? '';
+      if (observe || /[\r\n]/.test(text) || risky.test(text)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!observe) setPaste(text);
+      }
+    };
+    el.addEventListener('paste', guard, true);
+    x.attachCustomKeyEventHandler((e) => {
+      if (e.type !== 'keydown' || !e.shiftKey) return true;
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+        e.preventDefault();
+        setShow(true);
+        return false;
+      }
+      if (e.altKey && e.code === 'KeyT') {
+        e.preventDefault();
+        bar.current?.querySelector('button')?.focus();
+        return false;
+      }
+      return true;
+    });
+    const tick = setInterval(() => setTime(Date.now()), 1000);
+    return () => {
+      clearInterval(tick);
+      clearTimeout(timer);
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
+      el.removeEventListener('paste', guard, true);
+      x.dispose();
+      term.current = null;
+    };
+  }, [observe]);
+  const { state, sim, forced, rtt, attempt, seconds, retry, stop, requestId } = useTerminalSocket(
+    encodeURIComponent(s.id),
+    observe,
+    term
+  );
+  useEffect(() => {
+    if (term.current) {
+      term.current.options.fontSize = font;
+      fit.current?.fit();
+      localStorage.setItem(sizeKey, String(font));
+    }
+  }, [font]);
+  useEffect(() => {
+    if (term.current) term.current.options.disableStdin = observe || state !== 'connected';
+  }, [observe, state]);
+  const find = (prev = false) => {
+    const finder = search.current;
+    if (!finder || !query) return;
+    try {
+      const opts = {
+        regex,
+        caseSensitive: match,
+        decorations: {
+          matchBackground: theme.black!,
+          activeMatchBackground: theme.blue!,
+          matchOverviewRuler: theme.yellow!,
+          activeMatchColorOverviewRuler: theme.green!
+        }
+      };
+      if (prev) finder.findPrevious(query, opts);
+      else finder.findNext(query, opts);
+    } catch {
+      setCount('—');
+    }
+  };
+  const hide = () => {
+    setShow(false);
+    search.current?.clearDecorations();
+    focus();
+  };
+  const commit = (text: string) => {
+    if (text) term.current?.paste(text);
+    setPaste('');
+    focus();
+  };
+  const disconnect = () =>
+    confirm({
+      title: t('connect.chrome.disconnect'),
+      description: t('workspace.sessions.closeImpact'),
+      severity: 'danger',
+      reasonMode: 'optional',
+      onConfirm: async ({ reason }) => {
+        if (!observe) await api.post('/api/v1/sessions/' + s.id + '/close', reason ? { reason } : {});
+        stop();
+        window.close();
+      }
+    });
+  const tools = (label: string, icon: React.ReactNode, onClick: () => void, disabled = false) => (
+    <Tooltip title={label}>
+      <button aria-label={label} onClick={onClick} disabled={disabled}>
+        {icon}
+      </button>
+    </Tooltip>
+  );
+  const danger = risky.test(paste);
+  const status =
+    state === 'connected'
+      ? t('workspace.sessions.connected')
+      : state === 'connecting'
+        ? t('nav.shell.loading')
+        : state === 'retry'
+          ? t('connect.state.reconnecting', { sec: seconds, attempt, max: 5 })
+          : state === 'terminated'
+            ? t(forced ? 'connect.state.terminatedByAdmin' : 'connect.state.terminated')
+            : state === 'missing'
+              ? t('connect.state.channelMissing')
+              : t('workspace.sessions.disconnected');
+  return (
+    <main className="jg-stage">
+      <header ref={bar} className="jg-term-bar">
+        <a href="/workspace/home" target="_blank" rel="noopener">
+          <BrandLogo size={20} variant="mark" />
+        </a>
+        <strong
+          className="jg-term-name"
+          title={[s.asset_address, s.account_id, s.pod, s.container].filter(Boolean).join(' · ')}
+        >
+          {s.asset_name || s.asset_id}
+        </strong>
+        <span className="jg-term-protocol">
+          {s.protocol.toUpperCase()} {s.protocol !== 'ssh' && s.k8s_stream_mode?.toUpperCase()}
+        </span>
+        <span className="jg-term-info" title={s.account_id}>
+          {[s.account_id, s.pod, s.container].filter(Boolean).join(' · ')}
+        </span>
+        {state === 'connected' && !observe && (
+          <span className="jg-rec" title={t('connect.chrome.commandMode')}>
+            REC
+          </span>
+        )}
+        <span
+          className="jg-mono"
+          title={Number.isFinite(rtt) ? t('connect.chrome.latency', { ms: rtt! }) : t('connect.chrome.rttTimeout')}
+          data-rtt={rtt === undefined ? '' : rtt < 80 ? 'ok' : rtt <= 200 ? 'slow' : 'high'}
+        >
+          {rtt === undefined ? '—' : Number.isFinite(rtt) ? rtt + 'ms' : '×'}
+        </span>
+        <span className="jg-term-duration jg-mono">{clock(time - Date.parse(s.created_at), true)}</span>
+        <div className="jg-term-tools">
+          {tools(t('connect.chrome.search'), <SearchOutlined />, () => setShow(true))}
+          {tools(t('connect.chrome.clear'), <ClearOutlined />, () => term.current?.clear())}
+          <Popover
+            trigger="click"
+            content={
+              <div className="jg-row">
+                <Button aria-label={t('connect.chrome.zoomOut')} disabled={font <= 12} onClick={() => setFont(font - 1)}>
+                  A−
+                </Button>
+                {font}px
+                <Button aria-label={t('connect.chrome.zoomIn')} disabled={font >= 20} onClick={() => setFont(font + 1)}>
+                  A+
+                </Button>
+                <Button onClick={() => setFont(14)}>{t('common.actions.reset')}</Button>
+              </div>
+            }
+          >
+            <button aria-label={t('connect.chrome.fontSize')} title={t('connect.chrome.fontSize')}>
+              <FontSizeOutlined />
+            </button>
+          </Popover>
+          {tools(
+            t('connect.chrome.reconnect'),
+            <ReloadOutlined />,
+            retry,
+            ['connecting', 'connected', 'terminated'].includes(state)
+          )}
+          {tools(t('connect.chrome.disconnect'), <PoweroffOutlined className="jg-term-danger" />, () => void disconnect())}
+        </div>
+      </header>
+      <span role="status" aria-live="polite" className="jg-visually-hidden">
+        {status} · {font}px
+      </span>
+      {(observe || sim) && (
+        <div className="jg-observe">{t(observe ? 'connect.graphical.readonlyBanner' : 'connect.state.simulation')}</div>
+      )}
+      {state === 'terminated' && (
+        <div className="jg-terminated">
+          {status} {requestId && <RequestId value={requestId} />}{' '}
+          <a href={'/sessions/' + s.id}>{t('sessions.detail.title')}</a>{' '}
+          <button onClick={() => window.close()}>{t('connect.chrome.closeTab')}</button>
+        </div>
+      )}
+      <div className="jg-terminal" ref={host} onClick={() => term.current?.focus()} />
+      {show && (
+        <section
+          className="jg-term-search"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') hide();
+          }}
+        >
+          <input
+            autoFocus
+            aria-label={t('connect.chrome.search')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') find(e.shiftKey);
+            }}
+          />
+          <button aria-pressed={match} aria-label={t('connect.chrome.case')} onClick={() => setMatch(!match)}>
+            Aa
+          </button>
+          <button aria-pressed={regex} aria-label={t('connect.chrome.regex')} onClick={() => setRegex(!regex)}>
+            .*
+          </button>
+          {count}
+          {tools(t('connect.chrome.previous'), <ArrowUpOutlined />, () => find(true))}
+          {tools(t('connect.chrome.next'), <ArrowDownOutlined />, () => find())}
+          {tools(t('common.actions.dismiss'), <CloseOutlined />, hide)}
+        </section>
+      )}
+      {['offline', 'retry', 'missing'].includes(state) && (
+        <div className="jg-shade jg-center">
+          <div className="jg-center-panel jg-stack-md">
+            {status}
+            {requestId && <RequestId value={requestId} />}
+            {state === 'missing' && (
+              <>
+                {t('connect.state.cli')}
+                <code>
+                  {s.id} {s.connection_url && <CopyId id={s.connection_url} />}
+                </code>
+              </>
+            )}
+            <Button onClick={retry}>{t('connect.chrome.reconnect')}</Button>
+            {state === 'retry' && <Button onClick={stop}>{t('connect.state.stop')}</Button>}
+          </div>
+        </div>
+      )}
+      <Modal
+        open={!!paste}
+        width={520}
+        title={t('connect.paste.title')}
+        onCancel={() => commit('')}
+        footer={
+          <div className="jg-row">
+            <Button autoFocus onClick={() => commit('')}>
+              {t('common.actions.cancel')}
+            </Button>
+            <Button onClick={() => commit(paste.replace(/[\r\n]+/g, ' '))}>{t('connect.paste.singleLine')}</Button>
+            <Button type="primary" danger={danger} onClick={() => commit(paste)}>
+              {t('connect.paste.asIs')}
+            </Button>
+          </div>
+        }
+      >
+        {danger && <Alert type="error" message={t('connect.paste.dangerTitle')} />}
+        {t('connect.paste.summary', { lines: paste.split(/\r\n|\r|\n/).length, chars: paste.length })}
+        <pre className="jg-preview">{paste}</pre>
+      </Modal>
+    </main>
+  );
+}

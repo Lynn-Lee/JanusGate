@@ -125,6 +125,16 @@ export type JitGrant = {
 export type ListResponse<T> = { items: T[]; total: number };
 
 export type SessionRecord = {
+  lease_id?:string;
+  subject_id?:string;
+  subject_username?:string;
+  asset_name?:string;
+  asset_address?:string;
+  client_ip?:string;
+  pod?:string;
+  container?:string;
+  k8s_stream_mode?:string;
+  recording_ids?:number[];
   id: string;
   asset_id: string;
   account_id: string;
@@ -237,6 +247,12 @@ export type GraphicalPlaybackSession = GraphicalRecordingManifest & {
 };
 
 export type AuditEvent = {
+  event_hash?:string;
+  previous_event_hash?:string;
+  hash_algorithm?:string;
+  siem_delivery_status?:string;
+  siem_delivery_attempts?:number;
+  siem_delivery_error?:string;
   id: string;
   tenant_id: string;
   actor_id: string;
@@ -366,6 +382,7 @@ export type Account = {
   template_id?: number | null;
   verify_status?: string;
   last_verify_message_id?: string | null;
+  last_gateway_verify_message_id?:string|null;
   credential_type?: string | null;
   gateway_verify_status?: string;
 };

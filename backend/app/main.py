@@ -2,6 +2,7 @@
 JanusGate — FastAPI 应用入口。
 策略驱动的 PAM / 零信任访问网关。
 """
+
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -51,6 +52,8 @@ from app.api import (
     zones,
 )
 from app.api.audits.routes import router as audits_router
+from app.api.sessions.management import router as management_router
+from app.api.sessions.terminal import router as terminal_router
 from app.api.tenancy.routes import router as tenancy_router
 from app.api.workflows.routes import router as workflows_router
 from app.core.auth_cookies import AuthCookieHygieneMiddleware
@@ -148,6 +151,8 @@ app.include_router(ssh_certificate_authorities.router, prefix="/api/v1")
 app.include_router(ssh_certificates.router, prefix="/api/v1")
 app.include_router(webhook_endpoints.router, prefix="/api/v1")
 app.include_router(sessions.router, prefix="/api/v1")
+app.include_router(management_router, prefix="/api/v1")
+app.include_router(terminal_router, prefix="/api/v1")
 app.include_router(workflows_router, prefix="/api/v1")
 app.include_router(tenancy_router, prefix="/api/v1")
 app.include_router(audits_router)

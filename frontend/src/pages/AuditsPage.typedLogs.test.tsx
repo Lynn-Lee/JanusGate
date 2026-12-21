@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render,screen,within,waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -197,7 +197,13 @@ function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; jo
       if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
       if (url.endsWith('/api/v1/audits/reports/summary')) return Response.json(summary);
       const { pathname, searchParams } = new URL(url, 'http://localhost');
-      if (pathname === '/api/v1/audits/events') return Response.json(list(events, searchParams));
+      if (pathname === '/api/v1/audits/events') return Response.json(list(events.filter(e=>{
+        const q=searchParams.get('q')||'';
+        return [e.actor_username,e.resource_id].join(' ').toLowerCase().includes(q)
+          && (!searchParams.has('category')||e.category===searchParams.get('category'))
+          && (!searchParams.has('result')||(e.event_type.endsWith('.failed')?'failed':e.metadata.status)===searchParams.get('result'))
+          && (!searchParams.has('start_time')||e.created_at>=searchParams.get('start_time')!);
+      }),searchParams));
       if (pathname === '/api/v1/audits/operate-logs') return Response.json(list(typed.operate, searchParams));
       if (pathname === '/api/v1/audits/activity-logs') return Response.json(list([], searchParams));
       if (pathname === '/api/v1/audits/file-transfers') return Response.json(list([], searchParams));
@@ -320,7 +326,7 @@ describe('AuditsPage typed logs', () => {
   });
 });
 
-it('shows the full server page and keeps pagination available on zero page matches', async () => {
+it('searches beyond the first server page and resets pagination', async () => {
   installFetch(undefined, Array.from({ length: 51 }, (_, i) => event({ id: String(i), actor_username: 'user-' + i })));
   history.pushState(null, '', '/audits');
   render(<App />);
@@ -328,25 +334,23 @@ it('shows the full server page and keeps pagination available on zero page match
   expect(screen.getAllByText(/^user-/)).toHaveLength(50);
   const panel = screen.getByRole('tabpanel', { name: '全部事件' });
   expect(panel.querySelectorAll('.ant-pagination')).toHaveLength(1);
-  await userEvent.type(within(panel).getByRole('searchbox'), 'user-50');
-  expect(within(panel).getByText('本页匹配 0 / 50 条（仅筛选当前服务端页）')).toBeVisible();
-  expect(within(panel).getByText('共 51 条（页内筛选前）')).toBeVisible();
-  expect(within(panel).getByText('筛选只作用于当前页。请尝试翻页或调整筛选条件。')).toBeVisible();
   await userEvent.click(within(panel).getByTitle('2'));
   expect(await within(panel).findByText('user-50')).toBeVisible();
-  expect(within(panel).getByText('本页匹配 1 / 1 条（仅筛选当前服务端页）')).toBeVisible();
-  expect(fetch).toHaveBeenCalledWith('/api/v1/audits/events?offset=50', expect.anything());
+  await userEvent.type(within(panel).getByRole('searchbox'), 'user-50');
+  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/v1/audits/events?q=user-50', expect.anything()));
+  expect(location.search).not.toContain('page');
+  expect(await within(panel).findByText('user-50')).toBeVisible();
 }, 15000);
 
 it.each(['result=failed', 'from=2026-10-09T08:00:00Z&to=2026-10-09T09:00:00Z'])(
-  'explains page filters on a single server page for %s', async query => {
+  'forwards filters to the server for %s', async query => {
     localStorage.setItem('jg.locale', 'en-US');
-    installFetch(undefined, [event({ event_type: 'auth.login.failed' }),
+    installFetch(undefined, [event({ event_type: 'auth.login.failed',siem_delivery_status:'failed' }),
       event({ id: 'older', created_at: '2026-10-09T07:59:59Z' })]);
     history.pushState(null, '', '/audits?' + query);
     render(<App />);
-    expect(await screen.findByText('Filtered 1 of 2 rows on this page (filters apply to the current page only)')).toBeVisible();
-    expect(screen.getByText('Total 2 records (before page filters)')).toBeVisible();
+    expect(await screen.findByText('auth.login.failed')).toBeVisible();
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(query.startsWith('from')?'start_time=':'result=failed'),expect.anything());
     expect(screen.queryByText('asset.create')).toBeNull();
   }
 );
@@ -372,7 +376,7 @@ it('filters all events by actor, resource, category and result and persists filt
   expect(screen.queryByText('session.close')).toBeNull();
   expect(fetch).toHaveBeenCalledWith('/api/v1/audits/events?category=auth', expect.anything());
   await userEvent.click(screen.getByRole('combobox', { name: '结果' }));
-  await userEvent.click(await screen.findByText('成功', { selector: '.ant-select-item-option-content' }));
+  await userEvent.click(await screen.findByText('成功', { selector: '.ant-select-item-option-content *' }));
   expect(await screen.findByText('没有匹配的审计事件')).toBeVisible();
   expect(location.search).toContain('result=success');
   await userEvent.click(screen.getByRole('button', { name: '重置' }));

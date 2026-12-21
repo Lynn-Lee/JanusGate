@@ -37,13 +37,15 @@ from app.api.session_sharing_schemas import (
     SessionShareListResponse,
     SessionShareResponse,
 )
+from app.api.sessions.access import visible
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user
 from app.models.session import SessionModel
 from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.user import User
 from app.rbac.permissions import has_permission
 from app.services.session_observation import session_observation_broker
+from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/session-sharing", tags=["会话共享"])
 
@@ -74,12 +76,12 @@ def _utc(value: datetime) -> datetime:
 
 
 async def _load_session(
-    db: AsyncSession, *, session_id: str, tenant_id: str
+    db: AsyncSession, *, session_id: str, tenant_id: str, user:dict[str,Any]|None=None
 ) -> SessionModel:
     result = await db.execute(
         select(SessionModel)
         .where(SessionModel.id == session_id)
-        .where(SessionModel.tenant_id == tenant_id)
+        .where(SessionModel.tenant_id == tenant_id,*(visible(user) if user else []))
     )
     session = result.scalar_one_or_none()
     if session is None:
@@ -134,11 +136,11 @@ async def create_session_share(
     session_id: str,
     data: SessionShareCreate,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionShareResponse:
     """为当前租户内一个 active 会话签发指定观察者的短期分享 token。"""
 
-    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user))
+    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user),user=user)
     if not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     if session.status != "active":
@@ -147,7 +149,7 @@ async def create_session_share(
         raise HTTPException(status_code=400, detail="SESSION_SHARE_PARTICIPANT_INVALID")
 
     participant_result = await db.execute(
-        select(User)
+        scoped_select(User,actor_scope_from_user(user))
         .where(User.id == data.participant_user_id)
         .where(User.tenant_id == _tenant_id(user))
         .where(User.is_active.is_(True))
@@ -193,7 +195,7 @@ async def list_session_shares(
 ) -> SessionShareListResponse:
     """列出会话分享元数据；永不返回原始 token。"""
 
-    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user))
+    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user),user=user)
     if not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     result = await db.execute(
@@ -210,12 +212,12 @@ async def list_session_shares(
 async def revoke_session_share(
     share_id: str,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionShareResponse:
     """撤销尚未失效的分享，并结束其仍 active 的观察记录。"""
 
     share = await _load_share(db, share_id=share_id, tenant_id=_tenant_id(user))
-    session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id)
+    session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id,user=user)
     if not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     now = datetime.now(UTC)
@@ -251,7 +253,7 @@ async def join_shared_session(
     data: SessionShareJoinRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionJoinResponse:
     """验证一次分享 token 并建立不携带连接材料的观察 join 记录。"""
 
@@ -271,7 +273,7 @@ async def join_shared_session(
     if share.status != "active":
         raise HTTPException(status_code=409, detail="SESSION_SHARE_NOT_ACTIVE")
 
-    session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id)
+    session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id,user=user)
     if session.status != "active":
         raise HTTPException(status_code=410, detail="SESSION_NOT_ACTIVE")
     existing_result = await db.execute(
@@ -318,7 +320,7 @@ async def list_session_joins(
 ) -> SessionJoinListResponse:
     """列出当前会话的观察 join 记录，不返回连接信息。"""
 
-    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user))
+    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user),user=user)
     if not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     result = await db.execute(
@@ -335,7 +337,7 @@ async def list_session_joins(
 async def leave_shared_session(
     join_id: str,
     db: AsyncSession = Depends(get_db),
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
 ) -> SessionJoinResponse:
     """结束观察 join；重复 leave 保持幂等返回。"""
 
@@ -348,7 +350,7 @@ async def leave_shared_session(
     if join is None:
         raise HTTPException(status_code=404, detail="SESSION_JOIN_NOT_FOUND")
     share = await _load_share(db, share_id=join.share_id, tenant_id=join.tenant_id)
-    session = await _load_session(db, session_id=join.session_id, tenant_id=join.tenant_id)
+    session = await _load_session(db, session_id=join.session_id, tenant_id=join.tenant_id,user=user)
     if join.participant_subject_id != _actor_id(user) and not _can_manage_session(user, session):
         raise HTTPException(status_code=403, detail="SESSION_JOIN_FORBIDDEN")
     if join.status == "active":

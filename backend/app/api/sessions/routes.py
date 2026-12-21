@@ -1,9 +1,12 @@
 """Session Gateway API routes."""
+
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 from uuid import uuid4
 
@@ -17,9 +20,11 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.service import audit_service
+from app.api.sessions.access import load_session, scoped_organization, visible
 from app.api.sessions.schemas import (
     GraphicalSessionTokenRequest,
     GraphicalSessionTokenResponse,
@@ -44,7 +49,7 @@ from app.connectors.asset_vault_resolver import AssetVaultSessionConnectionResol
 from app.connectors.session_runtime import build_production_session_resolver
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user
 from app.core.redis import create_redis_client
 from app.graphical.failure_reason import (
     GRAPHICAL_LOG_ALLOWLIST,
@@ -54,6 +59,7 @@ from app.graphical.failure_reason import (
 from app.graphical.gateway import GraphicalGatewayError
 from app.graphical.lease import (
     GRAPHICAL_PROTOCOLS,
+    GraphicalLeaseError,
     GraphicalSessionLeaseService,
 )
 from app.graphical.lifecycle import sync_graphical_session
@@ -67,7 +73,11 @@ from app.graphical.recording import (
     GraphicalRecordingStore,
     LocalGraphicalRecordingStore,
 )
+from app.models.graphical import GraphicalSessionLease
+from app.models.session import SessionModel
+from app.models.session_recording import SessionRecording
 from app.policy.decision import PolicyDecisionService
+from app.rbac.permissions import has_permission, require_permission_or_403
 from app.services.endpoint_router import SqlAlchemyEndpointRouter
 from app.services.safe_exception import log_redacted_exception
 from app.services.session_public_error import SESSION_LOG_ALLOWLIST, session_public_error
@@ -331,9 +341,10 @@ def get_request_client_ip(request: Request) -> tuple[str, str]:
 )
 async def issue_connection_token(
     data: SessionConnectionTokenRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     service: SessionGatewayService = Depends(get_session_gateway_service),
 ) -> SessionConnectionTokenResponse:
+    require_permission_or_403(user, "sessions:connect")
     try:
         issue = await service.issue_connection_token(
             subject_id=str(user["id"]),
@@ -359,10 +370,11 @@ async def issue_connection_token(
 )
 async def issue_graphical_token(
     data: GraphicalSessionTokenRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     service: SessionGatewayService = Depends(get_session_gateway_service),
     lease_service: GraphicalSessionLeaseService = Depends(get_graphical_lease_service),
 ) -> GraphicalSessionTokenResponse:
+    require_permission_or_403(user, "sessions:connect")
     protocol = data.protocol.lower()
     if protocol not in GRAPHICAL_PROTOCOLS:
         raise HTTPException(status_code=400, detail="GRAPHICAL_PROTOCOL_UNSUPPORTED")
@@ -386,6 +398,7 @@ async def issue_graphical_token(
             account_id=data.account_id,
             protocol=protocol,
             status="issued",
+            organization_id=str(user.get("organization_id") or ""),
             jit_grant_id=data.jit_grant_id,
             workflow_request_id=binding.workflow_request_id,
             actor_username=str(user.get("username") or ""),
@@ -399,7 +412,7 @@ async def issue_graphical_token(
             asset_id=data.asset_id,
             account_id=data.account_id,
             protocol=protocol,
-            ttl_seconds=300,
+            ttl_seconds=30,
         )
     except PermissionError as exc:
         _raise_connect_denied(exc)
@@ -408,6 +421,8 @@ async def issue_graphical_token(
         raise HTTPException(status_code=400, detail=session_public_error(exc)) from exc
     return GraphicalSessionTokenResponse(
         lease_id=issue.lease_id,
+        session_id=session_id,
+        ws_ticket=issue.ticket,
         graphical_ticket=issue.ticket,
         expires_at=issue.expires_at.isoformat(),
         workflow_request_id=binding.workflow_request_id,
@@ -469,18 +484,47 @@ async def graphical_websocket(
                 gateway_session_id=gateway_session_id,
             )
             activated = True
+            if getattr(lease_service, "session_factory", None):
+                await sync_graphical_session(
+                    lease_service.session_factory,
+                    session_id=lease.session_id,
+                    tenant_id=lease.tenant_id,
+                    subject_id=lease.subject_id,
+                    asset_id=lease.asset_id,
+                    account_id=lease.account_id,
+                    protocol=lease.protocol,
+                    status="active",
+                    event_type="session.graphical.active",
+                    message="Graphical session connected",
+                )
 
         async def on_server_data(data: bytes) -> None:
             if recording_handle is not None:
                 await recording.write(recording_handle, data)
 
-        await proxy.run(
-            websocket,
-            protocol=lease.protocol,
-            parameters=parameters,
-            on_ready=on_ready,
-            on_server_data=on_server_data,
+        stream = asyncio.create_task(
+            proxy.run(
+                websocket,
+                protocol=lease.protocol,
+                parameters=parameters,
+                on_ready=on_ready,
+                on_server_data=on_server_data,
+            )
         )
+        try:
+            while True:
+                done, _ = await asyncio.wait({stream}, timeout=1)
+                if done:
+                    await stream
+                    break
+                current = await lease_service.get(lease_id, tenant_id=lease.tenant_id)
+                if current.closed_at:
+                    await websocket.close(code=4410)
+                    break
+        finally:
+            if not stream.done():
+                stream.cancel()
+            await asyncio.gather(stream, return_exceptions=True)
         if activated:
             if recording_id is not None and recording_handle is not None:
                 await recording.finalize(
@@ -506,6 +550,20 @@ async def graphical_websocket(
                 reason_code="GRAPHICAL_GATEWAY_NOT_READY",
             )
             await _sync_graphical_terminal(lease_service, lease, status="failed")
+    except GraphicalLeaseError as exc:
+        if lease is None:
+            await websocket.close(code=4401)
+            return
+        if recording_id is not None and recording_handle and not recording_finished:
+            await recording.abort(
+                recording_id,
+                tenant_id=lease.tenant_id,
+                handle=recording_handle,
+                reason="GRAPHICAL_GATEWAY_NOT_READY",
+            )
+        await lease_service.fail(lease_id, tenant_id=lease.tenant_id, reason_code=exc.code)
+        await _sync_graphical_terminal(lease_service, lease, status="failed")
+        await websocket.close(code=4409)
     except WebSocketDisconnect:
         if lease is not None:
             if (
@@ -598,21 +656,49 @@ async def _sync_graphical_terminal(
 async def list_sessions(
     user: dict[str, Any] = Depends(current_user),
     service: SessionGatewayService = Depends(get_read_session_gateway_service),
+    db: AsyncSession = Depends(get_read_db),
 ) -> SessionListResponse:
     sessions = await service.list_sessions(
         subject_id=str(user["id"]),
         tenant_id=str(user.get("tenant_id", "default")),
     )
-    return SessionListResponse.from_records(sessions)
+    if not sessions or not isinstance(service.session_store, SqlAlchemySessionStore):
+        return SessionListResponse.from_records(sessions)
+    if scoped_organization(user):
+        allowed = set(
+            await db.scalars(
+                select(SessionModel.id).where(
+                    *visible(user), SessionModel.subject_id == str(user["id"])
+                )
+            )
+        )
+        sessions = [s for s in sessions if s.id in allowed]
+    result = SessionListResponse.from_records(sessions)
+    by_id = {s.id: s for s in result.items}
+    records = await db.execute(
+        select(SessionRecording.session_id, SessionRecording.id)
+        .where(
+            SessionRecording.tenant_id == user["tenant_id"],
+            SessionRecording.session_id.in_(by_id.keys()),
+            SessionRecording.subject_id == str(user["id"]),
+            SessionRecording.status.in_(["closed", "completed"]),
+        )
+        .order_by(SessionRecording.id.desc())
+    )
+    for sid, rid in records:
+        by_id[sid].recording_ids.append(rid)
+    return result
 
 
 @router.post("/", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
 async def create_session(
     data: SessionCreateRequest,
     request: Request,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     service: SessionGatewayService = Depends(get_session_gateway_service),
 ) -> SessionResponse:
+    if not has_permission(user.get("permissions", ()), "sessions:connect"):
+        raise HTTPException(404, "资产不存在")
     client_ip, client_ip_source = get_request_client_ip(request)
     try:
         session = await service.create_session(
@@ -629,6 +715,7 @@ async def create_session(
             pod=data.pod,
             container=data.container,
             k8s_stream_mode=data.k8s_stream_mode,
+            organization_id=str(user.get("organization_id") or ""),
         )
     except PermissionError as exc:
         _raise_connect_denied(exc)
@@ -654,15 +741,30 @@ async def create_session(
 async def close_session(
     session_id: str,
     data: SessionCloseRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     service: SessionGatewayService = Depends(get_session_gateway_service),
+    db: AsyncSession = Depends(get_db),
 ) -> SessionResponse:
     try:
+        if isinstance(service.session_store, SqlAlchemySessionStore):
+            await load_session(db, user, session_id, owner=True)
         session = await service.close_session(
             session_id=session_id,
             subject_id=str(user["id"]),
             reason=data.reason,
+            tenant_id=str(user.get("tenant_id") or "default"),
         )
+        if session.protocol in GRAPHICAL_PROTOCOLS:
+            await db.execute(
+                update(GraphicalSessionLease)
+                .where(
+                    GraphicalSessionLease.session_id == session.id,
+                    GraphicalSessionLease.tenant_id == session.tenant_id,
+                    GraphicalSessionLease.closed_at.is_(None),
+                )
+                .values(status="closed", closed_at=datetime.now(UTC))
+            )
+            await db.commit()
     except PermissionError as exc:
         log_redacted_exception(logger, "session close rejected", exc, allowlist=SESSION_LOG_ALLOWLIST)
         raise HTTPException(status_code=403, detail=session_public_error(exc)) from exc

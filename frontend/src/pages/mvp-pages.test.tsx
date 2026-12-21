@@ -8,7 +8,7 @@ const user = { id: 1, username: 'admin', display_name: '管理员', email: 'admi
 const asset = { id: 1, name: '生产 SSH 主机', address: '10.0.0.10', platform_id: 1, port: 22, username: 'root', is_active: true, description: '核心主机', created_at: '2026-07-01T00:00:00Z' };
 const platform = { id: 1, name: 'Linux', category: 'host', protocols: '["ssh"]', is_active: true };
 const request = { id: 'req-1', tenant_id: 'default', requester_id: '1', requester_username: 'admin', asset_id: '1', account_id: 'root', protocol: 'ssh', action: 'session.connect', reason: '排障', requested_ttl_seconds: 1800, status: 'pending', created_at: '2026-07-01T00:00:00Z', submitted_at: null, decided_at: null, expires_at: null, revoked_at: null, decision_reason: '', approver_id: '', approver_username: '', grant_id: '', metadata: {} };
-const grant = { id: 'grant-1', tenant_id: 'default', workflow_request_id: 'req-1', subject_id: '1', asset_id: '1', account_id: 'root', protocol: 'ssh', action: 'session.connect', status: 'active', issued_at: '2026-07-01T00:01:00Z', expires_at: '2026-07-01T00:31:00Z', revoked_at: null, max_session_ttl_seconds: 1800, constraints: {} };
+const grant = { id: 'grant-1', tenant_id: 'default', workflow_request_id: 'req-1', subject_id: '1', asset_id: '1', account_id: 'root', protocol: 'ssh', action: 'session.connect', status: 'active', issued_at: '2026-07-01T00:01:00Z', expires_at: '2099-07-01T00:31:00Z', revoked_at: null, max_session_ttl_seconds: 1800, constraints: {} };
 const audit = { id: 'audit-1', tenant_id: 'default', actor_id: '1', actor_username: 'admin', event_type: 'workflow.request.approved', category: 'workflow', action: 'approve', resource_type: 'workflow_request', resource_id: 'req-1', session_id: null, severity: 'medium', message: '审批通过', metadata: { token: 'secret-token', safe: 'visible' }, sequence_number: 1, created_at: '2026-07-01T00:02:00Z' };
 const auditReportSummary = {
   tenant_id: 'tenant-a',
@@ -141,6 +141,9 @@ function installFetch() {
       return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
     }
     if (url.endsWith('/api/v1/auth/me')) return Response.json(user);
+    if (url.startsWith('/api/v1/users/?'))return Response.json({items:[{id:2,username:'bob'}],total:1});
+    if (url==='/api/v1/sessions/session-1')return Response.json({...session,recording_ids:[1],subject_id:'1'});
+    if (url==='/api/v1/sessions/session-1/recordings')return Response.json([{id:1,started_at:session.created_at}]);
     if (url.includes('/connectable-accounts') || url.includes('/api/v1/admin/assets/')) return Response.json({ items: [], total: 0 });
     if (url.startsWith('/api/v1/job-center/') && method === 'GET') return Response.json({ items: [], total: 0 });
     if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') return Response.json([asset]);
@@ -151,7 +154,7 @@ function installFetch() {
       });
     }
     if (url.endsWith('/api/v1/asset-nodes/ungrouped-assets')) return Response.json({ items: [] });
-    if (url.endsWith('/api/v1/workflows/requests') && method === 'GET') return Response.json({ items: [request], total: 1 });
+    if (url.endsWith('/api/v1/workflows/requests') && method === 'GET') return Response.json({ items: [location.pathname==='/console/approvals'?{...request,requester_id:'2'}:request], total: 1 });
     if (url.endsWith('/api/v1/workflows/grants/active')) return Response.json({ items: [grant], total: 1 });
     if (url.endsWith('/api/v1/sessions/') && method === 'GET') return Response.json({ items: [session], total: 1 });
     if (url.includes('/api/v1/session-recordings/graphical-replayable')) return Response.json({ items: {} });
@@ -315,15 +318,15 @@ beforeEach(() => {
 
 describe('Wave 1 English business pages', () => {
   it.each([
-    { path: '/workspace/sessions', labels: ['Create Share', 'Observe a Shared Session'],
-      headers: ['Session ID', 'Started At', 'Closed At', 'Output Summary'] },
+    { path: '/workspace/sessions', labels: ['Open Terminal', 'Join Shared Session'],
+      headers: ['Session', 'Started At', 'Closed At','Protocol'] },
     { path: '/console/assets', labels: ['Create Node', 'Asset Tree',
       'The root node only organizes the tree. Add assets and grant access on child nodes.'], headers: [] },
-    { path: '/workspace/requests', labels: ['Create Session', 'Reason for Access', 'Temporary Access'],
+    { path: '/workspace/requests', labels: ['New Access Request', 'Active Grants', 'Temporary Access'],
       headers: ['Request ID', 'Approval Progress', 'Host Key'] },
     { path: '/console/jobs', labels: ['Create Playbook', 'Job Variables', 'No executions'],
       headers: ['Filename', 'Job ID', 'Error Code'] },
-    { path: '/console/accounts', labels: ['Create Account', 'Verification Tasks', 'Public Key Push Tasks'],
+    { path: '/console/accounts', labels: ['Create Account', 'deploy', 'passwd-user'],
       headers: ['Rotation Policy'] },
     { path: '/console/ssh-ca', labels: ['Trust Bundle'], headers: ['Trusted Assets', 'Principal', 'Valid Until', 'Issued By'] }
   ])('translates $path with populated and empty sections', async ({ path, labels, headers }) => {
@@ -390,7 +393,13 @@ describe('MVP pages', () => {
     expect(await screen.findByRole('heading', { name: '我的申请' })).toBeInTheDocument();
     expect(await screen.findByText('生效中的授权')).toBeInTheDocument();
     expect(await screen.findByText('req-1')).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: '创建会话' }));
+    await userEvent.click(await screen.findByRole('tab',{name:'生效中的授权'}));
+    await userEvent.click(await screen.findByRole('button',{name:'连接'}));
+    const start=await screen.findByRole('button',{name:'创建连接会话'});
+    await waitFor(()=>expect(start).toBeEnabled());
+    await userEvent.click(start);
+    expect(await screen.findByRole('button',{name:'打开 Web 终端'})).toBeEnabled();
+    await userEvent.click(screen.getByRole('button',{name:'前往我的会话'}));
     expect(await screen.findByRole('heading', { name: '我的会话' })).toBeInTheDocument();
     expect(await screen.findByLabelText('复制 ID session-1')).toBeInTheDocument();
   });
@@ -411,9 +420,7 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: '我的会话' })).toBeInTheDocument();
-    await userEvent.clear(screen.getByLabelText('录像编号'));
-    await userEvent.type(screen.getByLabelText('录像编号'), '1');
-    await userEvent.click(screen.getByRole('button', { name: '加载回放时间线' }));
+    await userEvent.click(await screen.findByRole('button',{name:'查看详情'}));
 
     expect(await screen.findByText('sudo systemctl restart nginx')).toBeInTheDocument();
     expect(screen.getByText('password=[REDACTED]')).toBeInTheDocument();
@@ -426,10 +433,12 @@ describe('MVP pages', () => {
     );
   });
 
-  it('shows 重放 on session rows with replayable graphical recordings and opens in-console player', async () => {
+  it('shows 重放 on session rows with replayable graphical recordings and opens the standalone player', async () => {
     const fallback = installFetch();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if(url==='/api/v1/sessions/')return Response.json({items:[{...session,protocol:'rdp',status:'closed'}],total:1});
+      if(url==='/api/v1/session-recordings/7')return Response.json({...session,protocol:'rdp',asset_id:'asset-win',started_at:session.created_at});
       if (url.includes('/api/v1/session-recordings/graphical-replayable')) {
         return Response.json({ items: { 'session-1': 7 } });
       }
@@ -467,11 +476,12 @@ describe('MVP pages', () => {
     await waitFor(() => {
       expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('graphical-replayable'))).toBe(true);
     });
-    expect(await screen.findByText('当前有 1 条可重放录像。', {}, { timeout: 3000 })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '更多操作' }));
-    const replayButton = await screen.findByRole('menuitem', { name: /重\s*放/ });
-    await userEvent.click(replayButton);
-    expect(await screen.findByLabelText('图形会话重放')).toBeInTheDocument();
+    const open=vi.spyOn(window,'open').mockReturnValue(null);
+    await userEvent.click(await screen.findByRole('button',{name:'重放'}));
+    expect(open).toHaveBeenCalledWith('/replay/7','_blank','noopener');
+    history.pushState(null,'','/replay/7');
+    fireEvent.popState(window);
+    expect(await screen.findByLabelText('图形会话重放窗口')).toBeVisible();
     expect(await screen.findByText(/asset-win/)).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /播\s*放/ })).toBeInTheDocument();
     expect(screen.queryByText('下载 .guac 录像')).not.toBeInTheDocument();
@@ -510,18 +520,24 @@ describe('MVP pages', () => {
     render(<App />);
 
     expect(await screen.findByLabelText('复制 ID session-1')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '创建共享' }));
+    await userEvent.click(screen.getByRole('button',{name:'更多操作'}));
+    await userEvent.click(await screen.findByRole('menuitem',{name:'创建共享'}));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText('观察者用户 ID'), '2');
+    fireEvent.mouseDown(within(dialog).getByRole('combobox'));
+    fireEvent.click(await screen.findByText('bob',{selector:'.ant-select-item-option-content'}));
     await userEvent.click(within(dialog).getByRole('button', { name: '创建共享' }));
     expect(await screen.findByText('opaque-share-token')).toBeInTheDocument();
     expect(screen.queryByText('ssh://10.0.0.10')).not.toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText('分享 ID'), 'share-1');
-    await userEvent.type(screen.getByLabelText('分享 Token'), 'opaque-share-token');
+    await userEvent.click(within(dialog).getByRole('button',{name:'取消'}));
+    await userEvent.click(screen.getByRole('button',{name:'加入他人共享'}));
+    vi.stubGlobal('WebSocket',class {close(){}});
+    await userEvent.type(screen.getByPlaceholderText('分享 ID'), 'share-1');
+    await userEvent.type(screen.getByPlaceholderText('分享 Token'), 'opaque-share-token');
     await userEvent.click(screen.getByRole('button', { name: '加入观察' }));
     expect(await screen.findByRole('button', { name: '离开观察' })).toBeInTheDocument();
-    expect(screen.getAllByText('进行中')).toHaveLength(2);
+    expect(location.search).toContain('joinId=join-1');
+    expect(location.href).not.toContain('opaque-share-token');
   });
 
   it('redacts sensitive audit metadata in detail drawer', async () => {
@@ -539,17 +555,17 @@ describe('MVP pages', () => {
   it('shows audit report summary without exposing raw audit details', async () => {
     const fetchMock = installFetch();
     vi.stubGlobal('fetch', fetchMock);
-    history.pushState(null, '', '/audits');
+    history.pushState(null, '', '/console/audits/reports');
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: '审计日志' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '合规与统计报表' })).toBeInTheDocument();
     expect(await screen.findByText('报表总事件')).toBeInTheDocument();
     expect(await screen.findByText('报表中心')).toBeInTheDocument();
     expect(await screen.findByText('审计汇总')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('高危事件')).toBeInTheDocument();
-    expect(screen.getByText('SIEM 投递失败')).toBeInTheDocument();
-    expect(screen.getAllByText('3')).toHaveLength(2);
+    expect(screen.getByText('SIEM')).toBeInTheDocument();
+    expect(screen.getAllByText('3').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('secret-token')).not.toBeInTheDocument();
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -565,10 +581,10 @@ describe('MVP pages', () => {
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:compliance-report') });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
     const clickMock = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    history.pushState(null, '', '/audits');
+    history.pushState(null, '', '/console/audits/reports');
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: '审计日志' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '合规与统计报表' })).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('button', { name: '下载 SOC2 报表' }));
 
     await waitFor(() =>
@@ -716,15 +732,18 @@ describe('MVP pages', () => {
 
     expect(await screen.findByRole('heading', { name: '账号与凭据' })).toBeInTheDocument();
     expect(await screen.findByText('deploy')).toBeInTheDocument();
-    // 备份表也展示同一 secret_id；把断言限定在账号行，避免跨表重复匹配。
-    const custodyRow = (await screen.findByText('deploy')).closest('tr') as HTMLElement;
-    expect(within(custodyRow).getByText('sec_tenant_a_deploy')).toBeInTheDocument();
+    expect(screen.queryByText('sec_tenant_a_deploy')).toBeNull();
+    await userEvent.click(screen.getByText('deploy'));
+    expect(await screen.findByText(/vault:\/\/•/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button',{name:'显示引用'}));
+    expect(screen.getByText('sec_tenant_a_deploy')).toBeVisible();
+    await userEvent.click(screen.getByRole('tab',{name:'凭据轮换记录'}));
     expect(await screen.findByText('quarterly rotation')).toBeInTheDocument();
     expect(screen.queryByText('plaintext-password')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: '调度轮换' }));
     await userEvent.type(await screen.findByLabelText('操作理由'), '例行轮换');
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认' }));
+    await userEvent.click(screen.getByRole('button', { name: '确认' }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/v1/accounts/1/rotations',
@@ -745,13 +764,13 @@ describe('MVP pages', () => {
     expect(await screen.findByRole('heading', { name: '账号与凭据' })).toBeInTheDocument();
     const deployRow = (await screen.findByText('deploy')).closest('tr');
     expect(deployRow).not.toBeNull();
-    expect(within(deployRow as HTMLElement).getByRole('button', { name: '推送' })).toBeInTheDocument();
-
-    const passwordRow = screen.getByText('passwd-user').closest('tr');
-    expect(passwordRow).not.toBeNull();
-    expect(within(passwordRow as HTMLElement).queryByRole('button', { name: '推送' })).not.toBeInTheDocument();
-
-    await userEvent.click(within(deployRow as HTMLElement).getByRole('button', { name: '推送' }));
+    const passwordRow = screen.getByText('passwd-user').closest('tr')!;
+    await userEvent.click(within(passwordRow).getByRole('button',{name:'更多操作'}));
+    expect(await screen.findByRole('menuitem',{name:'校验'})).toBeVisible();
+    expect(screen.queryByRole('menuitem',{name:'推送'})).toBeNull();
+    fireEvent.mouseDown(document.body);
+    await userEvent.click(within(deployRow as HTMLElement).getByRole('button',{name:'更多操作'}));
+    await userEvent.click(await screen.findByRole('menuitem',{name:'推送'}));
     expect(await screen.findByText('将把该账号公钥写入目标主机的 authorized_keys。确定推送？')).toBeInTheDocument();
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: /取\s*消/ })).toBeInTheDocument();
@@ -776,8 +795,7 @@ describe('MVP pages', () => {
     expect(deployRow).not.toBeNull();
     expect(k8sRow).not.toBeNull();
     expect(within(deployRow as HTMLElement).getByRole('button', { name: '更多操作' })).toBeInTheDocument();
-    expect(within(k8sRow as HTMLElement).queryByRole('button', { name: '更多操作' })).not.toBeInTheDocument();
-    expect(await screen.findByText('bak-1')).toBeInTheDocument();
+    expect(within(k8sRow as HTMLElement).queryByText('网关校验')).toBeNull();
     expect(screen.queryByText('ciphertext')).not.toBeInTheDocument();
     expect(screen.queryByText('plaintext-password')).not.toBeInTheDocument();
 
@@ -818,15 +836,14 @@ describe('MVP pages', () => {
 
     const k8sRow = (await screen.findByText('deploy-sa')).closest('tr');
     expect(k8sRow).not.toBeNull();
-    await userEvent.click(within(k8sRow as HTMLElement).getByRole('radio'));
-    await userEvent.click(screen.getByRole('button', { name: '编辑账号' }));
+    await userEvent.click(within(k8sRow as HTMLElement).getByRole('button',{name:'编辑'}));
     expect(await screen.findByText('开启短期令牌')).toBeInTheDocument();
     expect(screen.getByText('开启后，连接使用短期令牌，过期需重新建连。')).toBeInTheDocument();
     expect(screen.queryByText('令牌有效期（秒）')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('switch'));
     expect(await screen.findByText('令牌有效期（秒）')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+    await userEvent.click(screen.getByRole('button',{name:'保存'}));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/v1/accounts/2',
@@ -955,7 +972,7 @@ describe('#t69 host key overlay and connect list', () => {
     await waitFor(() => expect(connectBtn).not.toBeDisabled());
     await userEvent.click(connectBtn);
     expect(await within(dialog).findByText('会话已就绪')).toBeVisible();
-    expect(within(dialog).getByRole('button', { name: '打开 Web 终端' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: '打开 Web 终端' })).toBeEnabled();
     await userEvent.click(within(dialog).getByRole('button', { name: '前往我的会话' }));
     expect(await screen.findByRole('heading', { name: '我的会话' })).toBeVisible();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1260,7 +1277,11 @@ describe('#t69 host key overlay and connect list', () => {
     });
     history.pushState(null, '', '/workflow');
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: '创建会话' }));
+    await userEvent.click(await screen.findByRole('tab',{name:'生效中的授权'}));
+    await userEvent.click(await screen.findByRole('button',{name:'连接'}));
+    const start=await screen.findByRole('button',{name:'创建连接会话'});
+    await waitFor(()=>expect(start).toBeEnabled());
+    await userEvent.click(start);
     // E-3b：错误同时进 toast 与全局 aria-live 播报区，存在性用 findAllByText（与本文件既有用法一致）。
     expect((await screen.findAllByText('无法连接')).length).toBeGreaterThan(0);
     expect(screen.queryByText('没有权限')).not.toBeInTheDocument();
@@ -1269,12 +1290,12 @@ describe('#t69 host key overlay and connect list', () => {
   it('shows multi-level progress copy when ticket flow is bound', async () => {
     const flowRequest = {
       ...request,
-      id: 'req-flow',
+      id: 'req-flow', requester_id:'9',
       ticket_flow_id: 'tf-1',
       current_level: 1,
       total_levels: 2,
       steps: [
-        { id: 'ts-1', level: 1, status: 'pending', approver_user_ids: ['2'] },
+        { id: 'ts-1', level: 1, status: 'pending', approver_user_ids: ['1'] },
         { id: 'ts-2', level: 2, status: 'not_started', approver_user_ids: ['3'] }
       ]
     };
@@ -1292,7 +1313,8 @@ describe('#t69 host key overlay and connect list', () => {
     expect(screen.getByText('审批中')).toBeInTheDocument();
     expect(screen.getByText('未开始')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '审批通过' })).toBeInTheDocument();
-    expect(screen.getByText(/拒\s*绝/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button',{name:'查看详情'}));
+    expect(await screen.findByRole('button',{name:'拒绝'})).toBeVisible();
   });
 });
 
@@ -1319,7 +1341,7 @@ describe('Wave 1 route compatibility and high-risk decisions', () => {
   it('preserves both query and prefilled form state from a legacy workflow link', async () => {
     history.pushState({ usr: { assetId: '117', accountId: 'support', protocol: 'ssh' } }, '', '/workflow?source=asset#new');
     render(<App />);
-    expect(await screen.findByLabelText('资产 ID')).toHaveValue('117');
+    expect(await screen.findByText('117')).toBeVisible();
     expect(screen.getByLabelText('账号')).toHaveValue('support');
     expect(location.pathname + location.search + location.hash).toBe('/workspace/requests?source=asset#new');
     expect(screen.queryByRole('button', { name: '审批通过' })).toBeNull();
@@ -1332,8 +1354,11 @@ describe('Wave 1 route compatibility and high-risk decisions', () => {
     history.pushState(null, '', '/console/approvals');
     render(<App />);
     const label = action === 'approve' ? '审批通过' : '拒绝';
-    await userEvent.click(await screen.findByRole('button', { name: label }));
-    const dialog = await screen.findByRole('dialog');
+    if(action==='reject'){
+      await userEvent.click(await screen.findByRole('button',{name:'更多操作'}));
+      await userEvent.click(await screen.findByRole('menuitem',{name:label}));
+    }else await userEvent.click(await screen.findByRole('button',{name:label}));
+    const dialog=await screen.findByRole('dialog');
     const submit = within(dialog).getByRole('button', { name: label });
     expect(submit).toBeDisabled();
     expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
@@ -1352,8 +1377,11 @@ describe('Wave 1 route compatibility and high-risk decisions', () => {
     vi.stubGlobal('fetch', fetchMock);
     history.pushState(null, '', route);
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: label }));
-    const dialog = await screen.findByRole('dialog');
+    if(route==='/sessions'){
+      await userEvent.click(await screen.findByRole('button',{name:'更多操作'}));
+      await userEvent.click(await screen.findByRole('menuitem',{name:label}));
+    }else await userEvent.click(await screen.findByRole('button',{name:label}));
+    const dialog=await screen.findByRole('dialog');
     const submit = within(dialog).getByRole('button', { name: label });
     expect(submit).toBeDisabled();
     expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);

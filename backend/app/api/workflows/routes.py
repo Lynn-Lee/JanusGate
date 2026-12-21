@@ -31,7 +31,7 @@ from app.api.workflows.schemas import (
 from app.api.workflows.service import SQLAlchemyWorkflowStore, WorkflowService
 from app.connectors.host_key_trust import HostKeyTrustService
 from app.core.database import AsyncSessionLocal, get_db, get_read_db
-from app.core.deps import current_user
+from app.core.deps import current_login_user, current_user
 from app.policy.decision import PolicyDecisionService
 from app.policy.schemas import PolicyDecisionRequest, PolicyDecisionResponse
 from app.rbac.permissions import require_permission_or_403
@@ -374,7 +374,7 @@ async def submit_workflow_request(
 async def approve_workflow_request(
     request_id: str,
     data: WorkflowDecisionRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     service: WorkflowService = Depends(get_workflow_service),
     db: AsyncSession = Depends(get_db),
 ) -> WorkflowRequestResponse:
@@ -408,7 +408,7 @@ async def approve_workflow_request(
 async def reject_workflow_request(
     request_id: str,
     data: WorkflowRejectRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     service: WorkflowService = Depends(get_workflow_service),
     db: AsyncSession = Depends(get_db),
 ) -> WorkflowRequestResponse:
@@ -440,7 +440,7 @@ async def reject_workflow_request(
 async def revoke_workflow_request(
     request_id: str,
     data: WorkflowRevokeRequest,
-    user: dict[str, Any] = Depends(current_user),
+    user: dict[str, Any] = Depends(current_login_user),
     service: WorkflowService = Depends(get_workflow_service),
 ) -> WorkflowRequestResponse:
     try:

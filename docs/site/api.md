@@ -7,6 +7,26 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 - 默认输出：`docs/site/openapi.json`
 - 静态发布包：`scripts/build-docs-site.sh dist/docs-site`
 
+## Wave 2B 会话、回放与报表
+
+以下路径均使用 `/api/v1` 前缀。新写入接口、票据签发、会话关闭、强制下线、审批决定与账号运维需要登录会话。API Key 不能执行这些操作。跨租户资源返回 404。组织受限时，按授权时的组织记录限制会话可见性，历史记录缺少组织快照时按所属用户的组织判断。
+
+| 请求 | 权限与行为 |
+| --- | --- |
+| GET `/sessions/{session_id}` | 本人或 `audit:read`、`sessions:manage`。返回发起人、资产、来源 IP、授权及录像编号。仅本人可见连接地址和图形租约编号。 |
+| GET `/admin/sessions/` | `audit:read` 或 `sessions:manage`。支持 status（online、history 或具体状态）、protocol、actor、subject_id、asset_id、q，分页用 limit/offset 或从 1 开始的 page/page_size，每页最多 200 条。无连接地址。 |
+| POST `/sessions/{session_id}/terminate` | `sessions:revoke` 或 `sessions:manage`。reason 去空白后 1 至 200 字。关闭会话与高危审计事件在同一事务提交。已关闭返回 409。 |
+| POST `/sessions/{session_id}/ws-ticket` | 本人且有 `sessions:connect`。返回 session_id、ws_ticket、expires_at、mode 和 simulation。30 秒内单次有效，受临时授权有效期限制。 |
+| POST `/sessions/graphical-token`、`/sessions/graphical/{lease_id}/ws-ticket` | 首次响应新增 session_id、ws_ticket，保留 lease_id 和 graphical_ticket。两个票据字段指向同一票据。换票仅适用于本人未过期、未使用的租约，并作废旧票。 |
+| POST `/session-sharing/sessions/{session_id}/admin-observe` | `sessions:manage`。签发一次性只读票据并记审计，仅收取脱敏字符命令事件。图形旁观尚未接入。 |
+| GET `/sessions/{session_id}/recordings`、`/session-recordings/{recording_id}` | 会话或录像所有者及有对应管理或审计权限的用户可查看。返回脱敏元数据，不暴露存储地址。 |
+| GET `/session-recordings/{recording_id}/cast` | 录像本人或具有 `session-recordings:read`、`sessions:manage`、`audit:read`。从同租户命令事件按时间生成 asciinema v2 流，媒体类型为 `application/x-asciicast`。头部 mode 为 commands，服务端不会打开用户提交的文件路径。 |
+| GET `/audits/events`、`/audits/events/export?format=csv` | `audit:read`。保留 event_type、category、severity，新增 session_id、actor（用户名或用户编号）、q、start_time、end_time、result 和 siem_delivery_status。建议传带时区的 ISO 时间，未指定时区按 UTC 处理。CSV 需登录，导出前记审计，公式前缀以单引号转义。 |
+| GET `/audits/reports/trends?days=30` | `audit:read`。1 至 90 个 UTC 日，返回 daily、top_actors、top_assets，排名按高危及严重事件数计算。 |
+| POST `/asset-permissions/batch` | `assets:write`。items 包含 1 至 200 个单条授权对象，每条增加 resource_type（asset 或 node）和 resource_id。仅支持 connect。返回 created、skipped 和 ids。同批相同主体、资源、账号、协议的重复条目只处理第一条。 |
+
+浏览器使用 `WS /sessions/{session_id}/terminal/ws?ticket=…`。支持 UTF-8 二进制输入和 JSON 帧。输入帧为 `{"type":"input","data":"…"}`，输出类型为 output。resize 带整数 cols、rows，ping 带整数 ts，pong 原样返回 ts。close 关闭传输，关闭会话使用本人 close 接口。关闭码 4401 表示票据无效，4403 表示禁止访问，4409 表示会话不可用，4410 表示管理员终止，4501 表示本实例没有对应通道。图形 WebSocket 使用 `/sessions/graphical/{lease_id}/ws?ticket=…` 的二进制 Guacamole 协议。两类通道均不接收查询字符串中的登录 JWT。
+
 ## Wave 2A 管理与连接接口
 
 | 请求 | 权限与行为 |

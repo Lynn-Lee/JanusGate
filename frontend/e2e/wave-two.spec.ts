@@ -86,7 +86,7 @@ test('home and filtered assets open the connection drawer without storing a tick
   await dialog(page).getByRole('button', { name: 'Start Session' }).click();
   await expect(dialog(page).getByText('Session Ready')).toBeVisible();
   await expect(dialog(page).getByText('ssh://example.test')).toBeVisible();
-  await expect(dialog(page).getByRole('button', { name: 'Open Web Terminal' })).toBeDisabled();
+  await expect(dialog(page).getByRole('button', { name: 'Open Web Terminal' })).toBeEnabled();
   const go = dialog(page).getByRole('button', { name: 'Go to My Sessions' });
   await go.hover();
   await go.evaluate(async el => { await Promise.all(el.getAnimations().map(a => a.finished)); });

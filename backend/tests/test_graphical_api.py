@@ -52,7 +52,7 @@ async def test_graphical_token_route_issues_scoped_ticket_without_secret(
     app.dependency_overrides[current_user] = lambda: {
         "id": "user-1",
         "tenant_id": "tenant-a",
-        "permissions": ["session:connect"],
+        "permissions": ["sessions:connect"],
     }
     app.dependency_overrides[get_session_gateway_service] = (
         lambda: FakeGraphicalAuthorizationService()
@@ -74,6 +74,8 @@ async def test_graphical_token_route_issues_scoped_ticket_without_secret(
         assert payload["protocol"] == "rdp"
         assert payload["lease_id"].startswith("glease_")
         assert payload["graphical_ticket"]
+        assert payload["ws_ticket"] == payload["graphical_ticket"]
+        assert payload["session_id"].startswith("graphical-")
         assert "password" not in response.text
         lease = await lease_service.get(payload["lease_id"], tenant_id="tenant-a")
         assert lease.status == "issued"
@@ -100,7 +102,7 @@ async def test_graphical_token_route_rejects_non_graphical_protocol(
     app.dependency_overrides[current_user] = lambda: {
         "id": "user-1",
         "tenant_id": "tenant-a",
-        "permissions": ["session:connect"],
+        "permissions": ["sessions:connect"],
     }
     app.dependency_overrides[get_session_gateway_service] = (
         lambda: FakeGraphicalAuthorizationService()
