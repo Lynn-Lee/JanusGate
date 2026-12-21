@@ -26,13 +26,20 @@
   display: grid;
   place-items: center;
 }
-.jg-center-panel {
+.jg-stage .jg-center-panel {
   max-width: min(460px, 94vw);
   padding: 24px;
-  background: var(--jg-bg-surface);
-  color: var(--jg-text-primary);
   border-radius: var(--jg-radius-md);
   overflow-wrap: anywhere;
+  background: var(--jg-term-chrome-bg);
+  color: var(--jg-term-fg);
+  border: 1px solid var(--jg-term-border);
+  box-shadow: var(--jg-shadow-lg);
+}
+.jg-stage .jg-center-panel .ant-btn-default {
+  background: var(--jg-term-hover);
+  border-color: var(--jg-term-secondary);
+  color: var(--jg-term-fg);
 }
 .jg-term-bar,
 .jg-term-tools,
@@ -112,7 +119,7 @@
 .jg-term-danger {
   color: var(--jg-term-danger);
 }
-.jg-term-tools button,
+.jg-term-tools > button:not(.ant-switch),
 .jg-term-tools a,
 .jg-term-search button,
 .jg-timeline button,
@@ -134,7 +141,7 @@
   cursor: default;
   opacity: 0.6;
 }
-.jg-stage :is(button, a):hover,
+.jg-stage :is(button:not(.ant-switch, .ant-btn), a):hover,
 .jg-timeline button:hover,
 .jg-stage [aria-pressed='true'] {
   background: var(--jg-term-hover);
@@ -177,9 +184,7 @@
   z-index: 30;
 }
 .jg-term-search input,
-.jg-timeline input,
-.jg-timeline select,
-.jg-playbar select {
+.jg-timeline > input {
   min-width: 0;
   flex: 1;
   border: 1px solid var(--jg-term-secondary);
@@ -247,8 +252,8 @@
   font-size: 14px;
 }
 .jg-timeline button,
-.jg-timeline select,
-.jg-timeline input {
+.jg-timeline > .ant-select,
+.jg-timeline > input {
   width: 100%;
   margin-bottom: 8px;
 }
@@ -283,8 +288,8 @@
   gap: 12px;
   flex-wrap: wrap;
 }
-.jg-playbar select {
-  flex: none;
+.jg-playbar .ant-select {
+  width: 76px;
 }
 .jg-scrub {
   position: relative;

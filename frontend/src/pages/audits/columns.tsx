@@ -53,7 +53,7 @@ const passwordModeLabels = new Map<string, TranslationKey>([
 ]);
 
 function unmapped(record: AuditEvent): string {
-  return record.event_type;
+  return record.event_type || '—';
 }
 
 function displayActor(record: AuditEvent, t: Translate): string {
@@ -70,14 +70,14 @@ function operateAction(record: AuditEvent, t: Translate): string {
 
 function operateResource(record: AuditEvent, t: Translate): string {
   const kind = resourceKindLabels.get(record.resource_type);
-  const name = record.metadata.resource_name;
+  const name = record.metadata?.resource_name;
   if (kind && typeof name === 'string' && name) return `${t(kind)} · ${name}`;
   return unmapped(record);
 }
 
 function operateSummary(record: AuditEvent, t: Translate): string {
   if (record.action !== 'asset.update' && record.action !== 'account.update') return '—';
-  const fields = record.metadata.changed_fields;
+  const fields = record.metadata?.changed_fields;
   if (!Array.isArray(fields)) return '—';
   const names = fields.filter((item): item is string => typeof item === 'string' && item.length > 0);
   if (!names.length) return '—';
@@ -86,8 +86,8 @@ function operateSummary(record: AuditEvent, t: Translate): string {
 
 function passwordAccount(record: AuditEvent, t: Translate): string {
   if (record.action === 'password.change') return t('console.audit.loginPassword');
-  const username = record.metadata.account_username;
-  const assetName = record.metadata.asset_name;
+  const username = record.metadata?.account_username;
+  const assetName = record.metadata?.asset_name;
   if (typeof username === 'string' && username && typeof assetName === 'string' && assetName) {
     return `${username} @ ${assetName}`;
   }
@@ -100,9 +100,9 @@ function passwordMode(record: AuditEvent, t: Translate): string {
 }
 
 export function resultCode(record: AuditEvent) {
-  const status = record.metadata.status;
+  const status = record.metadata?.status;
   if (record.event_type === 'auth.login.rate_limited') return 'rate_limited';
-  if (record.event_type.endsWith('.failed') || status === 'failed') return 'failed';
+  if (record.event_type?.endsWith('.failed') || status === 'failed') return 'failed';
   if (['auth.login.succeeded', 'auth.logout', 'auth.session.revoked'].includes(record.event_type)) return 'completed';
   return typeof status === 'string' ? status : '';
 }
@@ -117,11 +117,11 @@ export function resultLabel(record: AuditEvent) {
 }
 
 function jobTypeLabel(record: AuditEvent, t: Translate): string {
-  const jobType = record.metadata.job_type;
+  const jobType = record.metadata?.job_type;
   if (jobType === 'ansible.playbook') {
-    const name = typeof record.metadata.playbook_name === 'string' ? record.metadata.playbook_name : '';
+    const name = typeof record.metadata?.playbook_name === 'string' ? record.metadata?.playbook_name : '';
     const label = t('console.audit.playbook', { name });
-    return record.metadata.check_mode === true ? t('console.audit.dry', { label }) : label;
+    return record.metadata?.check_mode === true ? t('console.audit.dry', { label }) : label;
   }
   if (jobType === 'job.adhoc') return t('console.jobs.adhoc');
   return unmapped(record);
@@ -130,7 +130,7 @@ function jobTypeLabel(record: AuditEvent, t: Translate): string {
 export function newestFirst(items: AuditEvent[]): AuditEvent[] {
   return [...items].sort((left, right) => {
     if (left.sequence_number !== right.sequence_number) return right.sequence_number - left.sequence_number;
-    return right.created_at.localeCompare(left.created_at);
+    return (right.created_at || '').localeCompare(left.created_at || '');
   });
 }
 
@@ -157,7 +157,7 @@ const jobColumns = (t: Translate): ColumnsType<AuditEvent> => [
   {
     title: t('console.audit.targetCount'),
     render: (_value, record) =>
-      typeof record.metadata.target_count === 'number' ? String(record.metadata.target_count) : '-'
+      typeof record.metadata?.target_count === 'number' ? String(record.metadata?.target_count) : '-'
   },
   { title: t('console.audit.result'), render: (_value, record) => resultLabel(record) }
 ];
@@ -186,7 +186,7 @@ function activityEvent(record: AuditEvent, t: Translate): string {
   }
   if (record.event_type === 'auth.logout') return t('console.audit.signOut');
   if (record.event_type === 'auth.session.revoked') {
-    const operator = record.metadata.operator_username;
+    const operator = record.metadata?.operator_username;
     const name = typeof operator === 'string' && operator ? operator : displayActor(record, t);
     return t('console.audit.forced', { name });
   }
@@ -194,19 +194,19 @@ function activityEvent(record: AuditEvent, t: Translate): string {
 }
 
 function activityMethod(record: AuditEvent, t: Translate): string {
-  const method = record.metadata.method;
+  const method = record.metadata?.method;
   if (typeof method !== 'string' || !method) return '—';
   return loginSessionMethod(method, t);
 }
 
 function activityIp(record: AuditEvent): string {
-  const ip = record.metadata.ip;
+  const ip = record.metadata?.ip;
   return typeof ip === 'string' && ip ? ip : '—';
 }
 
 function activityUser(record: AuditEvent, t: Translate) {
   if (record.event_type === 'auth.login.rate_limited') {
-    const attempted = record.metadata.attempted_username;
+    const attempted = record.metadata?.attempted_username;
     if (typeof attempted !== 'string' || !attempted) return '—';
     return (
       <span>
@@ -216,7 +216,7 @@ function activityUser(record: AuditEvent, t: Translate) {
     );
   }
   if (record.event_type !== 'auth.login.failed') return displayActor(record, t);
-  const attempted = record.metadata.attempted_username;
+  const attempted = record.metadata?.attempted_username;
   const name = typeof attempted === 'string' && attempted ? attempted : displayActor(record, t);
   return (
     <span>

@@ -201,7 +201,7 @@ function installFetch(logs?: { operate: AuditEvent[]; password: AuditEvent[]; jo
         const q=searchParams.get('q')||'';
         return [e.actor_username,e.resource_id].join(' ').toLowerCase().includes(q)
           && (!searchParams.has('category')||e.category===searchParams.get('category'))
-          && (!searchParams.has('result')||(e.event_type.endsWith('.failed')?'failed':e.metadata.status)===searchParams.get('result'))
+          && (!searchParams.has('result')||(e.event_type.endsWith('.failed')?'failed':e.metadata?.status)===searchParams.get('result'))
           && (!searchParams.has('start_time')||e.created_at>=searchParams.get('start_time')!);
       }),searchParams));
       if (pathname === '/api/v1/audits/operate-logs') return Response.json(list(typed.operate, searchParams));

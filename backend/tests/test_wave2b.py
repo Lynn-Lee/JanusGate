@@ -23,7 +23,9 @@ from app.models.asset import Asset
 from app.models.asset_tree import AssetPermissionModel
 from app.models.session import SessionModel
 from app.models.session_recording import SessionCommandEvent, SessionRecording
+from app.models.session_sharing import SessionShare
 from app.models.user import User
+from app.services.session_observation import session_observation_broker
 
 BASE = "/api/v1"
 SESSION = BASE + "/sessions/s1"
@@ -204,6 +206,126 @@ async def test_batch_grant_atomic(client, audit_db):
         assert await db.scalar(select(AssetPermissionModel)) is None
     result = c.post(path, json={"items": [row, {**row, "subject_id": "2"}]})
     assert result.json()["created"] == 2
+    replay = c.post(path, json={"items": [row, {**row, "subject_id": "2"}]})
+    assert replay.json() == {"created": 0, "skipped": 2, "ids": []}
+    async with audit_db.begin() as db:
+        permissions = (await db.scalars(select(AssetPermissionModel))).all()
+        assert len(permissions) == 2
+        for permission in permissions:
+            permission.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    again = c.post(path, json={"items": [row, row, {**row, "protocol": "sftp"}]}).json()
+    assert (again["created"], again["skipped"]) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    "change,code",
+    [
+        ("revoke", 4409),
+        ("revoke_before_event", 4409),
+        ("expire", 4409),
+        ("leave", 4409),
+        ("close", 4409),
+        ("terminate", 4410),
+    ],
+)
+async def test_share_observer_is_disconnected(client, audit_db, change, code):
+    c, who = client
+    base = BASE + "/session-sharing"
+    share = c.post(base + "/sessions/s1/shares", json={"participant_user_id": 2}).json()
+    path = base + "/shares/" + share["share_id"]
+    who["id"] = 2
+    joined = c.post(path + "/join", json={"share_token": share["share_token"]}).json()
+    join = base + "/joins/" + joined["join_id"]
+    with c.websocket_connect(join + "/ws?share_token=" + share["share_token"]) as socket:
+        assert socket.receive_json()["type"] == "session.observation.ready"
+        event = {"type": "session.command", "session_id": "s1", "command": "status"}
+        c.portal.call(session_observation_broker.publish, "s1", event)
+        assert socket.receive_json() == event
+        who.update(id=1, permissions=["sessions:manage"])
+        if change == "expire":
+            async with audit_db.begin() as db:
+                row = await db.get(SessionShare, share["share_id"])
+                row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        elif change == "terminate":
+            assert c.post(SESSION + "/terminate", json={"reason": "Incident"}).status_code == 200
+        elif change == "close":
+            async with audit_db.begin() as db:
+                session = await db.get(SessionModel, "s1")
+                session.status = "closed"
+                session.closed_at = datetime.now(UTC)
+        elif change == "leave":
+            assert c.post(join + "/leave").status_code == 200
+        else:
+            assert c.post(path + "/revoke").status_code == 200
+            if change == "revoke_before_event":
+                c.portal.call(session_observation_broker.publish, "s1", event)
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == code
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/sessions/s1/terminal/ws?ticket=invalid",
+        "/sessions/graphical/lease/ws?ticket=invalid",
+        "/session-sharing/joins/test/ws?share_token=invalid",
+    ],
+)
+def test_ws_origin_rejected_before_accept(client, path):
+    c, _ = client
+    for origin in ("https://testserver.example", "null", "http://testserver:8081"):
+        with (
+            pytest.raises(WebSocketDisconnect) as closed,
+            c.websocket_connect(BASE + path, headers={"origin": origin}),
+        ):
+            pytest.fail("accepted a cross-origin WebSocket")
+        assert closed.value.code == 4403
+
+
+@pytest.mark.parametrize("origin", ["http://testserver", "https://console.example"])
+def test_ws_allows_same_host_or_configured_origin(client, monkeypatch, origin):
+    c, _ = client
+    monkeypatch.setattr(settings, "CORS_ORIGINS", ["https://console.example"])
+    ticket = c.post(SESSION + "/ws-ticket").json()["ws_ticket"]
+    with c.websocket_connect(
+        SESSION + "/terminal/ws?ticket=" + ticket, headers={"origin": origin}
+    ) as socket:
+        socket.send_json({"type": "ping", "ts": 1})
+        assert socket.receive_json()["type"] == "pong"
+        socket.send_json({"type": "close"})
+
+
+async def test_sql_command_search_limits_rows_but_preserves_total(client, audit_db):
+    c, who = client
+    who["permissions"] = ["audit:read"]
+    async with audit_db.begin() as db:
+        recording = SessionRecording(
+            tenant_id="t",
+            session_id="s1",
+            subject_id="1",
+            asset_id="11",
+            account_id="dev",
+            protocol="ssh",
+            storage_uri="memory://test",
+        )
+        db.add(recording)
+        await db.flush()
+        db.add_all(
+            SessionCommandEvent(
+                tenant_id="t",
+                session_id="s1",
+                recording_id=recording.id,
+                sequence=i,
+                command=f"status {i}",
+                output_excerpt="",
+            )
+            for i in range(201)
+        )
+    data = c.get(BASE + "/session-recordings/commands?query=status").json()
+    assert data["total"] == 201
+    assert len(data["items"]) == 200
+    assert data["items"][0]["command"] == "status 200"
 
 
 def test_admin_observation_is_read_only(client):
@@ -360,6 +482,10 @@ def test_bad_filter_and_paging(client):
     who["permissions"] = ["audit:read"]
     assert c.get(EVENTS + "?start_time=2026-01-02&end_time=2026-01-01").status_code == 422
     assert c.get(ADMIN + "?page=0").status_code == 422
+    assert c.get(ADMIN + "?page=10001").status_code == 422
+    assert c.get(ADMIN + "?offset=1000001").status_code == 422
+    assert c.get(ADMIN + "?page=10000&page_size=200").status_code == 422
+    assert c.get(ADMIN + "?page=10000&page_size=50").status_code == 200
     assert c.get(ADMIN + "?limit=1&offset=1").json()["items"][0]["id"] == "s1"
     assert c.get(ADMIN + "?status=history").json()["total"] == 0
     assert c.get(ADMIN + "?status=online").json()["total"] == 2

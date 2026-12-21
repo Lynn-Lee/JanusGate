@@ -24,7 +24,7 @@ from app.connectors.session_runtime import ConnectorRuntimeScheduler
 from app.connectors.ssh_channel import SshChannelError
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.deps import current_login_user
+from app.core.deps import current_login_user, require_ws_origin
 from app.graphical.lease import GraphicalSessionLeaseService
 from app.models.graphical import GraphicalSessionLease as Lease
 from app.models.session import SessionModel as Session
@@ -403,7 +403,7 @@ async def interact(
             await db.commit()
 
 
-@router.websocket("/sessions/{session_id}/terminal/ws")
+@router.websocket("/sessions/{session_id}/terminal/ws", dependencies=[Depends(require_ws_origin)])
 async def terminal(
     ws: WebSocket,
     session_id: str,

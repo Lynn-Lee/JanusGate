@@ -49,7 +49,7 @@ from app.connectors.asset_vault_resolver import AssetVaultSessionConnectionResol
 from app.connectors.session_runtime import build_production_session_resolver
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, get_db, get_read_db
-from app.core.deps import current_login_user, current_user
+from app.core.deps import current_login_user, current_user, require_ws_origin
 from app.core.redis import create_redis_client
 from app.graphical.failure_reason import (
     GRAPHICAL_LOG_ALLOWLIST,
@@ -432,7 +432,7 @@ async def issue_graphical_token(
     )
 
 
-@router.websocket("/graphical/{lease_id}/ws")
+@router.websocket("/graphical/{lease_id}/ws", dependencies=[Depends(require_ws_origin)])
 async def graphical_websocket(
     websocket: WebSocket,
     lease_id: str,

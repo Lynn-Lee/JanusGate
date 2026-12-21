@@ -7,7 +7,7 @@ export const protocols = ['ssh', 'k8s', 'rdp', 'vnc', 'mysql', 'postgresql'].map
 export const policies = ['manual', 'daily', 'weekly', 'monthly', 'quarterly'] as const;
 export function policy(value: string, t: Translate) {
   const key = policies.find((k) => k === value);
-  return key ? t(`console.accounts.${key}`) : value;
+  return key ? t(`console.accounts.${key}`) : value || '—';
 }
 export function credential(a: Account, t: Translate) {
   if (a.use_token_request) return 'TokenRequest';

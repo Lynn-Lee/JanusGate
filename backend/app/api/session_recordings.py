@@ -67,6 +67,7 @@ from app.tenancy.scope import actor_scope_from_user
 
 router = APIRouter(tags=["会话录制"])
 logger = logging.getLogger(__name__)
+COMMAND_SEARCH_LIMIT = 200
 
 
 def _graphical_http_status(code: str) -> int:
@@ -265,7 +266,9 @@ async def search_session_commands(
             timeout_seconds=settings.COMMAND_SEARCH_TIMEOUT_SECONDS,
         )
         try:
-            search_result = await backend.search(tenant_id=tenant_id, query=query, limit=200)
+            search_result = await backend.search(
+                tenant_id=tenant_id, query=query, limit=COMMAND_SEARCH_LIMIT
+            )
         except CommandSearchBackendError as exc:
             raise HTTPException(
                 status_code=503,
@@ -288,7 +291,7 @@ async def search_session_commands(
         return SessionCommandEventListResponse(items=items, total=search_result.total)
     dialect_name = db.get_bind().dialect.name
     result = await db.execute(
-        select(SessionCommandEvent)
+        select(SessionCommandEvent, func.count().over())
         .where(SessionCommandEvent.tenant_id == tenant_id)
         .where(
             SessionCommandEvent.recording_id.in_(
@@ -297,10 +300,11 @@ async def search_session_commands(
         )
         .where(_build_command_search_filter(query=query, dialect_name=dialect_name))
         .order_by(SessionCommandEvent.occurred_at.desc(), SessionCommandEvent.id.desc())
+        .limit(COMMAND_SEARCH_LIMIT)
     )
-    events = result.scalars().all()
-    items = [_command_response(event) for event in events]
-    return SessionCommandEventListResponse(items=items, total=len(items))
+    rows = result.all()
+    items = [_command_response(event) for event, _ in rows]
+    return SessionCommandEventListResponse(items=items, total=rows[0][1] if rows else 0)
 
 
 @router.get(

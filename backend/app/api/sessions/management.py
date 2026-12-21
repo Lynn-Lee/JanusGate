@@ -24,6 +24,7 @@ from app.models.user import User
 from app.rbac.permissions import require_any_permission_or_403
 
 router = APIRouter(tags=["sessions"])
+MAX_OFFSET = 1_000_000
 
 
 class Summary(BaseModel):
@@ -165,14 +166,16 @@ async def admin_sessions(
     asset_id: str = "",
     q: str = Query("", max_length=200),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    page: int | None = Query(None, ge=1),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    page: int | None = Query(None, ge=1, le=10_000),
     page_size: int | None = Query(None, ge=1, le=200),
 ) -> Page:
     require_any_permission_or_403(user, *READ)
     limit = page_size or limit
     if page is not None:
         offset = (page - 1) * limit
+        if offset > MAX_OFFSET:
+            raise HTTPException(422, "SESSION_OFFSET_TOO_LARGE")
     stmt = (
         select(Session, User.username, Asset.name, Asset.address)
         .outerjoin(

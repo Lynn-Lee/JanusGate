@@ -4,11 +4,11 @@ import type { ApiError } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { socketUrl, type WsTicket } from './transport';
 
+type SocketState = 'connecting' | 'connected' | 'retry' | 'offline' | 'terminated' | 'missing' | 'unauthorized';
+
 export function useTerminalSocket(id: string, observe: boolean, term: React.RefObject<Terminal | null>) {
   const { api } = useAuth();
-  const [state, setState] = useState<'connecting' | 'connected' | 'retry' | 'offline' | 'terminated' | 'missing'>(
-    'connecting'
-  );
+  const [state, setState] = useState<SocketState>('connecting');
   const [rtt, setRtt] = useState<number>();
   const [sim, setSim] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -34,7 +34,11 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
       window.clearInterval(pingTimer);
       setRtt(undefined);
       if (disposed) return;
-      if ([4401, 4403, 4409, 4410, 401, 403, 409].includes(code)) {
+      if ([4401, 4403, 401, 403].includes(code)) {
+        setState('unauthorized');
+        return;
+      }
+      if ([4409, 4410, 409].includes(code)) {
         if (code === 4410) setForced(true);
         setState('terminated');
         return;

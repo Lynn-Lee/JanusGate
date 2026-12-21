@@ -144,6 +144,8 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
       <div className="jg-stack-md">
         <Steps
           size="small"
+          className="jg-grant-steps"
+          labelPlacement={mobile ? 'horizontal' : 'vertical'}
           responsive={false}
           current={step}
           items={titles.map((title, i) => ({ title: mobile && step !== i ? '' : title }))}

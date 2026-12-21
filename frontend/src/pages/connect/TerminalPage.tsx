@@ -11,7 +11,7 @@ import {
   CloseOutlined
 } from '@ant-design/icons';
 import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import { openFittedTerminal } from './terminalFit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
@@ -34,7 +34,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
   const term = useRef<Terminal | null>(null);
-  const fit = useRef<FitAddon | null>(null);
+  const fit = useRef<ReturnType<typeof openFittedTerminal> | null>(null);
   const search = useRef<SearchAddon | null>(null);
   const [font, setFont] = useState(() => Math.max(12, Math.min(20, Number(localStorage.getItem(sizeKey)) || 14)));
   const [show, setShow] = useState(false);
@@ -56,23 +56,13 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       screenReaderMode: true
     });
     term.current = x;
-    const fitter = new FitAddon(),
-      finder = new SearchAddon();
-    fit.current = fitter;
+    const finder = new SearchAddon();
     search.current = finder;
-    x.loadAddon(fitter);
     x.loadAddon(finder);
     x.loadAddon(new WebLinksAddon());
-    x.open(el);
+    const fitted = openFittedTerminal(x, el);
+    fit.current = fitted;
     finder.onDidChangeResults((e) => setCount(e.resultIndex + 1 + ' / ' + e.resultCount));
-    let timer: number;
-    const resize = () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(() => fitter.fit(), 120);
-    };
-    const observer = new ResizeObserver(resize);
-    observer.observe(el);
-    window.addEventListener('resize', resize);
     const guard = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData('text/plain') ?? '';
       if (observe || /[\r\n]/.test(text) || risky.test(text)) {
@@ -99,12 +89,11 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
     const tick = setInterval(() => setTime(Date.now()), 1000);
     return () => {
       clearInterval(tick);
-      clearTimeout(timer);
-      observer.disconnect();
-      window.removeEventListener('resize', resize);
       el.removeEventListener('paste', guard, true);
-      x.dispose();
+      fit.current = null;
+      search.current = null;
       term.current = null;
+      fitted.dispose();
     };
   }, [observe]);
   const { state, sim, forced, rtt, attempt, seconds, retry, stop, requestId } = useTerminalSocket(
@@ -115,10 +104,10 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
   useEffect(() => {
     if (term.current) {
       term.current.options.fontSize = font;
-      fit.current?.fit();
+      fit.current?.resize();
       localStorage.setItem(sizeKey, String(font));
     }
-  }, [font]);
+  }, [font, observe]);
   useEffect(() => {
     if (term.current) term.current.options.disableStdin = observe || state !== 'connected';
   }, [observe, state]);
@@ -183,7 +172,9 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
             ? t(forced ? 'connect.state.terminatedByAdmin' : 'connect.state.terminated')
             : state === 'missing'
               ? t('connect.state.channelMissing')
-              : t('workspace.sessions.disconnected');
+              : state === 'unauthorized'
+                ? t('connect.state.unauthorized')
+                : t('workspace.sessions.disconnected');
   return (
     <main className="jg-stage">
       <header ref={bar} className="jg-term-bar">
@@ -204,7 +195,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
         </span>
         {state === 'connected' && !observe && (
           <span className="jg-rec" title={t('connect.chrome.commandMode')}>
-            REC
+            {t('connect.chrome.recording')}
           </span>
         )}
         <span
@@ -288,7 +279,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
           {tools(t('common.actions.dismiss'), <CloseOutlined />, hide)}
         </section>
       )}
-      {['offline', 'retry', 'missing'].includes(state) && (
+      {['offline', 'retry', 'missing', 'unauthorized'].includes(state) && (
         <div className="jg-shade jg-center">
           <div className="jg-center-panel jg-stack-md">
             {status}

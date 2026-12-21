@@ -23,9 +23,9 @@ export default function ConnectDispatcherPage() {
     reload
   } = useResource<SessionRecord>('/api/v1/sessions/' + encodeURIComponent(sessionId!));
   const observe = params.get('mode') === 'observe';
-  if (s && !error && active(s) && webProtocols.includes(s.protocol)) {
+  if (s && s.id === sessionId && !error && active(s) && webProtocols.includes(s.protocol)) {
     return ['rdp', 'vnc'].includes(s.protocol) ? (
-      <GraphicalLivePage session={s} observe={observe} />
+      <GraphicalLivePage key={s.id} session={s} observe={observe} />
     ) : (
       <TerminalPage session={s} observe={observe} />
     );

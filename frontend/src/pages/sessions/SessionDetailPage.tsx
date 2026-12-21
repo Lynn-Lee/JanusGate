@@ -18,7 +18,7 @@ export default function SessionDetailPage() {
   const { id } = useParams();
   const join = params.get('joinId');
   return join ? (
-    <Observation joinId={join} sid={id!} />
+    <Observation key={JSON.stringify([id, join])} joinId={join} sid={id!} />
   ) : (
     <Detail
       key={id}
@@ -137,7 +137,8 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
               {tab === 'sharing' ? (
                 <Sharing sid={sid} />
               ) : (
-                <>
+                <div className="jg-stack-md">
+                  {tab === 'commands' && <h3>{t('sessions.detail.commands')}</h3>}
                   {tab === 'commands' && (
                     <DataTable
                       rowKey="id"
@@ -173,6 +174,7 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
                       ]}
                     />
                   )}
+                  {tab === 'commands' && can('audit:read') && <h3>{t('sessions.detail.events')}</h3>}
                   {can('audit:read') && (
                     <DataTable
                       rowKey="id"
@@ -188,13 +190,13 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
                         ...(tab === 'files' ? (['direction', 'remote_path', 'size', 'sha256', 'status'] as const) : []).map(
                           (key) => ({
                             title: t(`sessions.detail.${key}`),
-                            render: (_: unknown, e: AuditListResponse['items'][number]) => String(e.metadata[key] ?? '—')
+                            render: (_: unknown, e: AuditListResponse['items'][number]) => String(e.metadata?.[key] ?? '—')
                           })
                         )
                       ]}
                     />
                   )}
-                </>
+                </div>
               )}
             </Card>
           </>

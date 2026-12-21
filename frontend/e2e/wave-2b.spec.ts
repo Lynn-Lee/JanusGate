@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { ADMIN_USER, installApiFixtures } from './fixtures';
 
 test.use({ locale: 'en-US' });
@@ -27,6 +27,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('terminal uses a ticket, measures RTT and guards paste', async ({ page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
   await page.route('**/sessions/s1/ws-ticket', (r) => r.fulfill({ json: { session_id: 's1', ws_ticket: 'opaque-one' } }));
   const input: string[] = [];
   await page.routeWebSocket(/terminal\/ws/, (socket) => {
@@ -53,15 +55,21 @@ test('terminal uses a ticket, measures RTT and guards paste', async ({ page }) =
   await page.getByRole('button', { name: 'Search terminal output' }).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  const rows = page.locator('.xterm-rows > div');
+  const initialRows = await rows.count();
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => rows.count()).toBeGreaterThan(initialRows);
   await fit(page);
   await page.screenshot({ path: test.info().outputPath('terminal-mobile.png') });
   expect(page.url()).not.toContain('opaque');
+  expect(errors).toEqual([]);
 });
 
 test('replay follows a command and switches to a bottom timeline', async ({ page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
   await page.route('**/session-recordings/1', (r) =>
-    r.fulfill({ json: { ...session, session_id: 's1', started_at: session.created_at } })
+    r.fulfill({ json: { ...session, asset_name: null, session_id: 's1', started_at: session.created_at } })
   );
   await page.route('**/session-recordings/1/commands', (r) =>
     r.fulfill({ json: { items: [{ command: 'whoami', occurred_at: '2026-12-19T00:00:03Z' }] } })
@@ -72,14 +80,104 @@ test('replay follows a command and switches to a bottom timeline', async ({ page
   await page.goto('/replay/1');
   await page.getByRole('button', { name: /whoami/ }).click();
   await expect(page.locator('.xterm-rows')).toContainText('whoami');
+  expect(errors).toEqual([]);
+  await expect(page.locator('.jg-term-name')).toHaveText('prod-01 · ops');
   await page.screenshot({ path: test.info().outputPath('replay.png') });
   await expect(page.getByRole('slider')).toHaveValue('3000');
-  await page.getByLabel('Playback speed').selectOption('2');
-  await page.getByLabel('Skip Idle').check();
+  await page.locator('.jg-playbar').getByText('1×', { exact: true }).click();
+  await page.locator('.ant-select-dropdown').getByText('2×', { exact: true }).click();
+  await expect(page.locator('.jg-playbar .ant-select-selection-item')).toHaveText('2×');
+  await page.getByRole('switch', { name: 'Skip Idle' }).click();
+  await expect(page.getByRole('switch', { name: 'Skip Idle' })).toBeChecked();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Event Timeline' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Event Timeline')).toHaveCount(1);
+  await expect(page.getByRole('dialog').getByRole('searchbox')).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: test.info().outputPath('replay-mobile.png'), animations: 'disabled' });
   await fit(page);
+  expect(errors).toEqual([]);
+});
+
+test('light theme keeps the offline panel on the terminal palette', async ({ page }) => {
+  await page.route('**/sessions/s1/ws-ticket', (r) => r.fulfill({ status: 403, json: {} }));
+  await page.goto('/connect/s1');
+  const panel = page.locator('.jg-center-panel');
+  await expect(panel).toContainText('Authorization expired or denied');
+  await expect(panel).toHaveCSS('background-color', 'rgb(17, 22, 34)');
+  await expect(panel).toHaveCSS('color', 'rgb(241, 245, 249)');
+});
+
+async function enableDarkTheme(page: Page) {
+  await page.getByRole('button', { name: 'Theme' }).click();
+  await page.getByText('Dark', { exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByText('Dark', { exact: true })).toBeHidden();
+}
+
+async function checkContrast(locator: Locator, background: number[]) {
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((v) => v / 255).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  await expect(locator).toBeVisible();
+  const b = luminance(background);
+  await expect.poll(async () => {
+    const text = await locator.evaluate((el) => getComputedStyle(el).color);
+    const a = luminance(text.match(/\d+/g)!.map(Number));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }).toBeGreaterThanOrEqual(4.5);
+}
+
+test('session details separate commands from events and meet AA contrast', async ({ page }) => {
+  await page.route('**/sessions/s1/recordings', (r) => r.fulfill({ json: [] }));
+  await page.route('**/session-recordings/1/commands', (r) => r.fulfill({ json: { items: [] } }));
+  await page.goto('/sessions/s1?space=console');
+  await expect(page.getByRole('heading', { name: 'Command History' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Related Security Events' })).toBeVisible();
+  const crumbs = page.locator('.jg-page-header .ant-breadcrumb');
+  await checkContrast(crumbs.locator('a'), [246, 248, 250]);
+  await checkContrast(crumbs.locator('.ant-breadcrumb-separator'), [246, 248, 250]);
+  await enableDarkTheme(page);
+  await checkContrast(page.locator('.jg-page-header .ant-btn-dangerous'), [18, 24, 36]);
+  await page.screenshot({ path: test.info().outputPath('session-dark.png'), animations: 'disabled', fullPage: true });
+});
+
+test('asset name and address have separate space on the sessions table', async ({ page }) => {
+  const asset_name = 'prod-database-01';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/v1/sessions/', (r) =>
+    r.fulfill({ json: { items: [{ ...session, asset_name, asset_address: '10.20.1.11' }], total: 1 } })
+  );
+  await page.goto('/workspace/sessions');
+  const name = page.getByText(asset_name, { exact: true });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(page.getByText('10.20.1.11')).toBeVisible();
+  const closedAt = await page.getByRole('columnheader', { name: 'Closed At' }).boundingBox();
+  const actions = await page.getByRole('columnheader', { name: 'Actions' }).boundingBox();
+  expect(closedAt!.x + closedAt!.width).toBeLessThanOrEqual(actions!.x + 1);
+  await expect(page.getByRole('button', { name: 'More actions' })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: test.info().outputPath('session-assets.png') });
+});
+
+test('audit and account drawers tolerate missing optional fields', async ({ page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await page.route('**/audits/events', (r) => r.fulfill({
+    json: { items: [{ id: 'event-1', event_type: 'session.open', metadata: null }], total: 1 }
+  }));
+  await page.route('**/accounts/', (r) => r.fulfill({
+    json: { items: [{ id: 9, username: 'legacy-user', asset_id: 101 }], total: 1 }
+  }));
+  await page.goto('/console/audits');
+  await page.getByRole('button', { name: 'View Details' }).click();
+  await expect(page.getByRole('dialog')).toContainText('event-1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/console/accounts');
+  await page.getByRole('button', { name: 'legacy-user' }).click();
+  await expect(page.getByRole('dialog')).toContainText('— · —');
+  expect(errors).toEqual([]);
 });
 
 test('my requests retains the draft when submit fails', async ({ page }) => {
@@ -108,10 +206,15 @@ test('my requests retains the draft when submit fails', async ({ page }) => {
 });
 
 test('audit log loads only the selected tab and opens real report metrics', async ({ page }) => {
+  await page.route('**/audits/reports/summary', (r) => r.fulfill({
+    json: { total: 465, high_or_critical_total: 98, by_severity: { high: 98, low: 367 }, by_category: { session: 465 } }
+  }));
   await page.route('**/audits/reports/trends*', (r) =>
     r.fulfill({
       json: {
-        daily: [{ date: '2026-12-19', total: 15, high_critical: 3 }],
+        daily: Array.from({ length: 30 }, (_, i) => ({
+          date: '2026-11-' + String(i + 1).padStart(2, '0'), total: i + 1, high_critical: Math.floor(i / 4)
+        })),
         top_assets: [],
         top_actors: [{ id: 'operator-42', total: 3 }]
       }
@@ -124,8 +227,16 @@ test('audit log loads only the selected tab and opens real report metrics', asyn
   await page.goto('/console/audits');
   await expect(page.getByText('No matching audit events')).toBeVisible();
   expect(hits).toEqual(['/api/v1/audits/events']);
+  await enableDarkTheme(page);
   await page.getByRole('button', { name: 'Compliance Reports' }).click();
   await expect(page.getByText(/operator-42/)).toBeVisible();
+  await expect(page.locator('.jg-trend > *')).toHaveCount(30);
+  await expect(page.getByRole('progressbar', { name: 'operator-42' })).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: 'high' }).locator('.ant-progress-inner'))
+    .toHaveCSS('background-color', 'rgb(36, 48, 69)');
+  await page.locator('.jg-trend > *').last().hover();
+  await expect(page.getByRole('tooltip')).toContainText('2026-11-30');
+  await page.screenshot({ path: test.info().outputPath('reports-dark.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await fit(page);
 });
@@ -149,6 +260,10 @@ test('wizard reviews the subject and scope before a single batch write', async (
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled();
+  const title = dialog.getByText('Protocol & Schedule', { exact: true });
+  await expect(title).toBeVisible();
+  expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('wizard.png'), animations: 'disabled' });
   await dialog.getByRole('combobox').click();
   await page.getByText('alex', { exact: true }).last().click();
   await page.keyboard.press('Escape');
@@ -165,7 +280,6 @@ test('wizard reviews the subject and scope before a single batch write', async (
 for (const width of [1440, 1024, 390])
   test('business pages fit ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.emulateMedia({ colorScheme: width !== 1024 ? 'dark' : 'light' });
     for (const path of [
       '/workspace/sessions',
       '/console/sessions',
@@ -175,6 +289,7 @@ for (const width of [1440, 1024, 390])
     ]) {
       await page.goto(path);
       await expect(page.locator('main h1')).toBeVisible();
+      if (width !== 1024 && path === '/workspace/sessions') await enableDarkTheme(page);
       await fit(page);
     }
   });
@@ -183,9 +298,13 @@ test('graphical gateway negotiates binary parameters, clipboard and key combos',
   await page.route('**/sessions/g1', (r) =>
     r.fulfill({ json: { ...session, id: 'g1', protocol: 'rdp', status: 'issued' } })
   );
-  await page.route('**/sessions/g1/ws-ticket', (r) => r.fulfill({ json: { lease_id: 'lease', ws_ticket: 'once' } }));
+  let tickets = 0;
+  await page.route('**/sessions/g1/ws-ticket', (r) => r.fulfill({ json: { lease_id: 'lease', ws_ticket: 'once' + ++tickets } }));
   const frames: string[] = [];
+  let disconnect: () => void;
   await page.routeWebSocket(/graphical\/lease\/ws/, (socket) => {
+    expect(new URL(socket.url()).searchParams.get('ticket')).toBe('once' + tickets);
+    disconnect = () => void socket.close({ code: 1011 });
     socket.onMessage((data) => {
       const text = data.toString();
       frames.push(text);
@@ -204,5 +323,35 @@ test('graphical gateway negotiates binary parameters, clipboard and key combos',
   await page.locator('textarea').fill('test');
   await page.getByRole('button', { name: 'Send to Remote' }).click();
   await expect.poll(() => frames.some((f) => f.startsWith('9.clipboard'))).toBe(true);
+  disconnect!();
+  await page.getByRole('alert').getByRole('button', { name: 'Reconnect' }).click();
+  await expect.poll(() => frames.filter((f) => f === '7.connect;')).toHaveLength(2);
+  await expect(page.getByText('REC')).toBeVisible();
+  expect(tickets).toBe(2);
+  frames.length = 0;
+  await page.locator('.jg-graphical > div').focus();
+  await page.keyboard.press('a');
+  await expect.poll(() => frames.filter((f) => f.startsWith('3.key'))).toHaveLength(2);
   expect(page.url()).not.toContain('once');
+});
+
+test('graphical retry reauthorizes a consumed lease and stops after administrator termination', async ({ page }) => {
+  const target = { asset_id: '101', account_id: 'ops', protocol: 'rdp', jit_grant_id: 'grant-1' };
+  await page.route(/\/sessions\/g[12]$/, (r) =>
+    r.fulfill({ json: { ...session, ...target, id: r.request().url().split('/').pop(), status: 'issued' } })
+  );
+  await page.route('**/sessions/g1/ws-ticket', (r) => r.fulfill({ status: 409, json: { detail: 'GRAPHICAL_LEASE_UNAVAILABLE' } }));
+  await page.route('**/sessions/graphical-token', (r) => {
+    expect(r.request().postDataJSON()).toEqual(target);
+    return r.fulfill({ json: { session_id: 'g2' } });
+  });
+  await page.route('**/sessions/g2/ws-ticket', (r) => r.fulfill({ json: { lease_id: 'next', ws_ticket: 'fresh' } }));
+  await page.routeWebSocket(/graphical\/next\/ws/, (socket) => {
+    socket.onMessage(() => void socket.close({ code: 4410 }));
+  });
+  await page.goto('/connect/g1');
+  await page.getByRole('alert').getByRole('button', { name: 'Reconnect' }).click();
+  await expect(page).toHaveURL(/\/connect\/g2$/);
+  await expect(page.getByRole('alert')).toContainText('Session terminated by an administrator');
+  await expect(page.getByRole('button', { name: 'Reconnect' })).toHaveCount(0);
 });

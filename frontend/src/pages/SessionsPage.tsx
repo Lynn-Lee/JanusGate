@@ -93,7 +93,7 @@ export function SessionsPage() {
     return <RowActions actions={list} />;
   }
   return (
-    <div className="jg-page jg-w2b">
+    <div className="jg-page jg-w2b jg-sessions">
       <PageHeader
         title={t(monitor ? 'nav.menu.monitor' : 'nav.menu.sessions')}
         subtitle={t('workspace.sessions.subtitle')}
@@ -126,7 +126,7 @@ export function SessionsPage() {
         {...tableState(source)}
         dataSource={filtered}
         rowKey="id"
-        scroll={{ x: monitor ? 1260 : 1080 }}
+        scroll={{ x: mobile ? 'max-content' : monitor ? 1280 : 1152 }}
         search={{
           value: q,
           onChange: (v) => {
@@ -189,7 +189,7 @@ export function SessionsPage() {
         columns={[
           {
             title: t('console.audit.session'),
-            width: 150,
+            width: 134,
             render: (_, s) => (
               <EntityRef
                 kind="session"
@@ -206,21 +206,26 @@ export function SessionsPage() {
           },
           {
             title: t('common.table.asset'),
-            width: 175,
-            render: (_, s) => <EntityRef kind="asset" id={s.asset_id} name={s.asset_name} meta={s.asset_address} />
+            width: 210,
+            render: (_, s) => (
+              <>
+                <EntityRef kind="asset" id={s.asset_id} name={s.asset_name} />
+                {s.asset_address && <div className="jg-mono jg-session-address">{s.asset_address}</div>}
+              </>
+            )
           },
-          { title: t('common.table.account'), hidden: mobile, ellipsis: true, width: 120, dataIndex: 'account_id' },
-          { title: t('common.table.protocol'), width: 100, render: (_, s) => s.protocol.toUpperCase() },
+          { title: t('common.table.account'), hidden: mobile, ellipsis: true, width: 90, dataIndex: 'account_id' },
+          { title: t('common.table.protocol'), width: 105, render: (_, s) => s.protocol.toUpperCase() },
           {
             title: t('common.table.status'),
-            width: 120,
+            width: 95,
             render: (_, s) => <StatusBadge domain="session" status={s.status} pulse={s.status === 'active'} />
           },
           { title: t('console.audit.ip'), hidden: !monitor || mobile, width: 135, dataIndex: 'client_ip' },
           {
             title: t('common.table.startedAt'),
             hidden: mobile,
-            width: 178,
+            width: 156,
             render: (_, s) => (
               <>
                 <TimeText value={s.created_at} />
@@ -233,10 +238,16 @@ export function SessionsPage() {
           {
             title: t('workspace.sessions.closedAt'),
             hidden: monitor || mobile,
-            width: 178,
+            width: 156,
             render: (_, s) => <TimeText value={s.closed_at} />
           },
-          { title: t('common.table.action'), fixed: mobile ? false : 'right', width: 245, render: (_, s) => actions(s) }
+          {
+            title: t('common.table.action'),
+            className: 'jg-session-actions',
+            fixed: mobile ? false : 'right',
+            width: monitor ? 225 : 206,
+            render: (_, s) => actions(s)
+          }
         ]}
       />
       {sharing !== undefined && <ShareDialog sessionId={sharing} close={() => setSharing(undefined)} />}

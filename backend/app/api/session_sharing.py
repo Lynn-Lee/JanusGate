@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
@@ -39,7 +40,7 @@ from app.api.session_sharing_schemas import (
 )
 from app.api.sessions.access import visible
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_login_user, current_user
+from app.core.deps import current_login_user, current_user, require_ws_origin
 from app.models.session import SessionModel
 from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.user import User
@@ -368,7 +369,7 @@ async def leave_shared_session(
     return _join_response(join)
 
 
-@router.websocket("/joins/{join_id}/ws")
+@router.websocket("/joins/{join_id}/ws", dependencies=[Depends(require_ws_origin)])
 async def observe_shared_session(
     websocket: WebSocket,
     join_id: str,
@@ -397,23 +398,60 @@ async def observe_shared_session(
         await websocket.close(code=4403)
         return
     session = await _load_session(db, session_id=join.session_id, tenant_id=join.tenant_id)
-    if session.status != "active":
+    if session.status != "active" or session.closed_at:
         await websocket.close(code=4409)
         return
 
+    # Release the handshake transaction. Read the primary to avoid replica lag on revocation.
+    check = (
+        select(
+            SessionModel.status,
+            SessionModel.closed_at,
+            SessionModel.failure_reason,
+            SessionShare.expires_at,
+        )
+        .join(SessionShare, SessionShare.session_id == SessionModel.id)
+        .join(SessionJoinRecord, SessionJoinRecord.share_id == SessionShare.id)
+        .where(
+            SessionModel.id == join.session_id,
+            SessionModel.tenant_id == join.tenant_id,
+            SessionShare.tenant_id == join.tenant_id,
+            SessionShare.id == share.id,
+            SessionShare.status == "active",
+            SessionJoinRecord.id == join_id,
+            SessionJoinRecord.tenant_id == join.tenant_id,
+            SessionJoinRecord.session_id == join.session_id,
+            SessionJoinRecord.status == "active",
+        )
+    )
+    await db.close()
     await websocket.accept()
     subscription = await session_observation_broker.subscribe(join.session_id)
     try:
         await websocket.send_json(
             {"type": "session.observation.ready", "session_id": join.session_id, "join_id": join.id}
         )
+        heartbeat = monotonic() + 30
         while True:
             try:
-                event = await subscription.receive(timeout=30.0)
+                event = await subscription.receive(timeout=1.0)
             except TimeoutError:
-                await websocket.send_json({"type": "session.observation.keepalive"})
+                event = None
+            async with AsyncSession(bind=db.bind) as monitor:
+                row = (await monitor.execute(check)).one_or_none()
+            if (
+                not row
+                or row.status != "active"
+                or row.closed_at
+                or _utc(row.expires_at) <= datetime.now(UTC)
+            ):
+                forced = row and row.failure_reason == "ADMIN_TERMINATED"
+                await websocket.close(code=4410 if forced else 4409)
+                return
+            if event is None and monotonic() < heartbeat:
                 continue
-            await websocket.send_json(event)
+            await websocket.send_json(event or {"type": "session.observation.keepalive"})
+            heartbeat = monotonic() + 30
     except WebSocketDisconnect:
         return
     finally:

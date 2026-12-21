@@ -235,13 +235,13 @@ Wave 2A 已包含在本轮 `dev` 基线 `c9ef26e2d`，部署状态未核实。
 
 ### 3.12 UI Wave 2B（2026-12-20）
 
-对齐 `dev` `c9ef26e2d`。本地工作区变更，未提交、未合入、未部署。后端回归见 `backend/tests/test_wave2b.py`，浏览器契约验收见 `frontend/e2e/wave-2b.spec.ts`，预览端口 8417。
+对齐 `dev` `c9ef26e2d`。PR #83 基线 `0427038ad`，双评审修复在本地工作区，未提交、未合入、未部署。回归见 `backend/tests/test_wave2b.py`、`frontend/src/pages/wave2b.test.tsx` 和 `frontend/e2e/wave-2b.spec.ts`，浏览器预览端口 8417。
 
 | 任务 | 状态 | 代码和验证范围 | 未做或未验收 |
 | --- | --- | --- | --- |
-| UI-W2B 会话与终端 | 部分实现 | `api/sessions/management.py`、`terminal.py`、`pages/connect`、`pages/sessions`。登录换票、终端按行执行、图形网关、记录、详情、租户分页、强制终止、字符命令只读旁观 | 不支持原始 PTY 全屏程序和图形免邀请旁观。真实 SSH、K8s、RDP、VNC、多副本路由未现场验收。 |
-| UI-W2B 回放与审计 | 部分实现 | `api/session_recordings.py`、`api/audits/filters.py`、`pages/replay`、`pages/audits`。命令级 cast、图形回放、服务端筛选、按日趋势、CSV 和合规 JSON | 未实现原始逐帧终端录屏。真实大规模录像与外部归档未验收。 |
-| UI-W2B 工单、账号与授权 | 代码与测试已落地，现场未验收 | `pages/workflow`、`pages/accounts`、`assets/GrantWizardDrawer.tsx`、`api/asset_tree.py`。审批和撤回、凭据引用保护、批量授权事务与审计 | 账号任务仅展示可通过任务编号关联的记录。真实目录、网关和凭据轮换未现场验收。 |
+| UI-W2B 会话与终端 | 部分实现 | `api/sessions/management.py`、`terminal.py`、`api/session_sharing.py`、`pages/connect`、`pages/sessions`。登录换票、终端按行执行与安全缩放、图形重连、会话列表与详情、分页上限、强制终止、WS 来源校验和分享旁观在线复核 | 终端防重复连接限单进程，票据仍走查询参数。未支持原始 PTY 全屏程序和图形免邀请旁观。真实 SSH、K8s、RDP、VNC、多副本路由未现场验收。 |
+| UI-W2B 回放与审计 | 部分实现 | `api/session_recordings.py`、`api/audits/filters.py`、`pages/replay`、`pages/audits`。命令级 cast、图形回放、资产名回填、移动时间轴、命令搜索上限、审计空值兼容、按日趋势、CSV 和合规 JSON | 未实现原始逐帧终端录屏与大录像分段加载。真实大规模录像与外部归档未验收。 |
+| UI-W2B 工单、账号与授权 | 代码与测试已落地，现场未验收 | `pages/workflow`、`pages/accounts`、`assets/GrantWizardDrawer.tsx`、`api/asset_tree.py`。审批和撤回、凭据引用保护、账号空值兼容、双语授权步骤、批量授权事务、有效授权去重与审计 | 账号任务仅展示可通过任务编号关联的记录。真实目录、网关和凭据轮换未现场验收。 |
 
 ## 4. 还没做的工作
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Guacamole from 'guacamole-common-js';
 import { Button, Drawer, Dropdown, Input } from 'antd';
 import {
@@ -37,6 +38,14 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
     [hidden, setHidden] = useState(false);
   const [error, setError] = useState<Partial<ApiError> | null>(null),
     [ready, setReady] = useState(false);
+  const navigate = useNavigate();
+  const [attempt, setAttempt] = useState(0);
+  const terminated = error?.status === 4410;
+  const reconnect = () => {
+    setClip(false);
+    setText('');
+    setAttempt((n) => n + 1);
+  };
   const stage = useRef<HTMLDivElement>(null);
   const client = useRef<Guacamole.Client | null>(null),
     nativeMode = useRef(false);
@@ -68,31 +77,50 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
   }, [native]);
   useEffect(() => {
     const host = stage.current!;
+    setReady(false);
+    setError(null);
     let disposed = false,
       timer: number,
       observer: ResizeObserver | undefined,
       keyboard: Guacamole.Keyboard | undefined;
-    const fail = () => {
+    const fail = (status?: number) => {
       if (!disposed) {
         setReady(false);
-        setError(new Error());
+        setError({ status });
         client.current?.disconnect();
       }
     };
     async function load() {
       if (observe) throw new Error('GRAPHICAL_OBSERVATION_UNAVAILABLE');
-      const ticket = await api.post<WsTicket>('/api/v1/sessions/' + encodeURIComponent(s.id) + '/ws-ticket');
+      let ticket: WsTicket;
+      try {
+        ticket = await api.post<WsTicket>('/api/v1/sessions/' + encodeURIComponent(s.id) + '/ws-ticket');
+      } catch (e) {
+        if (disposed || !attempt || (e as ApiError).status !== 409 || !s.jit_grant_id) throw e;
+        // A consumed graphical lease cannot be reissued. Reauthorize a new session on manual retry.
+        const { asset_id, account_id, protocol, jit_grant_id } = s;
+        const next = await api.post<{ session_id: string }>('/api/v1/sessions/graphical-token', {
+          asset_id, account_id, protocol, jit_grant_id
+        });
+        if (!disposed) navigate('/connect/' + encodeURIComponent(next.session_id), { replace: true });
+        return;
+      }
       if (disposed) return;
       const url = socketUrl('/api/v1/sessions/graphical/' + encodeURIComponent(ticket.lease_id!) + '/ws', ticket.ws_ticket);
-      const tunnel = gatewayTunnel(url, s.protocol, host, () => setReady(true), fail);
+      const tunnel = gatewayTunnel(url, s.protocol, host, () => {
+        if (!disposed) setReady(true);
+      }, fail);
       const remote = new Guacamole.Client(tunnel);
       client.current = remote;
-      remote.onerror = tunnel.onerror = fail;
+      remote.onerror = tunnel.onerror = () => fail();
       const display = remote.getDisplay();
       const el = display.getElement();
       host.replaceChildren(el);
-      display.onresize = () => fitDisplay(display, host, nativeMode.current);
+      display.onresize = () => {
+        if (!disposed) fitDisplay(display, host, nativeMode.current);
+      };
       observer = new ResizeObserver(() => {
+        if (disposed) return;
         fitDisplay(display, host, nativeMode.current);
         clearTimeout(timer);
         timer = window.setTimeout(() => {
@@ -101,7 +129,8 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       });
       observer.observe(host);
       if (!observe) {
-        keyboard = new Guacamole.Keyboard(host);
+        el.tabIndex = 0;
+        keyboard = new Guacamole.Keyboard(el);
         keyboard.onkeydown = (key) => {
           remote.sendKeyEvent(1, key);
           return false;
@@ -109,7 +138,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         keyboard.onkeyup = (key) => remote.sendKeyEvent(0, key);
         const mouse = new Guacamole.Mouse(el);
         mouse.onEach(['mousedown', 'mousemove', 'mouseup'], (e) => {
-          host.focus();
+          el.focus();
           remote.sendMouseState((e as Guacamole.Mouse.Event).state, true);
         });
         remote.onclipboard = (stream, type) => {
@@ -119,11 +148,13 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
           reader.ontext = (chunk) => {
             value = (value + chunk).slice(0, 65536);
           };
-          reader.onend = () => setText(value);
+          reader.onend = () => {
+            if (!disposed) setText(value);
+          };
         };
       }
       remote.connect();
-      host.focus();
+      el.focus();
     }
     void load().catch((e) => {
       if (!disposed) setError(e);
@@ -132,11 +163,15 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       disposed = true;
       clearTimeout(timer);
       observer?.disconnect();
-      keyboard?.reset();
+      if (keyboard) {
+        keyboard.reset();
+        keyboard.onkeydown = keyboard.onkeyup = null;
+      }
       client.current?.disconnect();
+      client.current = null;
       host.replaceChildren();
     };
-  }, [s.id, s.protocol, api, observe]);
+  }, [s, api, observe, attempt, navigate]);
   const sendClipboard = () => {
     if (!client.current || observe) return;
     const writer = new Guacamole.StringWriter(client.current.createClipboardStream('text/plain'));
@@ -165,7 +200,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
   return (
     <main className="jg-stage">
       {observe && <div className="jg-observe">{t('connect.graphical.readonlyBanner')}</div>}
-      <div className="jg-graphical" data-native={native} ref={stage} tabIndex={0} />
+      <div className="jg-graphical" data-native={native} ref={stage} />
       <div
         className="jg-pill jg-term-tools"
         data-hidden={hidden}
@@ -175,7 +210,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         <strong className="jg-term-name">
           {s.asset_name || s.asset_id} · {s.protocol.toUpperCase()}
         </strong>
-        {ready && <span className="jg-rec">REC</span>}
+        {ready && <span className="jg-rec" title={t('connect.chrome.recordingTip')}>{t('connect.chrome.recording')}</span>}
         {!observe && (
           <>
             <button aria-label={t('connect.graphical.clipboard')} onClick={() => setClip(true)}>
@@ -203,9 +238,11 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         <button aria-label={t('connect.graphical.pin')} aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
           <PushpinOutlined />
         </button>
-        <a href="/workspace/assets" aria-label={t('connect.chrome.reconnect')}>
-          <ReloadOutlined />
-        </a>
+        {!observe && !error && (
+          <button aria-label={t('connect.chrome.reconnect')} disabled={!ready} onClick={reconnect}>
+            <ReloadOutlined />
+          </button>
+        )}
         <button aria-label={t('connect.chrome.disconnect')} onClick={() => void disconnect()}>
           <PoweroffOutlined className="jg-term-danger" />
         </button>
@@ -213,8 +250,9 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       {error && (
         <div className="jg-shade jg-center">
           <section className="jg-center-panel jg-stack-md" role="alert">
-            {t(observe ? 'connect.graphical.unavailable' : 'connect.chrome.unavailable')}
+            {t(observe ? 'connect.graphical.unavailable' : terminated ? 'connect.state.terminatedByAdmin' : 'connect.chrome.unavailable')}
             {error.requestId && <RequestId value={error.requestId} />}
+            {!observe && !terminated && <Button onClick={reconnect}>{t('connect.chrome.reconnect')}</Button>}
             <Button href="/workspace/assets">{t('nav.menu.assets')}</Button>
           </section>
         </div>

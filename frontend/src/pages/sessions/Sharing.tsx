@@ -93,17 +93,22 @@ export function Observation({ joinId, sid }: { joinId: string; sid: string }) {
     navigate = useNavigate(),
     msg = useApiMessage();
   const [events, setEvents] = useState<SessionObservationEvent[]>([]);
-  const [status, setStatus] = useState('connecting');
-  const [entry] = useState(() => invitation);
+  const [status, setStatus] = useState('');
+  const [draft, setDraft] = useState('');
+  const [token, setToken] = useState(() =>
+    invitation?.join.join_id === joinId && invitation.join.session_id === sid ? invitation.token : ''
+  );
+  const path = base + 'joins/' + encodeURIComponent(joinId);
   useEffect(() => {
     invitation = undefined;
-    if (!entry || entry.join.join_id !== joinId || entry.join.session_id !== sid) {
-      setStatus('failed');
-      return;
-    }
-    const socket = new WebSocket(socketUrl(base + 'joins/' + joinId + '/ws', entry.token, 'share_token'));
+    if (!token) return;
+    setStatus('connecting');
+    const socket = new WebSocket(socketUrl(path + '/ws', token, 'share_token'));
     socket.onopen = () => setStatus('active');
-    socket.onclose = () => setStatus('closed');
+    socket.onclose = (e) => {
+      setStatus([4409, 4410].includes(e.code) ? 'closed' : 'failed');
+      setToken('');
+    };
     socket.onmessage = (e) => {
       try {
         const event = JSON.parse(e.data);
@@ -112,17 +117,42 @@ export function Observation({ joinId, sid }: { joinId: string; sid: string }) {
         setStatus('failed');
       }
     };
-    return () => socket.close();
-  }, [entry, joinId, sid]);
+    return () => {
+      socket.onopen = socket.onmessage = socket.onclose = null;
+      socket.close();
+    };
+  }, [path, token]);
   return (
     <div className="jg-page">
-      <Alert type="info" message={t('workspace.sessions.waiting')} />
-      <StatusBadge domain="session" status={status} />
+      {token && <Alert type="info" message={t('workspace.sessions.waiting')} />}
+      {status && <StatusBadge domain="session" status={status} />}
+      {!token && status !== 'closed' && (
+        <Form
+          layout="inline"
+          onFinish={() => {
+            setToken(draft.trim());
+            setDraft('');
+          }}
+        >
+          <Form.Item label={t('workspace.sessions.token')}>
+            <Input.Password
+              aria-label={t('workspace.sessions.token')}
+              autoComplete="off"
+              value={draft}
+              maxLength={512}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+          </Form.Item>
+          <Button type="primary" htmlType="submit" disabled={!draft.trim()}>
+            {t('workspace.sessions.join')}
+          </Button>
+        </Form>
+      )}
       <pre className="jg-preview">{events.map((e) => e.command + '\n' + e.output_excerpt).join('\n')}</pre>
       <Button
         onClick={() =>
           void api
-            .post(base + 'joins/' + joinId + '/leave')
+            .post(path + '/leave')
             .then(() => navigate('/workspace/sessions'))
             .catch(msg.error)
         }

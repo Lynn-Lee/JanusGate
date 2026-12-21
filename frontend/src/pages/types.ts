@@ -265,7 +265,7 @@ export type AuditEvent = {
   session_id: string | null;
   severity: string;
   message: string | null;
-  metadata: Record<string, unknown>;
+  metadata?: Record<string, unknown> | null;
   sequence_number: number;
   created_at: string;
 };

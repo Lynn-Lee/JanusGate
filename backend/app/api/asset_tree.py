@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import String, cast
+from sqlalchemy import String, cast, or_, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.asset_tree_schemas import (
@@ -707,35 +707,50 @@ async def grant_batch(
     _require_assets_permission(user, "assets:write")
     scope = actor_scope_from_user(user)
     ids = []
-    seen = set()
-    for item in data.items:
-        expiry = _as_utc(item.expires_at)
-        if item.action != "connect" or (expiry and expiry <= datetime.now(UTC)):
-            raise HTTPException(422, "INVALID_GRANT")
-        key = (
-            item.subject_type,
-            item.subject_id,
-            item.resource_type,
-            item.resource_id,
-            item.account_id,
-            item.protocol,
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        if item.subject_type == "user":
+    # Lock subjects in a stable order before checking grants, including first-time grants.
+    subjects = {(item.subject_type, item.subject_id) for item in data.items}
+    for kind, subject_id in sorted(subjects):
+        if kind == "user":
             if not await db.scalar(
-                scoped_select(User, scope).where(
-                    cast(User.id, String) == item.subject_id, User.is_active.is_(True)
-                )
+                scoped_select(User, scope)
+                .where(cast(User.id, String) == subject_id, User.is_active.is_(True))
+                .with_for_update()
             ):
                 _not_found("USER_NOT_FOUND")
         elif not await db.scalar(
-            scoped_select(UserGroupModel, scope).where(
-                UserGroupModel.id == item.subject_id, UserGroupModel.enabled.is_(True)
-            )
+            scoped_select(UserGroupModel, scope)
+            .where(UserGroupModel.id == subject_id, UserGroupModel.enabled.is_(True))
+            .with_for_update()
         ):
             _not_found("USER_GROUP_NOT_FOUND")
+    permission = AssetPermissionModel
+    fields = (
+        permission.subject_type,
+        permission.subject_id,
+        permission.resource_type,
+        permission.resource_id,
+        permission.account_id,
+        permission.protocol,
+    )
+    keys = [
+        (i.subject_type, i.subject_id, i.resource_type, i.resource_id, i.account_id, i.protocol)
+        for i in data.items
+    ]
+    existing = await db.execute(
+        scoped_select(permission, scope)
+        .with_only_columns(*fields)
+        .where(
+            permission.action == "connect",
+            or_(permission.expires_at.is_(None), permission.expires_at > datetime.now(UTC)),
+            tuple_(*fields).in_(keys),
+        )
+        .distinct()
+    )
+    seen = {tuple(row) for row in existing}
+    for item, key in zip(data.items, keys, strict=True):
+        expiry = _as_utc(item.expires_at)
+        if item.action != "connect" or (expiry and expiry <= datetime.now(UTC)):
+            raise HTTPException(422, "INVALID_GRANT")
         if item.resource_type == "node":
             if item.account_id or is_root(await _get_node(db, scope, item.resource_id)):
                 raise HTTPException(400, "INVALID_NODE_SCOPE")
@@ -759,9 +774,14 @@ async def grant_batch(
                     stmt = stmt.where(Account.protocol == item.protocol)
                 if not await db.scalar(stmt):
                     _not_found("ACCOUNT_NOT_FOUND")
+        if key in seen:
+            continue
+        seen.add(key)
         rid = new_permission_id()
         ids.append(rid)
         db.add(AssetPermissionModel(id=rid, tenant_id=scope.tenant_id, **item.model_dump()))
+    if not ids:
+        return BatchResult(created=0, skipped=len(data.items), ids=[])
     await audit_service.stage_event(
         db,
         AuditEventCreate(

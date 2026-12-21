@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Drawer, Tooltip } from 'antd';
+import { ConfigProvider, Drawer, Select, Switch, Tooltip } from 'antd';
 import {
   ArrowLeftOutlined,
   DownloadOutlined,
@@ -10,15 +10,20 @@ import {
 } from '@ant-design/icons';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useMedia } from '../../theme/Preferences';
+import { buildAntdTheme } from '../../theme/antdTheme';
 import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
 import { DataState, TimeText } from '../../ui';
 import { useApiData } from '../pageUtils';
+import { useResource } from '../queries';
+import type { SessionRecord } from '../types';
 import { QueryBlock } from '../QueryBlock';
 import { download } from '../download';
 import { clock, fullscreen } from '../connect/transport';
 import { loadPlayback, mountPlayer, type Playback } from './player';
 import '../../theme/terminal.css';
+
+const cinemaTheme = buildAntdTheme('dark');
 
 export default function ReplayPage() {
   const { id } = useParams(),
@@ -27,7 +32,9 @@ export default function ReplayPage() {
   const query = useApiData(() => loadPlayback(api, id!), [id]);
   return (
     <main className="jg-stage" aria-label={t('workspace.sessions.window')}>
-      <QueryBlock query={query}>{query.data && <Player media={query.data} id={id!} />}</QueryBlock>
+      <ConfigProvider theme={cinemaTheme}>
+        <QueryBlock query={query}>{query.data && <Player media={query.data} id={id!} />}</QueryBlock>
+      </ConfigProvider>
     </main>
   );
 }
@@ -35,6 +42,10 @@ export default function ReplayPage() {
 function Player({ media, id }: { media: Playback; id: string }) {
   const { t } = useI18n();
   const { record, markers, frames, graphics, blob } = media;
+  const session = useResource<SessionRecord>(
+    !record.asset_name && !!record.session_id && '/api/v1/sessions/' + encodeURIComponent(record.session_id)
+  );
+  const assetName = record.asset_name || (session.data?.id === record.session_id && session.data?.asset_name);
   const [params] = useSearchParams();
   const small = useMedia('(max-width: 1023px)');
   const [open, setOpen] = useState(!small);
@@ -110,7 +121,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
   }, [current, open]);
   const timeline = (
     <aside className="jg-timeline">
-      <h2>{t('replay.controls.timeline')}</h2>
+      {!small && <h2>{t('replay.controls.timeline')}</h2>}
       <input
         type="search"
         placeholder={t('replay.controls.searchEvents')}
@@ -118,12 +129,18 @@ function Player({ media, id }: { media: Playback; id: string }) {
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
       />
-      <select aria-label={t('common.table.type')} value={kind} onChange={(e) => setKind(e.target.value)}>
-        <option value="">{t('sessions.actions.all')}</option>
-        <option value="command">{t('common.table.command')}</option>
-        <option value="alert">{t('replay.controls.alert')}</option>
-        <option value="mark">{t('replay.controls.mark')}</option>
-      </select>
+      <Select
+        size="small"
+        aria-label={t('common.table.type')}
+        value={kind}
+        onChange={setKind}
+        options={[
+          { value: '', label: t('sessions.actions.all') },
+          { value: 'command', label: t('common.table.command') },
+          { value: 'alert', label: t('replay.controls.alert') },
+          { value: 'mark', label: t('replay.controls.mark') }
+        ]}
+      />
       {markers.map((m, i) => {
         const label = m.label || t('replay.controls.mark');
         return (
@@ -154,7 +171,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
           <ArrowLeftOutlined />
         </a>
         <strong className="jg-term-name">
-          {record.asset_id} · {record.account_id}
+          {assetName || record.asset_id} · {record.account_id}
         </strong>
         <span className="jg-term-protocol">{record.protocol.toUpperCase()}</span>
         <span className="jg-term-duration">
@@ -224,20 +241,16 @@ function Player({ media, id }: { media: Playback; id: string }) {
           <span className="jg-mono">
             {clock(at)} / {clock(duration)}
           </span>
-          <select
+          <Select
+            size="small"
             aria-label={t('workspace.sessions.speed')}
             value={speed}
-            onChange={(e) => setSpeed(Number(e.target.value))}
-          >
-            {[0.5, 1, 2, 4].map((x) => (
-              <option key={x} value={x}>
-                {x}×
-              </option>
-            ))}
-          </select>
+            onChange={setSpeed}
+            options={[0.5, 1, 2, 4].map((value) => ({ value, label: value + '×' }))}
+          />
           {!graphics && (
             <label>
-              <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
+              <Switch size="small" checked={skip} onChange={setSkip} aria-label={t('replay.controls.skipIdle')} />{' '}
               {t('replay.controls.skipIdle')}
             </label>
           )}

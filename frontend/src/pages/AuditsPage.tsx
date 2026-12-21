@@ -263,7 +263,7 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
             { title: t('console.audit.type'), dataIndex: 'event_type' },
             {
               title: t('console.audit.resource'),
-              render: (_: unknown, r: AuditEvent) => r.resource_type + ':' + r.resource_id
+              render: (_: unknown, r: AuditEvent) => [r.resource_type, r.resource_id].filter(Boolean).join(':') || '—'
             },
             {
               title: t('console.audit.level'),

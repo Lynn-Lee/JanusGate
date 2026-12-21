@@ -1,5 +1,5 @@
 import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import { openFittedTerminal } from '../connect/terminalFit';
 import '@xterm/xterm/css/xterm.css';
 import Guacamole from 'guacamole-common-js';
 import type { ApiClient, ApiError } from '../../api/client';
@@ -7,7 +7,9 @@ import { fitDisplay } from '../connect/guacd';
 import { JANUS_TERMINAL_THEME } from '../connect/terminalTheme';
 import type { GraphicalPlaybackSession, ListResponse, SessionCommandEvent } from '../types';
 
-type Recording = Pick<GraphicalPlaybackSession, 'protocol' | 'session_id' | 'asset_id' | 'account_id' | 'started_at'>;
+type Recording = Pick<GraphicalPlaybackSession, 'protocol' | 'session_id' | 'asset_id' | 'account_id' | 'started_at'> & {
+  asset_name?: string | null;
+};
 export type Marker = { ms: number; label: string; kind: 'command' | 'alert' | 'mark'; code?: number | null };
 type Frame = { ms: number; text: string };
 export type Playback = {
@@ -108,12 +110,7 @@ export function mountPlayer(host: HTMLElement, media: Playback, loaded: (duratio
     minimumContrastRatio: 4.5,
     convertEol: true
   });
-  const fit = new FitAddon();
-  term.loadAddon(fit);
-  term.open(host);
-  fit.fit();
-  const observer = new ResizeObserver(() => fit.fit());
-  observer.observe(host);
+  const fitted = openFittedTerminal(term, host);
   let cursor = 0;
   loaded(Math.max(1000, media.frames.at(-1)?.ms || 0, media.markers.at(-1)?.ms || 0));
   return {
@@ -124,9 +121,6 @@ export function mountPlayer(host: HTMLElement, media: Playback, loaded: (duratio
       }
       while (cursor < media.frames.length && media.frames[cursor].ms <= ms) term.write(media.frames[cursor++].text);
     },
-    dispose() {
-      observer.disconnect();
-      term.dispose();
-    }
+    dispose: fitted.dispose
   };
 }

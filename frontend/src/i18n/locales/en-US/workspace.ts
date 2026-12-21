@@ -12,6 +12,8 @@ export default {
   'sessions.actions.joinShared': "Join Shared Session",
   'sessions.detail.title': "Session Details",
   'sessions.detail.tabCommands': "Commands & Events",
+  'sessions.detail.commands': "Command History",
+  'sessions.detail.events': "Related Security Events",
   'sessions.detail.tabSharing': "Sharing & Observers",
   'sessions.detail.tabFiles': "File Transfers",
   'workflow.tabs.pendingMine': "Pending My Approval",

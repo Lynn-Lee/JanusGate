@@ -95,7 +95,7 @@ export function AccountDetailDrawer({
               <EntityRef kind="asset" name={asset?.name} id={a.asset_id} />
             </Descriptions.Item>
             <Descriptions.Item label={t('common.table.protocol')}>
-              {a.protocol.toUpperCase()} · {credential(a, t)}
+              {a.protocol?.toUpperCase() || '—'} · {credential(a, t)}
             </Descriptions.Item>
             <Descriptions.Item label={t('console.accounts.policy')}>{policy(a.rotation_policy, t)}</Descriptions.Item>
             <Descriptions.Item label={t('console.accounts.template')}>{a.template_id || '—'}</Descriptions.Item>
@@ -114,15 +114,16 @@ export function AccountDetailDrawer({
           </Descriptions>
           <strong>{t('console.accounts.secret')}</strong>
           <div className="jg-row jg-preview">
-            <code>{reveal ? a.secret_id : 'vault://••••••••••••'}</code>
+            <code>{!a.secret_id ? '—' : reveal ? a.secret_id : 'vault://••••••••••••'}</code>
             <Tooltip title={t('console.accounts.secretMasked')}>
               <Button
                 aria-label={t(reveal ? 'console.accounts.hide' : 'console.accounts.reveal')}
+                disabled={!a.secret_id}
                 icon={reveal ? <EyeInvisibleOutlined /> : <EyeOutlined />}
                 onClick={() => setReveal(!reveal)}
               />
             </Tooltip>
-            <Button icon={<CopyOutlined />} onClick={() => void copy()}>
+            <Button icon={<CopyOutlined />} disabled={!a.secret_id} onClick={() => void copy()}>
               {t('console.accounts.copy')}
             </Button>
           </div>

@@ -1,4 +1,4 @@
-import { Button, Card, Statistic, Typography, Input } from 'antd';
+import { Button, Card, Statistic, Typography, Input, Progress, Tooltip } from 'antd';
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
@@ -21,7 +21,14 @@ function Bars({ items }: { items: Record<string, number> }) {
     .map(([key, n]) => (
       <div key={key}>
         {key} · {n} ({Math.round((100 * n) / (total || 1))}%)
-        <progress aria-label={key} max={total || 1} value={n} />
+        <Progress
+          aria-label={key}
+          percent={(100 * n) / (total || 1)}
+          size="small"
+          showInfo={false}
+          strokeColor="var(--jg-brand-primary)"
+          trailColor="var(--jg-bg-hover)"
+        />
       </div>
     ));
 }
@@ -35,6 +42,8 @@ export default function AuditReportsPage() {
     [template, setTemplate] = useState('soc2-access'),
     [busy, setBusy] = useState(false);
   const data = summary.data;
+  const daily = trends.data?.daily ?? [];
+  const peak = Math.max(1, ...daily.map((d) => d.total));
   const generate = async () => {
     setBusy(true);
     try {
@@ -108,26 +117,30 @@ export default function AuditReportsPage() {
           <>
             <Card title={t('console.audit.trend')}>
               <div className="jg-trend">
-                {trends.data.daily.map((row) => (
-                  <div
-                    key={row.date}
-                    title={row.date + ' · ' + row.total + ' / ' + row.high_critical}
-                    aria-label={row.date + ' · ' + row.total + ' / ' + row.high_critical}
-                    style={{ height: (row.total * 100) / Math.max(1, ...trends.data!.daily.map((d) => d.total)) + '%' }}
-                  >
-                    <span style={{ height: (row.high_critical * 100) / (row.total || 1) + '%' }} />
-                  </div>
-                ))}
+                {daily.map((row) => {
+                  const label = [row.date, t('console.audit.total') + ' ' + row.total,
+                    t('console.audit.high') + ' ' + row.high_critical].join(' · ');
+                  return (
+                    <Tooltip key={row.date} title={label} trigger={['hover', 'focus', 'click']}>
+                      <div role="img" tabIndex={0} aria-label={label}>
+                        <span style={{ height: (row.total * 100) / peak + '%' }}>
+                          <span style={{ height: (row.high_critical * 100) / (row.total || 1) + '%' }} />
+                        </span>
+                      </div>
+                    </Tooltip>
+                  );
+                })}
               </div>
-              <div className="jg-row">
-                {trends.data.daily[0]?.date} — {trends.data.daily.at(-1)?.date} · {t('console.audit.total')} /{' '}
+              <div className="jg-row jg-trend-key">
+                {daily[0]?.date} — {daily.at(-1)?.date}
+                <span>{t('console.audit.total')}</span>
                 <span className="jg-w2b-danger">{t('console.audit.high')}</span>
               </div>
             </Card>
             <div className="jg-w2b-grid">
               {(['top_actors', 'top_assets'] as const).map((key) => (
                 <Card key={key} title={t(key === 'top_assets' ? 'console.audit.topAssets' : 'console.audit.topActors')}>
-                  <Bars items={Object.fromEntries(trends.data![key].map((x) => [x.id, x.total]))} />
+                  <Bars items={Object.fromEntries((trends.data?.[key] ?? []).map((x) => [x.id, x.total]))} />
                 </Card>
               ))}
             </div>

@@ -12,6 +12,8 @@ export default {
   'sessions.actions.joinShared': "加入他人共享",
   'sessions.detail.title': "会话详情",
   'sessions.detail.tabCommands': "命令与事件",
+  'sessions.detail.commands': "命令记录",
+  'sessions.detail.events': "关联安全事件",
   'sessions.detail.tabSharing': "共享与旁观者",
   'sessions.detail.tabFiles': "文件传输",
   'workflow.tabs.pendingMine': "待我审批",

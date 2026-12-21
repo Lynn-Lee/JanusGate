@@ -20,6 +20,15 @@
 .jg-w2b .ant-table-cell .jg-row {
   flex-wrap: nowrap;
 }
+.jg-session-address {
+  color: var(--jg-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jg-grant-steps.ant-steps-label-vertical .ant-steps-item-title {
+  white-space: normal;
+  line-height: 1.4;
+}
 .jg-w2b .ant-picker-range {
   max-width: 100%;
 }
@@ -48,10 +57,6 @@
 .jg-w2b-metrics .ant-card {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.jg-w2b-grid progress {
-  accent-color: var(--jg-brand-primary);
-  width: 100%;
 }
 .jg-w2b-danger {
   color: var(--jg-danger-fg);
@@ -89,13 +94,36 @@
 }
 .jg-trend > div {
   flex: 1;
-  background: var(--jg-brand-primary);
+  height: 100%;
   display: flex;
   align-items: flex-end;
 }
-.jg-trend span {
-  background: var(--jg-danger-dot);
+.jg-trend > div:is(:hover, :focus-visible) {
+  background: var(--jg-bg-hover);
+}
+.jg-trend > div > span {
   width: 100%;
+  display: flex;
+  align-items: flex-end;
+  border-radius: 3px 3px 0 0;
+  overflow: hidden;
+  background: var(--jg-brand-primary);
+}
+.jg-trend span > span {
+  background: var(--jg-danger-fg);
+  width: 100%;
+}
+.jg-trend-key > span::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--jg-brand-primary);
+}
+.jg-trend-key > .jg-w2b-danger::before {
+  background: var(--jg-danger-fg);
 }
 .jg-restoring-full {
   background: var(--jg-term-chrome-bg, #111622);

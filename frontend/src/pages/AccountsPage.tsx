@@ -39,7 +39,7 @@ export function AccountsPage() {
       (!protocol || protocol === a.protocol) &&
       [a.username, a.secret_id, asset(a)?.name].join(' ').toLowerCase().includes(q.toLowerCase())
   );
-  const selected = source.data?.items.find((a) => a.id === detail);
+  const selected = source.data?.items?.find((a) => a.id === detail);
   const write = can('accounts:write');
   function operations(a: Account) {
     const submit = async (path: string, reason?: string) => {
@@ -183,7 +183,7 @@ export function AccountsPage() {
             width: 200,
             render: (_, a) => <EntityRef kind="asset" id={a.asset_id} name={asset(a)?.name} meta={asset(a)?.address} />
           },
-          { title: t('common.table.protocol'), render: (_, a) => a.protocol.toUpperCase() + ' · ' + credential(a, t) },
+          { title: t('common.table.protocol'), render: (_, a) => (a.protocol?.toUpperCase() || '—') + ' · ' + credential(a, t) },
           { title: t('common.table.status'), render: (_, a) => <StatusBadge domain="account" status={a.status} /> },
           {
             title: t('console.accounts.verifyStatus'),
