@@ -106,16 +106,17 @@ export function JobsPage() {
       </Dropdown>
     </>} footer={<Tabs items={tabs} activeKey={tab} onChange={change} />} />
     {tab === 'jobs' && <DataTable rowKey="id" dataSource={list} {...tableState(jobs)}
+      className="jg-job-definitions" tableLayout="fixed" scroll={{ x: 1152 }}
       empty={{ title: t('console.jobs.jobsEmpty'), description: t('console.jobs.jobsHint') }} columns={[
         { title: t('common.table.name'), render: (_, job) => <EntityRef kind="job" name={job.name} id={job.id} onClick={() => select(job)} /> },
-        { title: t('common.table.type'), render: (_, job) => <Tag>{kind(job)}</Tag> },
+        { title: t('common.table.type'), width: 100, render: (_, job) => <Tag>{kind(job)}</Tag> },
         { title: t('console.jobs.assets'), render: (_, job) => targets(job, 2) },
         { title: t('console.jobs.runAs'), dataIndex: 'runas_account_id', render: id => <EntityRef kind="account" id={id} name={accountName(id)} /> },
-        { title: t('console.jobs.interval'), dataIndex: 'interval_seconds', render: period },
-        { title: t('console.jobs.nextRun'), dataIndex: 'next_run_at', render: value => <TimeText value={value} /> },
-        { title: t('console.jobs.mode'), render: (_, job) => <Tag>{t(job.check_mode ? 'console.jobs.dry' : 'console.jobs.execute')}</Tag> },
-        { title: t('common.table.status'), dataIndex: 'enabled', render: value => <StatusBadge domain="job" status={value} /> },
-        { title: t('common.table.action'), fixed: mobile ? false : 'right', render: (_, job) => actions(job) }
+        { title: t('console.jobs.interval'), dataIndex: 'interval_seconds', width: 116, ellipsis: true, render: period },
+        { title: t('console.jobs.nextRun'), dataIndex: 'next_run_at', width: 176, render: value => <TimeText value={value} /> },
+        { title: t('console.jobs.mode'), width: 96, render: (_, job) => <Tag>{t(job.check_mode ? 'console.jobs.dry' : 'console.jobs.execute')}</Tag> },
+        { title: t('common.table.status'), dataIndex: 'enabled', width: 92, render: value => <StatusBadge domain="job" status={value} /> },
+        { title: t('common.table.action'), width: 224, fixed: mobile ? false : 'right', render: (_, job) => actions(job) }
       ]} />}
     {tab === 'executions' && <ExecutionList jobs={list} items={logs} query={executions} auto={auto} setAuto={setAuto} />}
     {(tab === 'playbooks' || tab === 'variables') && <Catalog key={tab} tab={tab} write={write} creating={adding === tab}

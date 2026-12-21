@@ -16,7 +16,8 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 | GET `/job-center/executions/{execution_id}` | `automation:read`。详情包含可空的 stdout、stderr、started_at、finished_at 和 exit_code。列表不含输出。 |
 | PATCH、DELETE `/job-center/jobs/{job_id}` | `automation:write`。PATCH 接受创建字段的子集。传入 `{"enabled":false}` 后不再调度或手动执行。删除归档定义，不取消已入队作业。 |
 | PATCH、DELETE `/job-center/playbooks/{key}` 和 `/job-center/variables/{key}` | `automation:write`。更新会影响后续执行。被引用的条目不能删除，已引用变量集不能改名。 |
-| PATCH、DELETE `/webhook-endpoints/{channel_id}` 和 POST `/webhook-endpoints/{channel_id}/test` | `webhooks:write`。编辑时省略目标和凭据可保留原配置，切换目标时按渠道重新校验。测试只对选中渠道创建一条投递，202 返回 delivery_id。规则、订阅或待投递消息仍在引用时禁止删除。 |
+| PATCH、DELETE `/webhook-endpoints/{channel_id}` | `webhooks:write`。省略字段保留原值，显式 null 返回 422。通用 WebHook 默认只允许公网 HTTPS。停用会将 pending、failed 转为 dead_letter。规则、订阅或待投递消息仍在引用时禁止删除。 |
+| POST `/webhook-endpoints/{channel_id}/test` | `webhooks:write`。测试只对选中渠道创建一条投递，202 返回 delivery_id。停用时返回 409。同一租户的同一渠道 30 秒内重复测试返回 429 `CHANNEL_TEST_RATE_LIMITED`，响应头 `Retry-After` 为 30 秒。 |
 | PATCH、DELETE `/notification-subscriptions/{key}` | `notifications:write`。PATCH 接受 status，取值 active 或 disabled。 |
 | PATCH、DELETE `/endpoints/{key}` 和 `/endpoint-rules/{key}` | `endpoints:write`。路由规则按租户验证端点、资产和网域，须先删除引用规则才能删除端点。 |
 | GET `/auth/sessions`，POST `/auth/sessions/{sid}/revoke` | 仅本人登录会话，先按租户和用户过滤再分页。撤销同时使对应的访问和刷新令牌失效。 |

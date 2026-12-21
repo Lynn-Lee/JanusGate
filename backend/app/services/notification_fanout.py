@@ -100,6 +100,7 @@ async def _collect_targets(
             NotificationRule.status == "active",
             WebhookEndpoint.status == "active",
         )
+        .with_for_update(read=True, of=WebhookEndpoint)
     )
     for rule, endpoint in rule_rows.all():
         if event_type not in parse_event_types(rule.event_types_json):
@@ -122,6 +123,7 @@ async def _collect_targets(
             SystemMessageSubscription.status == "active",
             WebhookEndpoint.status == "active",
         )
+        .with_for_update(read=True, of=WebhookEndpoint)
     )
     for subscription, endpoint in sub_rows.all():
         if event_type not in parse_event_types(subscription.event_types_json):

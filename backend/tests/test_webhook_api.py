@@ -2,15 +2,22 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.api import resource_changes
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
 from app.main import app
+from app.models.webhook import NotificationDelivery, WebhookEndpoint
 from app.rbac.permissions import expand_legacy_admin_permissions
+
+pytestmark = pytest.mark.usefixtures("webhook_dns")
 
 
 @pytest.fixture
@@ -316,10 +323,6 @@ async def test_channel_and_subscription_changes(session_factory):
 
 
 async def test_channel_revalidates_target_and_audits_without_values(session_factory, monkeypatch):
-    from unittest.mock import AsyncMock
-
-    from app.api import resource_changes
-
     audit = AsyncMock()
     monkeypatch.setattr(resource_changes, "record_operate_after_commit", audit)
     install_db(session_factory)
@@ -332,6 +335,9 @@ async def test_channel_revalidates_target_and_audits_without_values(session_fact
         url = path + str(created.json()["id"])
         assert client.patch(url, json={"url": "http://example.test"}).status_code == 400
         assert client.patch(url, json={"tenant_id": "b"}).status_code == 422
+        for field in ("name", "url", "event_types", "signing_secret", "credential", "status"):
+            invalid = client.patch(url, json={"name": "renamed", field: None})
+            assert invalid.status_code == 422 and invalid.json()["code"] == "INVALID_UPDATE"
         assert not audit.called
         changed = client.patch(url, json={
             "url": "https://example.test/updated", "status": "disabled",
@@ -344,3 +350,114 @@ async def test_channel_revalidates_target_and_audits_without_values(session_fact
         assert audit.await_args.kwargs["action"] == "webhook_endpoint.update"
         assert "example-secret-value" not in str(audit.await_args)
         assert "https" not in str(audit.await_args)
+
+
+async def test_webhook_rejects_non_public_targets_on_create_and_edit(session_factory, webhook_dns):
+    install_db(session_factory)
+    install_user(tenant_id="a", permissions=["webhooks:write"])
+    base = "/api/v1/webhook-endpoints/"
+    data = {"name": "out", "event_types": ["login"], "url": "https://example.test/"}
+    with TestClient(app) as client:
+        path = base + str(client.post(base, json=data).json()["id"])
+        for host in (
+            "127.0.0.1", "10.0.0.1", "172.16.1.2", "192.168.1.1", "169.254.169.254",
+            "169.254.1.1", "0.0.0.0", "100.64.0.1", "224.0.0.1", "240.0.0.1", "192.0.2.1",
+            "[::]", "[::1]", "[fe80::1]", "[fc00::1]", "[fd00::2]", "[ff02::1]",
+            "[::ffff:127.0.0.1]", "[::ffff:169.254.169.254]", "[2001:db8::1]",
+        ):
+            target = {"url": f"https://{host}/"}
+            for response in (
+                client.post(base, json={**data, "name": "bad", **target}),
+                client.patch(path, json=target),
+            ):
+                assert response.status_code == 400, host
+                assert response.json()["code"] == "CHANNEL_HOST_NOT_ALLOWED"
+        webhook_dns.return_value = []
+        assert client.patch(path, json={"url": "https://missing.test/"}).status_code == 400
+        webhook_dns.side_effect = OSError("resolver details")
+        response = client.post(base, json={**data, "name": "missing"})
+        assert response.status_code == 400 and "resolver details" not in response.text
+
+
+def test_channel_patch_and_cooldown_openapi() -> None:
+    schema = app.openapi()
+    patch = schema["components"]["schemas"]["WebhookEndpointUpdate"]
+    assert not patch.get("required")
+    for field in patch["properties"].values():
+        assert all(option.get("type") != "null" for option in field.get("anyOf", [field]))
+    endpoint = schema["paths"]["/api/v1/webhook-endpoints/{channel_id}/test"]["post"]
+    limited = endpoint["responses"]["429"]
+    assert "CHANNEL_TEST_RATE_LIMITED" in limited["description"]
+    assert limited["headers"]["Retry-After"]["schema"]["const"] == "30"
+
+
+async def test_channel_test_cooldown_is_scoped_and_expires(session_factory, monkeypatch):
+    audit = AsyncMock()
+    monkeypatch.setattr(resource_changes, "record_operate_after_commit", audit)
+    install_db(session_factory)
+    install_user(tenant_id="a", permissions=["webhooks:write"])
+    base = "/api/v1/webhook-endpoints/"
+    with TestClient(app) as client:
+        first, second = [
+            base + str(client.post(base, json={
+                "name": name, "channel_type": "inbox", "event_types": ["login"],
+            }).json()["id"]) + "/test"
+            for name in ("one", "two")
+        ]
+        accepted = client.post(first)
+        assert accepted.status_code == 202
+        limited = client.post(first)
+        assert limited.status_code == 429
+        assert limited.json()["code"] == "CHANNEL_TEST_RATE_LIMITED"
+        assert limited.headers["retry-after"] == "30"
+        audit.assert_awaited_once()
+        assert audit.await_args.kwargs["action"] == "webhook_endpoint.test"
+        install_user(tenant_id="b", permissions=["webhooks:write"])
+        assert client.post(first).status_code == 404
+        install_user(tenant_id="a", permissions=["webhooks:read"])
+        assert client.post(first).status_code == 403
+        install_user(tenant_id="a", permissions=["webhooks:write"])
+        async with session_factory() as db:
+            row = (await db.scalars(select(NotificationDelivery))).one()
+            assert row.id == accepted.json()["delivery_id"]
+            row.created_at = datetime.now(UTC) - timedelta(seconds=31)
+            await db.commit()
+        assert client.post(first).status_code == client.post(second).status_code == 202
+
+
+@pytest.mark.parametrize("legacy_disabled", [False, True])
+async def test_disabled_channel_cancels_stale_deliveries(session_factory, legacy_disabled):
+    install_db(session_factory)
+    install_user(tenant_id="a", permissions=["webhooks:write"])
+    base = "/api/v1/webhook-endpoints/"
+    with TestClient(app) as client:
+        channel = client.post(base, json={
+            "name": "out", "url": "https://old.test/", "event_types": ["login"],
+            "status": "disabled" if legacy_disabled else "active",
+        }).json()
+        path = base + str(channel["id"])
+        async with session_factory() as db:
+            for state in ("pending", "failed", "delivered"):
+                db.add(NotificationDelivery(
+                    tenant_id="a", webhook_endpoint_id=channel["id"], event_type="login",
+                    status=state, next_attempt_at=datetime.now(UTC),
+                ))
+            await db.commit()
+        change = {"url": "https://new.test/"}
+        if not legacy_disabled:
+            assert client.patch(path, json=change).status_code == client.delete(path).status_code == 409
+            assert client.patch(path, json={"status": "disabled"}).status_code == 200
+        assert client.patch(path, json=change).status_code == 200
+        assert client.patch(path, json={"status": "active"}).status_code == 200
+        async with session_factory() as db:
+            states = await db.scalars(select(NotificationDelivery.status).order_by(NotificationDelivery.id))
+            assert list(states) == ["dead_letter", "dead_letter", "delivered"]
+            row = await db.get(WebhookEndpoint, channel["id"])
+            assert row.url == change["url"]
+            row.status = "disabled"
+            db.add(NotificationDelivery(
+                tenant_id="a", webhook_endpoint_id=row.id, event_type="login",
+                status="failed", next_attempt_at=datetime.now(UTC),
+            ))
+            await db.commit()
+        assert client.delete(path).status_code == 204

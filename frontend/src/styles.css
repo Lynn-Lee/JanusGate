@@ -76,6 +76,10 @@
   border-color: var(--jg-info-border);
 }
 .jg-jobs .ant-switch:not(.ant-switch-checked):enabled { background: var(--jg-border-strong); }
+.jg-job-definitions .ant-tag { white-space: normal; margin-inline-end: 0; }
+.jg-job-definitions .ant-table-thead > tr > th,
+.jg-job-definitions .ant-table-tbody > tr > td { padding-inline: 8px; }
+.jg-job-definitions .ant-table-cell .jg-row { gap: 4px; }
 
 .jg-asset-layout {
   display: grid;

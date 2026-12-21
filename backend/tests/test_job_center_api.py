@@ -470,6 +470,24 @@ async def test_job_changes_and_execution_detail(session_factory):
         assert client.delete(path).status_code == client.delete(variable).status_code == 204
 
 
+@pytest.mark.parametrize(("line", "expected"), [
+    ("x" * 70000, "x" * (65536 - len("\n[truncated]"))),
+    ("字" * 30000, "字" * ((65536 - len("\n[truncated]")) // 3)),
+    ("password=hush " + "x" * 70000, "[redacted]"),
+], ids=["plain", "utf8", "sensitive"])
+async def test_job_output_truncates_long_single_line_after_redaction(line, expected):
+    import asyncio
+
+    from app.services.job_output import read_output
+
+    stream = asyncio.StreamReader()
+    stream.feed_data(line.encode())
+    stream.feed_eof()
+    result = await read_output(stream)
+    assert stream.at_eof()
+    assert result == expected + "\n[truncated]"
+
+
 async def test_job_output_redacted_bounded_and_persisted(session_factory, tmp_path):
     import sys
 

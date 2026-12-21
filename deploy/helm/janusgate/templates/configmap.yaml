@@ -77,6 +77,7 @@ data:
   WORKER_HEARTBEAT_FILE: {{ .Values.config.workerHeartbeatFile | quote }}
   WORKER_READY_FILE: {{ .Values.config.workerReadyFile | quote }}
   NOTIFICATION_DELIVERY_ENABLED: {{ .Values.config.notificationDeliveryEnabled | quote }}
+  NOTIFICATION_WEBHOOK_ALLOW_PRIVATE_NETWORKS: {{ .Values.config.notificationWebhookAllowPrivateNetworks | quote }}
   AUDIT_SIEM_DELIVERY_ENABLED: {{ .Values.config.auditSiemDeliveryEnabled | quote }}
   {{- /* C-8：worker /metrics 默认关闭（0）；显式端口才监听。审计键保留窗口清理非敏感配置。 */}}
   WORKER_METRICS_PORT: {{ .Values.config.workerMetricsPort | quote }}

@@ -33355,6 +33355,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "CHANNEL_TEST_RATE_LIMITED，同一租户的同一渠道每 30 秒可测试一次。",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string",
+                  "const": "30"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -54319,85 +54337,44 @@
       "WebhookEndpointUpdate": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 120,
-                "minLength": 1,
-                "pattern": "\\S"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "\\S",
             "title": "Name"
           },
           "url": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
             "title": "Url"
           },
           "event_types": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string",
-                  "maxLength": 120,
-                  "minLength": 1,
-                  "pattern": "\\S"
-                },
-                "type": "array",
-                "minItems": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "items": {
+              "type": "string",
+              "maxLength": 120,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "type": "array",
+            "minItems": 1,
             "title": "Event Types"
           },
           "signing_secret": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 256,
-                "minLength": 16
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 16,
             "title": "Signing Secret"
           },
           "credential": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
             "title": "Credential"
           },
           "status": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/WebhookEndpointStatus"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/WebhookEndpointStatus",
+            "title": "Status"
           }
         },
         "additionalProperties": false,

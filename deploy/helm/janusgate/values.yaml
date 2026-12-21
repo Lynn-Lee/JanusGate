@@ -102,6 +102,7 @@ config:
   workerReadyFile: /tmp/janusgate-worker.ready
   # 通知投递定时循环随 worker 进程运行；worker.enabled=false 时本开关无效果。
   notificationDeliveryEnabled: true
+  notificationWebhookAllowPrivateNetworks: false
   # C-3：SIEM 投递 outbox 循环随 worker 进程运行；审计写事务内不做外部投递。
   auditSiemDeliveryEnabled: true
   # C-8：worker /metrics 端点默认关闭（0）。显式配置 1..65535 才在 workerMetricsHost 上

@@ -34,9 +34,12 @@ async def read_output(stream: asyncio.StreamReader | None) -> str:
         buffer.extend(chunk[: max(0, _LIMIT + 1 - len(buffer))])
     text = buffer[:_LIMIT].decode(errors="replace").replace("\x00", "")
     text = _SENSITIVE.sub("[redacted]", redact_sensitive_text(text))
-    if len(buffer) > _LIMIT:
-        text = text.rpartition("\n")[0] + "\n[truncated]"
-    return text[:_LIMIT]
+    if len(buffer) <= _LIMIT:
+        return text[:_LIMIT]
+    marker = "\n[truncated]"
+    if "\n" in text:
+        text = text.rpartition("\n")[0]
+    return text.encode()[:_LIMIT - len(marker)].decode(errors="ignore") + marker
 
 
 def checked_output(result: JobOutput | int, code: str) -> JobOutput:

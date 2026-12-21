@@ -346,6 +346,7 @@ API 进程不拉起自动化作业。单独的进程入口是 `python -m app.wor
 同一 worker 进程还运行通知投递定时循环（`app/worker/notifications.py`），消费 `notification_deliveries` 队列（WebHook / 官方 IM / HTTPS 网关 / 站内信）。它与自动化消费循环并行，不占用消费循环的心跳 slice，探针语义不变。
 
 - 开关 `NOTIFICATION_DELIVERY_ENABLED` 默认 **true**，但只在 worker 进程里生效。Helm 经 `config.notificationDeliveryEnabled` 暴露（默认 true）；`worker.enabled=false` 时整个 worker 不渲染，投递队列保持 pending、不外呼。Compose 在 `worker` profile 下同理。
+- 通用 WebHook 默认仅允许公网 HTTPS。升级前检查已有内网目标。自托管环境如需向内网发消息，先用出口策略限定可达服务，再在 API 和 worker 同时设置 `NOTIFICATION_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`（Helm 用 `config.notificationWebhookAllowPrivateNetworks`，默认 false）。此开关对部署内所有租户生效，仅额外允许 RFC 1918 和 IPv6 ULA。关闭后下一次投递会重新校验。通用 WebHook 直连经校验的 IP，不使用环境代理，证书须匹配原主机名。
 - 只有持有 Redis 单例锁 `janusgate:notification-delivery:scheduler-lock`（与自动化调度锁 `janusgate:automation:scheduler-lock` 分开）的副本投递，多副本安全。
 - 调优环境变量：`NOTIFICATION_DELIVERY_INTERVAL_SECONDS`（默认 30）、`NOTIFICATION_DELIVERY_BATCH_SIZE`（20）、`NOTIFICATION_DELIVERY_TIMEOUT_SECONDS`（5）、`NOTIFICATION_DELIVERY_MAX_ATTEMPTS`（3）、`NOTIFICATION_DELIVERY_RETRY_DELAY_SECONDS`（300）、`NOTIFICATION_DELIVERY_LOCK_TTL_MS`（120000）。启动校验强制锁 TTL 大于 batch × timeout × 1000，避免批处理中途锁过期。
 - 投递是 at-least-once：发出后、提交前进程退出时同一 `delivery_id` 重启后重投，接收方按 `delivery_id` 去重。失败重试 3 次、间隔 300 秒后转 `dead_letter`；单轮异常只记异常类名，不终止循环。SIGTERM 时循环随消费循环停止，未提交投递保持 pending。

@@ -155,6 +155,7 @@ async def test_notification_delivery_worker_retries_then_dead_letters(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("webhook_dns")
 async def test_http_webhook_notification_sender_posts_redacted_payload() -> None:
     seen: list[httpx.Request] = []
 
@@ -187,7 +188,8 @@ async def test_http_webhook_notification_sender_posts_redacted_payload() -> None
 
     assert len(seen) == 1
     request = seen[0]
-    assert str(request.url) == "https://siem.example.test/janusgate"
+    assert str(request.url) == "https://93.184.216.34/janusgate"
+    assert request.headers["host"] == request.extensions["sni_hostname"] == "siem.example.test"
     assert request.headers["x-janusgate-event-type"] == "audit.event.created"
     assert request.headers["x-janusgate-tenant-id"] == "tenant-a"
     assert request.headers["content-type"] == "application/json"
@@ -199,6 +201,7 @@ async def test_http_webhook_notification_sender_posts_redacted_payload() -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("webhook_dns")
 async def test_http_webhook_notification_sender_fails_closed_without_payload_leak() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, text="downstream rejected password=secret")

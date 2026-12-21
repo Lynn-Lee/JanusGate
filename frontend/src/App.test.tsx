@@ -275,6 +275,7 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     history.pushState(null, '', '/not-a-real-route');
     render(<App />);
     expect(await screen.findByText('404')).toBeVisible();
+    expect(screen.getByLabelText('面包屑')).not.toHaveTextContent('/');
     expect(screen.getByText('/not-a-real-route')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: '返回首页' }));
     await waitFor(() => expect(location.pathname).toBe('/workspace/home'));
@@ -303,6 +304,7 @@ describe('menu permission convergence (C-7 / Q-05)', () => {
     expect(screen.queryByRole('menuitem', { name: /审计日志/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /多租户/ })).not.toBeInTheDocument();
     expect(await screen.findByText('403')).toBeVisible();
+    expect(screen.getByLabelText('面包屑')).not.toHaveTextContent('/');
     await userEvent.click(screen.getByRole('button', { name: '返回我的工作台' }));
     expect(await screen.findByRole('heading', { name: /好，普通用户/ })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/workspace/home');

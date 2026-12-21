@@ -139,6 +139,44 @@ for (const viewport of viewports) {
   }
 }
 
+test('job periods fit before the fixed actions at 1440px', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const state = await fixtures(page, 'zh-CN', 'light');
+  state.loggedIn = true;
+  const items = [24, 168].map(hours => ({
+    id: hours, name: '生产集群应用和数据库服务器例行巡检', kind: hours === 24 ? 'playbook' : 'adhoc',
+    check_mode: hours === 168, target_asset_ids: [101, 102, 103],
+    runas_account_id: 8, enabled: true, interval_seconds: hours * 3600, next_run_at: '2026-12-21T00:00:00Z'
+  }));
+  await page.route('**/api/v1/assets/', route => route.fulfill({ json: [
+    { id: 101, name: 'east-production-application-server-01' },
+    { id: 102, name: 'east-production-application-server-02' }
+  ] }));
+  await page.route('**/api/v1/accounts/', route => route.fulfill({ json: {
+    items: [{ id: 8, username: 'production-automation' }], total: 1
+  } }));
+  await page.route('**/job-center/jobs/', route => route.fulfill({ json: { items, total: items.length } }));
+  await page.goto('/console/jobs');
+  for (const locale of ['zh-CN', 'en-US']) {
+    await expect(page.getByText('production-automation').first()).toBeVisible();
+    if (locale === 'en-US') await page.getByRole('button', { name: '语言', exact: true }).click();
+    for (const hours of [24, 168]) {
+      const name = locale === 'zh-CN' ? `每 ${hours} 小时` : `Every ${hours} h`;
+      const period = page.getByRole('cell', { name, exact: true });
+      await expect(period).toBeVisible();
+      expect(await period.evaluate(cell => {
+        const text = document.createRange();
+        text.selectNodeContents(cell);
+        const actions = cell.closest('tr')!.lastElementChild!;
+        return text.getClientRects().length === 1 && cell.scrollWidth <= cell.clientWidth
+          && text.getBoundingClientRect().right <= cell.getBoundingClientRect().right
+          && actions.previousElementSibling!.getBoundingClientRect().right <= actions.getBoundingClientRect().left + 1;
+      })).toBe(true);
+    }
+    await page.screenshot({ path: info.outputPath(`job-periods-${locale}.png`) });
+  }
+});
+
 test('G-08 drawers remain mounted through exit, then release focus', async ({ page }) => {
   const state = await fixtures(page, 'en-US', 'light');
   state.loggedIn = true;

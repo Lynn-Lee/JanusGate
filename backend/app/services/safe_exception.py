@@ -54,7 +54,9 @@ def redact_sensitive_text(text: str) -> str:
     cleaned = _BEARER.sub("Bearer [redacted]", cleaned)
     cleaned = _JWT.sub("[redacted-token]", cleaned)
     cleaned = _ASSIGNMENT.sub(r"\1=[redacted]", cleaned)
-    cleaned = _URL_USERINFO.sub(r"\1[redacted-userinfo]@", cleaned)
+    # Avoid retrying the scheme pattern at every character of a long unbroken job log.
+    if "://" in cleaned and "@" in cleaned:
+        cleaned = _URL_USERINFO.sub(r"\1[redacted-userinfo]@", cleaned)
     return _QUERY_SECRET.sub(r"\1[redacted]", cleaned)
 
 

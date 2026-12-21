@@ -4,6 +4,7 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 
 class WebhookEndpointStatus(StrEnum):
@@ -246,13 +247,18 @@ class InAppMessageListResponse(BaseModel):
     total: int
 
 
+_ChannelName = Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]
+_ChannelValue = Annotated[str, Field(min_length=1, max_length=512)]
+
+
 class WebhookEndpointUpdate(BaseModel, extra="forbid"):
-    name: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
-    url: str | None = Field(default=None, min_length=1, max_length=512)
-    event_types: list[Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]] | None = Field(default=None, min_length=1)
-    signing_secret: str | None = Field(default=None, min_length=16, max_length=256)
-    credential: str | None = Field(default=None, min_length=1, max_length=512)
-    status: WebhookEndpointStatus | None = None
+    # None represents an omitted field internally. Explicit null is an invalid update.
+    name: _ChannelName | SkipJsonSchema[None] = None
+    url: _ChannelValue | SkipJsonSchema[None] = None
+    event_types: Annotated[list[_ChannelName], Field(min_length=1)] | SkipJsonSchema[None] = None
+    signing_secret: Annotated[str, Field(min_length=16, max_length=256)] | SkipJsonSchema[None] = None
+    credential: _ChannelValue | SkipJsonSchema[None] = None
+    status: WebhookEndpointStatus | SkipJsonSchema[None] = None
 
 
 class SubscriptionUpdate(BaseModel, extra="forbid"):

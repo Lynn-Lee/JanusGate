@@ -80,7 +80,7 @@ class Job(Base):
     extra_var_names: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     runas_account_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     interval_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     check_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

@@ -14,6 +14,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("jobs", sa.Column("deleted_at", sa.DateTime(timezone=True)))
+    op.create_index("ix_jobs_deleted_at", "jobs", ["deleted_at"])
     for key in ("started_at", "finished_at"):
         op.add_column("job_executions", sa.Column(key, sa.DateTime(timezone=True)))
     for key in ("stdout", "stderr"):
@@ -24,4 +25,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     for key in ("exit_code", "stdout", "stderr", "started_at", "finished_at"):
         op.drop_column("job_executions", key)
+    op.drop_index("ix_jobs_deleted_at", table_name="jobs")
     op.drop_column("jobs", "deleted_at")

@@ -8,7 +8,7 @@
 
 | 类型 | 投递方式 | URL 约束 |
 |------|----------|----------|
-| `webhook` | HTTPS JSON `POST` | 任意 HTTPS host；保留业务 query，禁止 userinfo |
+| `webhook` | HTTPS JSON `POST` | 默认仅允许公网，保留业务 query，禁止 userinfo 和重定向 |
 | `dingtalk` | 官方文本机器人 | 仅 `oapi.dingtalk.com` |
 | `feishu` | 官方文本机器人 | 仅 `open.feishu.cn` |
 | `lark` | 官方文本机器人 | 仅 `open.larksuite.com` |
@@ -18,6 +18,8 @@
 | `inbox` | 写入当前租户 `InAppMessage` | 不外呼；公开 URL 为空 |
 
 非官方 IM host 返回 `CHANNEL_HOST_NOT_ALLOWED`。明文 HTTP 或带 userinfo 返回 `INVALID_WEBHOOK_URL`。IM / 网关缺少可剥离凭据返回 `CHANNEL_CREDENTIAL_REQUIRED`。
+
+通用 WebHook 在创建、修改目标、启用和每次投递前校验 IP 或域名的全部 A/AAAA 结果。解析失败或任一地址不合规时不会发送。worker 只连接本次校验通过的 IP，保留原始 Host 和 TLS 主机名校验。默认拒绝私网、回环、链路本地、共享地址、未指定地址、多播和保留地址，包括对应的 IPv4 映射 IPv6 地址。自托管环境可按[安装手册](install.md)开启 `NOTIFICATION_WEBHOOK_ALLOW_PRIVATE_NETWORKS`，仅额外允许 RFC 1918 和 IPv6 ULA，仍拦截回环和链路本地元数据地址。
 
 ## 凭据处理
 
@@ -55,7 +57,8 @@
 
 进入 `/console/settings?section=notifications`，按权限选择以下标签页。编辑、删除和测试需要登录会话。
 
-- **通知渠道**：`webhooks:read` / `webhooks:write` 或 admin / 超管。编辑时留空凭据且不改目标会沿用原配置。点「测试投递」会向选中渠道排入一条真实的测试消息，202 表示入队成功。已有待投递或待重试消息时不能换目标或删除渠道，删除前还需解除规则和订阅引用。
+- **通知渠道**需要 `webhooks:read` / `webhooks:write` 或 admin / 超管。编辑时留空凭据且不改目标会沿用原配置。点「测试投递」会向选中渠道排入一条真实的测试消息，202 表示入队成功。同一租户的同一渠道每 30 秒可测试一次，超限返回 429。
+- **停用渠道会终止待处理消息**。启用中的渠道有待投递或待重试消息时，不能直接换目标或删除。停用会把这些消息转为 `dead_letter`，重新启用不会补发。旧版已停用渠道的积压也会在编辑、重新启用或删除时转为死信。删除前仍需解除规则和订阅引用。
 - **系统消息订阅**：`notifications:read` / `notifications:write` 或 admin / 超管。可在行操作中启停和删除。
 - **通知消息模板**（E-5a）：`notifications:read` 可见，`notifications:write` 可创建/编辑/启停/删除；表单内置白名单变量提示与不落库渲染预览
 - **通知投递报表**（E-5a）：`notifications:read` 可见；状态/渠道/事件/规则/时间窗口筛选、状态计数、尝试次数分布、最近失败与分页列表

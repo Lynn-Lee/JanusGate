@@ -104,7 +104,8 @@ Approval policy DSL 当前支持 `context_equals`、`context_in`、`context_numb
 本轮新增路由、权限和冲突处理见[API 文档](site/api.md)。控制台写入需要 JWT 登录会话。
 
 - `GET /api/v1/job-center/executions/{execution_id}` 按租户及 `automation:read` 返回执行记录和可空的 `stdout`、`stderr`、`started_at`、`finished_at`、`exit_code`。输出仅在执行详情中提供，列表和终态审计不含输出。
-- 作业、Playbook、变量集、端点、路由规则、通知渠道与订阅均支持 PATCH 和 DELETE。作业删除保留执行历史，删除被引用的配置会返回 409。通知测试返回 202 和 `delivery_id`，送达状态以投递报表为准。
+- 作业、Playbook、变量集、端点、路由规则、通知渠道与订阅均支持 PATCH 和 DELETE。作业删除保留执行历史，删除被引用的配置会返回 409。通知渠道 PATCH 省略字段保留原值，显式 null 返回 422。停用后 pending 和 failed 消息转为 dead_letter，重新启用不补发。
+- `POST /api/v1/webhook-endpoints/{channel_id}/test` 要求登录会话和 `webhooks:write`。202 返回 `delivery_id`，送达状态以投递报表为准。停用返回 409。同一租户同一渠道 30 秒内重复测试返回 429 `CHANNEL_TEST_RATE_LIMITED` 和 `Retry-After: 30`。
 - `GET /api/v1/auth/sessions` 只列出当前账号的登录会话。使用 `POST /api/v1/auth/sessions/{sid}/revoke` 下线本人会话。当前租户的密码最短长度由 `GET /api/v1/auth/password/policy` 返回。
 
 ## Phase 5 Database Read Routing（#t53）
@@ -716,6 +717,7 @@ template=soc2-access
 - signing secret 只以 digest 形式持久化；响应不返回 signing secret 明文或摘要。
 - IM 机器人凭据从 URL 剥离后 AES-256-GCM 落库；响应 URL 不含 token，只暴露 `credential_configured`。
 - endpoint URL 必须使用 `https://`，明文 HTTP 或 userinfo 返回 `400 INVALID_WEBHOOK_URL`。
+- 通用 WebHook 在保存目标和投递前检查 IP 和全部 DNS 结果。默认拒绝非公网地址，目标不合规返回 `400 CHANNEL_HOST_NOT_ALLOWED`，DNS 解析失败返回 `400 INVALID_WEBHOOK_URL`。内网开关与投递限制见[通知渠道](site/notification-channels.md)。
 - IM 非官方 host 返回 `400 CHANNEL_HOST_NOT_ALLOWED`；IM/网关缺凭据返回 `400 CHANNEL_CREDENTIAL_REQUIRED`。
 - 只允许创建当前租户 endpoint；跨租户读取不会返回该 endpoint。
 - 站内信 `channel_type=inbox` 不外呼，公开 URL 为空。

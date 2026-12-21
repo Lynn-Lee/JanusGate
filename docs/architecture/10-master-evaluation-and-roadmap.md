@@ -245,14 +245,14 @@ Wave 2A 已包含在本轮 `dev` 基线 `c9ef26e2d`，部署状态未核实。
 
 ### 3.13 UI Wave 3（2026-12-20）
 
-对齐 `dev` `3c0d75d7d26ad35efc6f602fc952a524ba6f8db3`，仅本地工作区，未提交、未合入、未部署。
+对齐 `dev` `3c0d75d7d26ad35efc6f602fc952a524ba6f8db3`。PR #84 评审基线 `e8647b8dc`，本轮修复仅在工作区，未提交、未合入、未部署。
 
 | 任务 | 状态 | 代码和验证范围 | 未做或未验收 |
 | --- | --- | --- | --- |
-| UI-W3 作业中心 | 代码与测试已落地 | `api/job_center.py`、`api/job_catalog.py`、`services/job_output.py` 和 `pages/jobs`。编辑、启停、归档、Playbook 和变量集维护，执行详情和限长脱敏输出，列表不带正文 | 历史任务无输出回填。真实目标机、长期日志容量未验收 |
-| UI-W3 设置和个人中心 | 代码与测试已落地 | `SettingsPage.tsx` 和 `pages/profile`。权限分区、五类 SSO、端点和路由、渠道测试及订阅管理、密码与多因素验证、个人密钥与登录会话、偏好同步 | 真实 SSO、通行密钥设备与外部投递未验收 |
+| UI-W3 作业中心 | 代码与测试已落地 | `api/job_center.py`、`api/job_catalog.py`、`services/job_output.py` 和 `pages/jobs`。编辑、启停、归档、Playbook 和变量集维护，执行详情和限长脱敏输出，列表不带正文。超长单行保留脱敏前缀，迁移 `w3a1a2b3c4d5` 增加 `jobs.deleted_at` 索引。`JobsPage.tsx` 调整周期列，`ui/statuses.ts` 兼容 succeeded | 未清理归档作业的配置字段。历史任务无输出回填。真实目标机、长期日志容量未验收 |
+| UI-W3 设置和个人中心 | 代码与测试已落地 | `SettingsPage.tsx` 和 `pages/profile`。权限分区、五类 SSO、端点和路由、渠道测试及订阅管理、密码与多因素验证、个人密钥与登录会话、偏好同步。`api/webhook_endpoints.py` 和 `services/webhook_http.py` 校验通用 WebHook 全部地址、固定投递 IP、禁重定向。测试按渠道冷却 30 秒，停用后积压转死信，PATCH 显式 null 返回 422 | 渠道删除后的投递历史展示、删除 Passkey 前二次验证留待后续。真实 SSO、通行密钥设备与外部投递未验收 |
 | UI-W3 组织与 SSH CA | 部分实现 | `TenancyPage.tsx`、`SshCaPage.tsx` 和 `api/ssh_certificates.py`。组织、团队和项目创建与详情，CA 创建停用、签发、分页筛选和撤销 | 组织、团队、项目编辑删除涉及权限绑定、用户激活组织和资源归属，暂不提供。真实 CA 签发未验收 |
-| UI-W3 状态与 G-01 至 G-08 | 工作区落地 | `StatusPage.tsx`、`ui/Overlay.tsx`、`scripts/check-ui-guardrails.mjs`、`i18n/parity.test.ts`、`e2e/wave3-guardrails.spec.ts`。404、403、数据态、抽屉动画、主题、双语与响应式检查接入现有 CI，预览端口 8417 | Chromium 使用接口夹具。屏幕阅读器、真实生产部署和独立审核未验收 |
+| UI-W3 状态与 G-01 至 G-08 | 工作区落地 | `StatusPage.tsx`、`ui/Overlay.tsx`、`scripts/check-ui-guardrails.mjs`、`i18n/parity.test.ts`、`e2e/wave3-guardrails.spec.ts`。404、403、数据态、抽屉动画、主题、双语与响应式检查接入现有 CI，预览端口 8417。`Topbar.tsx` 在无当前菜单时省略末级面包屑 | Chromium 使用接口夹具。未扩大护栏脚本检测范围。屏幕阅读器、真实生产部署和本轮修复的独立复审未验收 |
 
 ## 4. 还没做的工作
 
