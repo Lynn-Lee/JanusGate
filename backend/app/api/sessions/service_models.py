@@ -36,14 +36,14 @@ class SessionStatus(StrEnum):
 
 ALLOWED_TRANSITIONS: dict[SessionStatus, set[SessionStatus]] = {
     SessionStatus.EXPIRED: set(),
-    SessionStatus.ISSUED: {SessionStatus.CLOSING, SessionStatus.CLOSED},
+    SessionStatus.ISSUED: {SessionStatus.CLOSING, SessionStatus.CLOSED, SessionStatus.FAILED},
     SessionStatus.REQUESTED: {SessionStatus.AUTHORIZED, SessionStatus.FAILED, SessionStatus.CLOSED},
     SessionStatus.AUTHORIZED: {
         SessionStatus.CONNECTING,
         SessionStatus.FAILED,
         SessionStatus.CLOSED,
     },
-    SessionStatus.CONNECTING: {SessionStatus.ACTIVE, SessionStatus.FAILED, SessionStatus.CLOSING},
+    SessionStatus.CONNECTING: {SessionStatus.ISSUED, SessionStatus.ACTIVE, SessionStatus.FAILED, SessionStatus.CLOSING},
     SessionStatus.ACTIVE: {SessionStatus.CLOSING, SessionStatus.FAILED},
     SessionStatus.CLOSING: {SessionStatus.CLOSED, SessionStatus.FAILED},
     SessionStatus.CLOSED: set(),
@@ -93,6 +93,7 @@ class SessionRecord(BaseModel):
     connection_token_id: str
     connector_session_id: str = ""
     connection_url: str = ""
+    gateway_context: dict[str, str] | None = None
     client_ip: str = ""
     client_ip_source: str = ""
     workflow_request_id: str = ""

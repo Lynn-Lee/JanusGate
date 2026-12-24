@@ -109,7 +109,7 @@
 ## Multi-replica smoke checklist
 
 
-多副本部署必须先满足共享 token store 和数据库读副本条件。默认 `values.yaml` 保持 `replicaCount: 1`；多副本使用 `deploy/helm/janusgate/values-ha.yaml` overlay。
+多副本部署需要共享 Redis、写库和录像存储，读副本可选。默认 `values.yaml` 保持 `replicaCount: 1`；多副本使用 `deploy/helm/janusgate/values-ha.yaml` overlay。
 
 1. 设置 `SESSION_CONNECTION_TOKEN_STORE=redis`，并确认 Redis 可用。
 2. 如启用 `DATABASE_READ_REPLICA_URL`，确认读副本延迟不会影响写后读路径。
@@ -125,10 +125,11 @@
    scripts/phase5-k8s-multi-replica-smoke.sh
    ```
 
-5. 验证至少 2 个 ready Pod，并通过 Service port-forward 请求 `/health`。
+5. 分别验证控制面和网关各至少 2 个 ready Pod，通过两个 Service 请求 `/health/ready`。
 6. 确认 kill-one-pod 后剩余副本仍可通过 Service 提供 `/health`（脚本默认开启；`JANUSGATE_SMOKE_KILL_POD=0` 可关闭）。
 7. 再跑登录到 connection token 消费的主链路 smoke，确认 kill 后 token 签发和消费不丢（Redis GETDEL 路径，不落回单进程假设）。
-8. **现场 blocker**：`kubectl config current-context` 未设置或无可达集群时，记录 FIELD BLOCKER，任务行保持「代码已合入，现场未验收」；Studio 配置锁不等于现场验收。
+8. 在隔离环境建立两条归属不同网关的终端。记录会话详情的 owner_instance_id 与心跳。删除其中一个网关 Pod 后，确认另一条仍可收发，失联会话在 TTL、宽限和扫描间隔后变为 closed，close_reason 为 gateway_instance_lost，租户链仅有一条对应 session.zombie_reclaimed。重新签发会话并验证终端和回放。保留脱敏证据，切勿归档票据。
+9. **现场 blocker**：`kubectl config current-context` 未设置或无可达集群时，记录 FIELD BLOCKER，任务行保持「代码已合入，现场未验收」；Studio 配置锁不等于现场验收。
 
 ## Release upgrade and destructive migration drill
 

@@ -5,7 +5,12 @@ metadata:
   name: {{ include "janusgate.fullname" . }}
   labels:
     {{- include "janusgate.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+  {{- $annotations := deepCopy .Values.ingress.annotations }}
+  {{- if .Values.connectionGateway.enabled }}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/use-regex" "true" }}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600" }}
+  {{- end }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -22,6 +27,17 @@ spec:
     - host: {{ .host | quote }}
       http:
         paths:
+          {{- if $.Values.connectionGateway.enabled }}
+          {{- range $.Values.connectionGateway.paths }}
+          - path: {{ . | quote }}
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: {{ include "janusgate.gateway.fullname" $ }}
+                port:
+                  name: http
+          {{- end }}
+          {{- end }}
           {{- range .paths }}
           {{- $target := default "backend" .service }}
           {{- if and (eq $target "frontend") (not $.Values.frontend.enabled) }}

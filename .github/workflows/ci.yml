@@ -120,6 +120,7 @@ jobs:
           SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key-32
           DATABASE_URL: postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate
           REDIS_URL: redis://localhost:6379/0
+          TEST_REDIS_URL: redis://localhost:6379/0
           # C-2：真实 PG/Redis 集成用例在 CI 必须真实执行；强制开关打开后服务不可用即失败，
           # 不允许以 skip 通过。Redis 用独立 15 号逻辑库（用例会在其上 FLUSHDB 隔离）。
           JANUSGATE_REAL_PG_URL: postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate
@@ -499,7 +500,9 @@ jobs:
           version: v3.15.4
 
       - name: Lint JanusGate chart
-        run: helm lint deploy/helm/janusgate
+        run: |
+          helm lint deploy/helm/janusgate
+          helm lint deploy/helm/janusgate -f deploy/helm/janusgate/values-ha.yaml
 
       - name: Render JanusGate chart
         run: |

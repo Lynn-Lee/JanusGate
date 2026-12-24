@@ -8,7 +8,7 @@ metadata:
   labels:
     {{- include "janusgate.labels" . | nindent 4 }}
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [{{ ternary "ReadWriteMany" "ReadWriteOnce" (or .Values.connectionGateway.enabled .Values.autoscaling.enabled (gt (int .Values.replicaCount) 1)) }}]
   {{- with .Values.recordings.storageClass }}
   storageClassName: {{ . | quote }}
   {{- end }}

@@ -2330,8 +2330,12 @@ metadata，不记录 token 或 secret 明文。
 - 通过后签发 `asset_login.allow`：默认 8 小时，**一次成功建连即消费**，或 8h 先到失效。
 - 无启用 flow：单步，审批人为 ACL `reviewer_subject_ids`；空则仅 admin。反自批。
 
+## Wave 4 Batch 2B 多副本连接
+
+[ADR 15](architecture/15-standalone-connection-gateway-ha-adr.md) 定义控制面和网关边界。共享模式下创建 SSH/K8s 会话返回 issued，网关凭一次性票据建连首次成功后原子激活并扣次。连接器失败通过 WS 1011 返回，授权未扣次。终端写者冲突返回 4409，重连必须换新票。会话详情和管理列表可返回 owner_instance_id、last_heartbeat_at 和 close_reason。实例与租约失效后回收时写入 gateway_instance_lost 和 session.zombie_reclaimed 审计事件。
+
 ## Wave 4 Batch 2A 交互终端与录像
 
-审批策略的 `terminal_mode` 可选 `raw_pty`（默认）或 `line_buffered`。会话、WS 票据和真实终端 ready 帧报告最终模式。原始模式支持双向二进制、JSON input、resize、ping 和 close，命令摘要为旁路审计。按行模式校验命令后执行。SSH 连接失败、超时和认证失败分别以 HTTP 502 和 `SSH_CONNECT_FAILED`、`SSH_CONNECT_TIMEOUT`、`SSH_AUTH_FAILED` 返回，均不消费授权。
+审批策略的 `terminal_mode` 可选 `raw_pty`（默认）或 `line_buffered`。会话、WS 票据和真实终端 ready 帧报告最终模式。原始模式支持双向二进制、JSON input、resize、ping 和 close，命令摘要为旁路审计。按行模式校验命令后执行。单机预连接模式下 SSH 连接失败、超时和认证失败分别以 HTTP 502 和 `SSH_CONNECT_FAILED`、`SSH_CONNECT_TIMEOUT`、`SSH_AUTH_FAILED` 返回，均不消费授权。
 
 `GET /api/v1/session-recordings/{recording_id}/cast` 使用原有租户和录像读权限，提供 asciicast v2 输出与尺寸帧。真实 PTY 录像核验失败返回 409，受控与历史录像保留命令重建。录制失败关闭会话。凭据类型限 `password` 与 `private_key`，替换类型时必须同时替换凭据。

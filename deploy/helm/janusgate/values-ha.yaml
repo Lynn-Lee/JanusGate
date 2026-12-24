@@ -1,5 +1,5 @@
-# Transitional profile: single replica only (replicaCount: 1).
-# Multi-replica HA requires the standalone connection gateway in a later wave.
+# ADR 15: two gateway replicas and autoscaled control plane.
+# Supply the production secrets, ingress host/TLS and RWX storage class or S3.
 # Redis token store + optional database read replica:
 #
 #   helm upgrade --install janusgate deploy/helm/janusgate \
@@ -12,16 +12,26 @@
 #     --set config.redisUrl="$REDIS_URL"
 #
 # For Sentinel/Cluster Redis, override config.redisMode and the matching URL fields.
-# Keep autoscaling disabled until connection channels are shared.
 # Do not commit real secret values into this file.
 
-replicaCount: 1
+replicaCount: 2
+
+connectionGateway:
+  enabled: true
+  replicaCount: 2
+
+ingress:
+  enabled: true
+  className: nginx
 
 autoscaling:
-  enabled: false
+  enabled: true
   minReplicas: 2
   maxReplicas: 5
 
 config:
   sessionConnectionTokenStore: redis
+  sessionAttachLockStore: redis
+  sessionObservationBroker: redis
+  breakGlassTokenStore: redis
   redisMode: single

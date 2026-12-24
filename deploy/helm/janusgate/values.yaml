@@ -1,5 +1,14 @@
-# Connection channels are process-local. Only replicaCount: 1 is supported.
+# Unified developer profile. For split routing see values-ha.yaml and ADR 15.
 replicaCount: 1
+
+connectionGateway:
+  enabled: false
+  replicaCount: 1
+  # ingress-nginx regexes. Keep REST ticket and management requests on the API.
+  paths:
+    - /api/v1/sessions/[^/]+/(terminal(/ws)?|observe)$
+    - /api/v1/sessions/graphical/[^/]+/ws$
+    - /api/v1/session-sharing/joins/[^/]+/ws$
 
 # Local recordings use a PVC by default. Set config.graphicalRecordingStore=s3
 # for object storage, or supply an existing writable PVC.
@@ -61,6 +70,7 @@ config:
   redisClusterUrls: ""
   redisSocketTimeoutSeconds: "5"
   sessionConnectionTokenStore: memory
+  sessionAttachLockStore: auto
   sessionConnectionTokenRedisKeyPrefix: "janusgate:session:connection-token:"
   corsOrigins: '["https://janusgate.example.com"]'
   rateLimitLoginPerMinute: "5"
@@ -253,6 +263,7 @@ secret:
   # Non-sensitive LDAP/KMS keys belong under config. Legacy secret.ldap* / secret.kms*
   # still render when the matching config value is empty. ldapAutoProvision is config-only.
   # kmsToken and ldapBindPassword stay in this Secret.
+  # With both inline keys empty, provision <fullname>-secret before installation.
   existingSecret: ""
   secretKey: ""
   # C-3 审计链专用 HMAC 密钥：生产必填（≥32 字符且不同于 secretKey），

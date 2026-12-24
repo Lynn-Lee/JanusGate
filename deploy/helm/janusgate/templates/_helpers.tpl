@@ -65,3 +65,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "janusgate.frontend.backendPort" -}}
 {{- default .Values.service.port .Values.frontend.backendPort -}}
 {{- end -}}
+
+{{- define "janusgate.gateway.fullname" -}}
+{{- printf "%s-connection-gateway" (include "janusgate.fullname" . | trunc 44 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "janusgate.gateway.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "janusgate.gateway.fullname" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}

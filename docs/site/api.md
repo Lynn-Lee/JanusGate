@@ -77,7 +77,9 @@ SSH 认证失败返回 502 和 `SSH_AUTH_FAILED`。图形通道 ready 后即使�
 
 终端、图形和分享旁观 WebSocket 均在握手前检查 Origin。浏览器来源须与请求 Host（含非默认端口）一致或列在 `CORS_ORIGINS` 中。未附带 Origin 的非浏览器客户端仍需通过原有票据或分享凭证校验。
 
-浏览器使用 `WS /sessions/{session_id}/terminal/ws?ticket=…`。支持 UTF-8 二进制输入和 JSON 帧。原始模式输出二进制帧，支持跨帧 UTF-8。受控模式使用 `{"type":"input","data":"…"}` 与 output 帧。resize 带整数 cols、rows，ping 带整数 ts，pong 原样返回 ts。close 关闭传输，关闭会话使用本人 close 接口。关闭码 4401 表示票据无效，4403 表示禁止访问，4409 表示会话不可用，4410 表示管理员终止，4501 表示本实例没有对应通道。图形 WebSocket 使用 `/sessions/graphical/{lease_id}/ws?ticket=…` 的二进制 Guacamole 协议。两类通道均不接收查询字符串中的登录 JWT。
+浏览器使用 `WS /sessions/{session_id}/terminal/ws?ticket=…`。支持 UTF-8 二进制输入和 JSON 帧。原始模式输出二进制帧，支持跨帧 UTF-8。受控模式使用 `{"type":"input","data":"…"}` 与 output 帧。resize 带整数 cols、rows，ping 带整数 ts，pong 原样返回 ts。close 关闭传输，关闭会话使用本人 close 接口。关闭码 4401 表示票据无效，4403 表示禁止访问，4409 表示已被占用或会话不可用，4410 表示管理员终止，4501 保留给单机预连接通道缺失。图形 WebSocket 使用 `/sessions/graphical/{lease_id}/ws?ticket=…` 的二进制 Guacamole 协议。两类通道均不接收查询字符串中的登录 JWT。
+
+独立网关模式下，SSH/K8s 创建返回 `issued`。网关收到一次性票据并成功建连后才转为 `active` 并扣次。断开后可换新票重连同一有效会话，远端 shell 状态不会保留。兼容路径 `/sessions/{session_id}/terminal`，`/sessions/{session_id}/observe` 只接受观察票。会话详情和管理列表可见 `owner_instance_id`、`last_heartbeat_at` 和 `close_reason`。实例失联回收的原因为 `gateway_instance_lost`，对应审计事件为 `session.zombie_reclaimed`。
 
 ## Wave 2A 管理与连接接口
 

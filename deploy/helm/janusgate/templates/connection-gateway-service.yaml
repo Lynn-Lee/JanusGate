@@ -1,0 +1,14 @@
+{{- if .Values.connectionGateway.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "janusgate.gateway.fullname" . }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+  selector:
+    {{- include "janusgate.gateway.selectorLabels" . | nindent 4 }}
+{{- end }}

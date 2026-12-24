@@ -1,0 +1,29 @@
+{{- if .Values.connectionGateway.enabled }}
+{{- if or (ne .Values.config.sessionConnectionTokenStore "redis") (ne .Values.config.sessionObservationBroker "redis") }}
+{{- fail "connectionGateway requires Redis sessionConnectionTokenStore and sessionObservationBroker" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "janusgate.gateway.fullname" . }}
+  labels:
+    {{- include "janusgate.gateway.selectorLabels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.connectionGateway.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "janusgate.gateway.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "janusgate.gateway.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "janusgate.podSpec" (dict "root" . "role" "gateway" "container" "connection-gateway") | nindent 6 }}
+{{- end }}

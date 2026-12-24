@@ -62,7 +62,7 @@ from app.services.command_search import (
 )
 from app.services.http_public_error import logged_client_error
 from app.services.safe_exception import log_redacted_exception
-from app.services.session_observation import session_observation_broker
+from app.services.session_observation import SessionObservationBroker, session_observation_broker
 from app.services.terminal_recording import FORMAT, RecordingError, verified_cast
 from app.tenancy.scope import actor_scope_from_user
 
@@ -474,12 +474,14 @@ async def _persist_command_event(
     return event
 
 
-async def _publish_observation_event(event: SessionCommandEvent) -> None:
+async def _publish_observation_event(
+    event: SessionCommandEvent, broker: SessionObservationBroker | None = None
+) -> None:
     """把已脱敏命令事件送入观察 broker；观察故障不阻断已经落库的审计事件。"""
 
     try:
         occurred_at = _as_utc(event.occurred_at)
-        await session_observation_broker.publish(
+        await (broker or session_observation_broker).publish(
             event.session_id,
             {
                 "type": "session.command",

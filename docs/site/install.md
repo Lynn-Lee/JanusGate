@@ -470,21 +470,29 @@ Helm：密钥材料只进 Secret（`secret.fieldEncryptionKeys` / `secret.fieldE
 解密失败一律 fail-closed：抛 `FieldDecryptionError`（消息只有稳定码），不再把密文当
 明文返回。各调用点的对外口径见[管理员手册](admin.md)「字段加密密钥与 fail-closed（C-4）」。
 
-## Wave 4 Batch 2A 升级（55 versions，唯一 head `w4c1a2b3c4d5`）
+## Wave 4 升级（Batch 2B 共 56 versions，唯一 head `w4d1a2b3c4d5`）
 
 维护窗口内先备份数据库，停止旧后端写入，再执行 `alembic upgrade head`。迁移 `w4a1a2b3c4d5` 增加租户 IdP Entity ID。使用 SAML 的管理员须先保留本地登录入口，升级后按[管理员手册](admin.md)补填实体 ID。迁移 `w4b1a2b3c4d5` 保留存量授权的次数和限制，新签发的会话授权默认可重连。回退前先关闭在途连接并导出策略和 IdP 配置，降级会移除新增配置列。
 
 迁移 `w4c1a2b3c4d5` 为审批策略和会话新增终端模式，为现有录像表增加格式与命令摘要。升级前关闭在途会话，确认 `GRAPHICAL_RECORDING_ROOT` 和对象存储可写且有足够容量。若高危资产需要逐行拦截，请在恢复访问前将对应审批策略设为 `line_buffered` 并重新签发授权。存量策略默认使用原始 PTY。回退至 Batch 1 前导出新录像和策略并备份数据库，执行 `alembic downgrade w4b1a2b3c4d5` 将删除新增字段，旧版不能校验或播放新格式。
 
-## 单副本部署与图形录像
+## 独立连接网关与图形录像
 
-当前过渡期仅支持单副本（`replicaCount: 1`、单个后端进程、关闭 HPA）。连接通道绑定后端进程。Redis 只共享票据，后续波次将通过独立连接网关引入多副本 HA。首轮 PoC 范围为单副本、SSH、本地和 OIDC 登录。
+[ADR 15](../architecture/15-standalone-connection-gateway-ha-adr.md) 采用 D3=C。迁移 `w4d1a2b3c4d5` 在 sessions 增加实例归属、租约代次、心跳、关闭原因和建连参数。先备份主库和录像，排空旧会话并停止签发，再升级数据库和两个角色。回退前关闭新会话、停止新进程，恢复旧版并执行 `alembic downgrade w4c1a2b3c4d5`，该操作会丢弃新增字段。
+
+- 本地默认 `SERVICE_ROLE=all`。要在同机演示两个控制面和两个网关，使用支持 `!reset` 的 Compose，运行 `docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d --build`。浏览器仍访问 8080，代理监听 8000。该示例共用一台主机、一个 PostgreSQL 和一个 Redis。
+- 在 Helm 生产参数上叠加 `-f deploy/helm/janusgate/values-ha.yaml`，再覆盖域名、TLS、Redis、密钥和存储。默认 ingress-nginx 通过 `connectionGateway.paths` 把终端、图形和分享观察 WS 转给网关，REST 转给控制面。使用其他入口时配置等价路径和 Upgrade，保留 Host 和 Origin，禁止记录票据查询串。不要把整个 sessions 前缀转给网关。直接访问前端 Service 会绕过 Ingress。
+- 两个角色共用写库、密钥、Redis 和录像。未指定 `secret.existingSecret` 且未传 `secret.secretKey` 和 `secret.databaseUrl` 时，须预建 `<fullname>-secret`，缺失会阻止迁移和启动。内联方式须同时传入两项并满足生产配置检查。
+- `SESSION_ATTACH_LOCK_STORE=auto` 在拆分模式或 Redis 票据模式下使用 Redis，票据与观察广播也使用 Redis。memory 仅用于单进程。每个进程默认生成独立 UUID，手动配置 `INSTANCE_ID` 时不能跨副本复用。
+- `SESSION_ATTACH_LEASE_TTL_SECONDS` 和 `INSTANCE_HEARTBEAT_TTL_SECONDS` 默认 30，`SESSION_ATTACH_RENEW_INTERVAL_SECONDS` 和 `INSTANCE_HEARTBEAT_INTERVAL_SECONDS` 默认 10，间隔必须小于对应 TTL。网关启动时立即扫描，此后每 `ZOMBIE_REAPER_INTERVAL_SECONDS`（默认 15 秒）检查一次。超过 `ZOMBIE_SESSION_GRACE_SECONDS`（默认 30 秒）且实例心跳和租约均消失时，写库关闭孤儿会话并追加审计事件。
+
+HA 使用本地文件后端时，Helm 申请 ReadWriteMany。确认 StorageClass 支持跨节点读写。已有 ReadWriteOnce PVC 无法原地改访问模式，先停写并复制到新的 RWX 卷，再用 `recordings.existingClaim` 指向新卷，或迁移至 S3。
 
 Compose 默认使用命名卷 `graphical_recordings`，Helm 默认申请 20Gi ReadWriteOnce PVC，两者都挂载到 `/var/lib/janusgate/recordings`。确认 UID/GID 1000 可写。Helm 可设置 `recordings.storageClass`、`recordings.size` 或 `recordings.existingClaim`，单副本本地卷采用 Recreate，升级会短暂停服。卸载时保留 PVC，重装可指定原有 claim。配置 S3 存储后 Helm 不再申请 PVC。
 
 升级前先归档旧临时目录并核对历史录像路径，备份数据库和录像卷，避免执行 `docker compose down -v`。生产环境下 `GRAPHICAL_RECORDING_ROOT` 必须为绝对路径，解析后指向 `/tmp`、`/var/tmp` 或其子目录会使启动失败。升级后录制一段会话，重建后端并验证同一录像可回放。
 
-以下配置可单独验证共享基础设施，不能据此启用多副本连接。
+启用多副本前核对以下条件，并按[操作手册](runbooks.md)进行故障演练。
 
 - `SESSION_CONNECTION_TOKEN_STORE=redis`。
 - Redis 连接可用，并已通过 connection token 主链路 smoke。

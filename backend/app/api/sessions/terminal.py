@@ -5,26 +5,33 @@ import codecs
 import json
 import logging
 import secrets
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.requests import HTTPConnection
 
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.session_recordings import _publish_observation_event, _redact_command_excerpt
 from app.api.sessions.access import load_session, organization, visible
 from app.api.sessions.routes import (
+    app_service,
     build_connection_token_store,
-    get_session_revoker,
     recording_store,
 )
-from app.api.sessions.service import ConnectionToken, SessionGatewayService, _session_utc
+from app.api.sessions.service import (
+    ConnectionToken,
+    ConnectionTokenStore,
+    SessionGatewayService,
+    _session_utc,
+)
 from app.api.sessions.service_models import EMPTY_ID
 from app.connectors.k8s_exec import K8sChannelError
 from app.connectors.k8s_interactive import K8sStreamingSession
@@ -41,7 +48,10 @@ from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.models.workflow import JitGrantModel
 from app.policy.schemas import TerminalMode
 from app.rbac.permissions import require_permission_or_403
-from app.services.session_observation import session_observation_broker
+from app.services.gateway_coordination import AttachmentConflictError
+from app.services.gateway_terminal import close_owned_terminal, open_terminal
+from app.services.session_lease import LeaseToken
+from app.services.session_observation import SessionObservationBroker, session_observation_broker
 from app.services.terminal_recording import TerminalRecording, command_bytes
 
 logger = logging.getLogger(__name__)
@@ -49,7 +59,11 @@ router = APIRouter(tags=["sessions"])
 tickets = build_connection_token_store(
     redis_key_prefix=settings.SESSION_CONNECTION_TOKEN_REDIS_KEY_PREFIX + "ws:"
 )
-attached: set[str] = set()
+ws_router = APIRouter()
+
+
+def ticket_store(connection: HTTPConnection) -> ConnectionTokenStore:
+    return getattr(connection.app.state, "ws_tickets", tickets)
 
 
 class Ticket(BaseModel):
@@ -63,7 +77,7 @@ class Ticket(BaseModel):
 
 
 async def issue(
-    db: AsyncSession, user: dict[str, Any], s: Session, observe: bool = False
+    db: AsyncSession, user: dict[str, Any], s: Session, store: ConnectionTokenStore, observe: bool = False
 ) -> Ticket:
     now = datetime.now(UTC)
     expiry = now + timedelta(seconds=30)
@@ -81,6 +95,7 @@ async def issue(
         if (
             not grant
             or grant.status not in ("active", "used")
+            or (s.status == "issued" and grant.status != "active")
             or _session_utc(grant.expires_at) <= now
         ):
             raise HTTPException(403, "SESSION_AUTHORIZATION_EXPIRED")
@@ -113,10 +128,11 @@ async def issue(
         lease.expires_at = expiry
         mode = "graphical"
     else:
-        if s.protocol not in ("ssh", "k8s", "kubernetes") or s.status != "active" or s.closed_at:
+        pending = s.status == "issued" and s.gateway_context is not None and not observe
+        if s.protocol not in ("ssh", "k8s", "kubernetes") or (s.status != "active" and not pending):
             raise HTTPException(409, "TERMINAL_UNAVAILABLE")
         lease = None
-        token = await tickets.issue(
+        token = await store.issue(
             ConnectionToken(
                 token_id=EMPTY_ID,
                 subject_id=str(user["id"]),
@@ -167,9 +183,10 @@ async def session_ticket(
     session_id: str,
     user: dict[str, Any] = Depends(current_login_user),
     db: AsyncSession = Depends(get_db),
+    store: ConnectionTokenStore = Depends(ticket_store),
 ) -> Ticket:
     require_permission_or_403(user, "sessions:connect")
-    return await issue(db, user, await load_session(db, user, session_id, owner=True, lock=True))
+    return await issue(db, user, await load_session(db, user, session_id, owner=True, lock=True), store)
 
 
 @router.post("/sessions/graphical/{lease_id}/ws-ticket")
@@ -177,6 +194,7 @@ async def graphical_ticket(
     lease_id: str,
     user: dict[str, Any] = Depends(current_login_user),
     db: AsyncSession = Depends(get_db),
+    store: ConnectionTokenStore = Depends(ticket_store),
 ) -> Ticket:
     require_permission_or_403(user, "sessions:connect")
     sid = await db.scalar(
@@ -188,7 +206,7 @@ async def graphical_ticket(
     )
     if not sid:
         raise HTTPException(404, "GRAPHICAL_LEASE_NOT_FOUND")
-    return await session_ticket(sid, user, db)
+    return await session_ticket(sid, user, db, store)
 
 
 @router.post("/session-sharing/sessions/{session_id}/admin-observe")
@@ -196,9 +214,10 @@ async def observe_ticket(
     session_id: str,
     user: dict[str, Any] = Depends(current_login_user),
     db: AsyncSession = Depends(get_db),
+    store: ConnectionTokenStore = Depends(ticket_store),
 ) -> Ticket:
     require_permission_or_403(user, "sessions:manage")
-    return await issue(db, user, await load_session(db, user, session_id), True)
+    return await issue(db, user, await load_session(db, user, session_id), store, True)
 
 
 async def valid(db: AsyncSession, token: ConnectionToken) -> Session | None:
@@ -234,6 +253,7 @@ async def valid(db: AsyncSession, token: ConnectionToken) -> Session | None:
         if (
             not grant
             or grant.status not in ("active", "used")
+            or (s.status == "issued" and grant.status != "active")
             or _session_utc(grant.expires_at) <= datetime.now(UTC)
         ):
             return None
@@ -245,7 +265,7 @@ async def watch(ws: WebSocket, token: ConnectionToken, db: AsyncSession) -> None
         await asyncio.sleep(1)
         row = await valid(db, token)
         await db.commit()
-        if not row or row.closed_at or row.status != "active":
+        if not row or row.closed_at or row.status not in ("issued", "active"):
             forced = row and row.failure_reason == "ADMIN_TERMINATED"
             await ws.send_json(
                 {
@@ -258,8 +278,12 @@ async def watch(ws: WebSocket, token: ConnectionToken, db: AsyncSession) -> None
             return
 
 
+def observation_broker(ws: WebSocket) -> SessionObservationBroker:
+    return getattr(ws.app.state, "observation_broker", session_observation_broker)
+
+
 async def observe(ws: WebSocket, sid: str) -> None:
-    sub = await session_observation_broker.subscribe(sid)
+    sub = await observation_broker(ws).subscribe(sid)
     try:
         while True:
             try:
@@ -276,7 +300,8 @@ async def observe(ws: WebSocket, sid: str) -> None:
 class EchoAudit:
     """Only index submitted text corroborated by PTY echo. Never index blind input."""
 
-    def __init__(self, recording: TerminalRecording):
+    def __init__(self, recording: TerminalRecording, broker: SessionObservationBroker):
+        self.broker = broker
         self.cast = recording
         self.parser = InteractiveCommandParser()
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -315,7 +340,7 @@ class EchoAudit:
         self.cast.commands.update(command_bytes(event))
         self.cast.db.add(event)
         await self.cast.db.commit()
-        await _publish_observation_event(event)
+        await _publish_observation_event(event, self.broker)
 
 
 def _size(frame: dict[str, Any]) -> tuple[int, int]:
@@ -381,15 +406,16 @@ async def _stream(
 async def _raw(
     ws: WebSocket, s: Session, token: ConnectionToken, db: AsyncSession,
     service: SessionGatewayService, channel: SshInteractiveSession | K8sStreamingSession,
-    rec: SessionRecording,
+    rec: SessionRecording, lease: LeaseToken,
 ) -> None:
     sid, connector = s.id, s.connector_session_id
+    deferred = s.gateway_context is not None
     cast: TerminalRecording | None = None
     eof = False
     try:
         cast = TerminalRecording(db, rec, recording_store(terminal=True))
         await cast.begin()
-        audit = EchoAudit(cast)
+        audit = EchoAudit(cast, observation_broker(ws))
         try:
             eof = await _stream(ws, channel, cast, audit)
         except (WebSocketDisconnect, ValueError, asyncio.CancelledError, OSError, SshChannelError, K8sChannelError) as exc:
@@ -406,18 +432,21 @@ async def _raw(
             type(exc.__cause__ or exc).__name__,
         )
         try:
-            await service.connector_scheduler.release(connector)
+            if not deferred:
+                await service.connector_scheduler.release(connector)
         finally:
             if cast:
                 await cast.abort()
+            recording_id = rec.id
             await db.rollback()
             now = datetime.now(UTC)
             await db.execute(update(Session).where(
                 Session.id == sid, Session.tenant_id == token.tenant_id, Session.closed_at.is_(None),
+                Session.attach_id == lease.attach_id,
             ).values(status="closed", closed_at=now, updated_at=now, failure_reason="RECORDING_WRITE_FAILED"))
             await db.execute(update(SessionRecording).where(
                 SessionRecording.session_id == sid, SessionRecording.tenant_id == token.tenant_id,
-                SessionRecording.status == "recording",
+                SessionRecording.id == recording_id, SessionRecording.status == "recording",
             ).values(status="failed", ended_at=now, failure_reason="RECORDING_WRITE_FAILED"))
             await db.commit()
             await audit_service.stage_event(db, AuditEventCreate(
@@ -433,8 +462,11 @@ async def _raw(
     elif interrupted is not None:
         raise interrupted
     if eof:
-        await service.close_session(session_id=sid, subject_id=token.subject_id,
-                                    tenant_id=token.tenant_id, reason="TERMINAL_EOF")
+        if deferred:
+            await close_owned_terminal(db, sid, lease, "TERMINAL_EOF")
+        else:
+            await service.close_session(session_id=sid, subject_id=token.subject_id,
+                                        tenant_id=token.tenant_id, reason="TERMINAL_EOF")
         await ws.close(4409)
     elif ws.client_state.name == "CONNECTED":
         await ws.close(1000)
@@ -446,13 +478,32 @@ async def interact(
     token: ConnectionToken,
     db: AsyncSession,
     service: SessionGatewayService,
+    lease: LeaseToken | None,
 ) -> None:
     scheduler = service.connector_scheduler
-    channel = (
+    if lease and s.gateway_context is not None:
+        if not isinstance(scheduler, ConnectorRuntimeScheduler):
+            await ws.close(1011)
+            return
+        async with open_terminal(db, s, lease, scheduler) as channel:
+            await exchange(ws, s, token, db, service, channel, lease)
+        return
+    if lease and ws.app.state.gateway.redis is not None:
+        # A pre-upgrade in-process channel cannot be resumed by a standalone gateway.
+        raise AttachmentConflictError
+    local = (
         scheduler.terminal_channel(s.connector_session_id, s.id)
-        if isinstance(scheduler, ConnectorRuntimeScheduler)
+        if lease and isinstance(scheduler, ConnectorRuntimeScheduler)
         else None
     )
+    await exchange(ws, s, token, db, service, local, lease)
+
+
+async def exchange(
+    ws: WebSocket, s: Session, token: ConnectionToken, db: AsyncSession,
+    service: SessionGatewayService, channel: SshInteractiveSession | K8sStreamingSession | None,
+    lease: LeaseToken | None,
+) -> None:
     observer = token.action == "observe"
     if not channel and not simulated(s) and not observer:
         await ws.close(4501)
@@ -467,9 +518,9 @@ async def interact(
         storage_uri="commands://" + uuid4().hex,
         started_at=datetime.now(UTC),
     )
-    if channel and not observer:
+    if channel and lease:
         if s.terminal_mode == "raw_pty":
-            await _raw(ws, s, token, db, service, channel, rec)
+            await _raw(ws, s, token, db, service, channel, rec, lease)
             return
         await ws.send_json({"type": "ready", "terminal_mode": "line_buffered"})
     if not observer:
@@ -564,7 +615,7 @@ async def interact(
                         )
                         db.add(command)
                         await db.commit()
-                        await _publish_observation_event(command)
+                        await _publish_observation_event(command, observation_broker(ws))
                         output += result.replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n"
                         line = ""
                     elif char.isprintable():
@@ -585,18 +636,21 @@ async def interact(
             await db.commit()
 
 
-@router.websocket("/sessions/{session_id}/terminal/ws", dependencies=[Depends(require_ws_origin)])
+@ws_router.websocket("/sessions/{session_id}/observe", dependencies=[Depends(require_ws_origin)])
+@ws_router.websocket("/sessions/{session_id}/terminal", dependencies=[Depends(require_ws_origin)])
+@ws_router.websocket("/sessions/{session_id}/terminal/ws", dependencies=[Depends(require_ws_origin)])
 async def terminal(
     ws: WebSocket,
     session_id: str,
     ticket: str = "",
     db: AsyncSession = Depends(get_db),
-    service: SessionGatewayService = Depends(get_session_revoker),
+    store: ConnectionTokenStore = Depends(ticket_store),
+    service: SessionGatewayService = Depends(app_service),
 ) -> None:
     await ws.accept()
     now = datetime.now(UTC)
     try:
-        token = await tickets.consume(ticket, now)
+        token = await store.consume(ticket, now)
     except ValueError:
         await ws.close(4401)
         return
@@ -604,6 +658,7 @@ async def terminal(
         token.expires_at <= now
         or token.session_id != session_id
         or token.action not in {"observe", "terminal"}
+        or (ws.url.path.endswith("/observe") and token.action != "observe")
     ):
         await ws.close(4401)
         return
@@ -613,34 +668,45 @@ async def terminal(
         await ws.close(4403)
         return
     observer = token.action == "observe"
-    if s.status != "active" or s.closed_at or (not observer and session_id in attached):
+    pending = not observer and s.status == "issued" and s.gateway_context is not None
+    if s.closed_at or (s.status != "active" and not pending):
         await ws.close(4409)
         return
-    if not observer:
-        attached.add(session_id)
-    tasks: set[asyncio.Task[None]] = set()
+    factory = async_sessionmaker(db.bind, expire_on_commit=False)
     try:
-        async with AsyncSession(bind=db.bind, expire_on_commit=False) as monitor:
-            tasks = {
-                asyncio.create_task(interact(ws, s, token, db, service)),
-                asyncio.create_task(watch(ws, token, monitor)),
-            }
-            if observer:
-                tasks.add(asyncio.create_task(observe(ws, s.id)))
+        async with AsyncExitStack() as stack, factory() as monitor:
+            tasks: set[asyncio.Task[None]] = set()
+            lease = None
+            renewal = None
+            if not observer:
+                lease, renewal = await stack.enter_async_context(
+                    ws.app.state.gateway.attach(session_id, factory)
+                )
+                tasks.add(renewal)
+            else:
+                tasks.add(asyncio.create_task(observe(ws, session_id)))
+            tasks.add(asyncio.create_task(interact(ws, s, token, db, service, lease)))
+            tasks.add(asyncio.create_task(watch(ws, token, monitor)))
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()
+                if renewal in done:
+                    raise AttachmentConflictError
             finally:
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
+                with CancelScope(shield=True):
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    if db.in_transaction():
+                        await db.rollback()
+    except AttachmentConflictError:
+        await ws.close(4409)
+    except PermissionError:
+        await ws.close(4403)
     except WebSocketDisconnect:
         return
     except ValueError:
         await ws.close(4400)
-    except (SshChannelError, K8sChannelError, TimeoutError):
+    except (SshChannelError, K8sChannelError, OSError):
         await ws.close(1011)
-    finally:
-        if not observer:
-            attached.discard(session_id)
