@@ -426,8 +426,7 @@ class SshChannel:
         *,
         term_type: str = "xterm",
         term_size: tuple[int, int] = (80, 24),
-        encoding: str = "utf-8",
-    ) -> asyncssh.SSHClientProcess[str]:
+    ) -> asyncssh.SSHClientProcess[bytes]:
         """在已建立的安全连接上打开一个交互式 PTY 进程（登录 shell）。
 
         供 :mod:`app.connectors.ssh_interactive` 的交互式会话使用；所有安全约束由
@@ -435,7 +434,6 @@ class SshChannel:
 
         :param term_type: 终端类型（``TERM``）。
         :param term_size: ``(columns, rows)`` 终端尺寸。
-        :param encoding: 流编码，返回 ``str`` I/O。
         :raises SshChannelError: 打开交互进程失败（``SSH_INTERACTIVE_OPEN_FAILED``）。
         """
 
@@ -443,7 +441,7 @@ class SshChannel:
             return await self._connection.create_process(
                 term_type=term_type,
                 term_size=term_size,
-                encoding=encoding,
+                encoding=None,
             )
         except asyncssh.Error as exc:
             raise SshChannelError(

@@ -4,19 +4,28 @@ import '@xterm/xterm/css/xterm.css';
 import Guacamole from 'guacamole-common-js';
 import type { ApiClient, ApiError } from '../../api/client';
 import { fitDisplay } from '../connect/guacd';
-import { JANUS_TERMINAL_THEME } from '../connect/terminalTheme';
+import { terminalOptions } from '../connect/terminalOptions';
 import type { GraphicalPlaybackSession, ListResponse, SessionCommandEvent } from '../types';
 
 type Recording = Pick<GraphicalPlaybackSession, 'protocol' | 'session_id' | 'asset_id' | 'account_id' | 'started_at'> & {
   asset_name?: string | null;
 };
 export type Marker = { ms: number; label: string; kind: 'command' | 'alert' | 'mark'; code?: number | null };
-type Frame = { ms: number; text: string };
+type Size = { cols: number; rows: number };
+type Frame = { ms: number; text: string; size?: Size };
+
+function dimensions(cols: number, rows: number): Size {
+  if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || cols > 1000 || rows < 1 || rows > 500) {
+    throw new Error('INVALID_CAST_SIZE');
+  }
+  return { cols, rows };
+}
 export type Playback = {
   record: Recording;
   blob?: Blob;
   graphics: boolean;
   commandOnly: boolean;
+  size?: Size;
   frames: Frame[];
   markers: Marker[];
 };
@@ -61,11 +70,23 @@ export async function loadPlayback(api: ApiClient, id: string): Promise<Playback
   const [head, ...lines] = (await blob.text()).trim().split('\n');
   const header = JSON.parse(head);
   if (header.version !== 2) throw new Error('INVALID_CAST');
-  const frames = lines.flatMap((line) => {
+  const size = header.width === undefined && header.height === undefined
+    ? undefined : dimensions(header.width, header.height);
+  const frames: Frame[] = [];
+  for (const line of lines) {
     const [seconds, type, text] = JSON.parse(line);
-    return type === 'o' && typeof text === 'string' && Number.isFinite(seconds) ? [{ ms: seconds * 1000, text }] : [];
-  });
-  return { record, blob, graphics: false, commandOnly: header.mode === 'commands', frames, markers };
+    const ms = seconds * 1000;
+    if (!Number.isFinite(seconds) || seconds < 0 || ms < (frames.at(-1)?.ms ?? 0) || typeof text !== 'string') {
+      throw new Error('INVALID_CAST_FRAME');
+    }
+    if (type === 'o') frames.push({ ms, text });
+    if (type === 'r') {
+      if (!/^\d+x\d+$/.test(text)) throw new Error('INVALID_CAST_SIZE');
+      const [cols, rows] = text.split('x').map(Number);
+      frames.push({ ms, text: '', size: dimensions(cols, rows) });
+    }
+  }
+  return { record, blob, graphics: false, commandOnly: header.mode === 'commands', size, frames, markers };
 }
 
 export function mountPlayer(host: HTMLElement, media: Playback, loaded: (duration: number) => void, fail: () => void) {
@@ -104,23 +125,53 @@ export function mountPlayer(host: HTMLElement, media: Playback, loaded: (duratio
       }
     };
   }
-  const term = new Terminal({
-    disableStdin: true,
-    theme: JANUS_TERMINAL_THEME,
-    minimumContrastRatio: 4.5,
-    convertEol: true
-  });
-  const fitted = openFittedTerminal(term, host);
-  let cursor = 0;
+  const term = new Terminal({ ...terminalOptions(true), ...media.size });
+  const fitted = media.size ? undefined : openFittedTerminal(term, host);
+  if (!fitted) term.open(host);
+  const scale = () => {
+    const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+    if (!media.size || !screen?.offsetWidth || !screen.offsetHeight || !term.element) return;
+    const ratio = Math.min(1, host.clientWidth / screen.offsetWidth, host.clientHeight / screen.offsetHeight);
+    term.element.style.transformOrigin = 'top left';
+    term.element.style.transform = 'scale(' + ratio + ')';
+  };
+  const observer = media.size ? new ResizeObserver(scale) : undefined;
+  observer?.observe(host);
+  if (media.size) term.onResize(scale);
+  scale();
+  const initial = { cols: term.cols, rows: term.rows };
+  let cursor = 0, target = 0, pending = false, disposed = false;
+  // xterm parses writes asynchronously. A resize or rewind must follow the
+  // previous write callback, otherwise the previous frame wraps at the new size.
+  const render = () => {
+    if (disposed || pending) return;
+    if (cursor && media.frames[cursor - 1].ms > target) {
+      term.reset();
+      if (media.size) term.resize(initial.cols, initial.rows);
+      cursor = 0;
+    }
+    while (cursor < media.frames.length && media.frames[cursor].ms <= target) {
+      const frame = media.frames[cursor++];
+      if (frame.size) {
+        term.resize(frame.size.cols, frame.size.rows);
+      } else if (frame.text) {
+        pending = true;
+        term.write(frame.text, () => { pending = false; render(); });
+        return;
+      }
+    }
+  };
   loaded(Math.max(1000, media.frames.at(-1)?.ms || 0, media.markers.at(-1)?.ms || 0));
   return {
     seek(ms: number) {
-      if (cursor && media.frames[cursor - 1].ms > ms) {
-        term.reset();
-        cursor = 0;
-      }
-      while (cursor < media.frames.length && media.frames[cursor].ms <= ms) term.write(media.frames[cursor++].text);
+      target = ms;
+      render();
     },
-    dispose: fitted.dispose
+    dispose() {
+      disposed = true;
+      observer?.disconnect();
+      if (fitted) fitted.dispose();
+      else term.dispose();
+    }
   };
 }

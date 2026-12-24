@@ -115,6 +115,10 @@ def _signed_response(
         data.set("Recipient", "other")
     if invalid == "missing":
         del data.attrib["InResponseTo"]
+    if invalid == "padding":
+        for tag in ("Issuer", "Audience", "NameID"):
+            for element in response.iter(f"{{{SAML_ASSERTION}}}{tag}"):
+                element.text = f"  {element.text}\n"
     signed_assertion = XMLSigner(
         signature_algorithm=algorithm,
         digest_algorithm="sha256",
@@ -122,6 +126,22 @@ def _signed_response(
     ).sign(assertion, key=key_pem, cert=cert_pem.encode(), reference_uri="#_assert1", id_attribute="ID")
     response.replace(assertion, signed_assertion)
     return base64.b64encode(etree.tostring(response)).decode()
+
+
+def test_signed_text_normalizes_padding_and_issuer_comments():
+    cert, key = _material()
+    raw = base64.b64decode(_signed_response(
+        key_pem=key, cert_pem=cert, request_id="_q", username="alice",
+        recipient="https://sp/acs", invalid="padding",
+    ))
+    xml = raw.replace(ISSUER.encode(), b"<!--issuer-->" + ISSUER.encode()).replace(
+        b"janusgate\n", b"janus<!--separator-->gate\n"
+    )
+    args = {"expected_issuer": ISSUER, "certificate_pem": cert, "expected_request_id": "_q",
+            "audience": "janusgate", "recipient": "https://sp/acs"}
+    assert parse_verified_assertion(xml_bytes=xml, **args).username == "alice"
+    with pytest.raises(ValueError, match="SAML_ISSUER_INVALID"):
+        parse_verified_assertion(xml_bytes=xml.replace(ISSUER.encode(), ISSUER.encode() + b"<!--x-->other", 1), **args)
 
 
 def test_saml_rejects_http_sso_and_private_keys() -> None:

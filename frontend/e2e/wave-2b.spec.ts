@@ -355,3 +355,49 @@ test('graphical retry reauthorizes a consumed lease and stops after administrato
   await expect(page.getByRole('alert')).toContainText('Session terminated by an administrator');
   await expect(page.getByRole('button', { name: 'Reconnect' })).toHaveCount(0);
 });
+
+test('casts resize the recorded grid and replay alternate screens on seek', async ({ page }) => {
+  await page.route('**/session-recordings/2', r => r.fulfill({ json: {
+    ...session, session_id: session.id, started_at: session.created_at
+  } }));
+  await page.route('**/session-recordings/2/commands', r => r.fulfill({ json: { items: [] } }));
+  await page.route('**/session-recordings/2/cast', r => r.fulfill({ body: [
+    { version: 2, width: 100, height: 26 }, [0, 'o', 'initial'],
+    [1, 'r', '112x37'], [1, 'o', '\x1b[?1049h\x1b[H\x1b[2Jeditor'],
+    [2, 'o', '\x1b[?1049l'], [3, 'o', 'end']
+  ].map(x => JSON.stringify(x)).join('\n'), contentType: 'application/x-asciicast' }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/replay/2?t=1200');
+  const rows = page.locator('.xterm-rows');
+  await expect(rows.locator('> div')).toHaveCount(37);
+  await expect(rows).toContainText('editor');
+  await expect(rows).not.toContainText('initial');
+  await page.getByRole('slider').press('Home');
+  await expect(rows.locator('> div')).toHaveCount(26);
+  await expect(rows).toContainText('initial');
+  await expect(rows).not.toContainText('editor');
+});
+
+test('raw PTY forwards keystrokes before Enter and renders split UTF-8 output', async ({ page }) => {
+  await page.route('**/sessions/s1/ws-ticket', route => route.fulfill({
+    json: { ws_ticket: 'qa', terminal_mode: 'raw_pty' }
+  }));
+  const input: number[] = [];
+  await page.routeWebSocket(/terminal\/ws/, socket => socket.onMessage(data => {
+    if (typeof data !== 'string') {
+      input.push(...data);
+    } else if (JSON.parse(data).type === 'ping') {
+      const output = Buffer.from('\x1b[2J中文');
+      socket.send(output.subarray(0, 5));
+      socket.send(output.subarray(5));
+    }
+  }));
+  await page.goto('/connect/s1');
+  await expect(page.locator('.jg-term-mode')).toHaveAttribute('data-mode', 'raw_pty');
+  await expect(page.locator('.xterm-rows')).toContainText('中文');
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('abc');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Control+c');
+  await expect.poll(() => input).toEqual([97, 98, 99, 9, 3]);
+});

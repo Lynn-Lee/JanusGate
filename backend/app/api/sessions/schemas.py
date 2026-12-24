@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from app.api.sessions.service import ConnectionTokenIssue, SessionRecord, SessionStatus
+from app.policy.schemas import TerminalMode
 
 
 class SessionCreateRequest(BaseModel):
@@ -74,6 +75,7 @@ class SessionCloseRequest(BaseModel):
 
 
 class SessionResponse(BaseModel):
+    terminal_mode: TerminalMode = "raw_pty"
     id: str
     asset_id: str
     account_id: str
@@ -93,6 +95,7 @@ class SessionResponse(BaseModel):
     def from_record(cls, session: SessionRecord) -> SessionResponse:
         return cls(
             id=session.id,
+            terminal_mode=session.terminal_mode,
             asset_id=session.asset_id,
             account_id=session.account_id,
             connector_id=session.connector_id,

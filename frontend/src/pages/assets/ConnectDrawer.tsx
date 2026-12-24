@@ -1,7 +1,7 @@
 import { DetailDrawer } from '../../ui/Overlay';
 import { CodeOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Form, Input, Radio, Segmented, Select, Tooltip } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ApiError } from '../../api/client';
 import { createSessionWithConnectionToken } from '../../api/sessionTokens';
@@ -26,13 +26,23 @@ function reviewRequired(e?: Partial<ApiError>) {
   return [e?.code, detail?.code, e?.detail].includes('ASSET_LOGIN_REVIEW_REQUIRED');
 }
 
+function usage(g: JitGrant, now: number) {
+  const max = g.max_uses ?? Number(g.constraints?.max_uses ?? 0);
+  const used = g.used_count ?? Number(g.constraints?.used_count ?? 0);
+  const remaining = g.remaining_uses ?? (max > 0 ? Math.max(0, max - used) : null);
+  const ms = Date.parse(g.expires_at) - now;
+  const exhausted = g.status === 'used' || remaining === 0;
+  const available = g.status === 'active' && ms > 0 && !exhausted;
+  return { max, remaining, ms, exhausted, available, last: max > 1 && remaining === 1, soon: ms <= 900000 };
+}
+
 export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: Props) {
   const { t, locale } = useI18n();
   const { api, user } = useAuth();
   const navigate = useNavigate();
   const mobile = useMedia('(max-width: 767px)');
   const accounts = useResource<{ items: Candidate[] }>('/api/v1/assets/' + asset.id + '/connectable-accounts');
-  const grants = useResource<ListResponse<JitGrant>>('/api/v1/workflows/grants/active');
+  const grants = useResource<ListResponse<JitGrant>>('/api/v1/workflows/grants/active?include_recent_inactive=true');
   const protocols = [...new Set([...(asset.connect_protocols ?? []), ...(accounts.data?.items ?? []).map(a => a.protocol)])];
   const [selected, setSelected] = useState(initial?.protocol);
   const protocol = selected ?? protocols.find(isWiredConnectProtocol) ?? protocols[0] ?? '';
@@ -57,13 +67,24 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
   const blocked = k8s && k8sConnectBlockedCopy(asset, t);
   const pods = useResource<{ items: Pod[] }>(k8s && !blocked && !accounts.loading &&
     '/api/v1/assets/' + asset.id + '/k8s/pods?account_id=' + encodeURIComponent(accountId));
-  const eligible = grants.data?.items.filter(g => g.status === 'active' && g.subject_id === String(user?.id) && g.asset_id === String(asset.id)
-    && g.account_id === accountId && g.protocol === protocol && g.action === 'session.connect'
-    && Date.parse(g.expires_at) > Date.now()) ?? [];
-  const grant = eligible.find(g => g.id === initial?.id) ?? eligible[0];
+  const [now, setNow] = useState(Date.now);
+  const [renew, setRenew] = useState(false);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const matches = grants.data?.items.filter(g => g.subject_id === String(user?.id) && g.asset_id === String(asset.id)
+    && g.account_id === accountId && g.protocol === protocol && g.action === 'session.connect') ?? [];
+  const eligible = matches.filter(g => usage(g, now).available);
+  const active = eligible.find(g => g.id === initial?.id) ?? eligible[0];
+  const grant = renew ? undefined : active;
+  const recent = matches.sort((a, b) => Date.parse(b.issued_at) - Date.parse(a.issued_at))[0];
+  const info = active ? usage(active, now) : undefined;
+  const warning = info?.soon || info?.last;
   const review = reviewRequired(error) || (k8s && reviewRequired(pods.failure));
   const pending = submitted === 'review' || (submitted === 'access' && !grant);
   const reset = () => {
+    setRenew(false);
     setPod(undefined);
     setContainer(undefined);
     setDraft(undefined);
@@ -71,6 +92,7 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
     setError(undefined);
   };
   const submit = async () => {
+    if (grant && !usage(grant, Date.now()).available) { setNow(Date.now()); return; }
     setBusy(true);
     setError(undefined);
     const target = { asset_id: String(asset.id), account_id: accountId, protocol };
@@ -130,7 +152,7 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
       {!protocol && !accounts.loading && <Alert type="warning" message={t('workspace.assets.blocked')} />}
       {ready ? <>
         <Alert showIcon type="success" message={t('workspace.connect.sessionReady')}
-          description={<>{t('workspace.connect.expires')} <TimeText value={ready.expires} /></>} />
+          description={<>{t(['rdp', 'vnc'].includes(protocol) ? 'workspace.connect.ticketExpires' : 'workspace.connect.expires')} <TimeText value={ready.expires} /></>} />
         <section className="jg-w2-result jg-mono">
           <strong>{t(ready.url ? 'common.table.sessionId' : 'workspace.connect.lease')}</strong>
           <div>{ready.id}<CopyId id={ready.id} /></div>
@@ -182,13 +204,31 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
             {pods.error && !review && <DataState variant="error" message={pods.error} requestId={pods.requestId} onRetry={pods.reload} />}
           </>}
           {grants.error ? <DataState variant="error" message={grants.error} requestId={grants.requestId} onRetry={grants.reload} />
-            : grants.loading ? <DataState variant="loading" rows={2} /> : grant && !review ? <>
-              <div className="jg-w2-allowed"><StatusBadge domain="grant" status="active" /> {t('workspace.connect.expires')}{' '}
-                <TimeText value={grant.expires_at} /> · <TimeText value={grant.expires_at} mode="relative" /></div>
+            : grants.loading ? <DataState variant="loading" rows={2} /> : grant && info && !review ? <>
+              <section className="jg-w2-allowed" data-tone={warning ? 'warning' : info.max === 1 ? 'info' : 'success'}>
+                <div className="jg-row">
+                  <StatusBadge domain="grant" status={warning ? 'expiring' : info.max === 1 ? 'single_use' : 'active'} />
+                  <span className="jg-mono">{info.remaining === null ? t('workspace.connect.usesUnlimited')
+                    : t(info.last ? 'workspace.connect.usesLastOne' : 'workspace.connect.usesRemaining',
+                      { remaining: info.remaining, max: info.max })}</span>
+                </div>
+                <div>{t('workspace.connect.expires')} <TimeText value={grant.expires_at} /> · <TimeText value={grant.expires_at} mode="relative" /></div>
+                {info.max === 1 && <small>{t('workspace.connect.singleUseHint')}</small>}
+                {info.soon && <strong>{t('workspace.connect.expiringSoon', { minutes: Math.ceil(info.ms / 60000) })}</strong>}
+                {warning && <Button onClick={() => setRenew(true)}>{t('workspace.connect.requestRenewal')}</Button>}
+              </section>
               <Form.Item label={t('workspace.connect.noteLabel')} extra={t('workspace.connect.noteLocalHint')} htmlFor="session-note">
                 <Input.TextArea id="session-note" rows={2} maxLength={200} /></Form.Item>
               {canOpen && <Checkbox checked={autoOpen} onChange={event => setAutoOpen(event.target.checked)}>{t('connect.chrome.autoOpen')}</Checkbox>}
             </> : <section className="jg-w2-request">
+              {!review && !active && recent && (
+                usage(recent, now).exhausted
+                  ? <p><StatusBadge domain="grant" status="exhausted" /> {t('workspace.connect.grantExhausted')}</p>
+                  : <p><StatusBadge domain="grant" status="expired" /> {t('workspace.connect.grantExpiredHint', {
+                    time: new Date(recent.expires_at).toLocaleString(locale)
+                  })}</p>
+              )}
+              {renew && active && <Button onClick={() => setRenew(false)}>{t('common.actions.cancel')}</Button>}
               <strong>{t(review ? 'workspace.connect.review' : 'workspace.connect.grantRequired')}</strong>
               {!review && <Form.Item label={t('workspace.connect.duration')}>
                 <Segmented name="connect-duration" value={ttl} onChange={setTtl} options={[{ value: 1800, label: t('workspace.connect.ttl30m') },

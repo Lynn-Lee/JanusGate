@@ -183,6 +183,8 @@ async def test_credential_sources_patch_and_redaction(session_factory, audit_db,
         assert changed.json()["secret_id"] == "ref-1"
         responses.extend([created, rotated, kept, changed])
         for fields in [
+            {**ref, "credential_type": "invalid"}, {"credential_type": "private_key"},
+            {"credential_type": "x" * 21}, {"credential_type": None},
             {"credential_source": "inline"}, {"credential_source": "vault_ref"},
             {"credential_source": "inline", "secret_id": "ref-1"},
             {**ref, "passphrase": None},

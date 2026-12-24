@@ -601,6 +601,11 @@ class AssetVaultSessionConnectionResolver:
     async def _scan_or_deny(self, asset: Asset) -> HostKeyScan:
         try:
             return await self._scanner.scan(asset.address, asset.port)
+        except SshChannelError as exc:
+            if exc.code in {"SSH_HOST_KEY_SCAN_FAILED", "SSH_HOST_KEY_SCAN_TIMEOUT"}:
+                code = "SSH_CONNECT_TIMEOUT" if exc.code.endswith("TIMEOUT") else "SSH_CONNECT_FAILED"
+                raise SshChannelError(code, "host key exchange failed") from exc
+            raise PermissionError("HOST_KEY_UNAPPROVED") from exc
         except Exception as exc:
             raise PermissionError("HOST_KEY_UNAPPROVED") from exc
 

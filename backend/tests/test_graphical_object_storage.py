@@ -130,3 +130,19 @@ async def test_s3_client_unreachable_is_fail_closed() -> None:
             await client.get_object("graphical/tenant-a/9.guac")
     finally:
         await http_client.aclose()
+
+
+async def test_cast_uses_distinct_s3_keys_and_manifest(tmp_path):
+    client = FakeObjectClient()
+    store = S3CompatibleGraphicalRecordingStore(
+        client=client, bucket="test", key_prefix="recordings", spool_root=tmp_path, terminal=True,
+    )
+    handle = await store.begin(recording_id=17, tenant_id="t")
+    data = b'{"version":2}\n[0.2,"o","hello"]\n'
+    await store.write(handle, data)
+    await store.finalize(handle)
+    assert client.objects["recordings/t/17.cast"] == (data, "application/x-asciicast")
+    assert await store.read_playback_content(17, tenant_id="t") == data
+    client.objects["recordings/t/17.cast"] = (b"bad", "application/x-asciicast")
+    with pytest.raises(GraphicalRecordingError):
+        await store.read_playback_content(17, tenant_id="t")

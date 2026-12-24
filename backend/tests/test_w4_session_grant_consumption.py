@@ -109,3 +109,13 @@ async def test_concurrent_grant_no_overuse(flow, monkeypatch, limit, n):
     for kind, expected in (("jit.grant.used", winners), ("session.active", winners), ("session.failed", losers)):
         events = await flow.events(kind)
         assert len(events) == len(expected) and {e.session_id for e in events} == expected
+
+
+async def test_line_mode_is_bound_by_policy_and_visible_on_ticket(flow):
+    await flow.approve(terminal_mode="line_buffered")
+    result = await flow.connect()
+    assert result.status_code == 201
+    assert result.json()["terminal_mode"] == "line_buffered"
+    path = f"sessions/{result.json()['id']}"
+    assert (await flow.client.get(path)).json()["terminal_mode"] == "line_buffered"
+    assert (await flow.client.post(path + "/ws-ticket")).json()["terminal_mode"] == "line_buffered"

@@ -15,7 +15,6 @@ import pytest
 
 from app.connectors.ssh_channel import CommandEvent, SshChannelError, SshCredential, SshTarget
 from app.connectors.ssh_interactive import (
-    DEFAULT_PROMPT,
     InteractiveCommandParser,
     SshInteractiveSession,
 )
@@ -86,18 +85,14 @@ class _RecordingSink:
 
 
 async def _interactive_handler(process: asyncssh.SSHServerProcess) -> None:
-    """最小交互式 shell：写 prompt，对每条命令产出一行确定性输出。
-
-    注意：PTY 会自动回显操作员输入，handler 不再重复回显命令，只写命令输出与下一个 prompt
-    （与真实 shell 一致，命令行回显由 PTY 负责）。
-    """
-
-    process.stdout.write(DEFAULT_PROMPT)
     async for line in process.stdin:
         command = line.rstrip("\n").rstrip("\r")
         if command == "exit":
             break
-        process.stdout.write(f"out:{command}\n{DEFAULT_PROMPT}")
+        if command.startswith("printf '\\036"):
+            process.stdout.write("\x1e" + command[12:-5] + "\x1f")
+        else:
+            process.stdout.write(f"out:{command}\n")
     process.exit(0)
 
 
@@ -214,15 +209,12 @@ async def test_interactive_session_open_rejects_untrusted_host_key(server: _Runn
 
 
 async def _silent_after_banner_handler(process: asyncssh.SSHServerProcess) -> None:
-    """先写首个 prompt（让 open 就绪），随后吞掉输入且不再产出任何 prompt。"""
-
-    process.stdout.write(DEFAULT_PROMPT)
     async for _line in process.stdin:
         pass  # 不响应，模拟目标 shell 卡死不吐 prompt
     process.exit(0)
 
 
-async def test_run_command_times_out_when_prompt_never_arrives() -> None:
+async def test_controlled_command_times_out_on_silent_peer() -> None:
     host_key = asyncssh.generate_private_key("ssh-ed25519")
     client_key = asyncssh.generate_private_key("ssh-ed25519")
     authorized = asyncssh.import_authorized_keys(client_key.export_public_key().decode())

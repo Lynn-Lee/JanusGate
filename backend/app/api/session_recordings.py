@@ -31,7 +31,7 @@ from app.api.session_recording_schemas import (
     SessionRecordingResponse,
 )
 from app.api.sessions.access import load_session, org_condition, scoped_organization
-from app.api.sessions.routes import get_graphical_recording_coordinator
+from app.api.sessions.routes import get_graphical_recording_coordinator, recording_store
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_login_user, current_user
@@ -63,6 +63,7 @@ from app.services.command_search import (
 from app.services.http_public_error import logged_client_error
 from app.services.safe_exception import log_redacted_exception
 from app.services.session_observation import session_observation_broker
+from app.services.terminal_recording import FORMAT, RecordingError, verified_cast
 from app.tenancy.scope import actor_scope_from_user
 
 router = APIRouter(tags=["会话录制"])
@@ -203,7 +204,7 @@ async def close_session_recording(
 ) -> SessionRecordingResponse:
     _require_recording_permission(user, "session-recordings:write")
     recording = await _get_scoped_recording(db=db, user=user, recording_id=recording_id)
-    if recording.status != "recording":
+    if recording.status != "recording" or recording.recording_format == FORMAT:
         raise HTTPException(status_code=404, detail="SESSION_RECORDING_NOT_FOUND")
 
     recording.status = "closed"
@@ -564,7 +565,7 @@ def _require_recording_permission(user: dict[str, Any], permission: str) -> None
 
 
 def _ensure_recording_is_open(recording: SessionRecording) -> None:
-    if recording.status != "recording":
+    if recording.status != "recording" or recording.recording_format == FORMAT:
         raise HTTPException(status_code=404, detail="SESSION_RECORDING_NOT_FOUND")
 
 
@@ -705,6 +706,18 @@ async def cast_recording(
     rec = await readable_recording(db, user, recording_id)
     if rec.protocol not in {"ssh", "k8s", "kubernetes"}:
         raise HTTPException(404, "CAST_UNAVAILABLE")
+
+    if rec.recording_format == FORMAT:
+        if rec.status != "closed":
+            raise HTTPException(409, "CAST_UNAVAILABLE")
+        try:
+            data = await verified_cast(db, rec, recording_store(terminal=True))
+        except (RecordingError, GraphicalRecordingError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(409, "CAST_INTEGRITY_ERROR") from exc
+        return StreamingResponse(
+            iter([data]), media_type="application/x-asciicast",
+            headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="recording-{rec.id}.cast"'},
+        )
 
     # Never open storage_uri: it may have been supplied by an external recorder.
     async def frames() -> AsyncIterator[str]:

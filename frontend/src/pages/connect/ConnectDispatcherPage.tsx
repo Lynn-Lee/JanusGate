@@ -1,6 +1,7 @@
 import { lazy } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Button, Spin } from 'antd';
+import { cinemaTheme } from '../../theme/antdTheme';
+import { Button, ConfigProvider, Spin } from 'antd';
 import { useResource } from '../queries';
 import { useI18n } from '../../i18n';
 import { BrandLogo, DataState, TimeText, StatusBadge } from '../../ui';
@@ -11,6 +12,10 @@ const TerminalPage = lazy(() => import('./TerminalPage'));
 const GraphicalLivePage = lazy(() => import('./GraphicalLivePage'));
 
 export default function ConnectDispatcherPage() {
+  return <ConfigProvider theme={cinemaTheme}><Connection /></ConfigProvider>;
+}
+
+function Connection() {
   const { sessionId } = useParams();
   const [params] = useSearchParams();
   const { t } = useI18n();
@@ -27,11 +32,11 @@ export default function ConnectDispatcherPage() {
     return ['rdp', 'vnc'].includes(s.protocol) ? (
       <GraphicalLivePage key={s.id} session={s} observe={observe} />
     ) : (
-      <TerminalPage session={s} observe={observe} />
+      <TerminalPage key={s.id} session={s} observe={observe} />
     );
   }
   return (
-    <main className="jg-stage jg-center">
+    <main data-theme="dark" className="jg-stage jg-center">
       <section className="jg-center-panel jg-stack-md">
         <BrandLogo variant="mark" size={32} />
         {loading ? (

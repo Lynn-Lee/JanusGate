@@ -31,12 +31,20 @@ for (const path of readdirSync(root, { recursive: true }).sort()) {
     }
     continue;
   }
+  const stage = /^pages\/(connect|replay)\//.test(path);
+  if (stage) {
+    for (const hit of source.matchAll(/fontFamily\s*:\s*['"\x60][^'"\x60]*ui-monospace/g)) {
+      fail(hit.index, 'G-09 use shared terminal typography');
+    }
+  }
   if (!path.endsWith('.tsx')) continue;
   const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   function visit(node) {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const name = node.tagName.getText(tree);
       const attr = key => node.attributes.properties.find(item => ts.isJsxAttribute(item) && item.name.text === key);
+      if (stage && /\bjg-stage\b/.test(attr('className')?.getText(tree) ?? '') &&
+          attr('data-theme')?.initializer?.text !== 'dark') fail(node.getStart(), 'G-09 stage requires data-theme="dark"');
       if (name === 'Table' && path !== 'ui/DataTable.tsx') fail(node.getStart(), 'G-01 bare Table');
       if (/^(select|progress|table|dialog)$/.test(name) ||
           (/^(input|textarea)$/.test(name) && !/^(pages\/(connect|replay)|ui)\//.test(path))) {

@@ -1,0 +1,27 @@
+{
+  "realm": "janusgate",
+  "enabled": true,
+  "users": [{
+    "username": "jgtqa",
+    "firstName": "Janus",
+    "lastName": "QA",
+    "email": "jgtqa@example.test",
+    "emailVerified": true,
+    "enabled": true,
+    "credentials": [{"type": "password", "value": "${JANUSGATE_IDP_PASSWORD}", "temporary": false}]
+  }],
+  "clients": [{
+    "clientId": "janusgate",
+    "protocol": "saml",
+    "enabled": true,
+    "redirectUris": ["https://sp.test/api/v1/auth/saml/acs"],
+    "attributes": {
+      "saml.assertion.signature": "true",
+      "saml.server.signature": "false",
+      "saml.client.signature": "false",
+      "saml.force.post.binding": "true",
+      "saml.signature.algorithm": "RSA_SHA256",
+      "saml_name_id_format": "username"
+    }
+  }]
+}

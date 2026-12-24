@@ -49,7 +49,7 @@ export async function parseApiError(response: Response): Promise<ApiError> {
   error.code = code;
   error.status = response.status;
   error.detail = detail;
-  error.requestId = payload?.request_id;
+  error.requestId = payload?.request_id ?? response.headers.get('X-Request-Id') ?? undefined;
   return error;
 }
 

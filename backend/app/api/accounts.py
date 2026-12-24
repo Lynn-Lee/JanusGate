@@ -215,6 +215,10 @@ async def update_account(
 ) -> AccountResponse:
     _require_account_permission(user, "accounts:write")
     account = await _get_scoped_account(db=db, user=user, account_id=account_id)
+    if data.credential_type and data.credential_type != account.credential_type and not (
+        data.password or data.private_key or (data.secret_id and data.secret_id != account.secret_id)
+    ):
+        raise HTTPException(422, "CREDENTIAL_REPLACEMENT_REQUIRED")
     payload = data.model_dump(exclude_unset=True)
     if "organization_id" in payload or "team_id" in payload or "project_id" in payload:
         await _assert_tenant_scope(

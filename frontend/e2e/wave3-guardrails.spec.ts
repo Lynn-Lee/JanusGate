@@ -15,12 +15,16 @@ const routes = [
   '/sessions/s1', '/connect/s1', '/replay/1', '/404-check'
 ];
 
-async function fixtures(page: Page, locale: string, theme: string) {
-  const state = await installApiFixtures(page, { ...ADMIN_USER, display_name: 'Admin' });
+async function preferences(page: Page, locale: string, theme: string) {
   await page.addInitScript(({ locale, theme }) => {
     localStorage.setItem('jg.locale', locale);
     localStorage.setItem('jg.theme', theme);
   }, { locale, theme });
+}
+
+async function fixtures(page: Page, locale: string, theme: string) {
+  const state = await installApiFixtures(page, { ...ADMIN_USER, display_name: 'Admin' });
+  await preferences(page, locale, theme);
   if (locale === 'en-US') {
     await page.route(/\/api\/v1\/(admin\/users|asset-nodes|assets|admin\/assets)\/(\?.*)?$/, async route => {
       const path = new URL(route.request().url()).pathname;
@@ -93,13 +97,25 @@ function inspectPage() {
     const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     const size = parseFloat(style.fontSize);
     const large = size >= 18 || (size >= 14 && Number(style.fontWeight) >= 700);
-    const minimum = large && !el.closest('button,a,[role=tab],[role=menuitem]') ? 3 : 4.5;
+    const minimum = !el.closest('.jg-stage') && large && !el.closest('button,a,[role=tab],[role=menuitem]') ? 3 : 4.5;
     if (!Number.isFinite(ratio) || ratio < minimum) {
       failures.add(label.slice(0, 32) + ' ' + ratio.toFixed(2) + ' ' + style.color + ' on ' + bg.map(Math.round));
     }
   }
   for (const el of document.querySelectorAll<HTMLElement>('button,.ant-tabs-tab-btn,.ant-steps-item-title,th')) {
     if (el.clientWidth && el.scrollWidth > el.clientWidth + 1) failures.add('clipped ' + el.innerText.slice(0, 32));
+  }
+  for (const el of document.querySelectorAll<HTMLElement>('.jg-stage :is(button, input, a, svg, .ant-btn)')) {
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
+        !el.getBoundingClientRect().width || el.closest('.xterm')) continue;
+    const style = getComputedStyle(el);
+    const icon = el.tagName.toLowerCase() === 'svg';
+    const color = parse(icon ? style.color : style.borderTopColor);
+    if (!icon && (!parseFloat(style.borderTopWidth) || color[3] === 0)) continue;
+    const bg = background(el);
+    const a = luminance(over(color, bg)), b = luminance(bg);
+    const ratio = (Math.max(a,b) + .05) / (Math.min(a,b) + .05);
+    if (!(ratio >= 3)) failures.add((icon ? 'icon ' : 'border ') + el.outerHTML.slice(0, 88) + ' ' + ratio.toFixed(2));
   }
   return [...failures];
 }
@@ -288,3 +304,74 @@ for (const theme of ['light', 'dark']) {
     }
   });
 }
+
+for (const state of ['offline', 'retry', 'terminated', 'unauthorized', 'closed', '403']) {
+  test('G-09 light terminal ' + state, async ({ page }, info) => {
+    const api = await installApiFixtures(page, ADMIN_USER);
+    api.loggedIn = true;
+    await preferences(page, 'en-US', 'light');
+    const id = state === 'closed' || state === '403' ? 's-' + state : 's1';
+    const forbidden = { status: 403, headers: { 'X-Request-Id': 'req-denied' }, json: { detail: 'Forbidden' } };
+    await page.route('**/api/v1/sessions/' + id, r => r.fulfill(state === '403' ? forbidden : { json: {
+      id, asset_id: '101', account_id: 'ops', subject_id: '1', protocol: 'ssh',
+      status: state === 'closed' ? 'closed' : 'active', created_at: '2026-12-19T00:00:00Z',
+      closed_at: state === 'closed' ? '2026-12-19T01:00:00Z' : null, recording_ids: [1],
+      terminal_mode: 'raw_pty'
+    } }));
+    await page.route('**/sessions/s1/ws-ticket', r => r.fulfill(state === 'unauthorized' ? forbidden :
+      { json: { ws_ticket: 'qa', terminal_mode: 'raw_pty' } }));
+    await page.routeWebSocket(/terminal\/ws/, socket => socket.onMessage(raw => {
+      if (JSON.parse(String(raw)).type !== 'ping') return;
+      if (state === 'offline') return socket.close({ code: 1000 });
+      socket.send(JSON.stringify(state === 'terminated'
+        ? { type: 'terminated', reason: 'ADMIN_TERMINATED', request_id: 'req-term-1' }
+        : { type: 'ready', terminal_mode: 'raw_pty', request_id: 'req-retry' }));
+      if (state === 'retry') return socket.close({ code: 1006 });
+    }));
+    const selector = state === 'terminated' ? '.jg-terminated' : state === 'closed' ? '.jg-center-panel time'
+      : state === '403' ? '.jg-center-panel .ant-alert' : '.jg-shade .jg-center-panel';
+    for (const viewport of [viewports[0], viewports[2]]) {
+      await page.setViewportSize(viewport);
+      await page.goto('/connect/' + id);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+      await expect(page.locator('.jg-stage')).toHaveAttribute('data-theme', 'dark');
+      await expect(page.locator(selector)).toBeVisible();
+      if (['terminated', 'unauthorized', 'retry', '403'].includes(state)) {
+        await expect(page.locator('.jg-stage .jg-copy').first()).toBeVisible();
+      }
+      if (state === 'retry') await expect(page.getByText('Stop retrying')).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      expect(await page.evaluate(inspectPage)).toEqual([]);
+      await page.screenshot({ path: info.outputPath(state + '-' + viewport.width + '.png'), animations: 'disabled' });
+    }
+  });
+}
+
+test('G-09 mode, bundled fonts and 44px chrome', async ({ page }, info) => {
+  const api = await installApiFixtures(page, ADMIN_USER);
+  api.loggedIn = true;
+  const fonts: string[] = [];
+  page.on('request', req => { if (req.resourceType() === 'font') fonts.push(req.url()); });
+  await page.route('**/api/v1/sessions/s1', r => r.fulfill({ json: {
+    id: 's1', status: 'active', protocol: 'ssh', asset_id: '101', account_id: 'ops', created_at: '2026-12-19T00:00:00Z'
+  } }));
+  await page.route('**/sessions/s1/ws-ticket', r => r.fulfill({ json: { ws_ticket: 'qa', terminal_mode: 'raw_pty' } }));
+  await page.routeWebSocket(/terminal\/ws/, socket => socket.onMessage(raw => {
+    if (JSON.parse(String(raw)).type === 'ping')
+      socket.send(JSON.stringify({ type: 'ready', terminal_mode: 'line_buffered' }));
+  }));
+  await page.goto('/connect/s1');
+  await expect(page.locator('.jg-term-mode')).toHaveAttribute('data-mode', 'line_buffered');
+  await expect(page.locator('.jg-controlled-notice')).toBeVisible();
+  expect(await page.evaluate(async () => Promise.all([400, 600].map(async weight =>
+    (await document.fonts.load(weight + ' 14px "JetBrains Mono"', 'A─')).length > 0)))).toEqual([true, true]);
+  expect(fonts.filter(url => !url.startsWith('http://127.0.0.1:8417/'))).toEqual([]);
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await expect(page.locator('.jg-term-bar')).toHaveCSS('height', '44px');
+    expect(await page.locator('.jg-term-bar').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath('mode-' + viewport.width + '.png') });
+  }
+  await page.locator('.jg-controlled-notice button').click();
+  await expect(page.locator('.jg-controlled-notice')).toHaveCount(0);
+});

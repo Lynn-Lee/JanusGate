@@ -142,6 +142,101 @@ jobs:
       - name: pip-audit worker image requirements
         run: pip-audit -r requirements-worker.txt
 
+  real-target-integration:
+    name: Wave 4 real target integration
+    needs: backend-quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
+      POSTGRES_PASSWORD: janusgate
+      SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key-32
+      JANUSGATE_REAL_SSH_HOST: 127.0.0.1
+      JANUSGATE_REAL_SSH_PORT: "8222"
+      JANUSGATE_REQUIRE_REAL_SSH: "1"
+      JANUSGATE_REQUIRE_REAL_IDP: "1"
+      JANUSGATE_REQUIRE_REAL_SERVICES: "1"
+      JANUSGATE_REAL_PG_URL: postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate
+      JANUSGATE_REAL_REDIS_URL: redis://localhost:6379/15
+      PYTHONFAULTHANDLER: "1"
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        env:
+          POSTGRES_USER: janusgate
+          POSTGRES_PASSWORD: janusgate
+          POSTGRES_DB: janusgate
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U janusgate -d janusgate"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.1"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libldap2-dev libsasl2-dev
+
+      - name: Prepare isolated real targets
+        run: |
+          cd backend && uv sync --frozen --extra dev && cd ..
+          touch .env
+          tls=$(mktemp -d)
+          key="$RUNNER_TEMP/qa_ed25519"
+          ssh-keygen -q -t ed25519 -N '' -f "$key"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext 'subjectAltName=DNS:localhost' -keyout "$tls/key.pem" -out "$tls/cert.pem"
+          chmod 755 "$tls"
+          chmod 644 "$tls/key.pem"
+          {
+            echo "JANUSGATE_REAL_SSH_KEY=$key"
+            echo "JANUSGATE_CI_SSH_PUBKEY=$(cat "$key.pub")"
+            echo "JANUSGATE_CI_SSH_PASSWORD=$(openssl rand -hex 20)"
+            echo "JANUSGATE_IDP_TLS_DIR=$tls"
+            echo "JANUSGATE_IDP_PASSWORD=$(openssl rand -hex 20)"
+          } >> "$GITHUB_ENV"
+      - name: Start real targets
+        run: |
+          docker compose up -d --wait openssh-target keycloak-idp
+          echo "JANUSGATE_REAL_SSH_HOST_KEY=$(docker compose exec -T openssh-target cat /etc/ssh/ssh_host_ed25519_key.pub)" >> "$GITHUB_ENV"
+      - name: Real target tests and zero-skip gate
+        shell: bash
+        run: |
+          set -eo pipefail
+          if grep -REn --include='*.py' 'pytest\.(skip|xfail)|mark\.(skip|skipif|xfail)' backend/tests/e2e_targets; then exit 1; fi
+          cd backend
+          .venv/bin/pytest --strict-config --junitxml=real-targets.xml tests/e2e_targets tests/security \
+            tests/workflows/test_w4_grant_usage_policy.py tests/test_w4_session_grant_consumption.py \
+            tests/test_w4_graphical_grant_usage.py | tee real-targets.log
+          .venv/bin/python ../scripts/ci-real-targets-gate.py real-targets.xml real-targets.log
+          cd ..
+          docker compose exec -T openssh-target sh -c '! pgrep -u jgtqa-bash,jgtqa-sh -x sshd'
+      - name: Stop test targets
+        if: always()
+        run: docker compose --profile real-targets down
+
   frontend-quality:
     name: Frontend quality gates
     runs-on: ubuntu-24.04
@@ -216,7 +311,7 @@ jobs:
     name: Docker image build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [backend-quality, frontend-quality, supply-chain-security]
+    needs: [backend-quality, frontend-quality, supply-chain-security, real-target-integration]
     steps:
       - name: Checkout
         uses: actions/checkout@v4

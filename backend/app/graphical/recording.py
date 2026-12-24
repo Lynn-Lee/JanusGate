@@ -101,9 +101,10 @@ class GraphicalPlaybackSession:
 
 
 class LocalGraphicalRecordingStore:
-    """本地文件系统录像适配器，仅用于开发和集成测试。"""
+    """本地持久卷与对象存储的暂存文件共用原子发布流程。"""
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, *, terminal: bool = False) -> None:
+        self._directory, self._extension = ("terminal", "cast") if terminal else ("graphical", "guac")
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -113,7 +114,7 @@ class LocalGraphicalRecordingStore:
         if recording_id <= 0:
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_ID_INVALID")
         tenant_key = self._tenant_key(tenant_id)
-        directory = self._root / tenant_key / "graphical"
+        directory = self._root / tenant_key / self._directory
         await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
         temp_path, final_path, manifest_path = self._paths(
             tenant_key, recording_id
@@ -195,7 +196,7 @@ class LocalGraphicalRecordingStore:
         if _temp_path.exists():
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_NOT_READY")
         if not manifest_path.exists() or not final_path.exists():
-            for candidate in self._root.glob(f"*/graphical/{recording_id}.manifest.json"):
+            for candidate in self._root.glob(f"*/{self._directory}/{recording_id}.manifest.json"):
                 if candidate != manifest_path and candidate.exists():
                     raise GraphicalRecordingError("GRAPHICAL_RECORDING_SCOPE_MISMATCH")
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_NOT_FOUND")
@@ -247,20 +248,20 @@ class LocalGraphicalRecordingStore:
 
     @staticmethod
     def _tenant_key(tenant_id: str) -> str:
-        if not tenant_id or not _SAFE_TENANT.fullmatch(tenant_id):
+        if tenant_id in {"", ".", ".."} or not _SAFE_TENANT.fullmatch(tenant_id):
             raise GraphicalRecordingError("GRAPHICAL_TENANT_INVALID")
         return tenant_id
 
     def _paths(self, tenant_key: str, recording_id: int) -> tuple[Path, Path, Path]:
-        directory = self._root / tenant_key / "graphical"
+        directory = self._root / tenant_key / self._directory
         return (
-            directory / f"{recording_id}.guac.part",
-            directory / f"{recording_id}.guac",
+            directory / f"{recording_id}.{self._extension}.part",
+            directory / f"{recording_id}.{self._extension}",
             directory / f"{recording_id}.manifest.json",
         )
 
     def _storage_uri(self, tenant_id: str, recording_id: int) -> str:
-        return f"local://{self._tenant_key(tenant_id)}/graphical/{recording_id}.guac"
+        return f"local://{self._tenant_key(tenant_id)}/{self._directory}/{recording_id}.{self._extension}"
 
     def storage_uri_for(self, recording_id: int, *, tenant_id: str) -> str:
         """返回稳定的最终存储 URI；pending 文件不会使用该 URI 播放。"""

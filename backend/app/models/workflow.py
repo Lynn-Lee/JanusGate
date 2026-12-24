@@ -6,6 +6,7 @@ from sqlalchemy import Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.policy.schemas import TerminalMode
 
 
 class WorkflowRequestStatus(StrEnum):
@@ -108,6 +109,7 @@ class ApprovalPolicyModel(Base):
     require_mfa_for_requester: Mapped[bool] = mapped_column(Boolean, default=False)
     require_mfa_for_approver: Mapped[bool] = mapped_column(Boolean, default=True)
     max_grant_ttl_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=1800)
+    terminal_mode: Mapped[TerminalMode] = mapped_column(String(20), server_default="raw_pty", default="raw_pty")
     approval_max_uses: Mapped[int | None] = mapped_column(Integer)
     allow_self_approval: Mapped[bool] = mapped_column(Boolean, default=False)
     risk_level: Mapped[str] = mapped_column(String(20), default="medium")

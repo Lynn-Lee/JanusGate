@@ -198,7 +198,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       }
     });
   return (
-    <main className="jg-stage">
+    <main data-theme="dark" className="jg-stage">
       {observe && <div className="jg-observe">{t('connect.graphical.readonlyBanner')}</div>}
       <div className="jg-graphical" data-native={native} ref={stage} />
       <div

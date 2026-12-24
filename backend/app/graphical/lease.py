@@ -247,6 +247,10 @@ class GraphicalSessionLeaseService:
                 raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID")
             lease.status = GraphicalLeaseStatus.CLOSED.value
             lease.closed_at = self._now()
+            row = await session.get(SessionModel, lease.session_id, with_for_update=True)
+            if row and row.tenant_id == tenant_id and row.closed_at is None:
+                row.status = "closed"
+                row.closed_at = row.updated_at = lease.closed_at
         return lease
 
     async def fail(

@@ -290,6 +290,13 @@ class K8sStreamingSession:
             raise K8sChannelError("K8S_SESSION_CLOSED", "streaming session closed by peer") from exc
 
     async def read_output(self, *, timeout: float | None = None) -> bytes:
+        while not self._closed:
+            data = await self._read_frame(timeout)
+            if data or timeout is not None:
+                return data
+        return b""
+
+    async def _read_frame(self, timeout: float | None) -> bytes:
         """读取下一帧 stdout/stderr；超时返回空字节，对端关闭则结束。"""
 
         if self._closed:
@@ -303,6 +310,8 @@ class K8sStreamingSession:
             except TimeoutError:
                 return b""
             except ConnectionClosedOK:
+                self._closed = True
+                await self._audit.mark_ended()
                 return b""
             except ConnectionClosed as exc:
                 raise K8sChannelError(
@@ -313,14 +322,14 @@ class K8sStreamingSession:
             return b""
         channel, data = frame[0], frame[1:]
         if channel == _CHANNEL_STDOUT:
-            self._audit.stdout.extend(data)
+            self._audit.stdout.extend(data[:_OUTPUT_EXCERPT_LIMIT - len(self._audit.stdout)])
             return bytes(data)
         if channel == _CHANNEL_STDERR:
-            self._audit.stderr.extend(data)
+            self._audit.stderr.extend(data[:_OUTPUT_EXCERPT_LIMIT - len(self._audit.stderr)])
             return bytes(data)
         # error / 其它通道不回传给交互终端，但计入摘要侧车
         if channel == _CHANNEL_ERROR:
-            self._audit.stderr.extend(data)
+            self._audit.stderr.extend(data[:_OUTPUT_EXCERPT_LIMIT - len(self._audit.stderr)])
         return b""
 
     async def run_command(self, command_line: str) -> CommandEvent:
@@ -334,8 +343,7 @@ class K8sStreamingSession:
                 decision.user_message or decision.reason_code,
                 audit_event_id=decision.audit_event_id,
             )
-        before_out = len(self._audit.stdout)
-        before_err = len(self._audit.stderr)
+        excerpt = bytearray()
         await self.write_stdin(canonical + "\n")
         # 短时泵取回显，避免永久挂起；真实交互以 read_output 长读为准。
         deadline = asyncio.get_running_loop().time() + 2.0
@@ -343,13 +351,12 @@ class K8sStreamingSession:
             chunk = await self.read_output(timeout=0.2)
             if not chunk:
                 break
-        out = bytes(self._audit.stdout[before_out:])
-        err = bytes(self._audit.stderr[before_err:])
+            excerpt.extend(chunk[:_OUTPUT_EXCERPT_LIMIT - len(excerpt)])
         event = CommandEvent(
             sequence=self._audit.sequence,
             command=canonical,
             exit_code=None,
-            output_excerpt=self._policy.mask_text(_excerpt(out, err)),
+            output_excerpt=self._policy.mask_text(_excerpt(bytes(excerpt), b"")),
         )
         self._audit.sequence += 1
         if self._audit.sink is not None:

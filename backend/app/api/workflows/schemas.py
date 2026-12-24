@@ -14,6 +14,7 @@ from app.api.workflows.service import (
     WorkflowRequestStatus,
 )
 from app.models.workflow import ApprovalPolicyModel, ApproverMode
+from app.policy.schemas import TerminalMode
 from app.workflows.ticket_flows import TicketFlowSnapshot
 
 
@@ -26,6 +27,7 @@ class ApprovalPolicyCreate(BaseModel):
     require_mfa_for_requester: bool = False
     require_mfa_for_approver: bool = True
     max_grant_ttl_seconds: int = Field(default=1800, gt=0, le=86_400)
+    terminal_mode: TerminalMode = "raw_pty"
     approval_max_uses: int | None = Field(default=None, gt=0, strict=True)
     allow_self_approval: bool = False
     risk_level: str = Field(default="medium", min_length=1, max_length=20)
@@ -46,6 +48,7 @@ class ApprovalPolicyResponse(BaseModel):
     require_mfa_for_requester: bool
     require_mfa_for_approver: bool
     max_grant_ttl_seconds: int
+    terminal_mode: TerminalMode
     approval_max_uses: int | None
     allow_self_approval: bool
     risk_level: str
@@ -68,6 +71,7 @@ class ApprovalPolicyResponse(BaseModel):
             require_mfa_for_requester=policy.require_mfa_for_requester,
             require_mfa_for_approver=policy.require_mfa_for_approver,
             max_grant_ttl_seconds=policy.max_grant_ttl_seconds,
+            terminal_mode=policy.terminal_mode or "raw_pty",
             approval_max_uses=policy.approval_max_uses,
             allow_self_approval=policy.allow_self_approval,
             risk_level=policy.risk_level,

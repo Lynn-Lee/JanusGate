@@ -40978,7 +40978,11 @@
           "credential_type": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "password",
+                  "private_key"
+                ]
               },
               {
                 "type": "null"
@@ -41561,7 +41565,11 @@
           "credential_type": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "password",
+                  "private_key"
+                ]
               },
               {
                 "type": "null"
@@ -42276,6 +42284,15 @@
             "title": "Max Grant Ttl Seconds",
             "default": 1800
           },
+          "terminal_mode": {
+            "type": "string",
+            "enum": [
+              "raw_pty",
+              "line_buffered"
+            ],
+            "title": "Terminal Mode",
+            "default": "raw_pty"
+          },
           "approval_max_uses": {
             "anyOf": [
               {
@@ -42393,6 +42410,14 @@
             "type": "integer",
             "title": "Max Grant Ttl Seconds"
           },
+          "terminal_mode": {
+            "type": "string",
+            "enum": [
+              "raw_pty",
+              "line_buffered"
+            ],
+            "title": "Terminal Mode"
+          },
           "approval_max_uses": {
             "anyOf": [
               {
@@ -42452,6 +42477,7 @@
           "require_mfa_for_requester",
           "require_mfa_for_approver",
           "max_grant_ttl_seconds",
+          "terminal_mode",
           "approval_max_uses",
           "allow_self_approval",
           "risk_level",
@@ -45388,6 +45414,15 @@
       },
       "Detail": {
         "properties": {
+          "terminal_mode": {
+            "type": "string",
+            "enum": [
+              "raw_pty",
+              "line_buffered"
+            ],
+            "title": "Terminal Mode",
+            "default": "raw_pty"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -52344,6 +52379,15 @@
       },
       "SessionResponse": {
         "properties": {
+          "terminal_mode": {
+            "type": "string",
+            "enum": [
+              "raw_pty",
+              "line_buffered"
+            ],
+            "title": "Terminal Mode",
+            "default": "raw_pty"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -53264,6 +53308,15 @@
       },
       "Summary": {
         "properties": {
+          "terminal_mode": {
+            "type": "string",
+            "enum": [
+              "raw_pty",
+              "line_buffered"
+            ],
+            "title": "Terminal Mode",
+            "default": "raw_pty"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -53600,6 +53653,15 @@
       },
       "Ticket": {
         "properties": {
+          "terminal_mode": {
+            "type": "string",
+            "enum": [
+              "raw_pty",
+              "line_buffered"
+            ],
+            "title": "Terminal Mode",
+            "default": "raw_pty"
+          },
           "session_id": {
             "type": "string",
             "title": "Session Id"

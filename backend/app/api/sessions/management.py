@@ -21,6 +21,7 @@ from app.models.graphical import GraphicalSessionLease as Lease
 from app.models.session import SessionModel as Session
 from app.models.session_recording import SessionRecording
 from app.models.user import User
+from app.policy.schemas import TerminalMode
 from app.rbac.permissions import require_any_permission_or_403
 
 router = APIRouter(tags=["sessions"])
@@ -28,6 +29,7 @@ MAX_OFFSET = 1_000_000
 
 
 class Summary(BaseModel):
+    terminal_mode: TerminalMode = "raw_pty"
     id: str
     subject_id: str
     subject_username: str = ""

@@ -563,22 +563,19 @@ class PolicyDecisionService:
             return value[:keep_prefix] + "*" * middle + suffix
         return rule.placeholder
 
-    def approval_limit(self, request: PolicyDecisionRequest) -> int | None:
+    def session_constraints(self, request: PolicyDecisionRequest) -> tuple[int | None, str]:
         """签发时取所有命中策略中最严格的次数限制，与 MFA 判定分开。"""
-        limits = [
-            rule.approval_max_uses for rule in self._rules
-            if rule.matches(request) and rule.approval_max_uses is not None
-        ]
+        rules = [rule for rule in self._rules if rule.matches(request)]
         for policy in self._approval_policies:
             if (
                 self._approval_policy_matches(policy, request)
                 and self._approval_policy_dsl_includes(policy, request)
                 and self._approval_policy_rollout_includes(policy, request)
             ):
-                limit = self._rule_from_approval_policy(policy).approval_max_uses
-                if limit is not None:
-                    limits.append(limit)
-        return min(limits, default=None)
+                rules.append(self._rule_from_approval_policy(policy))
+        limits = [rule.approval_max_uses for rule in rules if rule.approval_max_uses is not None]
+        controlled = any(rule.terminal_mode == "line_buffered" for rule in rules)
+        return min(limits, default=None), "line_buffered" if controlled else "raw_pty"
 
     def _approval_policy_matches(
         self, policy: ApprovalPolicyModel, request: PolicyDecisionRequest
@@ -1020,6 +1017,7 @@ class PolicyDecisionService:
             team_ids=self._selector_ids(selector.get("team_id")),
             project_ids=self._selector_ids(selector.get("project_id")),
             max_session_ttl_seconds=policy.max_grant_ttl_seconds,
+            terminal_mode=policy.terminal_mode or "raw_pty",
             approval_max_uses=policy.approval_max_uses,
         )
 
@@ -1371,6 +1369,8 @@ class PolicyDecisionService:
         self, rule: PolicyRule, request: PolicyDecisionRequest
     ) -> dict[str, object]:
         obligations: dict[str, object] = {"max_session_ttl_seconds": rule.max_session_ttl_seconds}
+        if request.action == "session.connect" and rule.terminal_mode == "line_buffered":
+            obligations["terminal_mode"] = rule.terminal_mode
         if rule.require_approval and request.approval is not None:
             constraints = request.approval.constraints
             obligations.update(
