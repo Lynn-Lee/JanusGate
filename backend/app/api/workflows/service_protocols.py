@@ -29,6 +29,8 @@ class NoopSessionRevoker:
 
 
 class WorkflowStore(Protocol):
+    async def approval_limit(self, request: WorkflowRequestRecord) -> int | None: ...
+
     async def save_request(self, request: WorkflowRequestRecord) -> WorkflowRequestRecord:
         """Persist a workflow request."""
 
@@ -46,12 +48,15 @@ class WorkflowStore(Protocol):
     async def get_grant(self, grant_id: str) -> JitGrantRecord | None:
         """Return a JIT grant by id."""
 
+    async def expire_grant(self, grant_id: str, *, tenant_id: str, now: datetime) -> None: ...
+
     async def list_active_grants(
         self,
         *,
         tenant_id: str,
         now: datetime,
         subject_id: str | None = None,
+        recent_subject_id: str | None = None,
     ) -> list[JitGrantRecord]:
         """List active grants in scope."""
 
@@ -66,6 +71,7 @@ class WorkflowStore(Protocol):
         protocol: str,
         action: str,
         now: datetime,
+        asset_login_grant_id: str = "",
     ) -> JitGrantRecord:
         """Atomically reserve/consume a JIT grant for one session."""
 

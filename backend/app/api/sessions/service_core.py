@@ -31,8 +31,9 @@ from app.api.sessions.service_protocols import (
     PolicyDecisionClient,
     SessionStore,
 )
-from app.api.sessions.service_session_store import InMemorySessionStore
+from app.api.sessions.service_session_store import InMemorySessionStore, SqlAlchemySessionStore
 from app.services.endpoint_router import SqlAlchemyEndpointRouter
+from app.workflows.audit import record_grant_use_after_commit
 
 
 class SessionGatewayServiceCore:
@@ -58,32 +59,16 @@ class SessionGatewayServiceCore:
         self.now = now or (lambda: datetime.now(UTC))
         self.session_id_factory = session_id_factory or (lambda: uuid.uuid4().hex)
         self.endpoint_router = endpoint_router
-        self.asset_login_allow_checker: Callable[..., Awaitable[bool]] | None = None
-        self.asset_login_allow_consumer: Callable[..., Awaitable[None]] | None = None
+        self.asset_login_allow_checker: Callable[..., Awaitable[str]] | None = None
 
-    async def _has_asset_login_allow(
+    async def _asset_login_grant_id(
         self, *, tenant_id: str, subject_id: str, asset_id: str
-    ) -> bool:
-        checker = getattr(self, "asset_login_allow_checker", None)
-        if checker is None:
-            return False
-        try:
-            return bool(
-                await checker(tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id)
-            )
-        except Exception:
-            return False
-
-    async def _consume_asset_login_allow(
-        self, *, tenant_id: str, subject_id: str, asset_id: str
-    ) -> None:
-        consumer = getattr(self, "asset_login_allow_consumer", None)
-        if consumer is None:
-            return
-        try:
-            await consumer(tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id)
-        except Exception:
-            return
+    ) -> str:
+        if self.asset_login_allow_checker is None:
+            return ""
+        return await self.asset_login_allow_checker(
+            tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
+        )
 
     async def create_session(
         self,
@@ -177,15 +162,15 @@ class SessionGatewayServiceCore:
                 "connector_trusted": True,
             }
         )
-        asset_login_allow = False
+        asset_login_grant_id = ""
         if decision.get("decision") != "allow":
             reason_code = str(decision.get("reason_code", "POLICY_DENY"))
-            if reason_code == "LOGIN_ASSET_ACL_REVIEW_REQUIRED":
+            if reason_code == "LOGIN_ASSET_ACL_REVIEW_REQUIRED" and jit_grant_id:
                 # 8h one-shot allow may bypass review without auto-login.
-                asset_login_allow = await self._has_asset_login_allow(
+                asset_login_grant_id = await self._asset_login_grant_id(
                     tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
                 )
-            if not asset_login_allow:
+            if not asset_login_grant_id:
                 await self._publish("session.denied", session, reason_code=reason_code)
                 # Attach obligations on the exception message via a typed code.
                 obligations = decision.get("obligations") or {}
@@ -208,12 +193,6 @@ class SessionGatewayServiceCore:
                 },
             )
 
-            if jit_grant_id:
-                await self.jit_grant_client.mark_session_bound(
-                    jit_grant_id=jit_grant_id,
-                    session_id=session.id,
-                )
-
             self._transition(session, SessionStatus.CONNECTING)
             await self._publish("session.connecting", session)
             dispatch_result = await self.connector_scheduler.dispatch(
@@ -233,15 +212,25 @@ class SessionGatewayServiceCore:
             session.connector_session_id = dispatch_result.get("connector_session_id", "")
             session.connection_url = dispatch_result.get("connection_url", "")
             self._transition(session, SessionStatus.ACTIVE)
-            await self.session_store.save(session)
+            consumed = None
+            if jit_grant_id and isinstance(self.session_store, SqlAlchemySessionStore):
+                consumed = await self.session_store.save_active_with_grant(session, asset_login_grant_id)
+            else:
+                if jit_grant_id:
+                    await self.jit_grant_client.mark_session_bound(
+                        jit_grant_id=jit_grant_id,
+                        session_id=session.id,
+                        asset_login_grant_id=asset_login_grant_id,
+                    )
+                await self.session_store.save(session)
             await self._publish("session.active", session)
-            if asset_login_allow:
-                await self._consume_asset_login_allow(
-                    tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
-                )
+            if consumed is not None:
+                await record_grant_use_after_commit(consumed, session.id)
             return session
         except Exception as exc:
             reason_code = _public_session_failure(exc, "session connect failed")
+            await self._release_connector(session)
+            session.connection_url = ""
             self._transition(session, SessionStatus.FAILED)
             session.failure_reason = reason_code
             await self.session_store.save(session)

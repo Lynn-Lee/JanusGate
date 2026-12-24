@@ -41,6 +41,22 @@ def _production(**overrides: Any) -> Settings:
     return _settings(APP_ENV="production", **{**_PROD_COMPLIANCE, **overrides})
 
 
+@pytest.mark.parametrize("path", ["/tmp", "/tmp/a", "/var/tmp", "/var/tmp/a", "/var/lib/../tmp/a"])
+def test_production_rejects_temporary_recording_root(path: str) -> None:
+    with pytest.raises(ValidationError, match="GRAPHICAL_RECORDING_ROOT"):
+        _production(GRAPHICAL_RECORDING_ROOT=path)
+    assert path == _settings(GRAPHICAL_RECORDING_ROOT=path).GRAPHICAL_RECORDING_ROOT
+
+
+def test_recording_root_resolves_symlinks_and_path_components(tmp_path) -> None:
+    link = tmp_path / "recordings"
+    link.symlink_to("/tmp", target_is_directory=True)
+    with pytest.raises(ValidationError, match="GRAPHICAL_RECORDING_ROOT"):
+        _production(GRAPHICAL_RECORDING_ROOT=str(link / "a"))
+    assert _production().GRAPHICAL_RECORDING_ROOT == "/var/lib/janusgate/recordings"
+    assert _production(GRAPHICAL_RECORDING_ROOT="/tmp-archive").GRAPHICAL_RECORDING_ROOT == "/tmp-archive"
+
+
 # ── 生产拒绝开发/测试边界 ──
 
 

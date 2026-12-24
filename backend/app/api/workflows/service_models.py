@@ -99,5 +99,5 @@ class JitGrantRecord(BaseModel):
     revoked_at: datetime | None = None
     max_session_ttl_seconds: int
     constraints: dict[str, Any] = Field(
-        default_factory=lambda: {"usage": "single-use", "max_uses": 1, "used_count": 0}
+        default_factory=lambda: {"usage": "time-window", "max_uses": None, "used_count": 0}
     )

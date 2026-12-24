@@ -6,11 +6,12 @@ import base64
 import json
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 from lxml import etree
@@ -26,33 +27,22 @@ from app.main import app
 from app.models.saml import SamlProvider
 from app.models.user import User
 from app.services.saml_auth import (
-    parse_verified_username,
+    parse_verified_assertion,
     validate_idp_certificate,
     validate_sso_url,
 )
+from tests.memory_redis import MemoryRedis
 
 SAML_PROTOCOL = "urn:oasis:names:tc:SAML:2.0:protocol"
 SAML_ASSERTION = "urn:oasis:names:tc:SAML:2.0:assertion"
 
 
-class MemoryRedis:
-    def __init__(self) -> None:
-        self.values: dict[str, str] = {}
-
-    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
-        del ex
-        self.values[key] = value
-        return True
-
-    async def get(self, key: str) -> str | None:
-        return self.values.get(key)
-
-    async def delete(self, key: str) -> int:
-        return 1 if self.values.pop(key, None) is not None else 0
+ISSUER = "https://idp.example.test/realms/example"
 
 
-def _material() -> tuple[str, bytes]:
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+def _material(algorithm: str = "rsa-sha256") -> tuple[str, bytes]:
+    key = (ec.generate_private_key(ec.SECP256R1()) if algorithm == "ecdsa-sha256"
+           else rsa.generate_private_key(public_exponent=65537, key_size=2048))
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "idp.test")])
     now = datetime.now(UTC)
     cert = (
@@ -74,27 +64,37 @@ def _material() -> tuple[str, bytes]:
     return cert_pem, key_pem
 
 
-def _signed_response(*, key_pem: bytes, cert_pem: str, request_id: str, username: str, recipient: str) -> str:
-    now = datetime.now(UTC)
-    later = (now + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    earlier = (now - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _signed_response(
+    *, key_pem: bytes, cert_pem: str, request_id: str, username: str, recipient: str,
+    invalid: str = "", algorithm: str = "rsa-sha256", now: datetime | None = None,
+    name_format: str = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+    start_seconds: int = -120, end_seconds: int = 300, confirmation_seconds: int = 300,
+) -> str:
+    now = now or datetime.now(UTC)
+    later = (now + timedelta(seconds=end_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    earlier = (now + timedelta(seconds=start_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
     response = etree.Element(
         f"{{{SAML_PROTOCOL}}}Response",
         ID="_response1",
         InResponseTo=request_id,
+        Destination=recipient,
         Version="2.0",
     )
+    etree.SubElement(response, f"{{{SAML_ASSERTION}}}Issuer").text = ISSUER
     status = etree.SubElement(response, f"{{{SAML_PROTOCOL}}}Status")
     code = etree.SubElement(status, f"{{{SAML_PROTOCOL}}}StatusCode")
     code.set("Value", "urn:oasis:names:tc:SAML:2.0:status:Success")
     assertion = etree.SubElement(response, f"{{{SAML_ASSERTION}}}Assertion", ID="_assert1")
-    name_id = etree.SubElement(assertion, f"{{{SAML_ASSERTION}}}NameID")
-    name_id.text = username
+    etree.SubElement(assertion, f"{{{SAML_ASSERTION}}}Issuer").text = "other" if invalid == "issuer" else ISSUER
     subject = etree.SubElement(assertion, f"{{{SAML_ASSERTION}}}Subject")
+    name_id = etree.SubElement(subject, f"{{{SAML_ASSERTION}}}NameID", Format=name_format)
+    name_id.text = username
     confirmation = etree.SubElement(subject, f"{{{SAML_ASSERTION}}}SubjectConfirmation")
+    confirmation.set("Method", "urn:oasis:names:tc:SAML:2.0:cm:bearer")
     data = etree.SubElement(confirmation, f"{{{SAML_ASSERTION}}}SubjectConfirmationData")
+    data.set("InResponseTo", "_other" if invalid == "request" else request_id)
     data.set("Recipient", recipient)
-    data.set("NotOnOrAfter", later)
+    data.set("NotOnOrAfter", (now + timedelta(seconds=confirmation_seconds)).isoformat())
     conditions = etree.SubElement(
         assertion,
         f"{{{SAML_ASSERTION}}}Conditions",
@@ -104,8 +104,19 @@ def _signed_response(*, key_pem: bytes, cert_pem: str, request_id: str, username
     restriction = etree.SubElement(conditions, f"{{{SAML_ASSERTION}}}AudienceRestriction")
     audience = etree.SubElement(restriction, f"{{{SAML_ASSERTION}}}Audience")
     audience.text = "janusgate"
+    if invalid == "audience":
+        other = etree.SubElement(conditions, f"{{{SAML_ASSERTION}}}AudienceRestriction")
+        etree.SubElement(other, f"{{{SAML_ASSERTION}}}Audience").text = "other"
+    if invalid == "early":
+        conditions.set("NotBefore", later)
+    if invalid == "expired":
+        conditions.set("NotOnOrAfter", (now - timedelta(minutes=2)).isoformat())
+    if invalid == "recipient":
+        data.set("Recipient", "other")
+    if invalid == "missing":
+        del data.attrib["InResponseTo"]
     signed_assertion = XMLSigner(
-        signature_algorithm="rsa-sha256",
+        signature_algorithm=algorithm,
         digest_algorithm="sha256",
         c14n_algorithm="http://www.w3.org/2001/10/xml-exc-c14n#",
     ).sign(assertion, key=key_pem, cert=cert_pem.encode(), reference_uri="#_assert1", id_attribute="ID")
@@ -131,22 +142,74 @@ def test_signed_assertion_returns_username_and_tamper_fails() -> None:
         recipient=recipient,
     )
     xml = base64.b64decode(encoded)
-    assert parse_verified_username(
+    assert parse_verified_assertion(
+        expected_issuer=ISSUER,
         xml_bytes=xml,
         certificate_pem=cert_pem,
         expected_request_id="_req1",
         audience="janusgate",
         recipient=recipient,
-    ) == "alice"
+    ).username == "alice"
     tampered = xml.replace(b"alice", b"bob")
     with pytest.raises(ValueError, match="SAML_SIGNATURE_INVALID"):
-        parse_verified_username(
+        parse_verified_assertion(
+            expected_issuer=ISSUER,
             xml_bytes=tampered,
             certificate_pem=cert_pem,
             expected_request_id="_req1",
             audience="janusgate",
             recipient=recipient,
         )
+
+
+@pytest.mark.parametrize("invalid", [
+    "before", "after", "nested", "outer_name", "outer_request", "issuer",
+    "request", "missing", "audience", "early", "expired", "recipient",
+])
+def test_invalid_assertion_or_envelope_rejected(invalid: str) -> None:
+    cert, key = _material()
+    recipient = "https://sp.test/acs"
+    root = etree.fromstring(base64.b64decode(_signed_response(
+        key_pem=key, cert_pem=cert, request_id="_request", username="alice",
+        recipient=recipient, invalid=invalid,
+    )))
+    extra = etree.Element(f"{{{SAML_ASSERTION}}}Assertion")
+    if invalid == "before":
+        root.insert(1, extra)
+    elif invalid == "after":
+        root.append(extra)
+    elif invalid == "nested":
+        root[-1].append(extra)
+    elif invalid == "outer_name":
+        etree.SubElement(root, f"{{{SAML_ASSERTION}}}NameID").text = "other"
+    elif invalid == "outer_request":
+        root.set("InResponseTo", "_other")
+    with pytest.raises(ValueError):
+        parse_verified_assertion(
+            xml_bytes=etree.tostring(root), certificate_pem=cert, expected_request_id="_request",
+            expected_issuer=ISSUER,
+            audience="janusgate", recipient=recipient,
+        )
+
+
+def test_only_verifier_result_supplies_identity(monkeypatch) -> None:
+    cert, key = _material()
+    xml = base64.b64decode(_signed_response(
+        key_pem=key, cert_pem=cert, request_id="_request", username="alice",
+        recipient="https://sp.test/acs",
+    ))
+    signed = etree.fromstring(xml)[-1]
+    signed.find(f"{{{SAML_ASSERTION}}}Subject/{{{SAML_ASSERTION}}}NameID").text = "verified"
+    signed.set("ID", "_verified")
+    monkeypatch.setattr(
+        "app.services.saml_auth.XMLVerifier.verify",
+        lambda *args, **kwargs: SimpleNamespace(signed_xml=signed),
+    )
+    result = parse_verified_assertion(
+        xml_bytes=xml, certificate_pem=cert, expected_request_id="_request",
+        expected_issuer=ISSUER, audience="janusgate", recipient="https://sp.test/acs",
+    )
+    assert (result.username, result.assertion_id) == ("verified", "_verified")
 
 
 @pytest.fixture
@@ -202,6 +265,7 @@ async def test_saml_acs_binds_existing_user_without_echoing_assertion(
                 enabled=True,
                 display_name="公司 SAML",
                 sso_url="https://idp.example.test/sso",
+                idp_entity_id=ISSUER,
                 certificate_pem=cert_pem,
             )
         )
@@ -227,6 +291,17 @@ async def test_saml_acs_binds_existing_user_without_echoing_assertion(
             data={"SAMLResponse": encoded, "RelayState": relay},
             follow_redirects=False,
         )
+        assert state_key not in redis.values
+        replay_key = next(k for k in redis.ttls if k.startswith("saml:assertion:"))
+        assert 300 <= redis.ttls[replay_key] <= 360
+        # 单独验证断言去重，即使请求状态仍可用也不再签发票据。
+        redis.values[state_key] = json.dumps(state)
+        replay = client.post(
+            "/api/v1/auth/saml/acs", data={"SAMLResponse": encoded, "RelayState": relay},
+            follow_redirects=False,
+        )
+        assert "error=" in replay.headers["location"]
+        assert sum(k.startswith("saml:ticket:") for k in redis.values) == 1
 
     app.dependency_overrides.clear()
     assert callback.status_code == 302

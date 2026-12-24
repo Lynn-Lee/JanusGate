@@ -7,7 +7,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
@@ -19,6 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vault import SecretRecordModel
 from app.policy.schemas import ApprovalState
+
+if TYPE_CHECKING:
+    from app.core.config import Settings
 
 
 class SecretStatus(StrEnum):
@@ -226,7 +229,7 @@ class AwsKmsEnvelopeKeyProvider:
 
 
 class VaultHttpSecretUnwrapper:
-    """通过 Vault KV v2 HTTPS 读取 secret；响应正文不进入异常或日志。"""
+    """通过 Vault KV v2 HTTPS 读写 secret，响应正文不进入异常或日志。"""
 
     def __init__(
         self,
@@ -252,6 +255,35 @@ class VaultHttpSecretUnwrapper:
         self._timeout_seconds = timeout_seconds
         self._http_client = http_client
 
+    async def create_secret(self, plaintext: str, *, tenant_id: str) -> str:
+        _require_tenant_id(tenant_id)
+        secret_id = f"sec_{uuid4().hex}"
+        await self._request(secret_id, plaintext=plaintext)
+        return secret_id
+
+    async def _request(self, secret_id: str, *, plaintext: str | None = None) -> httpx.Response:
+        path = "/v1/" + "/".join(
+            quote(part, safe="-_.~") for part in (self._mount, "data", self._path_prefix, secret_id)
+        )
+        client = self._http_client or httpx.AsyncClient(timeout=self._timeout_seconds)
+        headers = {"X-Vault-Token": self._token}
+        try:
+            if plaintext is None:
+                response = await client.get(f"{self._address}{path}", headers=headers)
+            else:
+                response = await client.post(
+                    f"{self._address}{path}", headers=headers,
+                    json={"data": {"value": plaintext}, "options": {"cas": 0}},
+                )
+        except httpx.HTTPError as exc:
+            raise ValueError("VAULT_SECRET_UNAVAILABLE") from exc
+        finally:
+            if self._http_client is None:
+                await client.aclose()
+        if not response.is_success:
+            raise ValueError("VAULT_SECRET_UNAVAILABLE")
+        return response
+
     async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
         """按 secret_id 读取外部 Vault KV 明文。
 
@@ -262,24 +294,7 @@ class VaultHttpSecretUnwrapper:
         _require_tenant_id(tenant_id)
         if not secret_id or ".." in secret_id or "\x00" in secret_id:
             raise ValueError("VAULT_SECRET_ID_INVALID")
-        path = "/v1/" + "/".join(
-            quote(part, safe="-_.~") for part in (self._mount, "data", self._path_prefix, secret_id)
-        )
-        client = self._http_client or httpx.AsyncClient(timeout=self._timeout_seconds)
-        owns_client = self._http_client is None
-        try:
-            try:
-                response = await client.get(
-                    f"{self._address}{path}",
-                    headers={"X-Vault-Token": self._token},
-                )
-            except httpx.HTTPError as exc:
-                raise ValueError("VAULT_SECRET_UNAVAILABLE") from exc
-        finally:
-            if owns_client:
-                await client.aclose()
-        if response.status_code < 200 or response.status_code >= 300:
-            raise ValueError("VAULT_SECRET_UNAVAILABLE")
+        response = await self._request(secret_id)
         try:
             body = response.json()
             data = body["data"]["data"]
@@ -357,6 +372,20 @@ class LocalKmsEnvelopeKeyProvider:
         if len(data_key) != 32:
             raise ValueError("SECRET_DATA_KEY_INVALID")
         return data_key
+
+
+def configured_kms(settings: Settings) -> KmsKeyProvider:
+    return build_kms_key_provider(
+        provider=settings.KMS_PROVIDER,
+        key_id=settings.KMS_KEY_ID,
+        region_name=settings.KMS_AWS_REGION,
+        endpoint_url=settings.KMS_AWS_ENDPOINT_URL,
+        http_addr=settings.KMS_HTTP_ADDR,
+        token=settings.KMS_TOKEN,
+        timeout_seconds=settings.KMS_HTTP_TIMEOUT_SECONDS,
+        local_master_key_b64=settings.VAULT_LOCAL_KMS_MASTER_KEY,
+        secret_key=settings.SECRET_KEY,
+    )
 
 
 def build_kms_key_provider(

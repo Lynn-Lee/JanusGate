@@ -313,10 +313,13 @@ def _drive_saml(monkeypatch: pytest.MonkeyPatch, redis: MemoryRedis) -> None:
     )
 
     async def get_provider(_db: object, _tenant_id: str) -> SimpleNamespace:
-        return SimpleNamespace(id="s1", tenant_id="default", certificate_pem="cert")
+        return SimpleNamespace(id="s1", tenant_id="default", certificate_pem="cert",
+                               enabled=True, idp_entity_id="issuer")
 
     monkeypatch.setattr(saml_api, "_get_provider", get_provider)
-    monkeypatch.setattr(saml_api, "parse_verified_username", lambda **_kwargs: "alice")
+    monkeypatch.setattr(saml_api, "parse_verified_assertion", lambda **_kwargs: SimpleNamespace(
+        username="alice", assertion_id="a", ttl_seconds=300,
+    ))
     monkeypatch.setattr(saml_api, "_enforce_login_acl", _allow)
     with TestClient(app) as client:
         response = client.post(

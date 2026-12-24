@@ -7,7 +7,9 @@ IdP 必须是 HTTPS。断言必须用配置的证书做 RSA-SHA256 或 ECDSA-SHA
 from __future__ import annotations
 
 import base64
+import math
 import zlib
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlparse
 
@@ -22,6 +24,7 @@ SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success"
 _CLOCK_SKEW = timedelta(seconds=60)
 _VERIFY_CONFIG = SignatureConfiguration(
     require_x509=True,
+    location="./",
     signature_methods=frozenset({SignatureMethod.RSA_SHA256, SignatureMethod.ECDSA_SHA256}),
     digest_algorithms=frozenset({DigestAlgorithm.SHA256}),
 )
@@ -63,29 +66,56 @@ def build_redirect_url(*, sso_url: str, request_id: str, acs_url: str, issuer: s
     return f"{destination}?{urlencode({'SAMLRequest': saml_request, 'RelayState': relay_state})}"
 
 
-def parse_verified_username(
+@dataclass(frozen=True)
+class VerifiedAssertion:
+    username: str
+    assertion_id: str
+    ttl_seconds: int
+
+
+def parse_verified_assertion(
     *,
     xml_bytes: bytes,
     certificate_pem: str,
+    expected_issuer: str,
     expected_request_id: str,
     audience: str,
     recipient: str,
     now: datetime | None = None,
-) -> str:
-    """验签后读取 NameID。未签名、证书不符、过期或受众不对都拒绝。"""
-
-    if b"<!DOCTYPE" in xml_bytes.upper() or b"<!ENTITY" in xml_bytes.upper():
-        raise ValueError("SAML_RESPONSE_INVALID")
+) -> VerifiedAssertion:
     try:
-        root = etree.fromstring(xml_bytes)
+        parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+        root = etree.fromstring(xml_bytes, parser)
     except etree.XMLSyntaxError as exc:
         raise ValueError("SAML_RESPONSE_INVALID") from exc
-    assertion = root.find(f".//{{{SAML_ASSERTION}}}Assertion")
-    if assertion is None or assertion.find(".//{http://www.w3.org/2000/09/xmldsig#}Signature") is None:
-        raise ValueError("SAML_SIGNATURE_INVALID")
+    if root.getroottree().docinfo.doctype or root.tag != f"{{{SAML_PROTOCOL}}}Response":
+        raise ValueError("SAML_RESPONSE_INVALID")
+    assertions = root.findall(".//{*}Assertion")
+    names = root.findall(".//{*}NameID")
+    if (
+        len(assertions) != 1
+        or assertions[0].getparent() is not root
+        or assertions[0].tag != f"{{{SAML_ASSERTION}}}Assertion"
+        or len(names) != 1
+    ):
+        raise ValueError("SAML_RESPONSE_INVALID")
+    # Canonicalization can discard comments. Reject mixed content before that happens.
+    if len(names[0]):
+        raise ValueError("SAML_NAME_ID_INVALID")
+    status = root.find(f"{{{SAML_PROTOCOL}}}Status/{{{SAML_PROTOCOL}}}StatusCode")
+    if status is None or status.get("Value") != SUCCESS:
+        raise ValueError("SAML_STATUS_FAILED")
+    # 外层只用于拒绝不一致的信封，不能证明请求关联或身份。
+    if not expected_request_id or root.get("InResponseTo") != expected_request_id:
+        raise ValueError("SAML_RESPONSE_MISMATCH")
+    if not recipient or root.get("Destination") != recipient:
+        raise ValueError("SAML_RECIPIENT_INVALID")
+    issuers = root.findall(f"{{{SAML_ASSERTION}}}Issuer")
+    if issuers and (len(issuers) != 1 or issuers[0].text != expected_issuer):
+        raise ValueError("SAML_ISSUER_INVALID")
     try:
-        XMLVerifier().verify(
-            assertion,
+        result = XMLVerifier().verify(
+            assertions[0],
             x509_cert=certificate_pem,
             expect_config=_VERIFY_CONFIG,
             id_attribute="ID",
@@ -93,53 +123,64 @@ def parse_verified_username(
         )
     except Exception as exc:
         raise ValueError("SAML_SIGNATURE_INVALID") from exc
-    status = root.find(f".//{{{SAML_PROTOCOL}}}StatusCode")
-    if status is None or status.get("Value") != SUCCESS:
-        raise ValueError("SAML_STATUS_FAILED")
-    if root.get("InResponseTo") != expected_request_id:
-        raise ValueError("SAML_RESPONSE_MISMATCH")
-    current = now or datetime.now(UTC)
-    _check_conditions(assertion, audience=audience, now=current)
-    _check_recipient(assertion, recipient=recipient, now=current)
-    name_id = assertion.find(f"{{{SAML_ASSERTION}}}NameID")
-    username = (name_id.text or "").strip() if name_id is not None else ""
-    if not username or any(char.isspace() for char in username):
+    if isinstance(result, list) or result.signed_xml is None:
+        raise ValueError("SAML_SIGNATURE_INVALID")
+    assertion = result.signed_xml
+    assertion_id = assertion.get("ID")
+    if assertion.tag != f"{{{SAML_ASSERTION}}}Assertion" or not assertion_id or not assertion_id.strip():
+        raise ValueError("SAML_SIGNATURE_INVALID")
+    if not expected_issuer or _one(assertion, "Issuer").text != expected_issuer:
+        raise ValueError("SAML_ISSUER_INVALID")
+
+    subject = _one(assertion, "Subject")
+    name_id = _one(subject, "NameID")
+    username = (name_id.text or "").strip()
+    if len(name_id) or not username or any(char.isspace() for char in username):
         raise ValueError("SAML_NAME_ID_INVALID")
-    return username
+    confirmation = _one(subject, "SubjectConfirmation")
+    data = _one(confirmation, "SubjectConfirmationData")
+    if (
+        confirmation.get("Method") != "urn:oasis:names:tc:SAML:2.0:cm:bearer"
+        or data.get("Recipient") != recipient
+    ):
+        raise ValueError("SAML_RECIPIENT_INVALID")
+    if data.get("InResponseTo") != expected_request_id:
+        raise ValueError("SAML_RESPONSE_MISMATCH")
 
-
-def _check_conditions(assertion: etree._Element, *, audience: str, now: datetime) -> None:
-    conditions = assertion.find(f"{{{SAML_ASSERTION}}}Conditions")
-    if conditions is None:
-        raise ValueError("SAML_CONDITIONS_INVALID")
-    not_before = _parse_time(conditions.get("NotBefore"))
-    not_on_or_after = _parse_time(conditions.get("NotOnOrAfter"))
-    if not_before is not None and now + _CLOCK_SKEW < not_before:
-        raise ValueError("SAML_ASSERTION_EXPIRED")
-    if not_on_or_after is None or now - _CLOCK_SKEW >= not_on_or_after:
-        raise ValueError("SAML_ASSERTION_EXPIRED")
-    audiences = [node.text or "" for node in conditions.findall(f".//{{{SAML_ASSERTION}}}Audience")]
-    if audience not in audiences:
+    conditions = _one(assertion, "Conditions")
+    restrictions = conditions.findall(f"{{{SAML_ASSERTION}}}AudienceRestriction")
+    if not restrictions or any(
+        not any(node.text == audience for node in group.findall(f"{{{SAML_ASSERTION}}}Audience"))
+        for group in restrictions
+    ):
         raise ValueError("SAML_AUDIENCE_INVALID")
+    current = now or datetime.now(UTC)
+    expires = min(_deadline(conditions, current), _deadline(data, current))
+    # 去重记录覆盖整个接受窗口，包含时钟偏差和不足一秒的尾部。
+    return VerifiedAssertion(username, assertion_id, math.ceil((expires - current).total_seconds()))
 
 
-def _check_recipient(assertion: etree._Element, *, recipient: str, now: datetime) -> None:
-    data = assertion.find(f".//{{{SAML_ASSERTION}}}SubjectConfirmationData")
-    if data is None:
-        raise ValueError("SAML_RECIPIENT_INVALID")
-    if data.get("Recipient") != recipient:
-        raise ValueError("SAML_RECIPIENT_INVALID")
-    deadline = _parse_time(data.get("NotOnOrAfter"))
-    if deadline is not None and now - _CLOCK_SKEW >= deadline:
+def _one(parent: etree._Element, name: str) -> etree._Element:
+    nodes = parent.findall(f"{{{SAML_ASSERTION}}}{name}")
+    if len(nodes) != 1:
+        raise ValueError("SAML_RESPONSE_INVALID")
+    return nodes[0]
+
+
+def _deadline(element: etree._Element, now: datetime) -> datetime:
+    end = _parse_time(element.get("NotOnOrAfter"))
+    if "NotBefore" in element.attrib:
+        start = _parse_time(element.get("NotBefore"))
+        if start >= end or now + _CLOCK_SKEW < start:
+            raise ValueError("SAML_ASSERTION_EXPIRED")
+    if now - _CLOCK_SKEW >= end:
         raise ValueError("SAML_ASSERTION_EXPIRED")
+    return end + _CLOCK_SKEW
 
 
-def _parse_time(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=UTC)
+def _parse_time(value: str | None) -> datetime:
+    if not value or (parsed := datetime.fromisoformat(value)).tzinfo is None:
+        raise ValueError("SAML_CONDITIONS_INVALID")
     return parsed.astimezone(UTC)
 
 

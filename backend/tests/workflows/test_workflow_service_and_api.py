@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.sessions.routes import get_session_gateway_service
 from app.api.workflows.routes import get_read_workflow_service, get_workflow_service
+from app.api.workflows.schemas import JitGrantResponse
 from app.api.workflows.service import (
     InMemoryWorkflowStore,
+    JitGrantRecord,
     JitGrantStatus,
     SQLAlchemyWorkflowStore,
     WorkflowRequestStatus,
@@ -22,6 +24,8 @@ from app.core.database import Base, get_db
 from app.core.deps import current_user
 from app.main import app
 from app.models.workflow import WorkflowRequestModel
+from app.policy.schemas import PolicyRule
+from app.workflows.repository import SQLAlchemyWorkflowRepository
 
 
 class FakeAuditSink:
@@ -87,6 +91,59 @@ def override_workflow_services(service: WorkflowService) -> None:
     app.dependency_overrides[get_read_workflow_service] = lambda: service
 
 
+@pytest.mark.parametrize("sql", [False, True])
+async def test_recent_grant_status_is_opt_in_and_private(session_factory, sql):
+    service, _, _ = build_workflow_service()
+    now = service.now()
+    async with session_factory() as db:
+        if sql:
+            service.store = SQLAlchemyWorkflowStore(db)
+        grant = JitGrantRecord(
+            id="current", tenant_id="t", subject_id="me", workflow_request_id="req",
+            asset_id="asset", account_id="account", protocol="ssh", action="session.connect",
+            issued_at=now - timedelta(hours=1), expires_at=now + timedelta(hours=1),
+            max_session_ttl_seconds=3600, constraints={"max_uses": 3, "used_count": 1},
+        )
+        for limit, expected in ((None, None), (0, None), (1, 0), (3, 1)):
+            record = grant.model_copy(update={"constraints": {"max_uses": limit, "used_count": 2}})
+            assert JitGrantResponse.from_record(record).remaining_uses == expected
+        for name, changes in {
+            "current": {}, "other-active": {"subject_id": "other"},
+            "used": {"status": JitGrantStatus.USED, "constraints": {"max_uses": 1, "used_count": 1}},
+            "expired": {"status": JitGrantStatus.EXPIRED, "expires_at": now},
+            "elapsed": {"expires_at": now - timedelta(minutes=1)},
+            "old": {"issued_at": now - timedelta(days=2), "expires_at": now - timedelta(hours=25)},
+            "old-used": {"status": JitGrantStatus.USED, "issued_at": now - timedelta(hours=25),
+                         "expires_at": now - timedelta(hours=2)},
+            "late-use": {"status": JitGrantStatus.USED, "issued_at": now - timedelta(hours=25),
+                         "expires_at": now - timedelta(hours=2),
+                         "constraints": {"used_at": (now - timedelta(hours=3)).isoformat()}},
+            "revoked": {"status": JitGrantStatus.REVOKED},
+            "other-used": {"subject_id": "other", "status": JitGrantStatus.USED},
+            "other-tenant": {"tenant_id": "elsewhere", "status": JitGrantStatus.USED},
+        }.items():
+            await service.store.save_grant(grant.model_copy(update={"id": name, **changes}))
+        await service.store.commit()
+        override_workflow_services(service)
+        actor = {"id": "me", "tenant_id": "t", "permissions": []}
+        app.dependency_overrides[current_user] = lambda: actor
+        with TestClient(app) as client:
+            path = "/api/v1/workflows/grants/active"
+            default = client.get(path).json()
+            assert default == client.get(path + "?include_recent_inactive=false").json()
+            assert [g["id"] for g in default["items"]] == ["current"]
+            current = default["items"][0]
+            assert (current["max_uses"], current["used_count"], current["remaining_uses"]) == (3, 1, 2)
+            assert current["constraints"] == grant.constraints
+            actor["permissions"] = ["workflow:audit"]
+            recent = client.get(path + "?include_recent_inactive=true").json()
+            items = {g["id"]: g for g in recent["items"]}
+            assert set(items) == {"current", "other-active", "used", "expired", "elapsed", "late-use"}
+            assert items["elapsed"]["status"] == items["expired"]["status"] == "expired"
+            assert items["used"]["remaining_uses"] == 0
+            assert {g["id"] for g in client.get(path).json()["items"]} == {"current", "other-active"}
+
+
 @pytest.mark.asyncio
 async def test_workflow_submit_and_approve_creates_active_jit_grant() -> None:
     service, audit, _revoker = build_workflow_service()
@@ -136,8 +193,8 @@ async def test_workflow_submit_and_approve_creates_active_jit_grant() -> None:
         "account_id": "root",
         "protocol": "ssh",
         "action": "session.connect",
-        "usage": "single-use",
-        "max_uses": 1,
+        "usage": "time-window",
+        "max_uses": None,
         "used_count": 0,
     }
     assert [event["type"] for event in audit.events] == [
@@ -217,13 +274,19 @@ async def test_session_gateway_dependency_uses_sqlalchemy_jit_client(session_fac
 
 
 @pytest.mark.asyncio
-async def test_single_use_grant_binding_is_atomic_for_parallel_sessions(tmp_path) -> None:
+@pytest.mark.parametrize("limit", [1, 2, None])
+async def test_grant_binding_is_atomic_for_parallel_sessions(tmp_path, limit) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'workflow.db'}")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with session_factory() as session:
+            await SQLAlchemyWorkflowRepository(session).create_approval_policy(
+                tenant_id="tenant-1", resource_selector={"asset_id": "asset-1", "account_id": "root"},
+                action_selector="session.connect", approver_subject_ids=["approver-1"],
+                approval_max_uses=limit,
+            )
             service = WorkflowService(
                 store=SQLAlchemyWorkflowStore(session),
                 now=lambda: datetime(2026, 6, 30, 12, 0, tzinfo=UTC),
@@ -238,7 +301,7 @@ async def test_single_use_grant_binding_is_atomic_for_parallel_sessions(tmp_path
                 action="session.connect",
                 reason="数据库故障排查",
                 requested_ttl_seconds=1800,
-                metadata={},
+                metadata={"approval_max_uses": 99},
             )
             await service.submit_request(
                 "wr-1",
@@ -280,9 +343,19 @@ async def test_single_use_grant_binding_is_atomic_for_parallel_sessions(tmp_path
 
         successes = [result for result in results if not isinstance(result, Exception)]
         failures = [result for result in results if isinstance(result, PermissionError)]
-        assert len(successes) == 1
-        assert len(failures) == 1
-        assert str(failures[0]) in {
+        expected = limit or 2
+        assert len(successes) == expected
+        assert len(failures) == 2 - expected
+        async with session_factory() as session:
+            store = SQLAlchemyWorkflowStore(session)
+            grant = await store.get_grant(approved.grant_id)
+            assert grant.constraints["used_count"] == expected
+            assert grant.constraints["max_uses"] == limit
+            active = await store.list_active_grants(
+                tenant_id="tenant-1", now=datetime(2026, 6, 30, 12, 2, tzinfo=UTC),
+            )
+            assert bool(active) == (limit is None)
+        assert not failures or str(failures[0]) in {
             "JIT_GRANT_NOT_ACTIVE:used",
             "JIT_GRANT_USAGE_EXHAUSTED",
             "JIT_GRANT_RESERVATION_CONFLICT",
@@ -551,6 +624,10 @@ async def test_workflow_active_grants_for_requester_are_subject_scoped() -> None
 @pytest.mark.asyncio
 async def test_workflow_single_use_grant_cannot_be_reused_for_sessions() -> None:
     service, audit, _revoker = build_workflow_service()
+    service.store = InMemoryWorkflowStore(rules=[PolicyRule(
+        id="strict", tenant_id="tenant-1", subject_ids=["user-1"], actions=["session.connect"],
+        resource_ids=["asset-1"], require_approval=True, approval_max_uses=1,
+    )])
     await service.create_request(
         actor={"id": "user-1", "username": "alice", "tenant_id": "tenant-1"},
         asset_id="asset-1",

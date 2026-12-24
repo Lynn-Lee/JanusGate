@@ -1,7 +1,9 @@
 """Phase 4 account custody API routes (+ #t73 template / verify)."""
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
+import asyncssh
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +15,7 @@ from app.api.account_schemas import (
     AccountBackupResponse,
     AccountBackupRestoreResponse,
     AccountCreate,
+    AccountCredentialInput,
     AccountGatewayVerifyJobResponse,
     AccountListResponse,
     AccountPushJobResponse,
@@ -22,8 +25,10 @@ from app.api.account_schemas import (
     CredentialRotationCreate,
     CredentialRotationListResponse,
     CredentialRotationResponse,
+    VaultCapabilities,
 )
 from app.api.audits.typed import record_operate_after_commit
+from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_login_user, current_user, get_redis
 from app.models.account import Account, AccountBackup, AccountTemplate, CredentialRotation
@@ -40,6 +45,12 @@ from app.services.automation_worker import (
     RedisStreamClient,
 )
 from app.tenancy.scope import actor_scope_from_user, scoped_select
+from app.vault.provider import (
+    AsyncEnvelopeEncryptedSecretProvider,
+    SqlAlchemySecretRecordStore,
+    VaultHttpSecretUnwrapper,
+    configured_kms,
+)
 
 router = APIRouter(prefix="/accounts", tags=["账号托管"])
 
@@ -84,6 +95,56 @@ async def list_accounts(
     return AccountListResponse(items=items, total=len(items))
 
 
+@router.get("/vault-capabilities")
+async def vault_capabilities(user: dict[str, Any] = Depends(current_user)) -> VaultCapabilities:
+    _require_account_permission(user, "accounts:read")
+    return VaultCapabilities(
+        vault_provider=settings.VAULT_PROVIDER,
+        supports_inline_secret=settings.VAULT_PROVIDER == "local"
+        or bool(settings.VAULT_HTTP_ADDR and settings.VAULT_TOKEN),
+    )
+
+
+async def _credential_reference(
+    db: AsyncSession, data: AccountCredentialInput, tenant_id: str, protocol: str
+) -> str:
+    if data.secret_id is not None:
+        return data.secret_id
+    if data.password is not None:
+        plaintext = data.password.get_secret_value()
+    elif data.private_key is not None and protocol.lower() == "ssh":
+        plaintext = data.private_key.get_secret_value()
+        try:
+            key = await asyncio.to_thread(
+                asyncssh.import_private_key, plaintext,
+                passphrase=data.passphrase.get_secret_value() if data.passphrase else None,
+            )
+            # 连接器和作业都读取单个密钥字符串，口令仅在导入时使用。
+            if data.passphrase:
+                plaintext = key.export_private_key("openssh").decode()
+        except (ValueError, asyncssh.KeyImportError, asyncssh.KeyEncryptionError):
+            raise HTTPException(status_code=422, detail="INVALID_SSH_KEY_OR_PASSPHRASE") from None
+    else:
+        raise HTTPException(status_code=422, detail="SSH_PRIVATE_KEY_REQUIRES_SSH")
+
+    # 旧引用可能由其他账号共享，替换凭据时始终新建引用。
+    try:
+        if settings.VAULT_PROVIDER == "http":
+            vault = VaultHttpSecretUnwrapper(
+                address=settings.VAULT_HTTP_ADDR, token=settings.VAULT_TOKEN,
+                mount=settings.VAULT_KV_MOUNT, path_prefix=settings.VAULT_KV_PATH_PREFIX,
+                timeout_seconds=settings.VAULT_HTTP_TIMEOUT_SECONDS,
+            )
+            return await vault.create_secret(plaintext, tenant_id=tenant_id)
+        provider = AsyncEnvelopeEncryptedSecretProvider(
+            configured_kms(settings), SqlAlchemySecretRecordStore(db)
+        )
+        record = await provider.create_secret("account", plaintext, tenant_id=tenant_id)
+        return record.id
+    except Exception:
+        raise HTTPException(status_code=503, detail="VAULT_SECRET_UNAVAILABLE") from None
+
+
 @router.post("/", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
 async def create_account(
     data: AccountCreate,
@@ -115,7 +176,7 @@ async def create_account(
         asset_id=data.asset_id,
         username=data.username,
         protocol=data.protocol,
-        secret_id=data.secret_id,
+        secret_id=await _credential_reference(db, data, tenant_id, data.protocol),
         organization_id=data.organization_id,
         team_id=data.team_id,
         project_id=data.project_id,
@@ -167,9 +228,12 @@ async def update_account(
         payload["template_id"] = await _validate_template_id(
             db=db, tenant_id=account.tenant_id, template_id=payload.get("template_id")
         )
+    if data.password is not None or data.private_key is not None:
+        payload["secret_id"] = await _credential_reference(db, data, account.tenant_id, account.protocol)
     changed_fields: list[str] = []
     for field in (
         "secret_id",
+        "credential_type",
         "status",
         "rotation_policy",
         "organization_id",

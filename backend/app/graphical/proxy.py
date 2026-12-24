@@ -97,7 +97,6 @@ class GuacamoleWebSocketProxy:
             ready_opcode, ready_args = await asyncio.wait_for(
                 _read_instruction(reader), timeout=self._timeout_seconds
             )
-            await websocket.send_bytes(_encode_instruction(ready_opcode, *ready_args))
             if ready_opcode == "error":
                 raise GraphicalGatewayError("GRAPHICAL_GATEWAY_REJECTED")
             if ready_opcode != "ready" or not ready_args:
@@ -106,6 +105,7 @@ class GuacamoleWebSocketProxy:
                 result = on_ready(ready_args[-1])
                 if inspect.isawaitable(result):
                     await result
+            await websocket.send_bytes(_encode_instruction(ready_opcode, *ready_args))
 
             await self._pump(websocket, reader, writer, on_server_data=on_server_data)
         except GraphicalGatewayError:

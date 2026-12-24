@@ -8,6 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.sessions.service_models import SessionRecord, SessionStatus
+from app.api.workflows.service_models import JitGrantRecord
+from app.api.workflows.service_store_sql import SQLAlchemyWorkflowStore
 from app.core.database import AsyncSessionLocal, ReadAsyncSessionLocal
 from app.models.session import SessionModel
 
@@ -60,6 +62,21 @@ class SqlAlchemySessionStore:
             await db.merge(_session_to_model(session))
             await db.commit()
         return session
+
+    async def save_active_with_grant(
+        self, session: SessionRecord, asset_login_grant_id: str
+    ) -> JitGrantRecord:
+        # A losing reservation must roll back the active session in the same transaction.
+        async with self._session_factory.begin() as db:
+            db.add(_session_to_model(session))
+            await db.flush()
+            return await SQLAlchemyWorkflowStore(db).reserve_grant_for_session(
+                jit_grant_id=session.jit_grant_id, subject_id=session.subject_id,
+                tenant_id=session.tenant_id, asset_id=session.asset_id,
+                account_id=session.account_id, protocol=session.protocol,
+                action="session.connect", now=session.updated_at,
+                asset_login_grant_id=asset_login_grant_id,
+            )
 
     async def get(self, session_id: str) -> SessionRecord | None:
         async with self._session_factory() as db:

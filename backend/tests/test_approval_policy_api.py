@@ -69,6 +69,7 @@ async def test_approval_policy_api_creates_and_lists_with_tenant_scope(
                 "require_mfa_for_requester": True,
                 "require_mfa_for_approver": True,
                 "max_grant_ttl_seconds": 900,
+                "approval_max_uses": 1,
                 "allow_self_approval": False,
                 "risk_level": "high",
             },
@@ -88,6 +89,7 @@ async def test_approval_policy_api_creates_and_lists_with_tenant_scope(
     assert created["require_mfa_for_requester"] is True
     assert created["require_mfa_for_approver"] is True
     assert created["max_grant_ttl_seconds"] == 900
+    assert created["approval_max_uses"] == 1
     assert created["allow_self_approval"] is False
     assert created["risk_level"] == "high"
     assert "dsl" not in created
@@ -95,6 +97,23 @@ async def test_approval_policy_api_creates_and_lists_with_tenant_scope(
     assert tenant_a_list.json() == {"items": [created], "total": 1}
     assert tenant_b_list.status_code == 200
     assert tenant_b_list.json() == {"items": [], "total": 0}
+
+
+async def test_policy_versions_validate_usage(session_factory):
+    install_db(session_factory)
+    install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
+    path = "/api/v1/workflows/approval-policies"
+    payload = {"action_selector": "session.connect", "approver_subject_ids": ["manager-1"]}
+    with TestClient(app) as client:
+        for invalid in (0, -1, True, 1.5):
+            assert client.post(path, json={**payload, "approval_max_uses": invalid}).status_code == 422
+        policy = client.post(path, json=payload).json()
+        assert policy["approval_max_uses"] is None
+        version = client.post(
+            f"{path}/{policy['id']}/versions", json={**payload, "approval_max_uses": 3}
+        )
+        assert version.status_code == 201
+        assert version.json()["approval_max_uses"] == 3
 
 
 @pytest.mark.asyncio

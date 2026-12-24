@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.field_encryption import (
@@ -68,7 +68,11 @@ class Settings(BaseSettings):
     GRAPHICAL_GATEWAY_PORT: int = 4822
     GRAPHICAL_GATEWAY_TIMEOUT_SECONDS: float = 10.0
     # 默认落系统临时目录（遵循 TMPDIR）；生产经 Helm / compose 显式配置。
-    GRAPHICAL_RECORDING_ROOT: str = str(Path(tempfile.gettempdir()) / "janusgate-recordings")
+    GRAPHICAL_RECORDING_ROOT: str = Field(
+        default_factory=lambda data: "/var/lib/janusgate/recordings"
+        if data["APP_ENV"] == "production"
+        else str(Path(tempfile.gettempdir()) / "janusgate-recordings")
+    )
     GRAPHICAL_RECORDING_STORE: Literal["local", "s3"] = "local"
     GRAPHICAL_RECORDING_S3_ENDPOINT: str = ""
     GRAPHICAL_RECORDING_S3_REGION: str = "us-east-1"
@@ -350,6 +354,11 @@ class Settings(BaseSettings):
             raise ValueError("REDIS_SENTINEL_MASTER_NAME must be set when REDIS_MODE=sentinel")
         if self.REDIS_MODE == "cluster" and not self.REDIS_CLUSTER_URLS.strip():
             raise ValueError("REDIS_CLUSTER_URLS must be set when REDIS_MODE=cluster")
+        if self.APP_ENV == "production":
+            root = Path(self.GRAPHICAL_RECORDING_ROOT)
+            temporary = (Path("/tmp"), Path("/var/tmp"))  # nosec B108 - prohibited roots
+            if not root.is_absolute() or any(root.resolve().is_relative_to(p.resolve()) for p in temporary):
+                raise ValueError("GRAPHICAL_RECORDING_ROOT must be an absolute non-temporary path")
         if self.GRAPHICAL_RECORDING_STORE == "s3":
             if not self.GRAPHICAL_RECORDING_S3_ENDPOINT.startswith("https://"):
                 raise ValueError("GRAPHICAL_RECORDING_S3_ENDPOINT must be HTTPS when store=s3")

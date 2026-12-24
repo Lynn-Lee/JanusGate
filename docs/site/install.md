@@ -393,6 +393,7 @@ uv lock --check
 - **dev 工具精确 pin**：`pyproject.toml` 的 `[project.optional-dependencies].dev` 把 mypy、ruff、pytest 家族、bandit、pip-audit、types-defusedxml 等钉到本地验证过的版本（如 `mypy==2.4.0`、`ruff==0.15.20`）。运行依赖保留 `>=` 区间声明，由 `uv.lock` 锁定具体版本。
 - **全部直接依赖入锁**：defusedxml、boto3、signxml、lxml、pglast 等都在 `uv.lock` 中。`pglast` 是 dev 依赖，供 `tests/test_cleanup_sql_parse.py` 用 libpg_query 解析清洗 SQL；`uv sync --frozen --extra dev` 后该 4 条用例可收集运行。
 - **CI locked 安装**：`.github/workflows/ci.yml` 的 backend-quality job 用 `astral-sh/setup-uv` 装 uv，先 `uv lock --check` 门禁，再 `uv sync --frozen --extra dev`，随后把 `.venv/bin` 加入 PATH 跑 ruff/mypy/pytest/bandit/pip-audit。系统依赖 `libldap2-dev libsasl2-dev` 保留（python-ldap 编译需要）。
+- 后端单测运行到 90 秒时由 faulthandler 转储线程栈，120 秒时由 pytest-timeout 的 thread 模式终止。CI 的 Pytest 步骤启用 `PYTHONFAULTHANDLER=1`。前端 Vitest 单测、钩子和清理超时分别为 20、30、10 秒，CI 通过 `npm run test:coverage` 只跑一轮。
 - **升级依赖**：改 `pyproject.toml` 的 pin/区间 → `uv lock` 刷新 → 本地跑全量门禁（ruff/mypy/pytest/bandit/pip-audit）通过 → 同一变更提交 `pyproject.toml` 与 `uv.lock`。不要只改其一，否则 `uv lock --check` 会失败。
 - **安全升级与 pip-audit 门禁**：CI 跑 `pip-audit --skip-editable`（backend 锁定环境）与 `pip-audit -r requirements-worker.txt`（worker 镜像依赖），均须 0 known vulnerabilities。`uv lock` 不带 `--upgrade` 是增量解析，会保留旧锁陈旧版本；修漏洞用 `uv lock --upgrade-package <pkg>` 定向升级（或 `uv lock --upgrade` 全量升级后回归全量门禁），再 `uv sync --frozen --extra dev` 重跑 pip-audit 确认 exit 0。worker 镜像依赖 pin 在 `backend/requirements-worker.txt`（msgpack/setuptools/urllib3），漏洞修复同步升该文件 pin。
 - **mypy 口径**：`mypy app` 在 strict 配置下 0 errors。SQLAlchemy 2.0.51 的 `Select` 泛型参数是元组（`Select[tuple[T]]`），`scoped_select` 与多实体查询按此注解。
@@ -469,7 +470,19 @@ Helm：密钥材料只进 Secret（`secret.fieldEncryptionKeys` / `secret.fieldE
 解密失败一律 fail-closed：抛 `FieldDecryptionError`（消息只有稳定码），不再把密文当
 明文返回。各调用点的对外口径见[管理员手册](admin.md)「字段加密密钥与 fail-closed（C-4）」。
 
-## 多副本前置条件
+## Wave 4 Batch 1 升级（54 versions，唯一 head `w4b1a2b3c4d5`）
+
+维护窗口内先备份数据库，停止旧后端写入，再执行 `alembic upgrade head`。迁移 `w4a1a2b3c4d5` 增加租户 IdP Entity ID。使用 SAML 的管理员须先保留本地登录入口，升级后按[管理员手册](admin.md)补填实体 ID。迁移 `w4b1a2b3c4d5` 保留存量授权的次数和限制，新签发的会话授权默认可重连。回退前先关闭在途连接并导出策略和 IdP 配置，降级会移除新增配置列。
+
+## 单副本部署与图形录像
+
+当前过渡期仅支持单副本（`replicaCount: 1`、单个后端进程、关闭 HPA）。连接通道绑定后端进程。Redis 只共享票据，后续波次将通过独立连接网关引入多副本 HA。首轮 PoC 范围为单副本、SSH、本地和 OIDC 登录。
+
+Compose 默认使用命名卷 `graphical_recordings`，Helm 默认申请 20Gi ReadWriteOnce PVC，两者都挂载到 `/var/lib/janusgate/recordings`。确认 UID/GID 1000 可写。Helm 可设置 `recordings.storageClass`、`recordings.size` 或 `recordings.existingClaim`，单副本本地卷采用 Recreate，升级会短暂停服。卸载时保留 PVC，重装可指定原有 claim。配置 S3 存储后 Helm 不再申请 PVC。
+
+升级前先归档旧临时目录并核对历史录像路径，备份数据库和录像卷，避免执行 `docker compose down -v`。生产环境下 `GRAPHICAL_RECORDING_ROOT` 必须为绝对路径，解析后指向 `/tmp`、`/var/tmp` 或其子目录会使启动失败。升级后录制一段会话，重建后端并验证同一录像可回放。
+
+以下配置可单独验证共享基础设施，不能据此启用多副本连接。
 
 - `SESSION_CONNECTION_TOKEN_STORE=redis`。
 - Redis 连接可用，并已通过 connection token 主链路 smoke。
@@ -540,7 +553,7 @@ E-5d 升级说明：迁移 `e5d1a2b3c4d5`（接在 `e5b1a2b3c4d5` 后，E-5d 当
 选择随之丢失，归属组织/角色绑定/权限版本不受影响）；回滚到 E-5d 之前后组织切换能力失效，回滚前请评估。
 详见 [RBAC](rbac.md)「组织切换（E-5d）」与[管理员手册](admin.md)「组织切换（E-5d）」。
 
-Wave 3 升级说明（52 versions）。先暂停作业调度并排空 worker，备份数据库，执行 `alembic upgrade head` 到唯一 head `w3a1a2b3c4d5`，再更新 API、worker 和前端。此迁移接在 `e6b1a2b3c4d5` 后，为执行记录增加输出和时间列，为作业增加删除标识。历史输出无法补录。升级失败时先停止写入，优先恢复备份。降级会丢失日志和删除标识，降级前须导出并处理已归档定义。
+Wave 3 升级说明（52 versions）。先暂停作业调度并排空 worker，备份数据库，执行 `alembic upgrade head` 到当时的 head `w3a1a2b3c4d5`，再更新 API、worker 和前端。此迁移接在 `e6b1a2b3c4d5` 后，为执行记录增加输出和时间列，为作业增加删除标识。历史输出无法补录。升级失败时先停止写入，优先恢复备份。降级会丢失日志和删除标识，降级前须导出并处理已归档定义。
 
 E-6b 升级说明：迁移 `e6b1a2b3c4d5`（接在 `e5d1a2b3c4d5` 后）删除
 `license_configurations` 表。按产品负责人书面决策（2026-12-18），项目直接开源（Apache-2.0），

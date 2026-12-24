@@ -1,5 +1,12 @@
-# Default single-replica profile. For HA (replicaCount>=2 + Redis tokens), overlay values-ha.yaml.
+# Connection channels are process-local. Only replicaCount: 1 is supported.
 replicaCount: 1
+
+# Local recordings use a PVC by default. Set config.graphicalRecordingStore=s3
+# for object storage, or supply an existing writable PVC.
+recordings:
+  existingClaim: ""
+  storageClass: ""
+  size: 20Gi
 
 image:
   repository: ghcr.io/lynn-lee/janusgate-backend
@@ -60,7 +67,7 @@ config:
   rateLimitLoginIpPerMinute: "30"
   trustedProxyCidrs: ""
   graphicalGatewayTimeoutSeconds: "10"
-  graphicalRecordingRoot: "/tmp/janusgate-recordings"
+  graphicalRecordingRoot: "/var/lib/janusgate/recordings"
   graphicalRecordingStore: local
   graphicalRecordingS3Endpoint: ""
   graphicalRecordingS3Region: us-east-1

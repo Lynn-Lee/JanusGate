@@ -82,6 +82,8 @@ async def sync_graphical_session(
             message=message,
             metadata={
                 "organization_id": organization_id,
+                "jit_grant_id": model.jit_grant_id,
+                "workflow_request_id": model.workflow_request_id,
                 "protocol": protocol,
                 "asset_id": asset_id,
                 "account_id": account_id,

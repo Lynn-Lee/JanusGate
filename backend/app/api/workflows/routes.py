@@ -198,6 +198,7 @@ async def create_approval_policy(
         require_mfa_for_requester=data.require_mfa_for_requester,
         require_mfa_for_approver=data.require_mfa_for_approver,
         max_grant_ttl_seconds=data.max_grant_ttl_seconds,
+        approval_max_uses=data.approval_max_uses,
         allow_self_approval=data.allow_self_approval,
         risk_level=data.risk_level,
         rollout_percentage=data.rollout_percentage,
@@ -232,6 +233,7 @@ async def create_approval_policy_version(
             require_mfa_for_requester=data.require_mfa_for_requester,
             require_mfa_for_approver=data.require_mfa_for_approver,
             max_grant_ttl_seconds=data.max_grant_ttl_seconds,
+            approval_max_uses=data.approval_max_uses,
             allow_self_approval=data.allow_self_approval,
             risk_level=data.risk_level,
             rollout_percentage=data.rollout_percentage,
@@ -457,10 +459,11 @@ async def revoke_workflow_request(
 
 @router.get("/grants/active", response_model=JitGrantListResponse)
 async def list_active_jit_grants(
+    include_recent_inactive: bool = False,
     user: dict[str, Any] = Depends(current_user),
     service: WorkflowService = Depends(get_read_workflow_service),
 ) -> JitGrantListResponse:
-    records = await service.list_active_grants(actor=user)
+    records = await service.list_active_grants(actor=user, include_recent_inactive=include_recent_inactive)
     items = [JitGrantResponse.from_record(record) for record in records]
     return JitGrantListResponse(items=items, total=len(items))
 

@@ -85,6 +85,7 @@ helm upgrade --install "$release" deploy/helm/janusgate \
   -f deploy/helm/janusgate/values.yaml \
   -f deploy/helm/janusgate/values-ha.yaml \
   --values "$values_file" \
+  --set replicaCount=2 \
   --wait \
   --timeout "$timeout"
 

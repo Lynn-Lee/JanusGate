@@ -5,6 +5,8 @@
 ## 已落地
 
 - `POST /api/v1/sessions/graphical-token` 签发一次性 ticket。服务端只保存 SHA-256 摘要。
+- 申请 ticket 不扣授权次数。guacd 返回 ready 后，服务端校验授权并原子扣次，再把 ready 转发给浏览器。并发争用最后一次时，只有成功扣次的连接能使用图形通道。
+- 本地录像默认存放于持久卷。S3 模式会在同一路径暂存待上传数据，上传完成后才能回放。详见[安装手册](install.md)。
 - 签发时创建 `SessionModel`，并写入审计事件 `session.graphical.issued`。关闭与失败分别写入 `session.graphical.closed` 和 `session.graphical.failed`（失败文案「无法连接」）。审计不含 ticket/口令。
 - WebSocket `/api/v1/sessions/graphical/{lease_id}/ws` 代理图形流。浏览器带来的 connect 参数会被服务端解析出的参数替换。
 - RDP 强制 NLA（`security=nla`）与 TLS 校验（`ignore-cert=false`）；明文或不校验证书 fail-closed。

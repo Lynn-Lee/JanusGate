@@ -320,6 +320,7 @@ def test_sso_settings_and_callbacks_hide_exception_text(
 
     saml_row = SamlProvider(
         id="saml-1",
+        idp_entity_id="issuer",
         tenant_id="default",
         enabled=True,
         display_name="SAML",
@@ -345,7 +346,7 @@ def test_sso_settings_and_callbacks_hide_exception_text(
         }
     )
     monkeypatch.setattr(
-        saml_api, "parse_verified_username", lambda **_kwargs: (_ for _ in ()).throw(LeakError())
+        saml_api, "parse_verified_assertion", lambda **_kwargs: (_ for _ in ()).throw(LeakError())
     )
     install_db(FakeDB(ScalarResult(saml_row)))
     with TestClient(app) as client:

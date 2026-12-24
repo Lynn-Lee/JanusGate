@@ -10,6 +10,10 @@ metadata:
   labels:
     {{- include "janusgate.labels" . | nindent 4 }}
 spec:
+  {{- if and (eq .Values.config.graphicalRecordingStore "local") (not .Values.autoscaling.enabled) (eq (int .Values.replicaCount) 1) }}
+  strategy:
+    type: Recreate
+  {{- end }}
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
@@ -57,9 +61,19 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            - name: recordings
+              mountPath: {{ .Values.config.graphicalRecordingRoot | quote }}
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: recordings
+          {{- if eq .Values.config.graphicalRecordingStore "local" }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-recordings" (include "janusgate.fullname" .)) .Values.recordings.existingClaim | quote }}
+          {{- else }}
+          # S3 uploads need a writable staging directory on the read-only container.
+          emptyDir: {}
+          {{- end }}
         - name: tmp
           emptyDir: {}
       {{- with .Values.nodeSelector }}

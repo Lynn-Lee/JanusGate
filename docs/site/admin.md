@@ -137,6 +137,7 @@
 - `SAML_CONDITIONS_INVALID`
 - `SAML_CONFIGURATION_INCOMPLETE`
 - `SAML_EXTERNAL_REFERENCE`
+- `SAML_ISSUER_INVALID` 表示签名断言的 Issuer 与该租户的 IdP Entity ID 不匹配。升级后先在 SAML 设置中填写 IdP 元数据里的实体 ID，缺失时无法登录。SSO URL 是登录端点，两者可不同。IdP 需签署唯一的断言，使用 Subject/NameID 和 bearer 确认，在确认数据中返回请求 ID、ACS 地址和截止时间。每组受众限制均须包含 SP 实体 ID。Redis 在断言可接受期间阻止重复使用。
 - `SAML_NAME_ID_INVALID`
 - `SAML_RECIPIENT_INVALID`
 - `SAML_RESPONSE_INVALID`

@@ -252,9 +252,11 @@ it.each([['saml', 'SSO URL', 'sso_url'], ['cas', 'Server URL', 'server_url']])('
   const calls = mount('/console/settings?section=sso', { [uri]: { enabled: false, display_name: 'Login', callback_url: 'callback' } });
   await userEvent.click(await screen.findByRole('tab', { name: provider === 'saml' ? 'SAML 2.0' : 'CAS' }));
   await field(label, 'https://id.example.com/login');
+  if (provider === 'saml') await field('IdP Entity ID', 'urn:test:idp');
   await click('Save');
   await waitFor(() => expect(calls.find(call => call.url === 'PUT ' + uri)?.body)
-    .toEqual({ enabled: false, display_name: 'Login', [key]: 'https://id.example.com/login' }));
+    .toEqual({ enabled: false, display_name: 'Login', [key]: 'https://id.example.com/login',
+      ...(provider === 'saml' ? { idp_entity_id: 'urn:test:idp' } : {}) }));
 });
 
 it('registers a discoverable passkey via the browser ceremony', async () => {

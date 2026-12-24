@@ -1,0 +1,18 @@
+{{- if and (eq .Values.config.graphicalRecordingStore "local") (not .Values.recordings.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "janusgate.fullname" . }}-recordings
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "janusgate.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.recordings.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.recordings.size | quote }}
+{{- end }}

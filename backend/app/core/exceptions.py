@@ -152,7 +152,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         errors = exc.errors()
-        if request.url.path.startswith("/api/v1/admin/users/"):
+        if request.url.path.startswith(("/api/v1/admin/users/", "/api/v1/accounts/")):
             # Validation errors may carry the entire submitted password or user payload.
             errors = [{"loc": err["loc"], "type": err["type"], "msg": err["msg"]} for err in errors]
         return JSONResponse(

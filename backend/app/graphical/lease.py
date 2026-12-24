@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.graphical.failure_reason import coerce_graphical_failure_reason
 from app.models.graphical import GraphicalSessionLease
+from app.models.session import SessionModel
+from app.workflows.audit import record_grant_use_after_commit
 
 GRAPHICAL_PROTOCOLS = frozenset({"rdp", "vnc"})
 
@@ -78,6 +80,7 @@ class GraphicalSessionLeaseService:
         asset_id: str,
         account_id: str,
         protocol: str,
+        asset_login_grant_id: str = "",
         ttl_seconds: int = 300,
     ) -> GraphicalLeaseIssue:
         """签发绑定资源的短期图形 ticket，只持久化摘要。"""
@@ -95,6 +98,7 @@ class GraphicalSessionLeaseService:
             tenant_id=tenant_id,
             subject_id=subject_id,
             session_id=session_id or f"graphical-{lease_id}",
+            asset_login_grant_id=asset_login_grant_id or None,
             asset_id=asset_id,
             account_id=account_id,
             protocol=protocol,
@@ -188,14 +192,40 @@ class GraphicalSessionLeaseService:
     ) -> GraphicalSessionLease:
         """记录 gateway 会话并将 connecting 租约转为 active。"""
 
+        from app.api.workflows.service_store_sql import SQLAlchemyWorkflowStore
+
         if not gateway_session_id:
             raise GraphicalLeaseError("GRAPHICAL_GATEWAY_SESSION_REQUIRED")
         async with self._session_factory.begin() as session:
             lease = await self._load_scoped(session, lease_id, tenant_id, lock=True)
             if lease.status != GraphicalLeaseStatus.CONNECTING.value:
                 raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID")
+            grant_id = await session.scalar(
+                select(SessionModel.jit_grant_id).where(
+                    SessionModel.id == lease.session_id,
+                    SessionModel.tenant_id == tenant_id,
+                    SessionModel.subject_id == lease.subject_id,
+                    SessionModel.asset_id == lease.asset_id,
+                    SessionModel.account_id == lease.account_id,
+                    SessionModel.protocol == lease.protocol,
+                    SessionModel.status == "issued",
+                    SessionModel.closed_at.is_(None),
+                ).with_for_update()
+            )
+            if not grant_id:
+                raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID")
+            try:
+                grant = await SQLAlchemyWorkflowStore(session).reserve_grant_for_session(
+                    jit_grant_id=grant_id, subject_id=lease.subject_id, tenant_id=tenant_id,
+                    asset_id=lease.asset_id, account_id=lease.account_id, protocol=lease.protocol,
+                    action="session.connect", now=self._now(),
+                    asset_login_grant_id=lease.asset_login_grant_id or "",
+                )
+            except PermissionError as exc:
+                raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID") from exc
             lease.gateway_session_id = gateway_session_id
             lease.status = GraphicalLeaseStatus.ACTIVE.value
+        await record_grant_use_after_commit(grant, lease.session_id)
         return lease
 
     async def close(self, lease_id: str, *, tenant_id: str) -> GraphicalSessionLease:

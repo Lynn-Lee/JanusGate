@@ -19,6 +19,7 @@ class SamlProvider(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     sso_url: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    idp_entity_id: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     certificate_pem: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

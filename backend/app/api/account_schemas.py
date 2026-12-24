@@ -1,7 +1,8 @@
 """Phase 4 account custody API schemas."""
 from datetime import datetime
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 # #t68 Design + Product：TTL 默认 900，API 校验 60..3600（非 86400）。
 TOKEN_TTL_DEFAULT = 900
@@ -9,11 +10,61 @@ TOKEN_TTL_MIN = 60
 TOKEN_TTL_MAX = 3600
 
 
-class AccountCreate(BaseModel):
+class VaultCapabilities(BaseModel):
+    vault_provider: Literal["local", "http"]
+    supports_inline_secret: bool
+
+
+class AccountCredentialInput(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    credential_source: Literal["inline", "vault_ref"] | None = None
+    credential_secret: SecretStr | None = Field(default=None, exclude=True, repr=False)
+    secret_id: str | None = Field(default=None, min_length=1, max_length=120)
+    password: SecretStr | None = Field(default=None, exclude=True, repr=False)
+    private_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
+    passphrase: SecretStr | None = Field(default=None, exclude=True, repr=False)
+    credential_type: str | None = None
+
+    @model_validator(mode="after")
+    def validate_credentials(self) -> Self:
+        supplied = self.model_fields_set & {"credential_secret", "password", "private_key", "secret_id"}
+        if self.credential_source == "inline" and (not supplied or "secret_id" in supplied):
+            raise ValueError("Inline credentials require a password or private key")
+        if self.credential_source == "vault_ref" and (
+            supplied != {"secret_id"} or "passphrase" in self.model_fields_set
+        ):
+            raise ValueError("Vault reference requires secret_id only")
+        if len(supplied) > 1:
+            raise ValueError("Submit one credential only")
+        kind = next(iter(supplied), None)
+        if kind == "credential_secret":
+            kind = self.credential_type or "password"
+            if kind == "private_key":
+                self.private_key = self.credential_secret
+            elif kind == "password":
+                self.password = self.credential_secret
+            else:
+                raise ValueError("Credential type mismatch")
+        if self.passphrase is not None and self.private_key is None:
+            raise ValueError("Submit one credential only. A passphrase requires a private key.")
+        if kind is not None:
+            value = getattr(self, kind)
+            if isinstance(value, SecretStr):
+                value = value.get_secret_value()
+            if not value or not value.strip():
+                raise ValueError("Credential must not be empty")
+            if kind != "secret_id":
+                if self.credential_type not in (None, kind):
+                    raise ValueError("Credential type mismatch")
+                self.credential_type = kind
+        return self
+
+
+class AccountCreate(AccountCredentialInput):
     asset_id: int
     username: str = Field(min_length=1, max_length=100)
     protocol: str = Field(default="ssh", min_length=1, max_length=32)
-    secret_id: str = Field(min_length=1, max_length=120)
     organization_id: str | None = Field(default=None, min_length=1, max_length=64)
     team_id: str | None = Field(default=None, min_length=1, max_length=64)
     project_id: str | None = Field(default=None, min_length=1, max_length=64)
@@ -22,11 +73,15 @@ class AccountCreate(BaseModel):
     use_token_request: bool = False
     token_ttl_seconds: int = Field(default=TOKEN_TTL_DEFAULT, ge=TOKEN_TTL_MIN, le=TOKEN_TTL_MAX)
     template_id: int | None = None
-    credential_type: str | None = None  # password | private_key
+
+    @model_validator(mode="after")
+    def require_credential(self) -> Self:
+        if self.secret_id is None and self.password is None and self.private_key is None:
+            raise ValueError("Provide secret_id, credential_secret, password or private_key")
+        return self
 
 
-class AccountUpdate(BaseModel):
-    secret_id: str | None = Field(default=None, min_length=1, max_length=120)
+class AccountUpdate(AccountCredentialInput):
     status: str | None = Field(default=None, min_length=1, max_length=20)
     rotation_policy: str | None = Field(default=None, min_length=1, max_length=40)
     organization_id: str | None = Field(default=None, min_length=1, max_length=64)
@@ -36,7 +91,6 @@ class AccountUpdate(BaseModel):
     token_ttl_seconds: int | None = Field(default=None, ge=TOKEN_TTL_MIN, le=TOKEN_TTL_MAX)
     template_id: int | None = None
     username: str | None = Field(default=None, min_length=1, max_length=100)
-    credential_type: str | None = None
 
 
 class AccountResponse(BaseModel):

@@ -1368,6 +1368,10 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 - 响应只返回 Vault `secret_id` 引用，不返回密码、私钥或 token 明文。
 - 未授权用户返回 `403` 的统一错误响应。
 
+### GET `/api/v1/accounts/vault-capabilities`
+
+与账号列表共用 `accounts:read` 权限。响应包含 `vault_provider`（`local` 或 `http`）及布尔值 `supports_inline_secret`，不包含密钥、地址或令牌。
+
 ### POST `/api/v1/accounts/`
 
 用途：在当前用户租户内创建资产账号托管记录。
@@ -1391,6 +1395,8 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 ```
 
 响应 `201`：同 `GET /api/v1/accounts/` 的单条 item。
+
+创建和 `PATCH /api/v1/accounts/{account_id}` 均支持 `credential_source`。`vault_ref` 只接受 `secret_id`。`inline` 接受 `credential_secret`，按 `credential_type` 作为密码（默认）或 SSH 私钥处理，也兼容原有 `password`、`private_key`。不同凭据字段互斥，只有私钥可以附带 `passphrase`。更新省略凭据时保留原引用。非法组合返回 422，Vault 写入失败返回 503。
 
 错误码：
 
@@ -1819,6 +1825,10 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 
 前端创建会话前必须先向后端换取真实 `connection_token`，不得在前端伪造 token。
 
+### GET `/api/v1/workflows/grants/active`
+
+默认仅列出有效授权。可选 `include_recent_inactive=true` 追加本人最近 24 小时用尽或到期的授权。每项保留 `constraints`，顶层同时提供 `max_uses`、`used_count`、`remaining_uses`。不限次时剩余次数为 null。
+
 ### POST `/api/v1/sessions/connection-token`
 
 用途：基于已批准且仍有效的 JIT grant 签发短期、一次性会话连接 token。该 token 随后用于 `POST /api/v1/sessions/` 的 `connection_token` 字段。
@@ -2025,7 +2035,7 @@ active 会话必须同时匹配；成功响应只含 `join_id`、会话 ID、参
 }
 ```
 
-后端会再次走 JIT grant reserve/consume、PolicyDecisionService 和 connection token consume/绑定校验；任一环节不匹配都拒绝创建会话。
+后端再次验证 JIT 授权、策略和连接票据绑定。通道建立后，活动会话和授权扣次在同一数据库事务中提交。SSH 连接超时或失败返回 HTTP 502，`detail` 为 `SSH_CONNECT_TIMEOUT` 或 `SSH_CONNECT_FAILED`。失败不扣次，重试需要新票据。
 
 ## Phase 4 Connector Registry（#t45）
 

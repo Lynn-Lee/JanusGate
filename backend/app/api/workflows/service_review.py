@@ -159,7 +159,7 @@ class WorkflowReviewMixin(WorkflowApprovalMixin):
                 continue
             if grant_session and not session_id:
                 continue
-            _consume_grant(grant)
+            _consume_grant(grant, now)
             await self.store.save_grant(grant)
             await self.store.commit()
             return grant
@@ -327,7 +327,7 @@ class WorkflowReviewMixin(WorkflowApprovalMixin):
                 continue
             if grant.asset_id != asset_id:
                 continue
-            _consume_grant(grant)
+            _consume_grant(grant, now)
             await self.store.save_grant(grant)
             await self.store.commit()
             return grant

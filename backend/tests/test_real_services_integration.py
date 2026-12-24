@@ -268,6 +268,12 @@ def _fresh_totp_code(secret: str) -> str:
     return totp.now()
 
 
+async def test_real_pg_single_use_session_race(real_env: SimpleNamespace) -> None:
+    from tests.test_sessions import assert_single_use_session_race
+
+    await assert_single_use_session_race(real_env.factory)
+
+
 async def test_real_pg_superusers_cannot_remove_each_other_concurrently(real_env: SimpleNamespace) -> None:
     suffix = uuid.uuid4().hex[:8]
     tenant = f"tenant-{suffix}"
@@ -536,7 +542,7 @@ async def test_real_pg_migrated_schema_has_key_objects(real_env: SimpleNamespace
             ).scalar_one()
             assert anchor_unique == 1
             head = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-            assert head == "w3a1a2b3c4d5"
+            assert head == "w4b1a2b3c4d5"
             sql_text_nullable = (
                 await conn.execute(
                     text(
@@ -936,8 +942,8 @@ async def _field_rotation_scenario(
     assert len(stored_totp) <= column_width
     assert stored_oidc.startswith("v1:beta:")
     assert decrypt_field(stored_oidc) == provider_secret
-    # Wave 3 作业输出迁移仍保持单一 head。
-    assert head == "w3a1a2b3c4d5"
+    # Wave 4 迁移仍保持单一 head。
+    assert head == "w4b1a2b3c4d5"
 
     again = await rotate_field_encryption(factory, batch_size=1)
     assert again.total_rotated == 0

@@ -2,9 +2,9 @@
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class PolicyDecision(StrEnum):
@@ -80,6 +80,12 @@ class PolicyDecisionRequest(BaseModel):
     connector_trusted: bool = False
 
 
+def grant_usage(limit: int | None) -> Literal["single-use", "limited-use", "time-window"]:
+    if limit is None:
+        return "time-window"
+    return "single-use" if limit == 1 else "limited-use"
+
+
 class PolicyRule(BaseModel):
     """Minimal explicit allow policy rule."""
 
@@ -94,8 +100,15 @@ class PolicyRule(BaseModel):
     team_ids: list[str] = Field(default_factory=list)
     project_ids: list[str] = Field(default_factory=list)
     max_session_ttl_seconds: int = 900
-    approval_use_type: Literal["single-use", "limited-use"] = "single-use"
-    approval_max_uses: int = 1
+    approval_use_type: Literal["single-use", "limited-use", "time-window"] = "time-window"
+    approval_max_uses: int | None = Field(default=None, gt=0, strict=True)
+
+    @model_validator(mode="after")
+    def normalize_usage(self) -> Self:
+        if self.approval_use_type == "single-use" and "approval_max_uses" not in self.model_fields_set:
+            self.approval_max_uses = 1
+        self.approval_use_type = grant_usage(self.approval_max_uses)
+        return self
 
     def matches(self, request: PolicyDecisionRequest) -> bool:
         return (

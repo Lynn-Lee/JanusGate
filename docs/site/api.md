@@ -7,6 +7,28 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 - 默认输出：`docs/site/openapi.json`
 - 静态发布包：`scripts/build-docs-site.sh dist/docs-site`
 
+## Wave 4 临时授权
+
+创建或发布新版本的 `/api/v1/workflows/approval-policies` 策略时，可设置 `approval_max_uses`。缺省或 null 允许在授权有效期内多次连接，正整数限定成功建连次数。例如为生产资产的 `resource_selector.asset_id` 和管理员账号的 `resource_selector.account_id` 配置 1。签发时取匹配策略中最小的有限次数，策略变更不改写已签发的授权。
+
+`GET /api/v1/workflows/grants/active` 默认只返回有效且未用尽的授权。每项保留 `constraints`，并在顶层返回 `max_uses`、`used_count` 和 `remaining_uses`。上限为 null 或 0 时剩余次数为 null，有限次授权的剩余次数最低为 0。
+
+传入 `include_recent_inactive=true` 后，列表还包含当前用户本人过去 24 小时内用尽（`used`）或到期（`expired`）的授权，不含已撤销授权。旧记录没有用尽时间时按签发时间判断。仅可使用 `active` 授权建连。
+
+SSH、K8s 等在连接器建连后扣次，RDP 和 VNC 在网关返回 ready 时扣次。失败后可重新申请连接票据，票据本身仍为一次性。并发争用最后一次时，仅一个会话进入活动状态。`POST /api/v1/sessions/` 遇到 SSH 建连超时或失败返回 502 和 `SSH_CONNECT_TIMEOUT` 或 `SSH_CONNECT_FAILED`。
+
+## Wave 4 账号凭据
+
+`GET /api/v1/accounts/vault-capabilities` 需要 `accounts:read`，返回 `vault_provider`（`local` 或 `http`）和 `supports_inline_secret`。两种提供方均支持直接录入。该接口只读取配置，不验证外部 Vault 的实际写权限。
+
+`POST /api/v1/accounts/` 必须提供一项凭据。`PATCH /api/v1/accounts/{id}` 省略凭据时保留原引用。请只通过 HTTPS 提交凭据。
+
+- `credential_source=inline` 时传入 `credential_secret`，通过 `credential_type=password`（默认）或 `private_key` 指明类型。也可单独使用原有的 `password` 或 `private_key` 字段。SSH 加密私钥可附带 `passphrase`。服务端在内存中解锁后将可用私钥写入 Vault。
+- `credential_source=vault_ref` 时必须传入 `secret_id`，不能附带明文凭据或导入口令。
+- 旧客户端可省略 `credential_source`。同时提交多种凭据、类型冲突或私钥无效时返回 422。
+
+直接传入的引用保持原值。明文替换会生成新的引用，旧引用可能被共享，需按保留策略另行清理。外部 Vault KV v2 需要新建路径的写权限，写入失败返回 503。若外部写入后数据库提交失败，需核对未关联的 Vault 记录。响应只含引用和凭据类型等元数据。
+
 ## Wave 3 设置、作业与个人安全
 
 以下路径均以 `/api/v1` 为前缀。新写接口要求登录会话，API Key 不能执行这些操作。跨租户或非本人资源返回 404。操作审计保留资源标识和动作，不记录凭据或命令输出。

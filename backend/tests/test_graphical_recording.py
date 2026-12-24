@@ -28,7 +28,9 @@ async def test_recording_finalize_writes_atomic_playback_manifest(tmp_path) -> N
     assert manifest.byte_count == 14
     assert manifest.content_sha256 == hashlib.sha256(b"frame-aframe-b").hexdigest()
     assert manifest.storage_uri == "local://tenant-a/graphical/7.guac"
-    assert await store.get_playback_manifest(7, tenant_id="tenant-a") == manifest
+    reopened = LocalGraphicalRecordingStore(tmp_path)
+    assert await reopened.get_playback_manifest(7, tenant_id="tenant-a") == manifest
+    assert await reopened.read_playback_content(7, tenant_id="tenant-a") == b"frame-aframe-b"
 
 
 @pytest.mark.asyncio

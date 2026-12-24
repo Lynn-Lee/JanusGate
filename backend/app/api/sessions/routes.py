@@ -47,6 +47,7 @@ from app.api.sessions.service import (
 )
 from app.connectors.asset_vault_resolver import AssetVaultSessionConnectionResolver
 from app.connectors.session_runtime import build_production_session_resolver
+from app.connectors.ssh_channel import SshChannelError
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, get_db, get_read_db
 from app.core.deps import current_login_user, current_user, require_ws_origin
@@ -301,16 +302,11 @@ def _build_session_gateway_service(
         session_revoker=_session_gateway_service,
     )
 
-    async def _peek_allow(*, tenant_id: str, subject_id: str, asset_id: str) -> bool:
+    async def _peek_allow(*, tenant_id: str, subject_id: str, asset_id: str) -> str:
         grant = await workflow_service.peek_asset_login_allow_grant(
             tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
         )
-        return grant is not None
-
-    async def _consume_allow(*, tenant_id: str, subject_id: str, asset_id: str) -> None:
-        await workflow_service.consume_asset_login_allow_grant(
-            tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
-        )
+        return grant.id if grant else ""
 
     service = SessionGatewayService(
         policy_client=policy_client or _fail_closed_policy_client,
@@ -324,7 +320,6 @@ def _build_session_gateway_service(
         endpoint_router=_endpoint_router,
     )
     service.asset_login_allow_checker = _peek_allow
-    service.asset_login_allow_consumer = _consume_allow
     return service
 
 
@@ -412,6 +407,7 @@ async def issue_graphical_token(
             asset_id=data.asset_id,
             account_id=data.account_id,
             protocol=protocol,
+            asset_login_grant_id=binding.asset_login_grant_id,
             ttl_seconds=30,
         )
     except PermissionError as exc:
@@ -721,6 +717,8 @@ async def create_session(
         _raise_connect_denied(exc)
     except Exception as exc:
         code = getattr(exc, "code", "")
+        if isinstance(exc, SshChannelError) and code in {"SSH_CONNECT_TIMEOUT", "SSH_CONNECT_FAILED"}:
+            raise HTTPException(status_code=502, detail=code) from None
         if (
             code in _OVERLAY_CONNECT_DENY_REASONS
             or code in _K8S_HTTPS_CA_DENY_REASONS
