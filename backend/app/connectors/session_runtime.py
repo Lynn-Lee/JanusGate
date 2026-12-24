@@ -570,7 +570,7 @@ def build_production_session_resolver(
         AsyncEnvelopeEncryptedSecretProvider,
         SqlAlchemySecretRecordStore,
         VaultHttpSecretUnwrapper,
-        build_kms_key_provider,
+        configured_kms,
     )
 
     factory = session_factory or AsyncSessionLocal
@@ -586,17 +586,7 @@ def build_production_session_resolver(
             timeout_seconds=settings.VAULT_HTTP_TIMEOUT_SECONDS,
         )
     if secrets is None:
-        kms = build_kms_key_provider(
-            provider=settings.KMS_PROVIDER,
-            key_id=settings.KMS_KEY_ID,
-            region_name=settings.KMS_AWS_REGION,
-            endpoint_url=settings.KMS_AWS_ENDPOINT_URL,
-            http_addr=settings.KMS_HTTP_ADDR,
-            token=settings.KMS_TOKEN,
-            timeout_seconds=settings.KMS_HTTP_TIMEOUT_SECONDS,
-            local_master_key_b64=settings.VAULT_LOCAL_KMS_MASTER_KEY,
-            secret_key=settings.SECRET_KEY,
-        )
+        kms = configured_kms(settings)
 
         async def _unwrap(secret_id: str, tenant_id: str) -> str:
             async with factory() as session:

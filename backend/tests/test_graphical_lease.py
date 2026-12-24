@@ -1,5 +1,6 @@
 """#t70 图形会话租约控制面测试。"""
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
@@ -11,6 +12,21 @@ from app.graphical.lease import (
     GraphicalLeaseError,
     GraphicalSessionLeaseService,
 )
+from app.models.session import SessionModel
+from app.models.workflow import JitGrantModel
+
+
+async def seed_graphical_session(factory, session_id, protocol, *, limit=1, existing=False):
+    now = datetime(2026, 9, 28, 12, tzinfo=UTC)
+    scope = {"tenant_id": "tenant-a", "subject_id": "user-a", "asset_id": "asset-a",
+             "account_id": "account-a", "protocol": protocol, "workflow_request_id": "wr"}
+    async with factory.begin() as session:
+        session.add(SessionModel(id=session_id, **scope, jit_grant_id="grant", status="issued"))
+        if not existing:
+            session.add(JitGrantModel(
+                id="grant", **scope, action="session.connect", max_uses=limit,
+                issued_at=now, expires_at=now + timedelta(hours=1), max_session_ttl_seconds=3600,
+            ))
 
 
 @pytest.fixture
@@ -160,6 +176,7 @@ async def test_expired_ticket_is_marked_expired_and_cannot_claim(session_factory
 
 @pytest.mark.asyncio
 async def test_activate_and_close_are_scoped_and_idempotent(session_factory) -> None:
+    await seed_graphical_session(session_factory, "session-a", "rdp")
     service = GraphicalSessionLeaseService(
         session_factory,
         clock=_clock(datetime(2026, 9, 28, 12, 0, tzinfo=UTC)),
@@ -195,6 +212,75 @@ async def test_activate_and_close_are_scoped_and_idempotent(session_factory) -> 
 
     with pytest.raises(GraphicalLeaseError, match="GRAPHICAL_LEASE_SCOPE_MISMATCH"):
         await service.close(issued.lease_id, tenant_id="tenant-b")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["rdp", "vnc"])
+@pytest.mark.parametrize("limit", [1, 2, None])
+async def test_graphical_grant_charged_only_at_ready(session_factory, protocol, limit):
+    service = GraphicalSessionLeaseService(
+        session_factory, clock=_clock(datetime(2026, 9, 28, 12, 0, tzinfo=UTC)),
+    )
+    for index in range(4):
+        session_id = f"session-{index}"
+        await seed_graphical_session(session_factory, session_id, protocol, limit=limit, existing=index > 0)
+        issue = await service.issue(
+            tenant_id="tenant-a", subject_id="user-a", session_id=session_id,
+            asset_id="asset-a", account_id="account-a", protocol=protocol,
+        )
+        lease = await service.claim_gateway_ticket(issue.lease_id, issue.ticket)
+        if index == 0:
+            await service.fail(lease.id, tenant_id="tenant-a", reason_code="GRAPHICAL_GATEWAY_TIMEOUT")
+        elif limit and index > limit:
+            with pytest.raises(GraphicalLeaseError):
+                await service.activate(lease.id, tenant_id="tenant-a", gateway_session_id="ready")
+        else:
+            await service.activate(lease.id, tenant_id="tenant-a", gateway_session_id="ready")
+            await service.close(lease.id, tenant_id="tenant-a")
+        async with session_factory() as db:
+            grant = await db.get(JitGrantModel, "grant")
+            assert grant.used_count == min(index, limit or index)
+            assert grant.status == ("used" if limit and index >= limit else "active")
+
+
+@pytest.mark.parametrize("protocol", ["rdp", "vnc"])
+async def test_only_one_graphical_connection_can_use_last_grant(audit_db, protocol):
+    service = GraphicalSessionLeaseService(
+        audit_db, clock=_clock(datetime(2026, 9, 28, 12, 0, tzinfo=UTC)),
+    )
+    leases = []
+    for index in range(2):
+        sid = f"race-{index}"
+        await seed_graphical_session(audit_db, sid, protocol, existing=index > 0)
+        issue = await service.issue(
+            tenant_id="tenant-a", subject_id="user-a", session_id=sid,
+            asset_id="asset-a", account_id="account-a", protocol=protocol,
+        )
+        leases.append(await service.claim_gateway_ticket(issue.lease_id, issue.ticket))
+    results = await asyncio.gather(*(
+        service.activate(lease.id, tenant_id="tenant-a", gateway_session_id=lease.id)
+        for lease in leases
+    ), return_exceptions=True)
+    assert sum(isinstance(row, GraphicalLeaseError) for row in results) == 1, results
+    assert sum(getattr(row, "status", "") == "active" for row in results) == 1
+    async with audit_db() as db:
+        assert (await db.get(JitGrantModel, "grant")).used_count == 1
+
+
+async def test_graphical_revoked_review_rolls_back_jit_use(session_factory):
+    service = GraphicalSessionLeaseService(
+        session_factory, clock=_clock(datetime(2026, 9, 28, 12, 0, tzinfo=UTC)),
+    )
+    await seed_graphical_session(session_factory, "session-a", "rdp")
+    issue = await service.issue(
+        tenant_id="tenant-a", subject_id="user-a", session_id="session-a",
+        asset_id="asset-a", account_id="account-a", protocol="rdp", asset_login_grant_id="gone",
+    )
+    await service.claim_gateway_ticket(issue.lease_id, issue.ticket)
+    with pytest.raises(GraphicalLeaseError):
+        await service.activate(issue.lease_id, tenant_id="tenant-a", gateway_session_id="ready")
+    async with session_factory() as db:
+        assert (await db.get(JitGrantModel, "grant")).used_count == 0
 
 
 @pytest.mark.asyncio

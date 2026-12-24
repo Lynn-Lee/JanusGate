@@ -116,6 +116,7 @@ jobs:
 
       - name: Pytest
         env:
+          PYTHONFAULTHANDLER: "1"
           SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key-32
           DATABASE_URL: postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate
           REDIS_URL: redis://localhost:6379/0
@@ -124,7 +125,8 @@ jobs:
           JANUSGATE_REAL_PG_URL: postgresql+asyncpg://janusgate:janusgate@localhost:5432/janusgate
           JANUSGATE_REAL_REDIS_URL: redis://localhost:6379/15
           JANUSGATE_REQUIRE_REAL_SERVICES: "1"
-        run: pytest --cov=app --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=80
+        # Fail if the locked pytest-timeout plugin is absent or its settings are ignored.
+        run: pytest --cov=app --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=80 --strict-config
 
       - name: Admin module coverage gate (E-1)
         # E-1（Q-03）：管理端/协作低覆盖模块的独立行覆盖率门槛，
@@ -169,9 +171,6 @@ jobs:
 
       - name: TypeScript typecheck
         run: npm run typecheck
-
-      - name: Vitest
-        run: npm test -- --run
 
       - name: Vitest coverage thresholds (E-1)
         # E-1（Q-03）：整体与管理端（src/pages/settings/** 等）覆盖率门槛在

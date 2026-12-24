@@ -15,6 +15,7 @@ from app.graphical.gateway import (
     GuacamoleGatewayAdapter,
 )
 from app.graphical.lease import GraphicalSessionLeaseService
+from tests.test_graphical_lease import seed_graphical_session
 
 
 def _encode_instruction(opcode: str, *args: str) -> bytes:
@@ -141,6 +142,7 @@ async def test_gateway_service_activates_lease_after_gateway_open(
         async def close(self, session: GraphicalGatewaySession) -> None:
             return None
 
+    await seed_graphical_session(graphical_lease.session_factory, "session-a", "rdp")
     issued = await graphical_lease.issue(
         tenant_id="tenant-a",
         subject_id="user-a",

@@ -26,6 +26,7 @@ class ApprovalPolicyCreate(BaseModel):
     require_mfa_for_requester: bool = False
     require_mfa_for_approver: bool = True
     max_grant_ttl_seconds: int = Field(default=1800, gt=0, le=86_400)
+    approval_max_uses: int | None = Field(default=None, gt=0, strict=True)
     allow_self_approval: bool = False
     risk_level: str = Field(default="medium", min_length=1, max_length=20)
     rollout_percentage: int = Field(default=100, ge=0, le=100)
@@ -45,6 +46,7 @@ class ApprovalPolicyResponse(BaseModel):
     require_mfa_for_requester: bool
     require_mfa_for_approver: bool
     max_grant_ttl_seconds: int
+    approval_max_uses: int | None
     allow_self_approval: bool
     risk_level: str
     created_at: datetime | None
@@ -66,6 +68,7 @@ class ApprovalPolicyResponse(BaseModel):
             require_mfa_for_requester=policy.require_mfa_for_requester,
             require_mfa_for_approver=policy.require_mfa_for_approver,
             max_grant_ttl_seconds=policy.max_grant_ttl_seconds,
+            approval_max_uses=policy.approval_max_uses,
             allow_self_approval=policy.allow_self_approval,
             risk_level=policy.risk_level,
             created_at=policy.created_at,
@@ -220,10 +223,18 @@ class JitGrantResponse(BaseModel):
     revoked_at: datetime | None
     max_session_ttl_seconds: int
     constraints: dict[str, Any]
+    max_uses: int | None = None
+    used_count: int = 0
+    remaining_uses: int | None = None
 
     @classmethod
     def from_record(cls, record: JitGrantRecord) -> JitGrantResponse:
-        return cls(**record.model_dump())
+        limit = record.constraints.get("max_uses")
+        used = record.constraints.get("used_count", 0)
+        return cls(
+            **record.model_dump(), max_uses=limit, used_count=used,
+            remaining_uses=max(0, limit - used) if limit else None,
+        )
 
 
 class JitGrantListResponse(BaseModel):

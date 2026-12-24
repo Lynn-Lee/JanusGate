@@ -23,7 +23,8 @@ RUN apt-get update \
         libsasl2-2 \
     && rm -rf /var/lib/apt/lists/* \
     && addgroup --system --gid 1000 appuser \
-    && adduser --system --uid 1000 --ingroup appuser --home /home/appuser appuser
+    && adduser --system --uid 1000 --ingroup appuser --home /home/appuser appuser \
+    && install -d -o appuser -g appuser -m 0750 /var/lib/janusgate/recordings
 
 COPY --chown=appuser:appuser pyproject.toml ./
 COPY --chown=appuser:appuser app ./app

@@ -22,7 +22,7 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，当前包含：
 - `deploy/monitoring/phase5-runtime-alerts.yaml`：Prometheus 运行时异常告警规则基线，覆盖高 5xx、p95 延迟和 metrics 缺失
 - `deploy/monitoring/phase5-prometheus.yaml`：Prometheus `rule_files` + `alerting.alertmanagers` 接线片段
 - `deploy/monitoring/phase5-alertmanager.yaml`：Alertmanager 路由基线（phase5/janusgate-backend → `janusgate-incident`）
-- `deploy/helm/janusgate/values-ha.yaml`：Phase 5 #t53 HA overlay（`replicaCount: 2` + Redis token store；默认 `values.yaml` 仍为单副本）
+- `deploy/helm/janusgate/values-ha.yaml` 保留 Redis 票据配置，过渡期固定 `replicaCount: 1`。
 - Trivy high/critical vulnerability gate：对仓库文件系统执行高危/严重漏洞扫描
 - Docker Buildx：构建 backend 镜像，显式 target `runtime`；仅 `v*` tag 会推送到 GHCR。用户部署默认仍从 Docker Hub 拉镜像。CI 把 `JANUSGATE_GUACD_REGISTRY` 设为 `mirror.gcr.io/guacamole`。`docker-compose.ci.yml` 覆盖 postgres、redis、backend 和 worker 的 `BASE_REGISTRY`，digest 不变。使用前按 `CI_PREPULL_REGISTRIES`（默认 mirror → ECR Public → Docker Hub）预拉取，整批必须来自同一个仓库。每个仓库对一张镜像最多 3 次：失败后等 5 秒再试，再失败后等 10 秒；仍失败就换下一个仓库并重拉整批。预拉取步骤把选中的仓库写到 `registry` 输出。镜像构建的 `BASE_REGISTRY` 和 Phase 3 的 `JANUSGATE_BASE_REGISTRY` 都用这个输出，不写死镜像仓库。Buildx 的 `moby/buildkit` 只在 CI 使用 `mirror.gcr.io`。更新 digest：`docker buildx imagetools inspect docker.io/library/<image>:<tag>`，把 index `Digest` 写回 tag 后面。
 - Docker Buildx worker target：同一 job 里的同一次预拉取输出作为 `BASE_REGISTRY`，构建 `janusgate-worker`；仅 `v*` tag 推送 `ghcr.io/lynn-lee/janusgate-worker`，并同样生成 SBOM 和 Cosign 签名
@@ -192,11 +192,13 @@ kubectl port-forward svc/janusgate 8000:8000 -n janusgate
 curl -fsS http://localhost:8000/health
 ```
 
-## 4. Connection token store 与多副本部署
+## 4. 单副本部署与连接票据
+
+当前仅支持单副本（`replicaCount: 1`）。终端通道仍保存在进程内，后续波次将通过独立连接网关提供多副本 HA。保持 HPA 关闭。图形录像默认写入 `/var/lib/janusgate/recordings`，Compose 使用命名卷，Helm 使用 PVC。升级、备份和重建验证见[安装手册](../docs/site/install.md)。
 
 默认 session connection token store 仍为后端进程内短期存储，适合本地开发和单副本部署。为避免 token 签发和消费落到不同 Pod，默认 Helm `replicaCount` 保持为 `1`。
 
-多副本一等公民路径使用 HA overlay（不改默认单副本安全值）：
+需要使用 Redis 票据和只读数据库的单副本环境可加载以下配置。
 
 ```bash
 helm upgrade --install janusgate deploy/helm/janusgate \
@@ -209,7 +211,7 @@ helm upgrade --install janusgate deploy/helm/janusgate \
   --set config.redisUrl="$REDIS_URL"
 ```
 
-`values-ha.yaml` 将 `replicaCount` 设为 `2`，并启用 `config.sessionConnectionTokenStore=redis`。Helm 在 `replicaCount > 1` 或 `autoscaling.enabled=true` 且 token store 仍为 `memory` 时 fail-closed。
+`values-ha.yaml` 将 `replicaCount` 设为 `1`，并启用 `config.sessionConnectionTokenStore=redis`。Helm 在 `replicaCount > 1` 或 `autoscaling.enabled=true` 且 token store 仍为 `memory` 时 fail-closed。
 
 Phase 5 #t53 起可通过共享 Redis token store 支撑无状态 Core 前置验证：
 
@@ -222,13 +224,7 @@ SESSION_CONNECTION_TOKEN_REDIS_KEY_PREFIX=janusgate:session:connection-token:
 
 Redis 模式只保存 token digest key 和 JSON 元数据，签发时使用 TTL，消费时通过 Redis `GETDEL` 原子删除，原始 connection token 不写入 Redis。启用多副本前必须确认 Redis 可用性、持久连接配置和 `/api/v1/sessions/connection-token` → `/api/v1/sessions/` 主链路 smoke。
 
-如果必须在 memory store 下临时多副本部署，只允许作为过渡方案并满足以下条件：
-
-1. 入口负载均衡启用粘性会话，确保同一 connection token 生命周期内的签发、消费、撤销请求固定到同一后端实例。
-2. 发布前执行 connection token smoke：申请 JIT grant → 签发 connection token → 创建会话 → revoke → 查询审计事件。
-3. 回滚时优先回滚到上一版单副本或同样具备粘性策略的版本，避免 token 消费路径跨实例失败。
-
-生产推荐方案是启用 Redis-backed shared token store，要求 token 短 TTL、一次性消费、撤销状态和审计事件在副本间一致；完成 Redis 模式主链路验证前，不把无粘性多副本视为可放行生产形态。
+上线前依次验证申请 JIT grant、签发 connection token、创建会话、撤销和查询审计事件。回滚时保持单副本。
 
 数据库默认仍使用 `DATABASE_URL` 单写库连接。Phase 5 #t53 起可通过 `DATABASE_READ_REPLICA_URL` 配置可选只读副本；未设置时只读 session factory 复用写库 engine，保持本地开发、Compose 和单副本部署行为不变。资产列表、资产详情、平台列表、账号列表、账号轮换列表、会话列表、会话录制命令时间线、命令检索、Tenancy Organization/Team/Project 列表、WebHook endpoint 列表、通知规则列表、通知投递列表、Connector 列表、SSH CA 列表、SSH CA trust bundle、SSH certificate 列表、Automation job run 列表、approval policy 列表、认证态用户详情 `/api/v1/auth/me`、Workflow request 列表/详情以及 active JIT grant 列表 GET 路由已接入 read session dependency；audit events/summary GET 当前仍读取进程内 audit service，不使用 SQLAlchemy session，数据库路由回归测试已将其登记为显式 DB-free 例外。写入、删除、连接测试、登录、2FA、refresh token、MFA/密码/API key 变更、connection token 签发、会话创建/关闭、轮换调度、命令事件上报、录制关闭、WebHook endpoint 创建、通知规则创建、通知投递入队、Connector 创建/心跳/key rotation、SSH CA 创建/禁用、SSH certificate 签发/撤销、Automation job 调度、approval policy 创建/版本/回滚/模拟以及 Workflow request 创建/提交/审批/拒绝/撤销等可能改变状态或要求强一致的路径仍走 writer session。该值属于数据库连接串，Helm 中通过 Secret 注入，不写入 ConfigMap 或普通 values 明文；启用前应确认 PostgreSQL 主从复制延迟不会影响需要强一致的写后读路径。
 
@@ -274,7 +270,7 @@ REDIS_CLUSTER_URLS=redis://redis-cluster-0:6379/0,redis://redis-cluster-1:6379/0
 
 `REDIS_MODE=sentinel` 时必须提供 `REDIS_SENTINEL_URLS` 和 master name；`REDIS_MODE=cluster` 时必须提供 `REDIS_CLUSTER_URLS`。Helm 可通过 `config.redisMode`、`config.redisSentinelUrls`、`config.redisSentinelMasterName`、`config.redisClusterUrls` 和 `config.redisSocketTimeoutSeconds` 注入这些配置。
 
-Helm chart 支持可选 HPA，但默认关闭。启用前必须显式切换到 Redis-backed connection token store，避免多副本下签发与消费落到不同 Pod：
+以下 HPA 参数仅供隔离环境验证模板，不用于过渡期部署。
 
 ```bash
 helm upgrade --install janusgate deploy/helm/janusgate \
@@ -297,9 +293,9 @@ Phase 5 高可用配置 smoke 可在本地或 CI 运行：
 scripts/phase5-ha-config-smoke.sh
 ```
 
-该脚本执行 `docker compose config`，确认 Compose read-replica 环境变量可渲染；随后验证 Helm 在 `autoscaling.enabled=true` 或 `replicaCount>1` 且 `config.sessionConnectionTokenStore=memory` 时 fail-closed；再渲染 Redis-backed connection token store、Sentinel Redis 配置、HPA 和 `DATABASE_READ_REPLICA_URL` Secret 注入；最后用 `-f values.yaml -f values-ha.yaml` 确认一等公民 HA overlay（`replicas: 2` + Redis token + read replica）。它是配置级 smoke，不会启动真实多副本集群。
+该脚本执行 `docker compose config`，确认 Compose read-replica 环境变量可渲染；随后验证 Helm 在 `autoscaling.enabled=true` 或 `replicaCount>1` 且 `config.sessionConnectionTokenStore=memory` 时 fail-closed；再渲染 Redis-backed connection token store、Sentinel Redis 配置、HPA 和 `DATABASE_READ_REPLICA_URL` Secret 注入；最后用 `-f values.yaml -f values-ha.yaml` 确认单副本 overlay、Redis 票据、数据库只读副本和录像 PVC。它是配置级 smoke，不会启动真实多副本集群。
 
-真实 Kubernetes 多副本 smoke 使用当前 kube context，按 `values-ha.yaml` 部署 Helm release，等待至少 2 个 ready Pod，通过 Service port-forward 请求 `/health`，并默认执行 kill-one-pod 后再次 `/health`（可用 `JANUSGATE_SMOKE_KILL_POD=0` 关闭）：
+仅在隔离测试集群验证服务健康的多副本 smoke 使用当前 kube context，显式覆盖 `replicaCount=2` 后按 `values-ha.yaml` 部署 Helm release，等待至少 2 个 ready Pod，通过 Service port-forward 请求 `/health`，并默认执行 kill-one-pod 后再次 `/health`（可用 `JANUSGATE_SMOKE_KILL_POD=0` 关闭）：
 
 ```bash
 export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"

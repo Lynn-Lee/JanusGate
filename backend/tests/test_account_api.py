@@ -3,16 +3,24 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 
+import asyncssh
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.api.account_schemas import AccountUpdate
+from app.core.config import settings
 from app.core.database import Base, get_db, get_read_db
 from app.core.deps import current_user
 from app.main import app
 from app.models.account import Account
 from app.models.asset import Asset, Platform
+from app.models.audit import AuditEventModel
 from app.models.tenancy import Organization, Project, Team
+from app.models.vault import SecretRecordModel
 from app.rbac.permissions import expand_legacy_admin_permissions
 
 
@@ -78,6 +86,170 @@ async def seed_inventory_and_tenancy(session_factory: async_sessionmaker[AsyncSe
         )
         session.add(Organization(id="org-b", tenant_id="tenant-b", name="Tenant B Ops"))
         await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_inline_credentials_roundtrip_and_redaction(session_factory, audit_db, caplog):
+    install_db(session_factory)
+    await seed_inventory_and_tenancy(session_factory)
+    install_user(tenant_id="tenant-a", permissions=["admin"])
+    password = "test-password-never-echo"
+    passphrase = "test-phrase-never-echo"
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    pem = key.export_private_key("openssh", passphrase=passphrase).decode()
+    responses = []
+    with TestClient(app) as client:
+        for name, fields in [
+            ("user1", {"password": password}),
+            ("user2", {"private_key": pem, "passphrase": passphrase}),
+        ]:
+            response = client.post("/api/v1/accounts/", json={"asset_id": 1, "username": name, **fields})
+            assert response.status_code == 201
+            assert not {"password", "private_key", "passphrase"} & response.json().keys()
+            responses.append(response)
+        rotated = client.patch("/api/v1/accounts/2", json={"password": password + "-new"})
+        assert rotated.status_code == 200
+        assert rotated.json()["credential_type"] == "password"
+        assert rotated.json()["secret_id"] != responses[1].json()["secret_id"]
+        external = client.patch("/api/v1/accounts/1", json={"secret_id": "external-id"})
+        assert external.json()["secret_id"] == "external-id"
+        responses.extend((rotated, external, client.get("/api/v1/accounts/")))
+        for fields in [
+            {}, {"password": password, "secret_id": "ref"}, {"password": password, "private_key": pem},
+            {"password": {"bad": password}}, {"private_key": pem, "passphrase": password},
+            {"passphrase": passphrase}, {"password": password, "credential_type": "private_key"},
+            {"password": " "}, {"secret_id": None},
+        ]:
+            invalid = client.post("/api/v1/accounts/", json={"asset_id": 1, "username": "bad", **fields})
+            assert invalid.status_code == 422
+            responses.append(invalid)
+            if fields:
+                invalid = client.patch("/api/v1/accounts/2", json=fields)
+                assert invalid.status_code == 422
+                responses.append(invalid)
+
+    from app.worker.assembly import _SessionSecretUnwrapper
+
+    reader = _SessionSecretUnwrapper(session_factory=session_factory, settings=settings)
+    values = [await reader.unwrap(r.json()["secret_id"], tenant_id="tenant-a") for r in responses[:3]]
+    assert values[0] == password and values[2] == password + "-new"
+    assert asyncssh.import_private_key(values[1]).public_data == key.public_data
+    async with session_factory() as db, audit_db() as ledger:
+        records = (await db.scalars(select(SecretRecordModel))).all()
+        events = (await ledger.scalars(select(AuditEventModel))).all()
+        assert len(records) == 3 and len(events) == 4
+        assert (await db.get(Account, 2)).secret_id == rotated.json()["secret_id"]
+        observed = [caplog.text, *(r.text for r in responses),
+                    *(str(vars(row)) for row in [*records, *events])]
+        for secret in (password, passphrase, pem.splitlines()[1], values[1].splitlines()[1]):
+            assert all(secret not in item for item in observed)
+
+
+def test_inline_alias_is_write_only_even_on_model_errors():
+    marker = "write-only-test-value"
+    data = AccountUpdate(credential_source="inline", credential_secret=marker)
+    assert data.credential_type == "password"
+    assert marker not in repr(data) + data.model_dump_json()
+    with pytest.raises(ValidationError) as exc:
+        AccountUpdate(credential_source="vault_ref", credential_secret=marker)
+    assert marker not in str(exc.value)
+
+
+async def test_credential_sources_patch_and_redaction(session_factory, audit_db, caplog):
+    install_db(session_factory)
+    await seed_inventory_and_tenancy(session_factory)
+    install_user(tenant_id="tenant-a", permissions=["admin"])
+    secret, phrase = "never-echo-secret", "never-echo-key-phrase"
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    pem = key.export_private_key("openssh", passphrase=phrase).decode()
+    inline = {"credential_source": "inline", "credential_secret": secret}
+    ref = {"credential_source": "vault_ref", "secret_id": "ref-1"}
+    account = {"asset_id": 1, "username": "alice"}
+    responses = []
+    with TestClient(app) as client:
+        created = client.post("/api/v1/accounts/", json={**account, **inline, "credential_type": "password"})
+        assert created.status_code == 201
+        path = f"/api/v1/accounts/{created.json()['id']}"
+        rotated = client.patch(path, json={
+            "credential_source": "inline", "credential_type": "private_key",
+            "credential_secret": pem, "passphrase": phrase,
+        })
+        assert rotated.status_code == 200
+        assert rotated.json()["credential_type"] == "private_key"
+        assert rotated.json()["secret_id"] != created.json()["secret_id"]
+        kept = client.patch(path, json={"username": "ops"})
+        assert kept.json()["secret_id"] == rotated.json()["secret_id"]
+        changed = client.patch(path, json={**ref, "credential_type": "password"})
+        assert changed.json()["secret_id"] == "ref-1"
+        responses.extend([created, rotated, kept, changed])
+        for fields in [
+            {"credential_source": "inline"}, {"credential_source": "vault_ref"},
+            {"credential_source": "inline", "secret_id": "ref-1"},
+            {**ref, "passphrase": None},
+            {**inline, "secret_id": "ref-1"}, {**inline, "password": secret},
+            {**inline, "passphrase": phrase}, {**inline, "credential_secret": " "},
+            {**inline, "credential_type": "other"}, {**inline, "credential_secret": {"bad": secret}},
+            *({**ref, field: secret} for field in ("credential_secret", "password", "private_key", "passphrase")),
+        ]:
+            for response in (client.post("/api/v1/accounts/", json={**account, **fields}),
+                             client.patch(path, json=fields)):
+                assert response.status_code == 422
+                responses.append(response)
+    async with session_factory() as db, audit_db() as ledger:
+        saved = await db.get(Account, created.json()["id"])
+        assert (saved.credential_type, saved.secret_id) == ("password", "ref-1")
+        events = (await ledger.scalars(select(AuditEventModel))).all()
+        assert len(events) == 4
+        observed = [caplog.text, *(r.text for r in responses), *(str(vars(e)) for e in events)]
+        for marker in (secret, phrase, pem.splitlines()[1]):
+            assert all(marker not in item for item in observed)
+
+
+@pytest.mark.parametrize("provider", ["local", "http"])
+def test_vault_capabilities_require_account_read(monkeypatch, provider):
+    monkeypatch.setattr(settings, "VAULT_PROVIDER", provider)
+    if provider == "http":
+        monkeypatch.setattr(settings, "VAULT_HTTP_ADDR", "https://vault.test")
+        monkeypatch.setattr(settings, "VAULT_TOKEN", "test-token")
+    with TestClient(app) as client:
+        path = "/api/v1/accounts/vault-capabilities"
+        install_user(tenant_id="tenant-a", permissions=[])
+        assert client.get(path).status_code == 403
+        install_user(tenant_id="tenant-a", permissions=["accounts:read"])
+        assert client.get(path).json() == {"vault_provider": provider, "supports_inline_secret": True}
+
+
+async def test_external_vault_create_and_failure_preserves_reference(session_factory, caplog, monkeypatch):
+    install_db(session_factory)
+    await seed_inventory_and_tenancy(session_factory)
+    install_user(tenant_id="tenant-a", permissions=["admin"])
+    monkeypatch.setattr(settings, "VAULT_PROVIDER", "http")
+    monkeypatch.setattr(settings, "VAULT_HTTP_ADDR", "https://vault.test")
+    monkeypatch.setattr(settings, "VAULT_TOKEN", "test-vault-token")
+    password = "inline-test-secret"
+    writes = []
+
+    async def post(_client, url, *, headers, json):
+        writes.append((url, json))
+        return httpx.Response(200 if len(writes) == 1 else 403, text=password)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with TestClient(app) as client:
+        created = client.post("/api/v1/accounts/", json={
+            "asset_id": 1, "username": "deploy", "password": password,
+        })
+        assert created.status_code == 201
+        ref = created.json()["secret_id"]
+        assert writes[0][0].endswith("/" + ref)
+        assert writes[0][1] == {"data": {"value": password}, "options": {"cas": 0}}
+        failed = client.patch("/api/v1/accounts/1", json={"password": password})
+        assert failed.status_code == 503
+        assert len(writes) == 2 and writes[0][0] != writes[1][0]
+        assert client.get("/api/v1/accounts/").json()["items"][0]["secret_id"] == ref
+        assert password not in created.text + failed.text + caplog.text
+        assert "test-vault-token" not in caplog.text
+        assert client.patch("/api/v1/accounts/1", json={"secret_id": "external-ref"}).status_code == 200
+        assert len(writes) == 2
 
 
 @pytest.mark.asyncio

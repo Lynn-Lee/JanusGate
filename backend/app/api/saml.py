@@ -38,7 +38,7 @@ from app.services.oidc import frontend_base_url, safe_next_url
 from app.services.safe_exception import log_redacted_exception
 from app.services.saml_auth import (
     build_redirect_url,
-    parse_verified_username,
+    parse_verified_assertion,
     validate_idp_certificate,
     validate_sso_url,
 )
@@ -56,6 +56,7 @@ class SamlSettingsResponse(BaseModel):
     enabled: bool = False
     display_name: str = ""
     sso_url: str = ""
+    idp_entity_id: str = ""
     certificate_configured: bool = False
     acs_url: str = ""
 
@@ -64,6 +65,7 @@ class SamlSettingsUpdate(BaseModel):
     enabled: bool = False
     display_name: str = Field(default="", max_length=100)
     sso_url: str = Field(default="", max_length=512)
+    idp_entity_id: str | None = Field(default=None, max_length=512)
     certificate_pem: str | None = None
 
 
@@ -82,6 +84,7 @@ def _response(provider: SamlProvider | None, request: Request) -> SamlSettingsRe
         enabled=bool(provider.enabled),
         display_name=provider.display_name or "",
         sso_url=provider.sso_url or "",
+        idp_entity_id=provider.idp_entity_id or "",
         certificate_configured=bool((provider.certificate_pem or "").strip()),
         acs_url=_acs_url(request),
     )
@@ -91,6 +94,7 @@ def _ready(provider: SamlProvider | None) -> bool:
     return bool(
         provider
         and provider.enabled
+        and provider.idp_entity_id
         and (provider.display_name or "").strip()
         and (provider.sso_url or "").startswith("https://")
         and "BEGIN CERTIFICATE" in (provider.certificate_pem or "")
@@ -140,7 +144,12 @@ async def update_saml_settings(
                 logger, "saml certificate rejected", exc, allowlist=AUTH_PUBLIC_ERROR_CODES
             )
             raise HTTPException(status_code=400, detail=auth_public_error(exc)) from exc
-    if data.enabled and (not sso_url or not data.display_name.strip() or not provider.certificate_pem):
+    if data.idp_entity_id is not None:
+        provider.idp_entity_id = data.idp_entity_id.strip()
+    if data.enabled and (
+        not sso_url or not data.display_name.strip() or not provider.certificate_pem
+        or not provider.idp_entity_id
+    ):
         raise HTTPException(status_code=400, detail="SAML_CONFIGURATION_INCOMPLETE")
     provider.enabled = data.enabled
     provider.display_name = data.display_name.strip()
@@ -212,26 +221,32 @@ async def acs(
 ) -> RedirectResponse:
     if await login_attempt_blocked(redis, request, method="saml"):
         return _fail_redirect()
-    raw_state = await _consume(redis, f"{STATE_PREFIX}{relay_state}")
-    if not raw_state:
-        return _fail_redirect()
     try:
+        raw_state = await _consume(redis, f"{STATE_PREFIX}{relay_state}")
+        if not raw_state:
+            return _fail_redirect()
         state_payload = json.loads(raw_state)
         provider = await _get_provider(db, str(state_payload["tenant_id"]))
-        if provider is None or provider.id != state_payload.get("provider_id"):
+        if provider is None or not provider.enabled or provider.id != state_payload.get("provider_id"):
             return _fail_redirect()
         xml_bytes = base64.b64decode(saml_response, validate=True)
-        username = parse_verified_username(
+        assertion = parse_verified_assertion(
             xml_bytes=xml_bytes,
             certificate_pem=provider.certificate_pem,
+            expected_issuer=provider.idp_entity_id,
             expected_request_id=str(state_payload["request_id"]),
             audience=settings.SAML_SP_ENTITY_ID,
             recipient=str(state_payload["acs_url"]),
         )
+        if not await redis.set(
+            f"saml:assertion:{provider.id}:{assertion.assertion_id}", "1",
+            nx=True, ex=assertion.ttl_seconds,
+        ):
+            return _fail_redirect()
         result = await db.execute(
             select(User).where(
                 User.tenant_id == provider.tenant_id,
-                User.username == username,
+                User.username == assertion.username,
                 User.is_active.is_(True),
             )
         )
@@ -319,9 +334,7 @@ async def _get_provider(db: AsyncSession, tenant_id: str) -> SamlProvider | None
 
 
 async def _consume(redis: Redis, key: str) -> str | None:
-    value = await redis.get(key)
-    if value is not None:
-        await redis.delete(key)
+    value = await redis.getdel(key)
     if isinstance(value, bytes):
         return value.decode()
     if isinstance(value, str):

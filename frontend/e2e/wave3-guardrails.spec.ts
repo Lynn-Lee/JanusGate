@@ -139,6 +139,22 @@ for (const viewport of viewports) {
   }
 }
 
+test('SAML IdP entity ID is editable on desktop and mobile', async ({ page }, info) => {
+  const state = await fixtures(page, 'en-US', 'light');
+  state.loggedIn = true;
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await page.goto('/console/settings?section=sso');
+    await page.getByRole('tab', { name: 'SAML 2.0' }).click();
+    const field = page.getByLabel('IdP Entity ID');
+    await field.fill('https://id.example.test/realms/example');
+    await expect(field).toHaveValue('https://id.example.test/realms/example');
+    await expect(page.getByLabel('SSO URL')).toHaveValue('');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath('saml-' + viewport.width + '.png'), animations: 'disabled' });
+  }
+});
+
 test('job periods fit before the fixed actions at 1440px', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const state = await fixtures(page, 'zh-CN', 'light');

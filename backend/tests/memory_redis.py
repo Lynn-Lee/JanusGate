@@ -19,6 +19,10 @@ class MemoryRedis:
     async def get(self, key: str) -> str | None:
         return self.values.get(key)
 
+    async def getdel(self, key: str) -> str | None:
+        self.ttls.pop(key, None)
+        return self.values.pop(key, None)
+
     async def expire(self, key: str, ttl: int) -> bool:
         if key not in self.values:
             return False

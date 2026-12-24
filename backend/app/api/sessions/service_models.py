@@ -122,6 +122,7 @@ class ConnectorDispatchRequest(BaseModel):
 
 
 class JitGrantSessionBinding(BaseModel):
+    asset_login_grant_id: str = ""
     jit_grant_id: str
     workflow_request_id: str
     expires_at: datetime

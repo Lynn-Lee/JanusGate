@@ -1,10 +1,13 @@
 """Workflow/JIT audit event helpers."""
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
 from app.api.audits.schemas import AuditCategory, AuditEvent, AuditEventCreate
-from app.api.audits.service import AuditService
+from app.api.audits.service import AuditService, audit_service
+from app.api.audits.typed import write_audit_after_commit
+from app.api.workflows.service_models import JitGrantRecord
 
 WORKFLOW_AUDIT_EVENTS = {
     "workflow.request.created",
@@ -22,6 +25,25 @@ WORKFLOW_AUDIT_EVENTS = {
 }
 
 
+async def record_grant_use_after_commit(grant: JitGrantRecord, session_id: str) -> None:
+    await write_audit_after_commit(
+        emit_workflow_audit_event_async(
+            audit_service,
+            actor={"id": grant.subject_id, "tenant_id": grant.tenant_id},
+            event_type="jit.grant.used", workflow_request_id=grant.workflow_request_id,
+            jit_grant_id=grant.id, action=grant.action, resource_type="jit_grant",
+            resource_id=grant.id,
+            metadata={
+                "session_id": session_id, "subject_id": grant.subject_id,
+                "asset_id": grant.asset_id, "account_id": grant.account_id,
+                "protocol": grant.protocol, "status": grant.status.value,
+                "occurred_at": datetime.now(UTC).isoformat(),
+            },
+        ),
+        message_id=session_id, job_type="jit.grant.used",
+    )
+
+
 class WorkflowAuditSink:
     """Bridge Workflow/Session service lifecycle events into AuditService."""
 
@@ -30,8 +52,8 @@ class WorkflowAuditSink:
 
     async def publish(self, event: dict[str, Any]) -> None:
         event_type = str(event.get("type", ""))
-        if event_type in {"session.authorized", "session.closed"}:
-            await self._audit_service.create_event(
+        if event_type in {"session.authorized", "session.active", "session.failed", "session.closed"} and event.get("session_id"):
+            operation = self._audit_service.create_event(
                 AuditEventCreate(
                     event_type=event_type,
                     category=AuditCategory.session,
@@ -43,6 +65,10 @@ class WorkflowAuditSink:
                 ),
                 {"id": event["subject_id"], "tenant_id": event["tenant_id"]},
             )
+            if event_type in {"session.active", "session.failed"}:
+                await write_audit_after_commit(operation, message_id=event["session_id"], job_type=event_type)
+            else:
+                await operation
             return
         if event_type not in WORKFLOW_AUDIT_EVENTS:
             return
@@ -102,6 +128,7 @@ async def emit_workflow_audit_event_async(
         action=action,
         resource_type=resource_type,
         resource_id=resource_id,
+        session_id=metadata.get("session_id") or None,
         metadata=enriched_metadata,
     )
     return await audit_service.create_event(payload, actor)

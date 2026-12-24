@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.workflows.service_models import (
@@ -17,7 +17,13 @@ from app.api.workflows.service_models import (
     WorkflowRequestRecord,
     WorkflowRequestStatus,
 )
-from app.api.workflows.service_store import _consume_grant, _validate_grant_for_session
+from app.api.workflows.service_store import (
+    RECENT_GRANT_WINDOW,
+    _approval_input,
+    _recent_inactive,
+    _validate_grant_for_session,
+)
+from app.models.account import Account
 from app.models.workflow import (
     JitGrantModel,
     TicketStepModel,
@@ -32,7 +38,14 @@ from app.models.workflow import (
 from app.models.workflow import (
     WorkflowRequestStatus as SQLAlchemyWorkflowRequestStatus,
 )
+from app.policy.decision import PolicyDecisionService
+from app.workflows.login_review import ASSET_LOGIN_ALLOW_ACTION, LOGIN_ALLOW_ACTION
+from app.workflows.repository import SQLAlchemyWorkflowRepository
 from app.workflows.ticket_flows import step_to_dict
+
+_HAS_REMAINING_USES = or_(
+    JitGrantModel.max_uses.is_(None), JitGrantModel.used_count < JitGrantModel.max_uses
+)
 
 
 class SQLAlchemyWorkflowStore:
@@ -40,6 +53,26 @@ class SQLAlchemyWorkflowStore:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def approval_limit(self, request: WorkflowRequestRecord) -> int | None:
+        policies = await SQLAlchemyWorkflowRepository(self._session).list_approval_policies(
+            tenant_id=request.tenant_id
+        )
+        if not policies:
+            return None
+        decision = _approval_input(request)
+        if request.account_id.isdecimal() and request.asset_id.isdecimal():
+            account = await self._session.scalar(select(Account).where(
+                Account.tenant_id == request.tenant_id,
+                Account.id == int(request.account_id),
+                Account.asset_id == int(request.asset_id),
+            ))
+            if account is not None:
+                decision.resource.organization_id = account.organization_id or ""
+                decision.resource.team_id = account.team_id or ""
+                decision.resource.project_id = account.project_id or ""
+                decision.context["username"] = account.username
+        return PolicyDecisionService(approval_policies=policies).approval_limit(decision)
 
     async def save_request(self, request: WorkflowRequestRecord) -> WorkflowRequestRecord:
         model = await self._request_model(request.id)
@@ -100,7 +133,8 @@ class SQLAlchemyWorkflowStore:
                 issued_at=grant.issued_at,
                 expires_at=grant.expires_at,
                 max_session_ttl_seconds=grant.max_session_ttl_seconds,
-                constraints_json=json.dumps(grant.constraints, sort_keys=True),
+                max_uses=grant.constraints.get("max_uses") or None,
+                used_count=grant.constraints.get("used_count", 0),
             )
             self._session.add(model)
         self._apply_grant_record(model, grant)
@@ -113,22 +147,59 @@ class SQLAlchemyWorkflowStore:
             return None
         return self._grant_record(model)
 
+    async def expire_grant(self, grant_id: str, *, tenant_id: str, now: datetime) -> None:
+        await self._session.execute(
+            update(JitGrantModel).where(
+                JitGrantModel.id == grant_id,
+                JitGrantModel.tenant_id == tenant_id,
+                JitGrantModel.status == SQLAlchemyJitGrantStatus.active,
+                JitGrantModel.expires_at <= now,
+            ).values(status=SQLAlchemyJitGrantStatus.expired).execution_options(synchronize_session=False)
+        )
+
     async def list_active_grants(
         self,
         *,
         tenant_id: str,
         now: datetime,
         subject_id: str | None = None,
+        recent_subject_id: str | None = None,
     ) -> list[JitGrantRecord]:
-        stmt = select(JitGrantModel).where(
-            JitGrantModel.tenant_id == tenant_id,
+        active = and_(
             JitGrantModel.status == SQLAlchemyJitGrantStatus.active,
             JitGrantModel.expires_at > now,
+            _HAS_REMAINING_USES,
+        )
+        visible = active
+        if recent_subject_id is not None:
+            recent = and_(
+                JitGrantModel.subject_id == recent_subject_id,
+                JitGrantModel.expires_at >= now - RECENT_GRANT_WINDOW,
+                or_(
+                    JitGrantModel.status == SQLAlchemyJitGrantStatus.used,
+                    and_(
+                        JitGrantModel.status.in_([
+                            SQLAlchemyJitGrantStatus.active, SQLAlchemyJitGrantStatus.expired,
+                        ]),
+                        JitGrantModel.expires_at <= now,
+                    ),
+                ),
+            )
+            visible = or_(active, recent)
+        stmt = select(JitGrantModel, active.label("active")).where(
+            JitGrantModel.tenant_id == tenant_id, visible,
         )
         if subject_id is not None:
             stmt = stmt.where(JitGrantModel.subject_id == subject_id)
-        result = await self._session.execute(stmt)
-        return [self._grant_record(model) for model in result.scalars().all()]
+        result = await self._session.execute(stmt.execution_options(populate_existing=True))
+        items = []
+        for model, is_active in result:
+            grant = self._grant_record(model)
+            if is_active:
+                items.append(grant)
+            elif inactive := _recent_inactive(grant, now):
+                items.append(inactive)
+        return items
 
     async def reserve_grant_for_session(
         self,
@@ -141,12 +212,13 @@ class SQLAlchemyWorkflowStore:
         protocol: str,
         action: str,
         now: datetime,
+        asset_login_grant_id: str = "",
     ) -> JitGrantRecord:
         result = await self._session.execute(
             select(JitGrantModel).where(
                 JitGrantModel.id == jit_grant_id,
                 JitGrantModel.tenant_id == tenant_id,
-            )
+            ).with_for_update().execution_options(populate_existing=True)
         )
         model = result.scalar_one_or_none()
         if model is None:
@@ -161,8 +233,9 @@ class SQLAlchemyWorkflowStore:
             action=action,
             now=now,
         )
-        _consume_grant(grant)
-        update_result = await self._session.execute(
+        # SQLite ignores FOR UPDATE. Increment and test the database value in one statement.
+        next_count = JitGrantModel.used_count + 1
+        updated = await self._session.scalar(
             update(JitGrantModel)
             .where(
                 JitGrantModel.id == jit_grant_id,
@@ -174,29 +247,44 @@ class SQLAlchemyWorkflowStore:
                 JitGrantModel.action == action,
                 JitGrantModel.status == SQLAlchemyJitGrantStatus.active,
                 JitGrantModel.expires_at > now,
+                _HAS_REMAINING_USES,
             )
             .values(
-                status=SQLAlchemyJitGrantStatus(grant.status.value),
-                constraints_json=json.dumps(grant.constraints, sort_keys=True),
+                used_count=next_count,
+                status=case(
+                    (next_count >= JitGrantModel.max_uses, SQLAlchemyJitGrantStatus.used.value),
+                    else_=SQLAlchemyJitGrantStatus.active.value,
+                ),
             )
-            .execution_options(synchronize_session=False)
+            .returning(JitGrantModel)
+            .execution_options(synchronize_session=False, populate_existing=True)
         )
-        if int(getattr(update_result, "rowcount", 0)) != 1:
-            refreshed = await self._grant_model(jit_grant_id)
-            if refreshed is None or refreshed.tenant_id != tenant_id:
-                raise PermissionError("JIT_GRANT_NOT_FOUND")
-            _validate_grant_for_session(
-                self._grant_record(refreshed),
-                subject_id=subject_id,
-                asset_id=asset_id,
-                account_id=account_id,
-                protocol=protocol,
-                action=action,
-                now=now,
-            )
+        if updated is None:
+            await self._session.rollback()
             raise PermissionError("JIT_GRANT_RESERVATION_CONFLICT")
-        await self._session.flush()
-        return grant
+        if updated.status == SQLAlchemyJitGrantStatus.used:
+            constraints = _json_dict(updated.constraints_json)
+            constraints["used_at"] = now.isoformat()
+            updated.constraints_json = json.dumps(constraints, sort_keys=True)
+        if asset_login_grant_id:
+            # The one-shot ACL review and the JIT use must commit or roll back together.
+            review = await self._session.scalar(
+                update(JitGrantModel).where(
+                    JitGrantModel.id == asset_login_grant_id,
+                    JitGrantModel.tenant_id == tenant_id,
+                    JitGrantModel.subject_id == subject_id,
+                    JitGrantModel.asset_id == asset_id,
+                    JitGrantModel.action == ASSET_LOGIN_ALLOW_ACTION,
+                    JitGrantModel.status == SQLAlchemyJitGrantStatus.active,
+                    JitGrantModel.expires_at > now,
+                    _HAS_REMAINING_USES,
+                ).values(status=SQLAlchemyJitGrantStatus.used, used_count=JitGrantModel.used_count + 1)
+                .returning(JitGrantModel.id).execution_options(synchronize_session=False)
+            )
+            if review is None:
+                await self._session.rollback()
+                raise PermissionError("JIT_GRANT_RESERVATION_CONFLICT")
+        return self._grant_record(updated)
 
     async def commit(self) -> None:
         await self._session.commit()
@@ -209,7 +297,7 @@ class SQLAlchemyWorkflowStore:
 
     async def _grant_model(self, grant_id: str) -> JitGrantModel | None:
         result = await self._session.execute(
-            select(JitGrantModel).where(JitGrantModel.id == grant_id)
+            select(JitGrantModel).where(JitGrantModel.id == grant_id).execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 
@@ -251,6 +339,9 @@ class SQLAlchemyWorkflowStore:
         )
 
     def _grant_record(self, model: JitGrantModel) -> JitGrantRecord:
+        constraints = _json_dict(model.constraints_json)
+        constraints["used_count"] = model.used_count
+        constraints["max_uses"] = 0 if model.action == LOGIN_ALLOW_ACTION else model.max_uses
         return JitGrantRecord(
             id=model.id,
             tenant_id=model.tenant_id,
@@ -265,7 +356,7 @@ class SQLAlchemyWorkflowStore:
             expires_at=model.expires_at,
             revoked_at=model.revoked_at,
             max_session_ttl_seconds=model.max_session_ttl_seconds,
-            constraints=_json_dict(model.constraints_json),
+            constraints=constraints,
         )
 
     def _apply_request_record(
@@ -309,7 +400,12 @@ class SQLAlchemyWorkflowStore:
         model.expires_at = grant.expires_at
         model.revoked_at = grant.revoked_at
         model.max_session_ttl_seconds = grant.max_session_ttl_seconds
-        model.constraints_json = json.dumps(grant.constraints, sort_keys=True)
+        constraints = grant.constraints.copy()
+        constraints.pop("max_uses", None)
+        count = constraints.pop("used_count", 0)
+        if grant.action != "session.connect":
+            model.used_count = count
+        model.constraints_json = json.dumps(constraints, sort_keys=True)
 
     async def _load_steps(self, request_id: str, tenant_id: str) -> list[TicketStepRecord]:
         result = await self._session.execute(

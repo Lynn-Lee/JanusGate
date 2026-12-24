@@ -12,6 +12,7 @@ from app.api.workflows.service_models import (
     WorkflowRequestRecord,
     WorkflowRequestStatus,
 )
+from app.policy.schemas import grant_usage
 from app.workflows.command_review import (
     COMMAND_ALLOW_ACTION,
     COMMAND_REVIEW_TTL_SECONDS,
@@ -226,6 +227,7 @@ class WorkflowApprovalMixin(WorkflowServiceCore):
                 },
             )
         else:
+            limit = await self.store.approval_limit(request) if request.action == "session.connect" else 1
             grant = JitGrantRecord(
                 id=self.grant_id_factory(),
                 tenant_id=request.tenant_id,
@@ -245,8 +247,8 @@ class WorkflowApprovalMixin(WorkflowServiceCore):
                     "account_id": request.account_id,
                     "protocol": request.protocol,
                     "action": request.action,
-                    "usage": "single-use",
-                    "max_uses": 1,
+                    "usage": grant_usage(limit),
+                    "max_uses": limit,
                     "used_count": 0,
                 },
             )

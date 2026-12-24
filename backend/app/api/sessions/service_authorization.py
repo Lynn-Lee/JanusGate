@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from app.api.sessions.service_core import SessionGatewayServiceCore
@@ -36,6 +35,10 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
         grant = await self.jit_grant_client.get_grant(jit_grant_id, tenant_id=tenant_id)
         if grant is None:
             raise PermissionError("JIT_GRANT_NOT_FOUND")
+        grant_expires_at = _comparable_datetime(grant.expires_at, now)
+        if grant_expires_at <= now and _enum_value(grant.status) == "active":
+            await self.jit_grant_client.expire_grant(jit_grant_id, tenant_id=tenant_id, now=now)
+            raise PermissionError("JIT_GRANT_EXPIRED")
         self._validate_grant_snapshot_for_token(
             grant,
             subject_id=subject_id,
@@ -43,9 +46,7 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
             account_id=account_id,
             protocol=protocol,
             action=action,
-            now=now,
         )
-        grant_expires_at = _comparable_datetime(grant.expires_at, now)
         token_expires_at = min(now + _connection_token_ttl(), grant_expires_at)
         connector_id = str(getattr(grant, "connector_id", "default-connector"))
         if self.endpoint_router is not None:
@@ -139,16 +140,12 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
         )
         if decision.get("decision") != "allow":
             reason_code = str(decision.get("reason_code", "POLICY_DENY"))
-            if (
-                reason_code == "LOGIN_ASSET_ACL_REVIEW_REQUIRED"
-                and await self._has_asset_login_allow(
+            if reason_code == "LOGIN_ASSET_ACL_REVIEW_REQUIRED":
+                binding.asset_login_grant_id = await self._asset_login_grant_id(
                     tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
                 )
-            ):
-                await self._consume_asset_login_allow(
-                    tenant_id=tenant_id, subject_id=subject_id, asset_id=asset_id
-                )
-                return binding
+                if binding.asset_login_grant_id:
+                    return binding
             raise PolicyDeniedError(
                 reason_code,
                 decision.get("obligations") or {},
@@ -164,14 +161,16 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
         account_id: str,
         protocol: str,
         action: str,
-        now: datetime,
     ) -> None:
         status = _enum_value(getattr(grant, "status", ""))
+        if status == "expired":
+            raise PermissionError("JIT_GRANT_EXPIRED")
         if status != "active":
             raise PermissionError(f"JIT_GRANT_NOT_ACTIVE:{status}")
-        expires_at = _comparable_datetime(grant.expires_at, now)
-        if expires_at <= now:
-            raise PermissionError("JIT_GRANT_EXPIRED")
+        constraints = getattr(grant, "constraints", {})
+        limit = constraints.get("max_uses")
+        if limit and constraints.get("used_count", 0) >= limit:
+            raise PermissionError("JIT_GRANT_USAGE_EXHAUSTED")
         if str(getattr(grant, "subject_id", "")) != subject_id:
             raise PermissionError("JIT_GRANT_SUBJECT_MISMATCH")
         if str(getattr(grant, "asset_id", "")) != asset_id:

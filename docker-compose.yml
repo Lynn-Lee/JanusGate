@@ -55,7 +55,7 @@ services:
       GRAPHICAL_GATEWAY_HOST: ${GRAPHICAL_GATEWAY_HOST:-graphical-gateway}
       GRAPHICAL_GATEWAY_PORT: ${GRAPHICAL_GATEWAY_PORT:-4822}
       GRAPHICAL_GATEWAY_TIMEOUT_SECONDS: ${GRAPHICAL_GATEWAY_TIMEOUT_SECONDS:-10}
-      GRAPHICAL_RECORDING_ROOT: ${GRAPHICAL_RECORDING_ROOT:-/tmp/janusgate-recordings}
+      GRAPHICAL_RECORDING_ROOT: ${GRAPHICAL_RECORDING_ROOT:-/var/lib/janusgate/recordings}
       GRAPHICAL_RECORDING_STORE: ${GRAPHICAL_RECORDING_STORE:-local}
       GRAPHICAL_RECORDING_S3_ENDPOINT: ${GRAPHICAL_RECORDING_S3_ENDPOINT:-}
       GRAPHICAL_RECORDING_S3_REGION: ${GRAPHICAL_RECORDING_S3_REGION:-us-east-1}
@@ -122,6 +122,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    volumes:
+      - graphical_recordings:${GRAPHICAL_RECORDING_ROOT:-/var/lib/janusgate/recordings}
 
   frontend:
     build:
@@ -245,3 +247,4 @@ services:
 volumes:
   pg_data:
   redis_data:
+  graphical_recordings:

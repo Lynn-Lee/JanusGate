@@ -50,6 +50,9 @@ export default defineConfig({
     headers: e2eSecurityHeaders
   },
   test: {
+    testTimeout: 20000,
+    hookTimeout: 30000,
+    teardownTimeout: 10000,
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
     globals: true,

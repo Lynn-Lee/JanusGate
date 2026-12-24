@@ -197,12 +197,19 @@ class WorkflowServiceCore:
             return None
         return grant
 
-    async def list_active_grants(self, *, actor: dict[str, Any]) -> list[JitGrantRecord]:
+    async def expire_grant(self, grant_id: str, *, tenant_id: str, now: datetime) -> None:
+        await self.store.expire_grant(grant_id, tenant_id=tenant_id, now=now)
+        await self.store.commit()
+
+    async def list_active_grants(
+        self, *, actor: dict[str, Any], include_recent_inactive: bool = False
+    ) -> list[JitGrantRecord]:
         subject_id = None if self._can_view_tenant_grants(actor) else str(actor["id"])
         return await self.store.list_active_grants(
             tenant_id=str(actor.get("tenant_id", "default")),
             now=self.now(),
             subject_id=subject_id,
+            recent_subject_id=str(actor["id"]) if include_recent_inactive else None,
         )
 
     async def validate_for_session(
@@ -236,7 +243,9 @@ class WorkflowServiceCore:
             constraints=grant.constraints,
         )
 
-    async def mark_session_bound(self, *, jit_grant_id: str, session_id: str) -> None:
+    async def mark_session_bound(
+        self, *, jit_grant_id: str, session_id: str, asset_login_grant_id: str = ""
+    ) -> None:
         grant = await self.store.get_grant(jit_grant_id)
         if grant is None:
             raise PermissionError("JIT_GRANT_NOT_FOUND")
@@ -247,8 +256,9 @@ class WorkflowServiceCore:
             asset_id=grant.asset_id,
             account_id=grant.account_id,
             protocol=grant.protocol,
-            action=grant.action,
+            action="session.connect",
             now=self.now(),
+            asset_login_grant_id=asset_login_grant_id,
         )
         await self.store.commit()
         request = await self.store.get_request(grant.workflow_request_id)

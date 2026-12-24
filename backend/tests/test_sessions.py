@@ -29,6 +29,7 @@ from app.api.sessions.service import (
 from app.api.workflows.service import (
     InMemoryWorkflowStore,
     JitGrantStatus,
+    SQLAlchemyWorkflowStore,
     WorkflowRequestStatus,
     WorkflowService,
 )
@@ -37,6 +38,7 @@ from app.core.deps import current_user
 from app.main import app
 from app.policy.decision import PolicyDecisionService
 from app.policy.schemas import PolicyRule
+from app.workflows.repository import SQLAlchemyWorkflowRepository
 
 
 class FakePolicyClient:
@@ -155,7 +157,9 @@ class FakeJitGrantClient:
             constraints={"usage": "single-use"},
         )
 
-    async def mark_session_bound(self, *, jit_grant_id: str, session_id: str) -> None:
+    async def mark_session_bound(
+        self, *, jit_grant_id: str, session_id: str, asset_login_grant_id: str = ""
+    ) -> None:
         self.bound_sessions.append((jit_grant_id, session_id))
 
 
@@ -201,7 +205,9 @@ class ConcurrentSingleUseJitGrantClient:
             },
         )
 
-    async def mark_session_bound(self, *, jit_grant_id: str, session_id: str) -> None:
+    async def mark_session_bound(
+        self, *, jit_grant_id: str, session_id: str, asset_login_grant_id: str = ""
+    ) -> None:
         if self.used:
             raise PermissionError("JIT_GRANT_NOT_ACTIVE:used")
         self.used = True
@@ -249,9 +255,10 @@ async def build_approved_workflow_grant(
     account_id: str = "account-1",
     protocol: str = "ssh",
     ttl_seconds: int = 1800,
+    store: SQLAlchemyWorkflowStore | None = None,
 ) -> WorkflowService:
     workflow_service = WorkflowService(
-        store=InMemoryWorkflowStore(),
+        store=store or InMemoryWorkflowStore(),
         now=lambda: now,
         request_id_factory=lambda: workflow_request_id,
         grant_id_factory=lambda: jit_grant_id,
@@ -271,7 +278,7 @@ async def build_approved_workflow_grant(
         action="session.connect",
         reason="临时排障",
         requested_ttl_seconds=ttl_seconds,
-        metadata={},
+        metadata={"approval_max_uses": 99},
     )
     await workflow_service.submit_request(workflow_request_id, actor_id=subject_id, tenant_id=tenant_id)
     await workflow_service.approve_request(
@@ -476,7 +483,7 @@ def test_connection_token_store_factory_can_select_redis_backend() -> None:
 
 
 @pytest.mark.asyncio
-async def test_concurrent_single_use_grant_allows_only_one_connector_dispatch() -> None:
+async def test_concurrent_single_use_grant_releases_losing_connection() -> None:
     now = datetime(2026, 6, 29, 15, 0, tzinfo=UTC)
     jit_grant_client = ConcurrentSingleUseJitGrantClient(now=now)
     scheduler = FakeConnectorScheduler()
@@ -540,7 +547,91 @@ async def test_concurrent_single_use_grant_allows_only_one_connector_dispatch() 
     assert len(successes) == 1
     assert len(failures) == 1
     assert str(failures[0]) == "JIT_GRANT_NOT_ACTIVE:used"
-    assert len(scheduler.dispatched) == 1
+    assert len(scheduler.dispatched) == 2
+    assert len(scheduler.released) == 1
+    assert scheduler.released[0] != successes[0].connector_session_id
+
+
+async def assert_single_use_session_race(factory):
+    now = datetime.now(UTC)
+    async with factory() as db:
+        await SQLAlchemyWorkflowRepository(db).create_approval_policy(
+            tenant_id="default", resource_selector={"asset_id": "asset-1"},
+            action_selector="session.connect", approver_subject_ids=["approver-1"],
+            approval_max_uses=1,
+        )
+        await build_approved_workflow_grant(now=now, store=SQLAlchemyWorkflowStore(db))
+
+    barrier = asyncio.Barrier(2)
+
+    class Scheduler(FakeConnectorScheduler):
+        async def dispatch(self, request):
+            await asyncio.wait_for(barrier.wait(), timeout=5)
+            return await super().dispatch(request)
+
+    scheduler = Scheduler()
+
+    async def connect():
+        async with factory() as db:
+            service = SessionGatewayService(
+                policy_client=FakePolicyClient(), token_store=InMemoryConnectionTokenStore(),
+                connector_scheduler=scheduler,
+                jit_grant_client=WorkflowService(store=SQLAlchemyWorkflowStore(db)),
+            )
+            scope = {"subject_id": "user-1", "asset_id": "asset-1", "account_id": "account-1",
+                     "protocol": "ssh", "jit_grant_id": "grant-1"}
+            token = await service.issue_connection_token(**scope)
+            return await service.create_session(**scope, connection_token=token.connection_token)
+
+    results = await asyncio.gather(connect(), connect(), return_exceptions=True)
+    assert sum(isinstance(result, PermissionError) for result in results) == 1, results
+    winner, = [result for result in results if isinstance(result, SessionRecord)]
+    assert winner.status == SessionStatus.ACTIVE
+    assert len(scheduler.released) == 1 and winner.connector_session_id not in scheduler.released
+    async with factory() as db:
+        workflow = WorkflowService(store=SQLAlchemyWorkflowStore(db))
+        grant = await workflow.get_grant("grant-1", tenant_id="default")
+        assert grant.status == JitGrantStatus.USED and grant.constraints["used_count"] == 1
+        assert await workflow.list_active_grants(actor={"id": "user-1"}) == []
+
+
+async def test_sqlite_single_use_session_race(audit_db):
+    await assert_single_use_session_race(audit_db)
+
+
+@pytest.mark.parametrize("protocol", ["ssh", "k8s"])
+async def test_failed_dispatch_then_repeated_reconnect(protocol: str) -> None:
+    now = datetime(2026, 6, 29, 15, 0, tzinfo=UTC)
+    workflow = await build_approved_workflow_grant(now=now, protocol=protocol)
+
+    class Scheduler(FakeConnectorScheduler):
+        failed = False
+
+        async def dispatch(self, request):
+            if not self.failed:
+                self.failed = True
+                raise TimeoutError
+            return await super().dispatch(request)
+
+    service = SessionGatewayService(
+        policy_client=FakePolicyClient(), token_store=InMemoryConnectionTokenStore(),
+        connector_scheduler=Scheduler(), jit_grant_client=workflow, now=lambda: now,
+    )
+    scope = {"subject_id": "user-1", "tenant_id": "default", "asset_id": "asset-1",
+             "account_id": "account-1", "protocol": protocol, "jit_grant_id": "grant-1"}
+    for count in range(5):
+        token = await service.issue_connection_token(**scope)
+        if count == 0:
+            with pytest.raises(TimeoutError):
+                await service.create_session(**scope, connection_token=token.connection_token)
+        else:
+            row = await service.create_session(**scope, connection_token=token.connection_token)
+            assert row.status == SessionStatus.ACTIVE
+            await service.close_session(session_id=row.id, subject_id="user-1", reason="disconnect")
+        active = await workflow.list_active_grants(actor={"id": "user-1"})
+        assert len(active) == 1
+        assert active[0].constraints["used_count"] == count
+        assert active[0].constraints["max_uses"] is None
 
 
 @pytest.mark.asyncio
@@ -771,7 +862,10 @@ async def test_create_session_binds_valid_jit_grant_and_marks_it_used() -> None:
 async def test_real_workflow_grant_is_consumed_once_and_revoke_closes_bound_session() -> None:
     now = datetime(2026, 6, 29, 15, 0, tzinfo=UTC)
     workflow_service = WorkflowService(
-        store=InMemoryWorkflowStore(),
+        store=InMemoryWorkflowStore(rules=[PolicyRule(
+            id="strict", subject_ids=["user-1"], actions=["session.connect"],
+            resource_ids=["asset-1"], approval_max_uses=1,
+        )]),
         now=lambda: now,
         request_id_factory=lambda: "wr-1",
         grant_id_factory=lambda: "grant-1",

@@ -8,7 +8,7 @@ import { QueryBlock } from '../QueryBlock';
 
 type Settings = {
   enabled: boolean; display_name: string; sso_url?: string; server_url?: string;
-  certificate_configured?: boolean; acs_url?: string; callback_url?: string
+  idp_entity_id?: string; certificate_configured?: boolean; acs_url?: string; callback_url?: string
 };
 
 export function IdentitySettingsCard({ provider }: { provider: 'saml' | 'cas' }) {
@@ -36,6 +36,7 @@ export function IdentitySettingsCard({ provider }: { provider: 'saml' | 'cas' })
         <Form.Item name="display_name" label={t('console.settings.display')}><Input maxLength={100} /></Form.Item>
         <Form.Item name={saml ? 'sso_url' : 'server_url'} label={saml ? 'SSO URL' : 'Server URL'}
           rules={[{ type: 'url' }]}><Input maxLength={512} /></Form.Item>
+        {saml && <Form.Item name="idp_entity_id" label="IdP Entity ID"><Input maxLength={512} /></Form.Item>}
         {saml && <Form.Item name="certificate_pem" label={t('console.settings.certificate')}
           extra={query.data.certificate_configured && t('console.settings.keep')}><Input.TextArea rows={6} className="jg-mono" /></Form.Item>}
         {callback && <Typography.Paragraph copyable>{callback}</Typography.Paragraph>}

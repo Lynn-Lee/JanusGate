@@ -82,6 +82,8 @@ class JitGrantModel(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     max_session_ttl_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_uses: Mapped[int | None] = mapped_column(Integer)
+    used_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     constraints_json: Mapped[str] = mapped_column(Text, default="{}")
 
 
@@ -106,6 +108,7 @@ class ApprovalPolicyModel(Base):
     require_mfa_for_requester: Mapped[bool] = mapped_column(Boolean, default=False)
     require_mfa_for_approver: Mapped[bool] = mapped_column(Boolean, default=True)
     max_grant_ttl_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=1800)
+    approval_max_uses: Mapped[int | None] = mapped_column(Integer)
     allow_self_approval: Mapped[bool] = mapped_column(Boolean, default=False)
     risk_level: Mapped[str] = mapped_column(String(20), default="medium")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

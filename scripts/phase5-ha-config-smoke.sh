@@ -84,7 +84,7 @@ grep -q 'REDIS_MODE: "sentinel"' "$rendered"
 grep -q 'DATABASE_READ_REPLICA_URL:' "$rendered"
 grep -q 'postgres-read:5432/janusgate' "$rendered"
 
-# First-class HA profile overlay (values-ha.yaml): fixed replicaCount>=2 + Redis tokens + read replica.
+# Transitional single backend replica with Redis tokens, read replica and durable recordings.
 helm template janusgate deploy/helm/janusgate \
   -f deploy/helm/janusgate/values.yaml \
   -f deploy/helm/janusgate/values-ha.yaml \
@@ -94,7 +94,11 @@ helm template janusgate deploy/helm/janusgate \
   --set config.redisUrl='redis://redis-master:6379/0' \
   >"$rendered"
 
-grep -q 'replicas: 2' "$rendered"
+grep -q 'replicas: 1' "$rendered"
+grep -q 'kind: PersistentVolumeClaim' "$rendered"
+grep -q 'claimName: "janusgate-recordings"' "$rendered"
+grep -q 'mountPath: "/var/lib/janusgate/recordings"' "$rendered"
+grep -q 'GRAPHICAL_RECORDING_ROOT: "/var/lib/janusgate/recordings"' "$rendered"
 grep -q 'SESSION_CONNECTION_TOKEN_STORE: "redis"' "$rendered"
 grep -q 'DATABASE_READ_REPLICA_URL:' "$rendered"
 grep -q 'postgres-read:5432/janusgate' "$rendered"

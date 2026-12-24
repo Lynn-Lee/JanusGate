@@ -8466,6 +8466,116 @@
         }
       }
     },
+    "/api/v1/accounts/vault-capabilities": {
+      "get": {
+        "tags": [
+          "账号托管"
+        ],
+        "summary": "Vault Capabilities",
+        "operationId": "vault_capabilities_api_v1_accounts_vault_capabilities_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultCapabilities"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/accounts/{account_id}": {
       "patch": {
         "tags": [
@@ -36740,6 +36850,16 @@
         ],
         "parameters": [
           {
+            "name": "include_recent_inactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Recent Inactive"
+            }
+          },
+          {
             "name": "X-API-Key",
             "in": "header",
             "required": false,
@@ -40775,6 +40895,97 @@
       },
       "AccountCreate": {
         "properties": {
+          "credential_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inline",
+                  "vault_ref"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Source"
+          },
+          "credential_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Secret"
+          },
+          "secret_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Id"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "private_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Key"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "credential_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Type"
+          },
           "asset_id": {
             "type": "integer",
             "title": "Asset Id"
@@ -40791,12 +41002,6 @@
             "minLength": 1,
             "title": "Protocol",
             "default": "ssh"
-          },
-          "secret_id": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Secret Id"
           },
           "organization_id": {
             "anyOf": [
@@ -40873,24 +41078,12 @@
               }
             ],
             "title": "Template Id"
-          },
-          "credential_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Credential Type"
           }
         },
         "type": "object",
         "required": [
           "asset_id",
-          "username",
-          "secret_id"
+          "username"
         ],
         "title": "AccountCreate"
       },
@@ -41285,6 +41478,34 @@
       },
       "AccountUpdate": {
         "properties": {
+          "credential_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inline",
+                  "vault_ref"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Source"
+          },
+          "credential_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Secret"
+          },
           "secret_id": {
             "anyOf": [
               {
@@ -41297,6 +41518,56 @@
               }
             ],
             "title": "Secret Id"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "private_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Key"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "credential_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Type"
           },
           "status": {
             "anyOf": [
@@ -41410,17 +41681,6 @@
               }
             ],
             "title": "Username"
-          },
-          "credential_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Credential Type"
           }
         },
         "type": "object",
@@ -42016,6 +42276,18 @@
             "title": "Max Grant Ttl Seconds",
             "default": 1800
           },
+          "approval_max_uses": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Max Uses"
+          },
           "allow_self_approval": {
             "type": "boolean",
             "title": "Allow Self Approval",
@@ -42121,6 +42393,17 @@
             "type": "integer",
             "title": "Max Grant Ttl Seconds"
           },
+          "approval_max_uses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Max Uses"
+          },
           "allow_self_approval": {
             "type": "boolean",
             "title": "Allow Self Approval"
@@ -42169,6 +42452,7 @@
           "require_mfa_for_requester",
           "require_mfa_for_approver",
           "max_grant_ttl_seconds",
+          "approval_max_uses",
           "allow_self_approval",
           "risk_level",
           "created_at",
@@ -46253,6 +46537,33 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Constraints"
+          },
+          "max_uses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Uses"
+          },
+          "used_count": {
+            "type": "integer",
+            "title": "Used Count",
+            "default": 0
+          },
+          "remaining_uses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Uses"
           }
         },
         "type": "object",
@@ -51391,6 +51702,11 @@
             "title": "Sso Url",
             "default": ""
           },
+          "idp_entity_id": {
+            "type": "string",
+            "title": "Idp Entity Id",
+            "default": ""
+          },
           "certificate_configured": {
             "type": "boolean",
             "title": "Certificate Configured",
@@ -51423,6 +51739,18 @@
             "maxLength": 512,
             "title": "Sso Url",
             "default": ""
+          },
+          "idp_entity_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idp Entity Id"
           },
           "certificate_pem": {
             "anyOf": [
@@ -54154,6 +54482,28 @@
         "additionalProperties": false,
         "type": "object",
         "title": "VariableUpdate"
+      },
+      "VaultCapabilities": {
+        "properties": {
+          "vault_provider": {
+            "type": "string",
+            "enum": [
+              "local",
+              "http"
+            ],
+            "title": "Vault Provider"
+          },
+          "supports_inline_secret": {
+            "type": "boolean",
+            "title": "Supports Inline Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "vault_provider",
+          "supports_inline_secret"
+        ],
+        "title": "VaultCapabilities"
       },
       "WebhookEndpointCreate": {
         "properties": {

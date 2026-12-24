@@ -151,7 +151,11 @@ SESSION_SHARING_DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
 
 GET_ROUTE_ROUTING_INVENTORY = (
     DB_BACKED_GET_ROUTE_ROUTING_INVENTORY
-    | {("GET", "/auth/capabilities"), ("GET", "/auth/sessions")}
+    | {
+        ("GET", "/accounts/vault-capabilities"),
+        ("GET", "/auth/capabilities"),
+        ("GET", "/auth/sessions"),
+    }
     | AUDIT_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY
     | GRAPHICAL_RECORDING_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY
     | SESSION_SHARING_DB_BACKED_GET_ROUTE_ROUTING_INVENTORY

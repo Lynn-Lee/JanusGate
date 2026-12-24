@@ -26,6 +26,7 @@ class GraphicalSessionLease(Base):
     tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     subject_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     session_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    asset_login_grant_id: Mapped[str | None] = mapped_column(String(64))
     asset_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     account_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     protocol: Mapped[str] = mapped_column(String(8), nullable=False)

@@ -563,6 +563,23 @@ class PolicyDecisionService:
             return value[:keep_prefix] + "*" * middle + suffix
         return rule.placeholder
 
+    def approval_limit(self, request: PolicyDecisionRequest) -> int | None:
+        """签发时取所有命中策略中最严格的次数限制，与 MFA 判定分开。"""
+        limits = [
+            rule.approval_max_uses for rule in self._rules
+            if rule.matches(request) and rule.approval_max_uses is not None
+        ]
+        for policy in self._approval_policies:
+            if (
+                self._approval_policy_matches(policy, request)
+                and self._approval_policy_dsl_includes(policy, request)
+                and self._approval_policy_rollout_includes(policy, request)
+            ):
+                limit = self._rule_from_approval_policy(policy).approval_max_uses
+                if limit is not None:
+                    limits.append(limit)
+        return min(limits, default=None)
+
     def _approval_policy_matches(
         self, policy: ApprovalPolicyModel, request: PolicyDecisionRequest
     ) -> bool:
@@ -577,6 +594,7 @@ class PolicyDecisionService:
 
         supported_keys = {
             "asset_id",
+            "account_id",
             "resource_id",
             "resource_type",
             "type",
@@ -590,6 +608,7 @@ class PolicyDecisionService:
 
         checks = {
             "asset_id": request.resource.id,
+            "account_id": str(request.context.get("account_id", "")),
             "resource_id": request.resource.id,
             "resource_type": request.resource.type,
             "type": request.resource.type,
@@ -1001,6 +1020,7 @@ class PolicyDecisionService:
             team_ids=self._selector_ids(selector.get("team_id")),
             project_ids=self._selector_ids(selector.get("project_id")),
             max_session_ttl_seconds=policy.max_grant_ttl_seconds,
+            approval_max_uses=policy.approval_max_uses,
         )
 
     def _approval_policy_deny(

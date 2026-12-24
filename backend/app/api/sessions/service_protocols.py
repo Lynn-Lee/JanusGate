@@ -63,6 +63,8 @@ class SessionStore(Protocol):
 
 
 class JitGrantClient(Protocol):
+    async def expire_grant(self, grant_id: str, *, tenant_id: str, now: datetime) -> None: ...
+
     async def get_grant(self, grant_id: str, *, tenant_id: str) -> Any | None:
         """Return a grant snapshot without consuming it."""
 
@@ -80,8 +82,10 @@ class JitGrantClient(Protocol):
     ) -> JitGrantSessionBinding:
         """Validate a grant for one session creation attempt."""
 
-    async def mark_session_bound(self, *, jit_grant_id: str, session_id: str) -> None:
-        """Mark a grant as bound/used after a session is active."""
+    async def mark_session_bound(
+        self, *, jit_grant_id: str, session_id: str, asset_login_grant_id: str = ""
+    ) -> None:
+        """Consume the grant after dispatch, before exposing an active session."""
 
 
 class DenyAllPolicyClient:
@@ -120,6 +124,9 @@ class NoopAuditSink:
 
 
 class NoopJitGrantClient:
+    async def expire_grant(self, grant_id: str, *, tenant_id: str, now: datetime) -> None:
+        raise PermissionError("JIT_GRANT_CLIENT_NOT_CONFIGURED")
+
     async def get_grant(self, grant_id: str, *, tenant_id: str) -> Any | None:
         return None
 
@@ -137,5 +144,7 @@ class NoopJitGrantClient:
     ) -> JitGrantSessionBinding:
         raise PermissionError("JIT_GRANT_CLIENT_NOT_CONFIGURED")
 
-    async def mark_session_bound(self, *, jit_grant_id: str, session_id: str) -> None:
+    async def mark_session_bound(
+        self, *, jit_grant_id: str, session_id: str, asset_login_grant_id: str = ""
+    ) -> None:
         raise PermissionError("JIT_GRANT_CLIENT_NOT_CONFIGURED")
