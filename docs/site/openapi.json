@@ -6132,14 +6132,17 @@
               "anyOf": [
                 {
                   "type": "string",
+                  "minLength": 1,
                   "maxLength": 6000
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Percent-encoded UTF-8 reason required when PATCH includes any of: is_active",
               "title": "Reason"
-            }
+            },
+            "description": "Percent-encoded UTF-8 reason required when PATCH includes any of: is_active"
           },
           {
             "name": "X-API-Key",
@@ -6403,6 +6406,19 @@
               "type": "integer",
               "title": "User Id"
             }
+          },
+          {
+            "name": "reason",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 6000,
+              "description": "Percent-encoded UTF-8 operator reason",
+              "title": "Reason"
+            },
+            "description": "Percent-encoded UTF-8 operator reason"
           },
           {
             "name": "X-API-Key",
@@ -8750,14 +8766,17 @@
               "anyOf": [
                 {
                   "type": "string",
+                  "minLength": 1,
                   "maxLength": 6000
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Percent-encoded UTF-8 reason required when PATCH includes any of: credential_secret, credential_source, credential_type, passphrase, password, private_key, secret_id, status, use_token_request",
               "title": "Reason"
-            }
+            },
+            "description": "Percent-encoded UTF-8 reason required when PATCH includes any of: credential_secret, credential_source, credential_type, passphrase, password, private_key, secret_id, status, use_token_request"
           },
           {
             "name": "X-API-Key",

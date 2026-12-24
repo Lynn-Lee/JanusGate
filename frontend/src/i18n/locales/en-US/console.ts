@@ -145,6 +145,8 @@ export default {
   'console.overview.recentAlerts': "Recent High-Severity Alerts",
   'console.overview.partialError': "Some overview metrics failed to load",
   'console.assets.create': "New Asset",
+  'console.assets.loading': "Loading…",
+  'console.assets.loadFailed': "Could not load assets",
   'console.assets.detail': "Asset Details",
   'console.assets.testConnection': "Test Connection",
   'console.assets.deleteTitle': "Delete Asset",

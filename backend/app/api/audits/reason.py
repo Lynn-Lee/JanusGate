@@ -1,11 +1,12 @@
 """Scope an operator reason to one authenticated mutation and its signed events."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import unquote
 
 from fastapi import Depends, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 
 from app.core.deps import current_user
 
@@ -55,16 +56,29 @@ async def audit_reason(
         yield
 
 
-async def audit_access_change(
-    request: Request,
-    user: dict[str, Any] = Depends(current_user),
-    reason: str | None = Header(None, max_length=6000),
-) -> AsyncIterator[None]:
-    if reason is None:
-        yield
-        return
-    async with _mutation(request, user, _decode(reason)):
-        yield
+def audit_access_change(fields: set[str]) -> Callable[..., AsyncIterator[None]]:
+    description = "Percent-encoded UTF-8 reason required when PATCH includes any of: " + ", ".join(sorted(fields))
+
+    async def check(
+        request: Request,
+        user: dict[str, Any] = Depends(current_user),
+        reason: str | None = Header(None, min_length=1, max_length=6000, description=description),
+    ) -> AsyncIterator[None]:
+        if reason is None:
+            try:
+                body = await request.json()
+            except ValueError:
+                body = None  # FastAPI validates missing or non-JSON bodies.
+            if isinstance(body, dict) and not fields.isdisjoint(body):
+                raise RequestValidationError([
+                    {"loc": ("header", "reason"), "type": "missing", "msg": "Field required"}
+                ])
+            yield
+            return
+        async with _mutation(request, user, _decode(reason)):
+            yield
+
+    return check
 
 
 async def audit_body_reason(

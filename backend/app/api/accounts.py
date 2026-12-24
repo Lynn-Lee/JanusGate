@@ -207,7 +207,14 @@ async def create_account(
 
 
 
-@router.patch("/{account_id}", response_model=AccountResponse, dependencies=[Depends(audit_access_change, scope="function")])
+@router.patch(
+    "/{account_id}",
+    response_model=AccountResponse,
+    dependencies=[Depends(
+        audit_access_change(set(AccountCredentialInput.model_fields) | {"status", "use_token_request"}),
+        scope="function",
+    )],
+)
 async def update_account(
     account_id: int,
     data: AccountUpdate,

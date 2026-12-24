@@ -59,9 +59,11 @@ SSH 认证失败返回 502 和 `SSH_AUTH_FAILED`。图形通道 ready 后即使�
 
 以下路径使用 `/api/v1` 前缀。
 
-- 高危删除（取消收藏除外）、角色与绑定、连接授权、ACL、用户组、审批策略与审批流等写入请求携带 `reason` 请求头。按 UTF-8 百分号编码，例如 `reason: retire%20host`，解码去除首尾空白后要求 1 至 500 个字符。缺失必填值或只含空白返回 422。更新账号和用户时支持同名头。已有强终、轮换、吊销证书及工单撤销接口沿用请求体 `reason`，审批决定用 `decision_reason`。理由写入审计事件的 `metadata.reason` 并参与验链，勿填写口令或凭据。
+- 高危删除（取消收藏除外）、管理员重置密码、角色与绑定、连接授权、ACL、用户组、审批策略与审批流等写入请求必须携带 `reason` 请求头。按 UTF-8 百分号编码，例如 `reason: retire%20host`，解码去除首尾空白后要求 1 至 500 个字符。缺失必填值或校验失败返回 422。已有强终、轮换、吊销证书及工单撤销接口沿用请求体 `reason`，审批决定用 `decision_reason`。理由写入审计事件的 `metadata.reason` 并参与验链，勿填写口令或凭据。
+- `PATCH /accounts/{account_id}` 提交 `credential_source`、`credential_secret`、`credential_type`、`secret_id`、`password`、`private_key`、`passphrase`、`status` 或 `use_token_request` 中任一字段，以及 `PATCH /admin/users/{user_id}` 提交 `is_active` 时，必须携带同一 `reason` 头。按字段是否出现判断，即使值未变化也要提供理由。仅更新资料时可省略，若提供则照常校验并记录。
 - `GET /assets/` 在租户及有效直接、继承和用户组授权范围内过滤。显式传 `offset=0&limit=25` 获取 `items,total,limit,offset`，单页最多 200 条。省略 offset 沿用 skip 与数组响应。支持 q、protocol、node_id、subtree、ungrouped、label_id、favorite、active、trusted_ssh_ca_id、重复 ids 和 sort（id、name、address、created_at）及 order（asc、desc）。`GET /assets/node-counts` 返回可见资产按直属节点的数量，未分组键为 ungrouped。目录选择器 `GET /asset-nodes/ungrouped-assets` 支持 q、ids、offset、limit 和 exclude_node。
 - `POST /auth/login`、`/auth/login-requests` 和 `/auth/passkeys/login/options` 的请求体支持 tenant_id。OIDC、SAML、OAuth2 和 CAS 的 `/auth/{provider}/login-options` 与 `/auth/{provider}/start` 通过查询参数 tenant_id 选择同一租户。省略时使用 default，认证失败不会改用其他租户。
+- 口令登录失败时，按全局唯一用户名将审计事件写入用户所属租户，未知用户写入 `default`。请求中声明的租户仅作为 `metadata.claimed_tenant_id` 留存。登录页清理 SSO 回调参数时保留 `tenant_id`、`tenant` 和通过校验的跳转路径。
 
 ## Wave 2B 会话、回放与报表
 
@@ -98,7 +100,7 @@ SSH 认证失败返回 502 和 `SSH_AUTH_FAILED`。图形通道 ready 后即使�
 | POST `/api/v1/assets/platforms`、PATCH、DELETE `/api/v1/assets/platforms/{platform_id}` | 需 `assets:write` 和启用中的超级管理员身份，租户管理员单凭写权限会收到 403 SUPER_ADMIN_REQUIRED。可改 name、category、is_active 和 protocols（JSON 数组字符串）。重名返回 409 PLATFORM_EXISTS。任一租户有启用资产引用时，停用或改协议（含顺序）返回 409 PLATFORM_IN_USE。删除时有任何引用返回 400 PLATFORM_IN_USE。 |
 | POST `/api/v1/admin/users/` | `users:manage`。本地用户字段为 username、password、display_name、email 和 is_active。用户名全局唯一，非空邮箱在租户内检查重复。 |
 | PATCH、DELETE `/api/v1/admin/users/{user_id}` | `users:manage`。可改 display_name、email、is_active。禁止自停用、自删除或移除最后一个启用的超管。越租户返回 404。 |
-| POST `/api/v1/admin/users/{user_id}/reset-password`、`/api/v1/admin/users/{user_id}/mfa/reset` | `users:manage`。重置本地口令传 new_password，重置 MFA 无需请求体。后者保留安全密钥，单独清除密钥需要 `security-keys:manage`。 |
+| POST `/api/v1/admin/users/{user_id}/reset-password`、`/api/v1/admin/users/{user_id}/mfa/reset` | `users:manage`。两者均须提供 `reason` 请求头。重置本地口令传 new_password，重置 MFA 无需请求体。后者保留安全密钥，单独清除密钥需要 `security-keys:manage`。 |
 
 上述五个用户写接口要求 JWT 登录会话，API Key 返回 403。重复邮箱返回 409 EMAIL_EXISTS。用户和平台写操作在提交后记录操作审计，`user.delete` 在 `resource_name` 中保留用户名，不记录口令和验证密钥。管理写入拒绝另记应用日志，仅含操作、状态码和错误码。使用停用平台创建或重新启用资产返回 400 PLATFORM_DISABLED。删除受外键保护的资产返回 409 ASSET_IN_USE。个人资产接口仍按有效连接授权过滤，管理端读取不产生连接授权。
 

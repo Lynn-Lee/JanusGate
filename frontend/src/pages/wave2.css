@@ -3,6 +3,12 @@
 }
 .jg-w2-footer { justify-content: flex-end; position: sticky; bottom: 0; }
 .jg-w2-wide { width: 100%; }
+.ant-select-dropdown.jg-asset-select-popup { z-index: var(--jg-z-popover); }
+.jg-asset-select-footer {
+  background-color: var(--jg-bg-elevated);
+  border-top: 1px solid var(--jg-border-subtle);
+  padding: 8px 12px;
+}
 .ant-typography.jg-node-title { margin: 0; }
 .jg-impact-preview { white-space: pre-wrap; }
 .jg-brief { min-height: 52px; padding: 6px 0; border-bottom: 1px solid var(--jg-border-subtle); }

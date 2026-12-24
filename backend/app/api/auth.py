@@ -147,11 +147,14 @@ async def login(
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
             await record_username_failure_or_reject(redis, data.username)
+            # Usernames are globally unique. A claimed tenant cannot select the audit chain.
+            owner = await db.execute(select(User.tenant_id).where(User.username == data.username))
             await record_login_failed(
                 username=data.username,
                 method="password",
                 ip=client_ip(request),
-                tenant_id=data.tenant_id,
+                tenant_id=owner.scalar_one_or_none() or "default",
+                claimed_tenant_id=data.tenant_id,
             )
         raise
 

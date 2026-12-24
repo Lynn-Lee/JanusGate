@@ -49,15 +49,18 @@ export function AccountFormDrawer({
       ...(credential_type === 'private_key' && passphrase ? { passphrase } : {})
     };
     const payload = replace ? { ...fields, credential_source: source, credential_type, ...credential } : fields;
+    if (a) {
+      delete payload.asset_id;
+      delete payload.protocol;
+      if (payload.status === a.status) delete payload.status;
+      if (payload.use_token_request === a.use_token_request) delete payload.use_token_request;
+    }
     const send = async (reason?: string) => {
       setError(undefined);
       setBusy(true);
       try {
-        if (a) {
-          delete payload.asset_id;
-          delete payload.protocol;
-          await api.patch('/api/v1/accounts/' + a.id, payload, reason);
-        } else await api.post('/api/v1/accounts/', payload);
+        if (a) await api.patch('/api/v1/accounts/' + a.id, payload, reason);
+        else await api.post('/api/v1/accounts/', payload);
         msg.success(t(a ? 'console.accounts.updated' : 'console.accounts.created'));
         form.resetFields();
         saved();
@@ -67,12 +70,7 @@ export function AccountFormDrawer({
         setBusy(false);
       }
     };
-    if (
-      a &&
-      (replace ||
-        a.status !== values.status ||
-        (a.use_token_request && !values.use_token_request))
-    ) {
+    if (a && (replace || payload.status !== undefined || payload.use_token_request !== undefined)) {
       await confirmAudited({
         title: t('console.accounts.changeAccess'),
         description: a.username,

@@ -551,17 +551,74 @@ async def test_required_reason_is_signed_for_grant_and_delete(client, audit_db):
         assert (await verify_tenant_chain(db, tenant_id="t")).ok
 
 
+async def test_access_change_reasons_are_conditional_and_signed(client, audit_db):
+    from urllib.parse import quote
+
+    from app.api.audits.chain_verification import verify_tenant_chain
+    from app.models.account import Account
+    from app.models.audit import AuditEventModel
+
+    c, who = client
+    who["permissions"] = ["accounts:write", "users:manage"]
+    async with audit_db.begin() as db:
+        db.add(Account(id=7, tenant_id="t", asset_id=11, username="ops", protocol="ssh", secret_id="old"))
+    account, user = BASE + "/accounts/7", BASE + "/admin/users/2"
+    reset = user + "/reset-password"
+    password = {"new_password": "Unique-5432!"}
+    del c.headers["reason"]
+    for method, path, payload in [
+        ("PATCH", account, {"secret_id": "new"}),
+        ("PATCH", account, {"password": "test-only"}),
+        ("PATCH", account, {"private_key": "test-only"}),
+        ("PATCH", account, {"credential_secret": "test-only"}),
+        ("PATCH", account, {"credential_source": None}),
+        ("PATCH", account, {"passphrase": None}),
+        ("PATCH", account, {"credential_type": "password"}),
+        ("PATCH", account, {"status": "inactive"}),
+        ("PATCH", account, {"use_token_request": False}),
+        ("PATCH", user, {"display_name": "Alice", "is_active": False}),
+        ("PATCH", user, {"is_active": True}),
+        ("POST", reset, password),
+    ]:
+        missing = c.request(method, path, json=payload)
+        assert missing.status_code == 422, (path, payload.keys())
+        assert missing.json()["detail"][0]["loc"] == ["header", "reason"]
+        for reason in ("", "%20%20", "a" * 501):
+            assert c.request(method, path, json=payload, headers={"reason": reason}).status_code == 422
+
+    assert c.patch(account, json={"username": "ops2"}).status_code == 200
+    assert c.patch(account, json={"username": "ops3"}, headers={"reason": "rename account"}).status_code == 200
+    assert c.patch(user, json={"display_name": "Alice"}).status_code == 200
+    assert c.patch(user, json={"display_name": "Bob"}, headers={"reason": "rename"}).status_code == 200
+    assert c.patch(account, json={"secret_id": "new"}, headers={"reason": quote(" 换密 ")}).status_code == 200
+    assert c.patch(user, json={"is_active": False}, headers={"reason": "disable"}).status_code == 200
+    assert c.post(reset, json=password, headers={"reason": "recover"}).status_code == 200
+    async with audit_db() as db:
+        events = (await db.scalars(select(AuditEventModel).order_by(AuditEventModel.sequence_number))).all()
+        assert [(e.action, e.event_metadata.get("reason")) for e in events] == [
+            ("account.update", None), ("account.update", "rename account"),
+            ("user.update", None), ("user.update", "rename"),
+            ("account.update", "换密"), ("user.update", "disable"), ("user.reset_password", "recover"),
+        ]
+        assert (await verify_tenant_chain(db, tenant_id="t")).ok
+
+
 def test_audited_mutation_contract():
     import re
 
-    for path, methods in app.openapi()["paths"].items():
+    paths = app.openapi()["paths"]
+    for path in ("/admin/users/{user_id}", "/accounts/{account_id}"):
+        params = paths[BASE + path]["patch"]["parameters"]
+        assert any(p["name"] == "reason" and p["in"] == "header" and not p["required"] for p in params)
+    for path, methods in paths.items():
         for verb, operation in methods.items():
             deletion = verb == "delete" and not path.endswith("/favorite")
             policy = verb in {"post", "patch"} and re.search(
                 r"/(roles|role-bindings|user-groups|asset-permissions|[\w-]+-acls|"
                 r"workflows/(approval-policies|ticket-flows))/", path + "/"
             ) and not path.endswith("/simulate")
-            if deletion or policy:
+            reset_password = verb == "post" and path == BASE + "/admin/users/{user_id}/reset-password"
+            if deletion or policy or reset_password:
                 assert any(p["name"] == "reason" and p["in"] == "header" and p["required"]
                            for p in operation.get("parameters", [])), (path, verb)
 

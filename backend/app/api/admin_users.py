@@ -241,7 +241,7 @@ async def create_user(
     return _to_item(account, 0)
 
 
-@router.patch("/{user_id}", dependencies=[Depends(audit_access_change, scope="function")])
+@router.patch("/{user_id}", dependencies=[Depends(audit_access_change({"is_active"}), scope="function")])
 async def update_user(
     user_id: int,
     data: AdminUserUpdate,
@@ -297,7 +297,7 @@ async def delete_user(
     return {"status": "ok"}
 
 
-@router.post("/{user_id}/reset-password")
+@router.post("/{user_id}/reset-password", dependencies=[Depends(audit_reason, scope="function")])
 async def reset_password(
     user_id: int,
     data: AdminPasswordReset,

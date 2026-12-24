@@ -132,7 +132,7 @@ function Users() {
     <Overlay value={edit}>{edit => <Editor<Partial<AdminUser> & { password?: string }>
       title={t(edit ? 'console.users.edit' : 'console.users.create')} initial={edit ?? { is_active: true }}
       onClose={() => setEdit(undefined)} onSave={async ({ username, ...values }) => {
-        if (edit) await api.patch(base + edit.id, values);
+        if (edit) await api.patch(base + edit.id, { display_name: values.display_name, email: values.email });
         else await api.post(base, { ...values, username });
         users.reload();
       }}>
@@ -146,11 +146,13 @@ function Users() {
         <Form.Item name="is_active" label={t('common.table.status')} valuePropName="checked"><Switch /></Form.Item>
       </>}
     </Editor>}</Overlay>
-    <Overlay value={reset}>{reset => <Editor<{ new_password: string }> title={t('console.users.resetPassword')} onClose={() => setReset(undefined)}
-      onSave={async values => { await api.post(base + reset.id + '/reset-password', values); users.reload(); }}>
+    <Overlay value={reset}>{reset => <Editor<{ new_password: string; reason: string }> title={t('console.users.resetPassword')} onClose={() => setReset(undefined)}
+      onSave={async ({ new_password, reason }) => { await api.post(base + reset.id + '/reset-password', { new_password }, reason); users.reload(); }}>
       <EntityRef kind="user" id={reset.id} name={reset.username} />
       <Form.Item name="new_password" label={t('console.users.password')} rules={[{ required: true }]} extra={t('console.users.policy')}>
         <Input.Password autoComplete="new-password" /></Form.Item>
+      <Form.Item name="reason" label={t('common.confirm.reason')} rules={[{ required: true, whitespace: true, message: t('common.confirm.placeholder') }]}>
+        <Input.TextArea maxLength={200} placeholder={t('common.confirm.placeholder')} /></Form.Item>
     </Editor>}</Overlay>
   </Card>;
 }

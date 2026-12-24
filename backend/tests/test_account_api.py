@@ -98,7 +98,7 @@ async def test_inline_credentials_roundtrip_and_redaction(session_factory, audit
     key = asyncssh.generate_private_key("ssh-ed25519")
     pem = key.export_private_key("openssh", passphrase=passphrase).decode()
     responses = []
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "rotate credentials"}) as client:
         for name, fields in [
             ("user1", {"password": password}),
             ("user2", {"private_key": pem, "passphrase": passphrase}),
@@ -166,7 +166,7 @@ async def test_credential_sources_patch_and_redaction(session_factory, audit_db,
     ref = {"credential_source": "vault_ref", "secret_id": "ref-1"}
     account = {"asset_id": 1, "username": "alice"}
     responses = []
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "rotate credentials"}) as client:
         created = client.post("/api/v1/accounts/", json={**account, **inline, "credential_type": "password"})
         assert created.status_code == 201
         path = f"/api/v1/accounts/{created.json()['id']}"
@@ -236,7 +236,7 @@ async def test_external_vault_create_and_failure_preserves_reference(session_fac
         return httpx.Response(200 if len(writes) == 1 else 403, text=password)
 
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "rotate credentials"}) as client:
         created = client.post("/api/v1/accounts/", json={
             "asset_id": 1, "username": "deploy", "password": password,
         })
@@ -568,6 +568,7 @@ async def test_account_patch_token_request_fields_for_k8s(
         patched = client.patch(
             f"/api/v1/accounts/{account_id}",
             json={"use_token_request": True, "token_ttl_seconds": 1200},
+            headers={"reason": "enable short-lived tokens"},
         )
         bad_ttl = client.patch(
             f"/api/v1/accounts/{account_id}",

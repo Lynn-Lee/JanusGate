@@ -826,6 +826,11 @@ describe('MVP pages', () => {
     await userEvent.click(screen.getByRole('switch'));
     expect(await screen.findByText('令牌有效期（秒）')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button',{name:'保存'}));
+    const reason = await screen.findByLabelText('操作理由');
+    const confirm = screen.getByRole('button', { name: '确认' });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(reason, '启用短期令牌');
+    await userEvent.click(confirm);
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/v1/accounts/2',
@@ -835,6 +840,8 @@ describe('MVP pages', () => {
         })
       )
     );
+    const patch = fetchMock.mock.calls.find(([url, init]) => url === '/api/v1/accounts/2' && init?.method === 'PATCH');
+    expect(new Headers(patch?.[1]?.headers).get('reason')).toBe(encodeURIComponent('启用短期令牌'));
   });
 
   it('shows SSH CA authorities, trust bundle, and issued certificates without private key references', async () => {

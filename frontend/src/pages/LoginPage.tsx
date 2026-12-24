@@ -117,7 +117,15 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
     const code = params.get('error');
     const ticket = params.get('ticket');
     if (code === null && !ticket) return;
-    const clean = () => setParams(destination === '/' ? {} : { next: destination }, { replace: true, state });
+    const clean = () => {
+      const keep = new URLSearchParams();
+      if (destination !== '/') keep.set('next', destination);
+      for (const key of ['tenant_id', 'tenant']) {
+        const value = params.get(key);
+        if (value !== null) keep.set(key, value);
+      }
+      setParams(keep, { replace: true, state });
+    };
     if (code !== null) {
       setError({ key: AUTH_ERROR_CODE_MAP.get(code) ?? 'errors.auth.failed' });
       clean();

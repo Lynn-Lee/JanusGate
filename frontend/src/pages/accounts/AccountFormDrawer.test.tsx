@@ -18,11 +18,11 @@ beforeEach(() => {
   confirm.mockImplementation(({ onConfirm }) => onConfirm({ reason: 'change' }));
 });
 
-async function open(edit = false, external = false, secretId = 'secret-previous') {
+async function open(edit = false, external = false, secretId = 'secret-previous', overrides: Partial<Account> = {}) {
   api.get.mockImplementation(async (path: string) => path.includes('vault-capabilities')
     ? { vault_provider: external ? 'http' : 'local', supports_inline_secret: !external } : path.includes('/ungrouped-assets?') ? { items: [{ id: 1, name: 'Test host', address: 'test' }], total: 1 } : { items: [] });
   const account = { id: 7, username: 'ops', asset_id: 1, protocol: 'ssh', credential_type: 'password',
-    secret_id: secretId, status: 'active', rotation_policy: 'manual' } as Account;
+    secret_id: secretId, status: 'active', rotation_policy: 'manual', ...overrides } as Account;
   render(<App><I18nProvider><AccountFormDrawer saved={saved} close={vi.fn()} account={edit ? account : null} /></I18nProvider></App>);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   if (!edit) {
@@ -62,6 +62,7 @@ it('keeps credentials on edit and requires a replacement after a type change', a
   await waitFor(() => expect(api.patch).toHaveBeenCalled());
   expect(api.patch.mock.calls[0][1]).not.toHaveProperty('secret_id');
   expect(api.patch.mock.calls[0][1]).not.toHaveProperty('credential_type');
+  expect(api.patch.mock.calls[0][1]).not.toHaveProperty('status');
   expect(confirm).not.toHaveBeenCalled();
   fireEvent.mouseDown(document.querySelector('#credential_type')!);
   await userEvent.click(await screen.findByText('Private key'));
@@ -81,9 +82,31 @@ it('keeps credentials on edit and requires a replacement after a type change', a
   fireEvent.change(document.querySelector('#passphrase')!, { target: { value: ' phrase ' } });
   await submit();
   await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  expect(api.patch.mock.calls[1][2]).toBe('change');
   expect(api.patch.mock.calls[1][1]).toMatchObject({
     credential_type: 'private_key', credential_secret: pem.replaceAll('\r', ''), passphrase: ' phrase '
   });
+});
+
+it('requires a reason to disable an account without replacing credentials', async () => {
+  await open(true);
+  fireEvent.mouseDown(document.querySelector('#status')!);
+  await userEvent.click(await screen.findByText('Disabled'));
+  await submit();
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  expect(api.patch).toHaveBeenCalledWith('/api/v1/accounts/7', expect.objectContaining({ status: 'inactive' }), 'change');
+});
+
+it.each([true, false])('audits switching short-lived tokens from %s but omits unchanged flags', async enabled => {
+  await open(true, false, 'secret-previous', { protocol: 'k8s', use_token_request: enabled, token_ttl_seconds: 900 });
+  await submit();
+  await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+  expect(api.patch.mock.calls[0][1]).not.toHaveProperty('use_token_request');
+  expect(confirm).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('switch'));
+  await submit();
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  expect(api.patch).toHaveBeenLastCalledWith('/api/v1/accounts/7', expect.objectContaining({ use_token_request: !enabled }), 'change');
 });
 
 it('defaults external Vault to references and masks server errors', async () => {

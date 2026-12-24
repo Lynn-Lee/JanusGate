@@ -649,6 +649,28 @@ def test_login_failure_audits_hide_secrets_and_match_responses(
     assert password not in existing.text
 
 
+@pytest.mark.parametrize(("username", "claimed", "expected"), [
+    ("alice", "tenant-b", "tenant-a"),
+    ("missing", "tenant-b", "default"),
+    ("alice", "unknown-tenant", "tenant-a"),
+    ("missing", "unknown-tenant", "default"),
+])
+async def test_failed_login_uses_account_tenant(session_factory, username, claimed, expected):
+    _bind_db(session_factory)
+    _install_redis()
+    await _add_user(session_factory, username="alice", tenant_id="tenant-a", superuser=False)
+    await _add_user(session_factory, username="bob", tenant_id="tenant-b", superuser=False)
+    with TestClient(app) as client:
+        denied = client.post("/api/v1/auth/login", json={
+            "username": username, "password": "wrong-password", "tenant_id": claimed,
+        })
+    assert denied.status_code == 401
+    [event] = await _activity(expected)
+    assert event.event_type == "auth.login.failed"
+    assert event.metadata["claimed_tenant_id"] == claimed
+    assert not await _activity(claimed)
+
+
 @pytest.mark.asyncio
 async def test_login_failure_events_do_not_store_password_or_code(
     monkeypatch: pytest.MonkeyPatch,
@@ -661,7 +683,7 @@ async def test_login_failure_events_do_not_store_password_or_code(
     with TestClient(app) as client:
         denied = client.post(
             "/api/v1/auth/login",
-            json={"tenant_id": "tenant-z", "username": "alice", "password": password},
+            json={"tenant_id": "claimed", "username": "alice", "password": password},
         )
     assert denied.status_code == 401
     failed = [item for item in await _activity("tenant-z") if item.event_type == "auth.login.failed"]
@@ -669,6 +691,7 @@ async def test_login_failure_events_do_not_store_password_or_code(
     dumped = json.dumps(failed[0].metadata)
     assert password not in dumped
     assert failed[0].metadata["attempted_username"] == "alice"
+    assert failed[0].metadata["claimed_tenant_id"] == "claimed"
     assert failed[0].metadata["method"] == "password"
     assert "reason" not in failed[0].metadata
     assert failed[0].actor_id == "anonymous"
