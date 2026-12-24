@@ -114,3 +114,54 @@ async def audit_db(
         audit_service._session_factory = original_write
         audit_service._read_session_factory = original_read
         await engine.dispose()
+
+
+def _guard_aiosqlite_close_after_worker_stop() -> None:
+    """Keep aiosqlite close from waiting forever on a stopped worker thread.
+
+    Test fixtures use file-backed aiosqlite. When a pooled connection is
+    abandoned and later terminated, SQLAlchemy awaits
+    ``aiosqlite.Connection.close()``. That coroutine ends by awaiting the
+    future returned by ``stop()``. If the worker thread has already exited,
+    or exits before it handles this stop sentinel, nobody completes the
+    future. During TestClient portal shutdown the close task is cancelled
+    while awaiting the sqlite close, the cancellation is delivered there,
+    and the ``finally`` then waits on the stop future without being
+    cancellable again, so the portal thread never joins and pytest times out.
+    """
+    import asyncio
+
+    import aiosqlite
+
+    async def close(self: aiosqlite.Connection) -> None:
+        if self._connection is None:
+            return
+        cancelled: asyncio.CancelledError | None = None
+        try:
+            if self._running and self._thread.is_alive():
+                try:
+                    await self._execute(self._conn.close)
+                except asyncio.CancelledError as exc:
+                    cancelled = exc
+                except Exception:
+                    pass
+        finally:
+            self._connection = None
+            if self._thread.is_alive():
+                future = self.stop()
+                if future is not None:
+                    try:
+                        await asyncio.wait_for(future, timeout=2)
+                    except TimeoutError:
+                        pass
+                    except asyncio.CancelledError as exc:
+                        cancelled = cancelled or exc
+            else:
+                self._running = False
+        if cancelled is not None:
+            raise cancelled
+
+    aiosqlite.Connection.close = close  # type: ignore[method-assign]
+
+
+_guard_aiosqlite_close_after_worker_stop()
