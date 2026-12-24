@@ -3,7 +3,9 @@ JanusGate 应用配置 — pydantic-settings，类型安全，fail-closed 默认
 """
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,6 +20,9 @@ from app.core.field_encryption import (
 # 开发/测试环境未显式配置审计链 HMAC 密钥时使用的确定性值（公开常量，非生产密钥）。
 # 生产环境必须显式设置 AUDIT_CHAIN_HMAC_SECRET，不允许回退到本值或无密钥 SHA-256。
 DEVELOPMENT_AUDIT_CHAIN_HMAC_SECRET = "janusgate-dev-audit-chain-hmac-secret-0001"  # nosec B105 - 开发环境确定性常量，非生产凭据
+
+
+_REDIS_STORE: Final = "redis"
 
 
 class Settings(BaseSettings):
@@ -53,6 +58,16 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = 30
 
     # ── Redis ──
+    SERVICE_ROLE: Literal["all", "control_plane", "gateway"] = "all"
+    INSTANCE_ID: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[a-zA-Z0-9_.-]{1,128}$")
+    SESSION_ATTACH_LOCK_STORE: Literal["auto", "memory", "redis"] = "auto"
+    SESSION_ATTACH_LEASE_TTL_SECONDS: int = Field(default=30, gt=0)
+    SESSION_ATTACH_RENEW_INTERVAL_SECONDS: int = Field(default=10, gt=0)
+    INSTANCE_HEARTBEAT_TTL_SECONDS: int = Field(default=30, gt=0)
+    INSTANCE_HEARTBEAT_INTERVAL_SECONDS: int = Field(default=10, gt=0)
+    ZOMBIE_REAPER_INTERVAL_SECONDS: int = Field(default=15, gt=0)
+    ZOMBIE_SESSION_GRACE_SECONDS: int = Field(default=30, ge=0)
+
     REDIS_URL: str = "redis://localhost:6379/0"
     REDIS_MODE: Literal["single", "sentinel", "cluster"] = "single"
     REDIS_SENTINEL_URLS: str = ""
@@ -280,6 +295,30 @@ class Settings(BaseSettings):
         for job_type, value in overrides.items():
             resolved[job_type] = default if value is None else value
         return resolved
+
+    @model_validator(mode="after")
+    def gateway_settings(self) -> "Settings":
+        shared = self.SERVICE_ROLE != "all" or self.SESSION_CONNECTION_TOKEN_STORE == _REDIS_STORE
+        if self.SESSION_ATTACH_LOCK_STORE == "auto":
+            self.SESSION_ATTACH_LOCK_STORE = "redis" if shared else "memory"
+        if shared and self.SESSION_ATTACH_LOCK_STORE == "memory":
+            raise ValueError("Shared sessions cannot use memory attach locks")
+        if self.SESSION_ATTACH_LOCK_STORE == "redis":
+            self.SESSION_CONNECTION_TOKEN_STORE = _REDIS_STORE
+            self.SESSION_OBSERVATION_BROKER = "redis"
+            if self.REDIS_MODE == "single":
+                try:
+                    url = urlsplit(self.REDIS_URL)
+                    valid = url.scheme in {"redis", "rediss"} and bool(url.hostname) and url.port != 0
+                except ValueError:
+                    valid = False
+                if not valid:
+                    raise ValueError("A valid REDIS_URL is required for shared sessions")
+        if self.SESSION_ATTACH_RENEW_INTERVAL_SECONDS >= self.SESSION_ATTACH_LEASE_TTL_SECONDS:
+            raise ValueError("SESSION_ATTACH_RENEW_INTERVAL_SECONDS must be below lease TTL")
+        if self.INSTANCE_HEARTBEAT_INTERVAL_SECONDS >= self.INSTANCE_HEARTBEAT_TTL_SECONDS:
+            raise ValueError("INSTANCE_HEARTBEAT_INTERVAL_SECONDS must be below heartbeat TTL")
+        return self
 
     @model_validator(mode="after")
     def enforce_secrets(self) -> "Settings":

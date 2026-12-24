@@ -1,6 +1,6 @@
 # JanusGate 研发任务书
 
-> 本文是后续任务状态的权威记录。当前基线 `dev` `e5ae6fc7b`（Wave 4 Batch 2A 开发基线）；评估整改切片 A-1~A-5、B-1~B-7、C-1、C-2、C-3、C-4、C-5、C-6、C-7、C-8、C-9、E-1、E-2a、E-2b、E-2c、E-3a、E-3b、E-4a、E-4b、E-4c、E-5a、E-5b、E-5c 与 E-5d 的代码与测试（E-4c 为评估/ADR 文档与门禁）已落地在工作区（均已通过独立审核），**均已提交 dev `f0845171e`**；E-6a（许可事实统一与交付状态看板，纯文档/门禁）的文档与门禁已落地在工作区并通过独立审核（已提交 dev `f0845171e`），E-6b（Apache-2.0 开源口径落地与 #t58 商业授权下线，产品负责人 2026-12-18 书面决策：直接开源、不走商业版/双许可）的代码、测试与文档已落地在工作区（已通过独立审核 PASS，已提交 dev `65135833b`）。见第 3.5 节与第 3.9 节。下文历史切片各自注明对齐的 `dev` 提交。
+> 本文是后续任务状态的权威记录。当前基线 `origin/dev` `2c678d621`（Wave 4 Batch 2B 开发基线）；评估整改切片 A-1~A-5、B-1~B-7、C-1、C-2、C-3、C-4、C-5、C-6、C-7、C-8、C-9、E-1、E-2a、E-2b、E-2c、E-3a、E-3b、E-4a、E-4b、E-4c、E-5a、E-5b、E-5c 与 E-5d 的代码与测试（E-4c 为评估/ADR 文档与门禁）已落地在工作区（均已通过独立审核），**均已提交 dev `f0845171e`**；E-6a（许可事实统一与交付状态看板，纯文档/门禁）的文档与门禁已落地在工作区并通过独立审核（已提交 dev `f0845171e`），E-6b（Apache-2.0 开源口径落地与 #t58 商业授权下线，产品负责人 2026-12-18 书面决策：直接开源、不走商业版/双许可）的代码、测试与文档已落地在工作区（已通过独立审核 PASS，已提交 dev `65135833b`）。见第 3.5 节与第 3.9 节。下文历史切片各自注明对齐的 `dev` 提交。
 > JumpServer 的历史问题清单在 `00-final-evaluation.md`，不在这里重复。
 > 每完成一个功能切片，同一变更里要更新 `docs/site/` 和本文。规则见 `AGENTS.md`。
 >
@@ -28,8 +28,8 @@
 | E2E（Playwright chromium） | 21 条（既有 19 + E-5d 组织切换 2） |
 | 文档站页面 | 35 页（manifest==实际 md，死链 0） |
 | 后端依赖锁定 | uv lock 123 包（`uv lock --check` 通过） |
-| 迁移 | Wave 4 Batch 2A 工作区唯一 head `w4c1a2b3c4d5`，55 versions |
-| OpenAPI | `docs/site/openapi.json` 249 路径 / 337 操作，sha256 `ee0aaf373d533819cd548b261c1625fd90d95595d73f2e49819ea0b00ee2d4df`（两次导出逐字节一致） |
+| 迁移 | Wave 4 Batch 2B 工作区唯一 head `w4d1a2b3c4d5`，56 versions |
+| OpenAPI | `docs/site/openapi.json` 249 路径 / 337 操作，sha256 `f88d815bb8702ef8bbad96a3829c2dc164810b1e553d295a4f996aebb8aeffc9`（两次导出逐字节一致） |
 
 统计口径（可复现命令，在仓库根目录执行）：
 
@@ -42,13 +42,13 @@
 
 ## 2. 阶段状态
 
-Wave 4 Batch 1 已合入 `dev` `e5ae6fc7b`。Batch 2A 在该基线上实现真实目标门禁、双终端模式、原始录像与回放、凭据与授权抽屉、终端对比度和自托管字体。工作区尚未提交、未合入、未部署。PoC 限单副本、SSH、本地和 OIDC 登录。
+Wave 4 Batch 2B 对齐 `origin/dev` `2c678d621`，在 Batch 2A 的双终端模式和录像基础上落地 D3=C 独立连接网关。双控制面、双网关、本机 Redis 7 和 PostgreSQL 16 下，使用 AsyncSSH PTY 回显服务的 ASGI 随机路由测试成功 100/100。新变更未提交、未合入、未部署。首轮 PoC 范围仍按 D5=B。
 
 | 阶段 | 状态 | 代码里已经有的 | 还没有的 |
 |------|------|----------------|----------|
 | Phase 0–3 | 完成 | 评估、FastAPI 基座、JIT、6 页 MVP 与 Go 记录 | — |
 | Phase 4 | 代码已落地 | 多租户、账号轮换（失败 `error_code` 只记白名单枚举或异常类名）、SSH CA、连接器心跳、命令录制、WebHook（`last_error` 只留稳定码或异常类名，对齐 `dev` `07cc2ab07`）、审批 DSL、审计汇总、Vault envelope（含 AWS KMS adapter）、Prometheus、JSON 作业队列 | 真实 AWS CMK / 非 dev Vault 现场联调 |
-| Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、HPA 模板与单副本 `values-ha`、合规导出（含 AWS KMS MAC 签章路径）、压测脚本+证据 `field_acceptance`、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查+upgrade/rollback 演练脚本、文档站（License 商业授权已随 E-6b 下线） | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、准生产发布/破坏性迁移演练；合规云签章现场 CMK |
+| Phase 5 | 脚本和契约已落地 | Redis token 存储、读副本、控制面 HPA、独立连接网关和多副本 `values-ha`、合规导出（含 AWS KMS MAC 签章路径）、压测脚本+证据 `field_acceptance`、SBOM/Cosign/Trivy、Prometheus→Alertmanager wiring、发布检查+upgrade/rollback 演练脚本、文档站（License 商业授权已随 E-6b 下线） | 真实集群多副本/kill-pod、真实压测证据包、Alertmanager 现场通知演练、准生产发布/破坏性迁移演练；合规云签章现场 CMK |
 | Phase 6 | 基础切片已合入；#t70 本刀代码就绪；#t76-B 安全密钥代码已合入；#t78a 审计写入钩子代码已合入；#t78b 活动日志与可吊销登录会话代码已合入；automation worker 消费循环与部署清单部分实现；图形 `failure_reason`、SIEM `siem_delivery_error` 与资产连通性 `error` 已收口（对齐 `dev` `07cc2ab07`）；资产收藏已合入；权限即时性已由 B-3 落地（已提交 dev `f0845171e`，见第 3.5 节） | #t60–#t79 见第 3 节。对外 HTTP `detail`/`message` 与安全密钥审计 `reason` 不再回显异常原文（第 4 节第 38 条）。落库异常原文见第 4 节第 39 条。资产收藏见第 3.4 节、第 4 节第 40 条与第 5 节 | #t70 现场 Windows/MinIO 环境约束（见 `13`）；#t76-B 真实 FIDO2 硬件未验收；生产 automation worker 部分实现（消费循环、在途续约、续约失败停作业、作业级超时、定时 tick、单例锁、DELCONSUMER、默认关闭的 Compose/Helm 已在代码中；去重键保留窗口清理、调度锁运行期续期、DELCONSUMER 原子检查+删除已由 C-8 收口（已提交 dev `f0845171e`）。宽限后仍 pending 才 `os._exit(1)`，Compose `unless-stopped`、Kubernetes `restartPolicy: Always` 重启，重启后等 360 秒最小空闲才取回。容器宽限 60 秒。worker `/metrics` 默认关闭（`WORKER_METRICS_PORT=0`）、显式端口开启（C-8，已提交 dev `f0845171e`，现场抓取未验收）。不要在生产把 `worker.enabled` 设为 true，直到现场验收通过。PR2 已作为 #65 合入。现场未验收，见第 4 节）；#t78b 登录限流代码已合入（实现基线 `dev` `2abc0be2d`，本变更 rebase 到 `dev` `ca7d0fc81`，登录申请与口令登录共用检查点，见第 4 节第 34 条，现场 Redis 与可信代理未验收）；旧 refresh 拉黑与重用检测已由 B-1 落地（已提交 dev `f0845171e`，见第 3.5 节）；登录限流、活动日志、登录会话以外的代理真实 IP 未做；安全密钥作废后的登录会话残留见第 4 节第 30 条；以及第 4 节其余缺口 |
 | 评估整改 C-1（门禁转绿） | 代码与测试已落地（已提交 dev `f0845171e`；复审 PASS） | `mypy app` strict 0 errors（SQLAlchemy 2.0.51 `Select[tuple[T]]` 泛型口径修正 `scoped_select` 与多实体查询）；dev 工具精确 pin（mypy==2.4.0、ruff==0.15.20 等）防漂移；`uv.lock` 刷新含全部直接依赖（defusedxml/boto3/signxml/lxml/pglast 等），`uv lock --check` 通过；CI backend-quality 改 `astral-sh/setup-uv` + `uv lock --check` 门禁 + `uv sync --frozen --extra dev` locked 安装；`uv lock --upgrade-package` 定向升级 10 个漏洞包（cryptography 49→51.0.1、pyjwt 2.13→2.15.1 等）+ `requirements-worker.txt` msgpack/setuptools 升修复版，`pip-audit --skip-editable` 与 `pip-audit -r requirements-worker.txt` 均 exit 0、整树 `bandit -q -r app` exit 0（5 处 B105 误报最小 `# nosec B105`，非回退 A-2/B-4） | 运行时镜像 `Dockerfile` 仍 `pip install .` 不读 lock（镜像侧锁定不在 C-1）；真实远端 CI run 未在本环境联网验证；C-2 真库 PG/Redis 门禁已由 C-2 落地（见下行） |
 | 评估整改 C-2（真库 PG/Redis 门禁） | 代码与测试已落地（已提交 dev `f0845171e`；复审 PASS） | CI backend-quality 增加 `postgres:16-alpine` + `redis:7-alpine` service（digest 与 Compose 钉扎一致，`pg_isready`/`redis-cli ping` 健康检查，端口 5432/6379，凭据 janusgate）；`scripts/check-migrations.sh` 设 `JANUSGATE_PG_MIGRATION_URL` 时对真实 PG16 执行 upgrade head → alembic check → downgrade base，并用 `pg_indexes`/`information_schema` 校验 GIN 表达式索引与 `secret_records.tenant_id`/索引真实建/删（未设变量保持 sqlite 行为）；`backend/alembic/env.py` 补 REGCONFIG 字面量渲染并仅排除手工 GIN 表达式索引「两侧都在」的变更比对（模型侧删除仍可被 check 检出，DB 侧存在由 pg_indexes、模型侧存在由门禁断言校验）；新增 `tests/test_real_services_integration.py` 7 项真实并发/集成用例（含 2 项 P2-1 回归）与 `test_cutoff_second_granularity.py` 9 项截止线整秒单元（B-1 refresh 并发重用只放行一次+吊销令牌族+黑名单 TTL、B-5 2FA 正确码并发只签发一次/错误码不消费、B-3 权限版本并发同事务递增不丢更新+回滚不前进+跨租户空操作、B-7 secret_records 同租户读写轮换撤销+跨租户 SECRET_NOT_FOUND、真实 PG 迁移后关键对象存在）；`JANUSGATE_REQUIRE_REAL_SERVICES=1` 强制开关使 CI 真实执行不可 skip，本地无服务优雅 skip；保留 C-1 锁安装与既有门禁。本机 Docker（PG16/Redis7 临时容器，端口 5433/6380）验证：真库迁移门禁通过、7 项用例 3 连跑全过；复审修复 P2-1 真实产品缺陷（deps.py 截止线整秒对齐，第 48 条）与 P3-1~P3-5 | 真实远端 CI run 未在本环境联网验证；真实环境仅本机 Docker 单节点验证，多副本 Redis/Sentinel/Cluster 与远端部署现场未验收；真库迁移门禁会升级再回滚目标库，须指向专用测试库 |
@@ -96,7 +96,7 @@ Phase 3 当时的闭环是登录、资产、JIT、会话、撤销、审计。后
 
 | 任务 | 状态 | 代码 | 未做 |
 |------|------|------|------|
-| #t53 高可用 | 部分实现 | Redis 票据、读副本和 HPA 配置验证保留。`values-ha.yaml` 与默认部署均为 `replicaCount: 1`，关闭自动扩缩 | 独立连接网关及多副本主链路、kill-pod 连续性验收 |
+| #t53 高可用 | 部分实现 | W4-08 的独立网关、Redis 票据和租约、数据库归属、启动及定时回收、双副本配置与回归测试 | 真实集群删 Pod、跨节点录像与端到端业务连续性验收 |
 | #t54 合规报表 | 代码已合入，现场未验收 | SOC2 JSON 导出、本地/external HMAC（**不算**云签章）、**AWS KMS GenerateMac/VerifyMac**、内存或 HTTPS WORM（含真实 TLS 往返测试） | 真实 AWS HMAC CMK 现场签章/篡改验签；外部 WORM 目标环境 HTTPS |
 | #t55 容量 | 代码已合入，现场未验收 | 真实压测脚本 `scripts/phase5-core-api-load-test.sh`；证据模板+`field_acceptance`；fill helper `scripts/phase5-load-test-fill-evidence.sh`；证据校验 `scripts/phase5-load-test-evidence-smoke.sh`；`scripts/phase5-capacity-model-smoke.sh` | **现场 blocker**：无 `JANUSGATE_LOAD_TEST_BASE_URL`/bearer 时无法产出真实证据包（Studio 仅合约锁；模板数字≠现场验收） |
 | #t56 供应链与告警规则 | 代码已合入，现场未验收 | Trivy、SPDX SBOM、Cosign；Prometheus 规则 `phase5-runtime-alerts.yaml`；Prometheus→Alertmanager wiring（`phase5-prometheus.yaml` + `phase5-alertmanager.yaml`）；`runtime-alert-evidence.json` 含脱敏 controlled-fire 记录契约；`phase5-runtime-monitoring-smoke` | **现场 blocker**：目标 Prometheus/Alertmanager 上的真实 firable→通知送达演练未执行 |
@@ -256,9 +256,9 @@ Wave 3 基于 `dev` `3c0d75d7d26ad35efc6f602fc952a524ba6f8db3`，PR #84 已合�
 | UI-W3 组织与 SSH CA | 部分实现 | `TenancyPage.tsx`、`SshCaPage.tsx` 和 `api/ssh_certificates.py`。组织、团队和项目创建与详情，CA 创建停用、签发、分页筛选和撤销 | 组织、团队、项目编辑删除涉及权限绑定、用户激活组织和资源归属，暂不提供。真实 CA 签发未验收 |
 | UI-W3 状态与 G-01 至 G-08 | 工作区落地 | `StatusPage.tsx`、`ui/Overlay.tsx`、`scripts/check-ui-guardrails.mjs`、`i18n/parity.test.ts`、`e2e/wave3-guardrails.spec.ts`。404、403、数据态、抽屉动画、主题、双语与响应式检查接入现有 CI，预览端口 8417。`Topbar.tsx` 在无当前菜单时省略末级面包屑 | Chromium 使用接口夹具。未扩大护栏脚本检测范围。屏幕阅读器、真实生产部署和本轮修复的独立复审未验收 |
 
-### 3.14 Wave 4 Batch 1 与 Batch 2A（2026-12-23）
+### 3.14 Wave 4 Batch 1、2A 与 2B（2026-12-24）
 
-Batch 2A 对齐 `dev` `e5ae6fc7b`，下表包含 Batch 1 已合入内容及本批工作区代码和测试。
+Batch 2A 对齐 `dev` `e5ae6fc7b`。Batch 2B 对齐 `origin/dev` `2c678d621`。
 
 | 任务 | 状态 | 代码和测试 | 尚未验收或后续范围 |
 | --- | --- | --- | --- |
@@ -268,11 +268,12 @@ Batch 2A 对齐 `dev` `e5ae6fc7b`，下表包含 Batch 1 已合入内容及本�
 | W4-04 凭据录入 | 前后端已落地，功能域部分实现 | G-W4-01/02 账号 POST/PATCH 支持 `credential_source`、`credential_secret`、私钥导入口令及原字段，凭据类型可更新。`vault-capabilities` 使用账号读取权限。Vault 写入，响应和审计脱敏。账号抽屉支持直接录入、引用和编辑保留，变更类型校验新凭据 | 外部 Vault 现场验收 |
 | W4-05 交互终端 | 代码与本地验收已落地 | G-W4-05，SSH/K8s 双向字节与策略按行受控，`terminal.py`、`useTerminalSocket.ts`、会话与票据模式。OpenSSH F2-01 至 08 通过，G-09、深色舞台和自托管字体已接入 | 真实 Kubernetes 集群和 Windows 字体现场验收 |
 | W4-06 终端录像 | 代码与本地验收已落地 | `w4c1a2b3c4d5`、`services/terminal_recording.py`、`session_recordings.py`、`replay/player.ts`。asciicast v2、尺寸与全屏重放、输出及命令 SHA-256 入链、失败断开。复用本地卷与 S3 适配器 | 外部对象存储现场验收、大文件分段读取 |
-| W4-07 图形录像 | 部分实现 | `GRAPHICAL_RECORDING_ROOT` 生产路径校验、Compose 命名卷、Helm PVC、单副本配置与回放测试 | 真实集群重建和目标机回放验收 |
+| W4-07 图形录像 | 部分实现 | `GRAPHICAL_RECORDING_ROOT` 生产路径校验、Compose 命名卷、Helm PVC、共享卷配置与回放测试 | 真实集群重建和目标机回放验收 |
+| W4-08 独立连接网关 | 代码和本机验收已落地，工作区未提交 | [ADR 15](15-standalone-connection-gateway-ha-adr.md)、`w4d1a2b3c4d5`、`main.py`、`services/gateway_coordination.py`、`session_lease.py`、`gateway_terminal.py`、Helm 与 Compose。S2 覆盖跨副本收发、4409 互斥、续租、TTL、重连、孤儿回收和审计链 | Kubernetes 实删网关 Pod、共享存储与真实目标联调。W6-01 仅预留原生 SSH 接入边界 |
 
-PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，工作区未合入）沿用上表状态和现场验收范围。W4-03 的 `ConnectDrawer` 区分最后一次与即将到期，单列耗尽和过期提示，双语明暗主题测试覆盖徽章对比度和等宽数字。W4-04 的 `LocalFileButton` 隐藏原生控件，`CredentialFields` 统一脱敏摘要。W4-05 的移动终端顶栏保留协议全称。W4-06 的 `terminal.py` 在失败关闭时记录异常类名，W4-06/07 共用的 `graphical/recording.py` 收紧本地目录和文件权限至 `0700` 和 `0600`。
+PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿用上表状态和现场验收范围。W4-03 的 `ConnectDrawer` 区分最后一次与即将到期，单列耗尽和过期提示，双语明暗主题测试覆盖徽章对比度和等宽数字。W4-04 的 `LocalFileButton` 隐藏原生控件，`CredentialFields` 统一脱敏摘要。W4-05 的移动终端顶栏保留协议全称。W4-06 的 `terminal.py` 在失败关闭时记录异常类名，W4-06/07 共用的 `graphical/recording.py` 收紧本地目录和文件权限至 `0700` 和 `0600`。
 
-本批不含 W4-08。D5=B 的 PoC 范围不包含多副本 HA。
+首轮 PoC（D5=B）范围不含多副本现场验收。
 
 ## 4. 还没做的工作
 
@@ -416,6 +417,8 @@ Batch 2A 仍需在目标 Kubernetes、外部 Vault 与真实 S3 环境验证。O
 
 Wave 4 Batch 2A 已用本机标准 OpenSSH 和 Keycloak 验证建连、终端录制与签名登录。真实 Kubernetes、外部 Vault、S3 及图形录像持久化仍待现场验收，相关功能域保持部分实现。
 
+Batch 2B 增加可独立扩容的控制面和网关。S2 使用本机 AsyncSSH PTY 回显服务。另在隔离容器内启动一个控制面、两个独立 Uvicorn 网关进程，使用测试身份和预置会话，经 HTTP 换票和 WebSocket 建连后对其中一个网关发出 SIGKILL。租约 TTL、实例 TTL 和宽限均设为 4 秒，扫描间隔 1 秒。两次演练分别在 4.64 秒、4.35 秒后确认孤儿会话关闭，各有一条回收事件且验链通过，另一条 PTY 持续可用。还验证了跨进程 4409 互斥、Redis Pub/Sub 观察和管理员终止 4410。时间仅适用于本次缩短参数的演练。真实集群仍待验证，会话域保持部分实现。
+
 Wave 2B 在 Wave 2A 基础上增加浏览器命令通道、会话监控与回放、审批、合规报表和授权向导。原有命令级回放仍兼容，图形旁观与现场联调未完成，19 个功能域继续保持部分实现。
 
 Wave 3 补充个人安全、通知管理、端点路由、作业输出、SSH CA 操作和多租户创建。租户编辑删除与现场联调尚未完成，19 个功能域继续保持部分实现。
@@ -432,7 +435,7 @@ UI Wave 1（PR #80 已合入 `dev`，`a1b7a6b54`）补充身份认证、RBAC、�
 | 资产授权 | 节点继承和 AssetPermission；用户组主体；停用/移出立刻失效 | — |
 | ACL | 命令、脱敏、三类 overlay（含登录/资产登录 review）、命令复核。命令过滤加固（B-4，已提交 dev `f0845171e`，S-03 部分收口）：规范化（NFKC/零宽字符/续接/ANSI-C 引用/引号转义/路径前缀/赋值前缀）逐段判定（; 换行 && \|\| \| & 子 shell $() 反引号 花括号组 sh -c eval 剥壳），高危类别无 ACL 命中默认拒绝（`COMMAND_HIGH_RISK_DEFAULT_DENY`），空/畸形/超长/超复杂度 fail-closed，显式 accept ACL 与审批 grant 是白名单出口；SQL 仅显式协议走 SQL 拆分分支（注释/dollar-quoting/转义引号豁免，无首词启发式）；SSH/K8s 按行受控和 SQL 执行前生效，原始 PTY 只做旁路审计；定位为纵深防御而非强安全边界（见第 3.5 节与第 4 节第 42 条） | 默认最小密码长度 8；命令过滤不穷尽交互式 shell 绕过（别名/脚本/编码/动态执行/同形 Unicode），真正管控依赖资产授权、最小权限、会话录制审计与审批 |
 | 账号 | Vault 口令及私钥录入 API 与抽屉、八类作业、网关校验、备份和恢复；轮换与账号作业失败 `error_code` 只落白名单枚举或异常类名；AWS KMS CMK adapter 已合入。secret 租户隔离（B-7，已提交 dev `f0845171e`）：`secret_records.tenant_id`（迁移 `b7v1a2b3c4d5`，存量按拥有者回填），创建/读取/解包/轮换/撤销强制同租户，跨租户按 `SECRET_NOT_FOUND`、缺租户 fail-closed，会话/作业/备份恢复/SSH CA 均传入所属租户（见第 3.5 节与第 4 节第 45 条） | 更广风险类型、真实 AWS CMK 现场证据；外部 Vault HTTP 路径租户隔离由部署侧承担、真实 PG 多租户并发现场未验收（B-7；C-2 已补单节点真实 PG 租户隔离 CI 用例，多副本现场仍未验收）；账号备份封存与本地 KMS fallback 仍由 `SECRET_KEY` 派生（C-4 未纳入，第 4 节第 50 条） |
-| 会话 | SSH、K8s 双模式终端、数据库（PG SCRAM + MySQL caching_sha2 + SQL Server TDS + Oracle TNS 子集）、建连成功后计次、图形租约（`failure_reason` 只留白名单码或异常类名，对齐 `dev` `07cc2ab07`）、控制台内重放、共享、端点路由 | 真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪）；真 SQL Server / 真 Oracle 现场证据另补 |
+| 会话 | 独立连接网关、租约与故障回收、SSH、K8s 双模式终端、数据库（PG SCRAM + MySQL caching_sha2 + SQL Server TDS + Oracle TNS 子集）、建连成功后计次、图形租约（`failure_reason` 只留白名单码或异常类名，对齐 `dev` `07cc2ab07`）、控制台内重放、共享、端点路由 | 多副本集群与故障现场验收、真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪）；真 SQL Server / 真 Oracle 现场证据另补 |
 | 录制 | 原始终端输出与尺寸帧、录像与命令摘要入链、命令时间线、本地图形录像默认挂载命名卷或 PVC（`failure_reason` 只留白名单码或异常类名，对齐 `dev` `07cc2ab07`）、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 客户现场录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理（SCRAM + caching_sha2 + SQL Server + Oracle）、guacd。信任模型接入（C-6，已提交 dev `f0845171e`）：enrollment token 持久化（`connector_enrollment_tokens`/`c6v1a2b3c4d5`，只存摘要、一次性原子消费），管理端签发 + 连接器凭 token 注册（`POST /connectors/enrollment-tokens`、`POST /connectors/enroll`），免 token 直建路径移除，mTLS 指纹与 attestation nonce/digest 绑定强制，SDK 签发/注册/心跳/轮换（见第 3.5 节与第 4 节第 51 条） | 真集群 PTY 现场证据；协议目录种子 ≠ 已接线通道（DB2/MongoDB 等未接线；UI 灰显「尚未支持」）；attestation 为注册期绑定非硬件远程证明、传输层 mTLS 终止由部署承担、会话 connection token 签发路径未改造、过期 token 清理未做（C-6，第 4 节第 51 条） |
 | 工单 | JIT 按策略限制有效期内成功建连次数、资产授权多级、命令复核、登录申请、资产登录复核 | ITSM、现场联调 |

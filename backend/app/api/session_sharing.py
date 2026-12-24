@@ -369,7 +369,10 @@ async def leave_shared_session(
     return _join_response(join)
 
 
-@router.websocket("/joins/{join_id}/ws", dependencies=[Depends(require_ws_origin)])
+ws_router = APIRouter(prefix="/session-sharing")
+
+
+@ws_router.websocket("/joins/{join_id}/ws", dependencies=[Depends(require_ws_origin)])
 async def observe_shared_session(
     websocket: WebSocket,
     join_id: str,
@@ -426,7 +429,8 @@ async def observe_shared_session(
     )
     await db.close()
     await websocket.accept()
-    subscription = await session_observation_broker.subscribe(join.session_id)
+    broker = getattr(websocket.app.state, "observation_broker", session_observation_broker)
+    subscription = await broker.subscribe(join.session_id)
     try:
         await websocket.send_json(
             {"type": "session.observation.ready", "session_id": join.session_id, "join_id": join.id}

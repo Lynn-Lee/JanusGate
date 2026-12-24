@@ -1,0 +1,42 @@
+# docker compose -f docker-compose.yml -f docker-compose.ha.yml up --build
+services:
+  backend:
+    ports: !reset []
+    deploy:
+      replicas: 2
+    environment: &shared
+      SERVICE_ROLE: control_plane
+      SESSION_CONNECTION_TOKEN_STORE: redis
+      SESSION_ATTACH_LOCK_STORE: redis
+      SESSION_OBSERVATION_BROKER: redis
+      BREAK_GLASS_TOKEN_STORE: redis
+
+  connection-gateway:
+    extends:
+      file: docker-compose.yml
+      service: backend
+    ports: !reset []
+    deploy:
+      replicas: 2
+    environment:
+      <<: *shared
+      SERVICE_ROLE: gateway
+
+  proxy:
+    image: ${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}/nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    depends_on:
+      backend:
+        condition: service_healthy
+      connection-gateway:
+        condition: service_healthy
+    volumes:
+      - ./deploy/nginx-gateway.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "${JANUSGATE_BIND_ADDRESS:-127.0.0.1}:8000:8000"
+
+  frontend:
+    environment:
+      BACKEND_HOST: proxy
+    depends_on:
+      proxy:
+        condition: service_started

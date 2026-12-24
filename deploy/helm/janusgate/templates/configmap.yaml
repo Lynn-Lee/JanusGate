@@ -26,6 +26,7 @@ data:
   REDIS_SENTINEL_MASTER_NAME: {{ .Values.config.redisSentinelMasterName | quote }}
   REDIS_CLUSTER_URLS: {{ .Values.config.redisClusterUrls | quote }}
   REDIS_SOCKET_TIMEOUT_SECONDS: {{ .Values.config.redisSocketTimeoutSeconds | quote }}
+  SESSION_ATTACH_LOCK_STORE: {{ .Values.config.sessionAttachLockStore | quote }}
   SESSION_CONNECTION_TOKEN_STORE: {{ .Values.config.sessionConnectionTokenStore | quote }}
   SESSION_CONNECTION_TOKEN_REDIS_KEY_PREFIX: {{ .Values.config.sessionConnectionTokenRedisKeyPrefix | quote }}
   CORS_ORIGINS: {{ .Values.config.corsOrigins | quote }}

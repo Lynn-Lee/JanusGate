@@ -40,6 +40,11 @@ class SessionModel(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    owner_instance_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    attach_id: Mapped[str | None] = mapped_column(String(32))
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    close_reason: Mapped[str | None] = mapped_column(String(64))
+    gateway_context: Mapped[dict[str, str] | None] = mapped_column(JSON)
     failure_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     audit_event_ids: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)
 

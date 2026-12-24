@@ -114,6 +114,8 @@ async def audit_db(
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
+    original_reaper_factory = app.state.gateway.reaper.factory
+    app.state.gateway.reaper.factory = factory
     original_write = audit_service._session_factory
     original_read = audit_service._read_session_factory
     audit_service._session_factory = factory
@@ -121,6 +123,7 @@ async def audit_db(
     try:
         yield factory
     finally:
+        app.state.gateway.reaper.factory = original_reaper_factory
         audit_service._session_factory = original_write
         audit_service._read_session_factory = original_read
         await engine.dispose()

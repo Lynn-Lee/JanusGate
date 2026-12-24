@@ -87,6 +87,7 @@ class SessionGatewayServiceCore:
         container: str = "",
         k8s_stream_mode: str = "pty",
         organization_id: str = "",
+        defer_terminal: bool = False,
     ) -> SessionRecord:
         now = self.now()
         session = SessionRecord(
@@ -198,6 +199,17 @@ class SessionGatewayServiceCore:
 
             self._transition(session, SessionStatus.CONNECTING)
             await self._publish("session.connecting", session)
+            if defer_terminal and protocol in {"ssh", "k8s", "kubernetes"}:
+                # The gateway opens the channel before atomically activating and charging JIT.
+                session.gateway_context = {
+                    "pod": pod, "container": container, "k8s_stream_mode": k8s_stream_mode,
+                    "asset_login_grant_id": asset_login_grant_id,
+                }
+                session.connector_session_id = f"gateway-{session.id}"
+                session.connection_url = f"gateway://{session.id}"
+                self._transition(session, SessionStatus.ISSUED)
+                await self.session_store.save(session)
+                return session
             dispatch_result = await self.connector_scheduler.dispatch(
                 ConnectorDispatchRequest(
                     session_id=session.id,
@@ -274,6 +286,7 @@ class SessionGatewayServiceCore:
         revoked_session_ids: list[str] = []
         for session in sessions:
             if session.status not in {
+                SessionStatus.ISSUED,
                 SessionStatus.AUTHORIZED,
                 SessionStatus.CONNECTING,
                 SessionStatus.ACTIVE,

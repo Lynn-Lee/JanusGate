@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, cast
 from uuid import uuid4
 
 from fastapi import (
@@ -22,6 +22,7 @@ from fastapi import (
 )
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import HTTPConnection
 
 from app.api.audits.service import audit_service
 from app.api.sessions.access import load_session, scoped_organization, visible
@@ -80,6 +81,7 @@ from app.models.session_recording import SessionRecording
 from app.policy.decision import PolicyDecisionService
 from app.rbac.permissions import has_permission, require_permission_or_403
 from app.services.endpoint_router import SqlAlchemyEndpointRouter
+from app.services.gateway_coordination import AttachmentConflictError
 from app.services.safe_exception import log_redacted_exception
 from app.services.session_public_error import SESSION_LOG_ALLOWLIST, session_public_error
 from app.workflows.audit import WorkflowAuditSink
@@ -277,12 +279,17 @@ def get_graphical_recording_coordinator() -> GraphicalRecordingCoordinator:
     return _graphical_recording_coordinator
 
 
+def app_service(request: HTTPConnection) -> SessionGatewayService:
+    return cast(SessionGatewayService, request.app.state.session_service)
+
+
 async def get_session_gateway_service(
     db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_user),
+    base: Annotated[SessionGatewayService, Depends(app_service)] = _session_gateway_service,
 ) -> SessionGatewayService:
     return _build_session_gateway_service(
-        db, policy_client=await _tenant_policy_client(db, user)
+        db, policy_client=await _tenant_policy_client(db, user), base=base
     )
 
 
@@ -296,13 +303,14 @@ def _build_session_gateway_service(
     db: AsyncSession,
     *,
     policy_client: PolicyDecisionServiceClient | None = None,
+    base: SessionGatewayService = _session_gateway_service,
 ) -> SessionGatewayService:
     from app.api.workflows.service import SQLAlchemyWorkflowStore, WorkflowService
 
     workflow_service = WorkflowService(
         store=SQLAlchemyWorkflowStore(db),
         audit_sink=_workflow_audit_sink,
-        session_revoker=_session_gateway_service,
+        session_revoker=base,
     )
 
     async def _peek_allow(*, tenant_id: str, subject_id: str, asset_id: str) -> str:
@@ -313,13 +321,13 @@ def _build_session_gateway_service(
 
     service = SessionGatewayService(
         policy_client=policy_client or _fail_closed_policy_client,
-        token_store=_session_gateway_service.token_store,
-        connector_scheduler=_session_gateway_service.connector_scheduler,
-        session_store=_session_gateway_service.session_store,
+        token_store=base.token_store,
+        connector_scheduler=base.connector_scheduler,
+        session_store=base.session_store,
         audit_sink=_workflow_audit_sink,
         jit_grant_client=workflow_service,
-        now=_session_gateway_service.now,
-        session_id_factory=_session_gateway_service.session_id_factory,
+        now=base.now,
+        session_id_factory=base.session_id_factory,
         endpoint_router=_endpoint_router,
     )
     service.asset_login_allow_checker = _peek_allow
@@ -431,7 +439,10 @@ async def issue_graphical_token(
     )
 
 
-@router.websocket("/graphical/{lease_id}/ws", dependencies=[Depends(require_ws_origin)])
+ws_router = APIRouter(prefix="/sessions")
+
+
+@ws_router.websocket("/graphical/{lease_id}/ws", dependencies=[Depends(require_ws_origin)])
 async def graphical_websocket(
     websocket: WebSocket,
     lease_id: str,
@@ -450,8 +461,14 @@ async def graphical_websocket(
     recording_handle = None
     recording_finished = False
     recording_error = False
+    stack = AsyncExitStack()
+    renewal = None
     try:
         lease = await lease_service.claim_gateway_ticket(lease_id, ticket)
+        if getattr(lease_service, "session_factory", None) and isinstance(websocket, WebSocket):
+            _, renewal = await stack.enter_async_context(
+                websocket.app.state.gateway.attach(lease.session_id, lease_service.session_factory)
+            )
         request = ConnectorDispatchRequest(
             session_id=lease.session_id,
             connector_id="graphical-gateway",
@@ -518,7 +535,12 @@ async def graphical_websocket(
         )
         try:
             while True:
-                done, _ = await asyncio.wait({stream}, timeout=1)
+                done, _ = await asyncio.wait(
+                    {stream, renewal} if renewal else {stream}, timeout=1,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if renewal in done:
+                    raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID")
                 if done:
                     await stream
                     break
@@ -558,6 +580,9 @@ async def graphical_websocket(
             )
             await _sync_graphical_terminal(lease_service, lease, status="failed")
     except Exception as exc:
+        if isinstance(exc, AttachmentConflictError):
+            await websocket.close(code=4409)
+            return
         if isinstance(exc, GraphicalLeaseError) and lease is None:
             await websocket.close(code=4401)
             return
@@ -596,6 +621,8 @@ async def graphical_websocket(
                 with suppress(Exception):
                     await websocket.send_text(GRAPHICAL_CONNECT_DENIED_COPY)
             await websocket.close(code=1011)
+    finally:
+        await stack.aclose()
 
 
 async def _sync_graphical_terminal(
@@ -686,6 +713,7 @@ async def create_session(
             pod=data.pod,
             container=data.container,
             k8s_stream_mode=data.k8s_stream_mode,
+            defer_terminal=request.app.state.gateway.config.SESSION_ATTACH_LOCK_STORE == "redis",
             organization_id=str(user.get("organization_id") or ""),
         )
     except PermissionError as exc:

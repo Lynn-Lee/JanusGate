@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.sessions.access import ISSUES, OPEN, READ, TERMINATE, load_session, visible
-from app.api.sessions.routes import get_session_revoker
+from app.api.sessions.routes import app_service
 from app.api.sessions.service import SessionGatewayService, _session_to_record
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_login_user, current_user
@@ -43,6 +43,9 @@ class Summary(BaseModel):
     created_at: datetime
     updated_at: datetime
     closed_at: datetime | None
+    owner_instance_id: str | None = None
+    last_heartbeat_at: datetime | None = None
+    close_reason: str | None = None
     recording_ids: list[int] = Field(default_factory=list)
 
 
@@ -74,7 +77,7 @@ def summary(s: Session, username: str | None, name: str | None, address: str | N
     result.subject_username = username or ""
     result.asset_name = name or ""
     result.asset_address = address or ""
-    for field in ("created_at", "updated_at", "closed_at"):
+    for field in ("created_at", "updated_at", "closed_at", "last_heartbeat_at"):
         dt = getattr(result, field)
         if dt and dt.tzinfo is None:
             setattr(result, field, dt.replace(tzinfo=UTC))
@@ -235,7 +238,7 @@ async def terminate_session(
     data: Terminate,
     user: dict[str, Any] = Depends(current_login_user),
     db: AsyncSession = Depends(get_db),
-    service: SessionGatewayService = Depends(get_session_revoker),
+    service: SessionGatewayService = Depends(app_service),
 ) -> Summary:
     require_any_permission_or_403(user, *TERMINATE)
     s = await load_session(db, user, session_id, lock=True)
@@ -243,7 +246,7 @@ async def terminate_session(
         raise HTTPException(409, "SESSION_ALREADY_CLOSED")
     now = datetime.now(UTC)
     s.status = "closed"
-    s.failure_reason = "ADMIN_TERMINATED"
+    s.close_reason = s.failure_reason = "ADMIN_TERMINATED"
     s.closed_at = s.updated_at = now
     await db.execute(
         update(Lease)

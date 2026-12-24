@@ -323,7 +323,12 @@ assert_render "existing-secret" "$values_existing" --no-secret \
   KMS_HTTP_ADDR '"https://kms.example.test"' \
   KMS_KEY_ID '"key-sample"'
 
-if helm template janusgate deploy/helm/janusgate >"$rendered" 2>"$failure_log"; then
+# With neither inline key, the required Secret is supplied out of band.
+helm template janusgate deploy/helm/janusgate >"$rendered"
+grep -q 'name: janusgate-secret' "$rendered"
+if grep -q '^kind: Secret$' "$rendered"; then exit 1; fi
+
+if helm template janusgate deploy/helm/janusgate --set secret.databaseUrl="$database_url" >"$rendered" 2>"$failure_log"; then
   printf 'expected fail-closed render when secret.secretKey is missing\n' >&2
   exit 1
 fi

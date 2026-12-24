@@ -98,7 +98,7 @@ Phase 4 #t52 已启动 Automation Worker 队列、消费循环与调度 API 基�
 
 ## Phase 5 高可用与水平扩展
 
-当前连接服务仅支持单副本（`replicaCount: 1`，关闭 HPA）。以下为基础设施配置和测试能力。独立连接网关将在后续波次提供多副本 HA。升级时请按[安装手册](docs/site/install.md)准备录像持久卷。
+[ADR 15](docs/architecture/15-standalone-connection-gateway-ha-adr.md) 采用独立连接网关。默认 `all` 保留本地开发入口。Helm `values-ha.yaml` 和 Compose `docker-compose.ha.yml` 提供双控制面、双网关和共享 Redis，首次 WebSocket 无需粘性。按[安装手册](docs/site/install.md)配置分流和共享录像，故障时需重新连接。
 
 Phase 5 #t53 已启动无状态 Core 的前置切片：Session connection token store 现在可通过 `SESSION_CONNECTION_TOKEN_STORE=redis` 切换到 Redis-backed 单次消费存储，使用 `REDIS_URL` 与 `SESSION_CONNECTION_TOKEN_REDIS_KEY_PREFIX` 装配。Redis 模式只保存 token digest key 和 JSON 元数据，签发时使用 TTL，消费时通过 Redis `GETDEL` 原子删除，避免多副本下 token 签发和消费必须落在同一后端进程。默认仍为 `memory`，本地开发和单副本部署无需额外 Redis 配置。后端 Redis client 已支持 `REDIS_MODE=single|sentinel|cluster`，可通过 `REDIS_SENTINEL_URLS` / `REDIS_SENTINEL_MASTER_NAME` 或 `REDIS_CLUSTER_URLS` 装配 Sentinel/Cluster。Helm chart 已提供可选 HPA 模板；启用 `autoscaling.enabled=true` 时必须同时设置 `config.sessionConnectionTokenStore=redis`，否则模板渲染 fail-closed。数据库读副本 foundation 已提供可选 `DATABASE_READ_REPLICA_URL`，默认空值时读 session factory 复用写库 engine；资产列表、资产详情、平台列表、账号列表、账号轮换列表、会话列表、会话录制命令时间线、命令检索、Tenancy Organization/Team/Project 列表、WebHook endpoint 列表、通知规则列表、通知投递列表、Connector 列表、SSH CA 列表、SSH CA trust bundle、SSH certificate 列表、Automation job run 列表、approval policy 列表、认证态用户详情 `/api/v1/auth/me`、Workflow request 列表/详情以及 active JIT grant 列表 GET 路由已接入 read session dependency；audit events/summary/compliance GET 已随 Phase 6 #t61 改为数据库读取，但 `AuditService` **自管读写会话**（写走主库、读走只读副本），因此不挂请求级 DB 依赖，在数据库路由清单测试中归类为「自管会话」而非早期的「DB-free 例外」；Helm 通过 Secret 注入该连接串。
 

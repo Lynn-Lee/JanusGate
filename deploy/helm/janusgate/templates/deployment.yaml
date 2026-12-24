@@ -3,6 +3,9 @@
 {{- fail "replicaCount > 1 requires config.sessionConnectionTokenStore=redis" }}
 {{- end }}
 {{- end }}
+{{- if and (or .Values.connectionGateway.enabled .Values.autoscaling.enabled (gt (int .Values.replicaCount) 1)) (eq .Values.config.sessionAttachLockStore "memory") }}
+{{- fail "multi-replica deployments require Redis attach leases" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,59 +35,71 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
-      serviceAccountName: {{ include "janusgate.serviceAccountName" . }}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      containers:
-        - name: backend
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
-          ports:
-            - name: http
-              containerPort: {{ .Values.container.port }}
-              protocol: TCP
-          envFrom:
-            - configMapRef:
-                name: {{ include "janusgate.fullname" . }}-config
-            - secretRef:
-                name: {{ include "janusgate.secretName" . }}
-          livenessProbe:
-            {{- toYaml .Values.livenessProbe | nindent 12 }}
-          readinessProbe:
-            {{- toYaml .Values.readinessProbe | nindent 12 }}
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          volumeMounts:
-            - name: recordings
-              mountPath: {{ .Values.config.graphicalRecordingRoot | quote }}
-            - name: tmp
-              mountPath: /tmp
-      volumes:
-        - name: recordings
-          {{- if eq .Values.config.graphicalRecordingStore "local" }}
-          persistentVolumeClaim:
-            claimName: {{ default (printf "%s-recordings" (include "janusgate.fullname" .)) .Values.recordings.existingClaim | quote }}
-          {{- else }}
-          # S3 uploads need a writable staging directory on the read-only container.
-          emptyDir: {}
-          {{- end }}
-        - name: tmp
-          emptyDir: {}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- $role := ternary "control_plane" "all" .Values.connectionGateway.enabled }}
+      {{- include "janusgate.podSpec" (dict "root" . "role" $role "container" "backend") | nindent 6 }}
+
+{{- define "janusgate.podSpec" -}}
+{{- $role := .role -}}
+{{- $container := .container -}}
+{{- with .root -}}
+serviceAccountName: {{ include "janusgate.serviceAccountName" . }}
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+securityContext:
+  {{- toYaml .Values.podSecurityContext | nindent 2 }}
+containers:
+  - name: {{ $container }}
+    image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    securityContext:
+      {{- toYaml .Values.securityContext | nindent 6 }}
+    ports:
+      - name: http
+        containerPort: {{ .Values.container.port }}
+        protocol: TCP
+    env:
+      - name: SERVICE_ROLE
+        value: {{ $role | quote }}
+    envFrom:
+      - configMapRef:
+          name: {{ include "janusgate.fullname" . }}-config
+      - secretRef:
+          name: {{ include "janusgate.secretName" . }}
+    livenessProbe:
+      {{- toYaml .Values.livenessProbe | nindent 6 }}
+    readinessProbe:
+      {{- toYaml .Values.readinessProbe | nindent 6 }}
+    resources:
+      {{- toYaml .Values.resources | nindent 6 }}
+    volumeMounts:
+      - name: recordings
+        mountPath: {{ .Values.config.graphicalRecordingRoot | quote }}
+      - name: tmp
+        mountPath: /tmp
+volumes:
+  - name: recordings
+    {{- if eq .Values.config.graphicalRecordingStore "local" }}
+    persistentVolumeClaim:
+      claimName: {{ default (printf "%s-recordings" (include "janusgate.fullname" .)) .Values.recordings.existingClaim | quote }}
+    {{- else }}
+    # S3 uploads need a writable staging directory on the read-only container.
+    emptyDir: {}
+    {{- end }}
+  - name: tmp
+    emptyDir: {}
+{{- with .Values.nodeSelector }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.affinity }}
+affinity:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.tolerations }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -85,25 +85,30 @@ helm upgrade --install "$release" deploy/helm/janusgate \
   -f deploy/helm/janusgate/values.yaml \
   -f deploy/helm/janusgate/values-ha.yaml \
   --values "$values_file" \
+  --set-string fullnameOverride="$release" \
   --set replicaCount=2 \
   --wait \
   --timeout "$timeout"
 
 deployment="$release"
-service="$release"
+gateway="${release:0:44}"
+gateway="${gateway%-}-connection-gateway"
+service="$gateway"
+gateway_selector="app.kubernetes.io/instance=$release,app.kubernetes.io/name=$gateway"
 
+kubectl rollout status deployment/"$gateway" -n "$namespace" --timeout "$timeout"
 kubectl rollout status deployment/"$deployment" -n "$namespace" --timeout "$timeout"
 kubectl wait --for=condition=ready pod \
   -n "$namespace" \
-  -l "app.kubernetes.io/instance=$release" \
+  -l "$gateway_selector" \
   --timeout "$timeout"
 
 pod_names="$(kubectl get pods -n "$namespace" \
-  -l "app.kubernetes.io/instance=$release" \
+  -l "$gateway_selector" \
   -o jsonpath='{.items[*].metadata.name}')"
 ready_pod_count="$(printf '%s\n' "$pod_names" | wc -w | tr -d ' ')"
 if [ "$ready_pod_count" -lt 2 ]; then
-  printf 'expected at least 2 JanusGate pods, got %s\n' "$ready_pod_count" >&2
+  printf 'expected at least 2 connection gateway pods, got %s\n' "$ready_pod_count" >&2
   exit 1
 fi
 
@@ -118,7 +123,7 @@ if [ "$kill_pod" = "1" ]; then
   kubectl delete pod "$victim" -n "$namespace" --wait=false >/dev/null
   kubectl wait --for=condition=ready pod \
     -n "$namespace" \
-    -l "app.kubernetes.io/instance=$release" \
+    -l "$gateway_selector" \
     --timeout "$timeout"
   # Restart port-forward in case the endpoint set changed.
   if [ -n "$port_forward_pid" ] && kill -0 "$port_forward_pid" >/dev/null 2>&1; then
@@ -129,7 +134,7 @@ if [ "$kill_pod" = "1" ]; then
   port_forward_pid="$!"
   sleep 3
   curl -fsS "http://127.0.0.1:${local_port}/health" >/dev/null
-  printf 'Kill-one-pod path: deleted %s; remaining replicas still served /health via Service.\n' "$victim"
+  printf 'Kill-one-pod path: deleted %s; gateway Service still served /health.\n' "$victim"
   printf 'Note: full connection-token issue→consume continuity across kill still needs authenticated main-path field smoke.\n'
 fi
 

@@ -84,7 +84,22 @@ grep -q 'REDIS_MODE: "sentinel"' "$rendered"
 grep -q 'DATABASE_READ_REPLICA_URL:' "$rendered"
 grep -q 'postgres-read:5432/janusgate' "$rendered"
 
-# Transitional single backend replica with Redis tokens, read replica and durable recordings.
+docker compose -f docker-compose.yml -f docker-compose.ha.yml config --format json >"$compose_config"
+python3 - "$compose_config" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as source:
+    services = json.load(source)["services"]
+for name, role in (("backend", "control_plane"), ("connection-gateway", "gateway")):
+    service = services[name]
+    assert service["deploy"]["replicas"] == 2 and not service.get("ports")
+    assert service["environment"]["SERVICE_ROLE"] == role
+    assert service["environment"]["SESSION_ATTACH_LOCK_STORE"] == "redis"
+assert services["frontend"]["environment"]["BACKEND_HOST"] == "proxy"
+PY
+
+# The HA profile routes only WebSockets to the standalone gateway.
 helm template janusgate deploy/helm/janusgate \
   -f deploy/helm/janusgate/values.yaml \
   -f deploy/helm/janusgate/values-ha.yaml \
@@ -94,7 +109,14 @@ helm template janusgate deploy/helm/janusgate \
   --set config.redisUrl='redis://redis-master:6379/0' \
   >"$rendered"
 
-grep -q 'replicas: 1' "$rendered"
+grep -q 'replicas: 2' "$rendered"
+grep -q 'name: janusgate-connection-gateway' "$rendered"
+grep -q 'value: "gateway"' "$rendered"
+grep -q 'value: "control_plane"' "$rendered"
+grep -q 'SESSION_ATTACH_LOCK_STORE: "redis"' "$rendered"
+grep -q 'SESSION_OBSERVATION_BROKER: "redis"' "$rendered"
+grep -q 'ReadWriteMany' "$rendered"
+grep -q 'pathType: ImplementationSpecific' "$rendered"
 grep -q 'kind: PersistentVolumeClaim' "$rendered"
 grep -q 'claimName: "janusgate-recordings"' "$rendered"
 grep -q 'mountPath: "/var/lib/janusgate/recordings"' "$rendered"
