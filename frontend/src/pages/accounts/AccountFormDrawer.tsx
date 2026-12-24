@@ -1,3 +1,4 @@
+import { AssetSelect } from '../assets/AssetSelect';
 import { DetailDrawer } from '../../ui/Overlay';
 import { useState } from 'react';
 import { Button, Form, Input, InputNumber, Select, Switch } from 'antd';
@@ -10,23 +11,21 @@ import type { ApiError } from '../../api/client';
 import { CredentialFields, type AccountValues } from './CredentialFields';
 import { useApiMessage } from '../pageUtils';
 import { useResource } from '../queries';
-import type { Account, AccountTemplate, ListResponse, TreeAsset } from '../types';
+import type { Account, AccountTemplate, ListResponse } from '../types';
 import { policies, policy, protocols } from './labels';
 
 export function AccountFormDrawer({
   account: a,
-  assets,
   close,
   saved
 }: {
   account: Account | null;
-  assets: TreeAsset[];
   close: () => void;
   saved: () => void;
 }) {
   const { api } = useAuth(),
     { t } = useI18n(),
-    { confirmLocal } = useConfirm(),
+    { confirmAudited } = useConfirm(),
     mobile = useMedia('(max-width: 767px)');
   const [form] = Form.useForm<AccountValues>();
   const caps = useResource<{ vault_provider: 'local' | 'http'; supports_inline_secret: boolean }>('/api/v1/accounts/vault-capabilities');
@@ -50,14 +49,14 @@ export function AccountFormDrawer({
       ...(credential_type === 'private_key' && passphrase ? { passphrase } : {})
     };
     const payload = replace ? { ...fields, credential_source: source, credential_type, ...credential } : fields;
-    const send = async () => {
+    const send = async (reason?: string) => {
       setError(undefined);
       setBusy(true);
       try {
         if (a) {
           delete payload.asset_id;
           delete payload.protocol;
-          await api.patch('/api/v1/accounts/' + a.id, payload);
+          await api.patch('/api/v1/accounts/' + a.id, payload, reason);
         } else await api.post('/api/v1/accounts/', payload);
         msg.success(t(a ? 'console.accounts.updated' : 'console.accounts.created'));
         form.resetFields();
@@ -74,11 +73,11 @@ export function AccountFormDrawer({
         a.status !== values.status ||
         (a.use_token_request && !values.use_token_request))
     ) {
-      await confirmLocal({
+      await confirmAudited({
         title: t('console.accounts.changeAccess'),
         description: a.username,
         impacts: [t('console.accounts.changeImpact')],
-        onConfirm: send
+        onConfirm: ({ reason }) => send(reason)
       });
     } else await send();
   };
@@ -124,12 +123,7 @@ export function AccountFormDrawer({
         }
       >
         <Form.Item label={t('common.table.asset')} name="asset_id" rules={[{ required: true }]}>
-          <Select
-            disabled={!!a}
-            showSearch
-            optionFilterProp="label"
-            options={assets.map((v) => ({ value: v.id, label: v.name + ' · ' + v.address }))}
-          />
+          <AssetSelect directory disabled={!!a} />
         </Form.Item>
         <Form.Item label={t('console.accounts.template')} name="template_id">
           <Select

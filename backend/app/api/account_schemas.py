@@ -123,7 +123,7 @@ class AccountListResponse(BaseModel):
 
 
 class CredentialRotationCreate(BaseModel):
-    reason: str | None = Field(default=None, max_length=240)
+    reason: str = Field(min_length=1, max_length=240, pattern=r"\S")
     scheduled_at: datetime | None = None
 
 

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.user_group_schemas import (
     UserGroupCreate,
     UserGroupListResponse,
@@ -71,7 +72,7 @@ async def list_user_groups(
     return UserGroupListResponse(items=items, total=len(items))
 
 
-@router.post("/", response_model=UserGroupResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=UserGroupResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(audit_reason, scope="function")])
 async def create_user_group(
     data: UserGroupCreate,
     db: AsyncSession = Depends(get_db),
@@ -116,7 +117,7 @@ async def get_user_group(
     return await _group_response(db, actor_scope, group)
 
 
-@router.patch("/{group_id}", response_model=UserGroupResponse)
+@router.patch("/{group_id}", response_model=UserGroupResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def update_user_group(
     group_id: str,
     data: UserGroupUpdate,
@@ -160,7 +161,7 @@ async def update_user_group(
     return await _group_response(db, actor_scope, group)
 
 
-@router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+@router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_user_group(
     group_id: str,
     db: AsyncSession = Depends(get_db),
@@ -206,6 +207,7 @@ async def delete_user_group(
     "/{group_id}/members",
     response_model=UserGroupResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def add_members(
     group_id: str,
@@ -244,6 +246,7 @@ async def add_members(
 @router.delete(
     "/{group_id}/members/{user_id}",
     response_model=UserGroupResponse,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def remove_member(
     group_id: str,

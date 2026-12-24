@@ -27,7 +27,7 @@ type FormValues = {
 export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const messages = useApiMessage();
   const groups = useApiData(() => api.get<ListResponse<UserGroup>>('/api/v1/user-groups/'), []);
   const roles = useApiData(() => api.get<ListResponse<RoleOption>>('/api/v1/roles/'), []);
@@ -35,12 +35,12 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
   const openCreate = () => setEditing(null);
 
   const confirmDelete = (group: UserGroup) => {
-    void confirmLocal({
+    void confirmAudited({
       title: t('console.users.deleteGroup'),
       description: group.name,
       okText: t('common.actions.delete'),
-      onConfirm: async () => {
-        await api.delete(`/api/v1/user-groups/${group.id}`);
+      onConfirm: async ({ reason }) => {
+        await api.delete(`/api/v1/user-groups/${group.id}`, reason);
         messages.success(t('console.settings.deleted'));
         groups.reload();
       }
@@ -127,18 +127,13 @@ export function UserGroupPanels({ canWrite }: { canWrite: boolean }) {
             member_ids: values.member_ids.map(Number),
             role_ids: values.role_ids
           };
-          const save = async () => {
-            if (editing) await api.patch(`/api/v1/user-groups/${editing.id}`, payload);
-            else await api.post('/api/v1/user-groups/', payload);
+          const save = async ({ reason }: { reason: string }) => {
+            if (editing) await api.patch(`/api/v1/user-groups/${editing.id}`, payload, reason);
+            else await api.post('/api/v1/user-groups/', payload, reason);
             groups.reload();
           };
-          if (editing && ((editing.enabled && !payload.enabled) ||
-            editing.member_ids?.some(id => !payload.member_ids.includes(Number(id))) ||
-            editing.role_ids?.some(id => !payload.role_ids.includes(id)))) {
-            return confirmLocal({ title: t('console.users.changeGroup'), description: editing.name,
-              impacts: [t('console.users.impact')], onConfirm: save });
-          }
-          await save();
+          return confirmAudited({ title: t('console.users.changeGroup'), description: payload.name,
+            impacts: [t('console.users.impact')], onConfirm: save });
         }}
       >
         <Form.Item label={t('common.table.name')} name="name" rules={[{ required: true, whitespace: true, message: t('common.form.name') }]}>

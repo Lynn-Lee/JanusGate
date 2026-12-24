@@ -11,7 +11,7 @@ import type { GatewayCandidate, ListResponse, Zone } from '../types';
 export function ZonePanels({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const messages = useApiMessage();
   const zones = useApiData(() => api.get<ListResponse<Zone>>('/api/v1/zones/'), []);
   const candidates = useApiData(
@@ -39,12 +39,12 @@ export function ZonePanels({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (zone: Zone) => {
-    void confirmLocal({
+    void confirmAudited({
       title: t('console.zones.delete'),
       description: zone.name,
       okText: t('common.actions.delete'),
-      onConfirm: async () => {
-        await api.delete(`/api/v1/zones/${zone.id}`);
+      onConfirm: async ({ reason }) => {
+        await api.delete(`/api/v1/zones/${zone.id}`, reason);
         messages.success(t('console.settings.deleted'));
         zones.reload();
       }

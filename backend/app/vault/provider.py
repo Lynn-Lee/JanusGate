@@ -1,10 +1,11 @@
 """SecretProvider abstraction and local encrypted development provider."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Protocol
@@ -77,7 +78,7 @@ class ExternalHttpKmsKeyProvider:
         self._endpoint = endpoint.rstrip("/")
         self._token = token
         self._key_id = key_id.strip()
-        self._timeout_seconds = timeout_seconds
+        self.timeout_seconds = timeout_seconds
         self._http_client = http_client
 
     def wrap_key(self, plaintext_key: bytes) -> str:
@@ -113,7 +114,7 @@ class ExternalHttpKmsKeyProvider:
         return plaintext
 
     def _request(self, path: str, payload: dict[str, str], *, error_code: str) -> dict[str, object]:
-        client = self._http_client or httpx.Client(timeout=self._timeout_seconds)
+        client = self._http_client or httpx.Client(timeout=self.timeout_seconds)
         owns_client = self._http_client is None
         try:
             try:
@@ -159,6 +160,7 @@ class AwsKmsEnvelopeKeyProvider:
         region_name: str,
         endpoint_url: str | None = None,
         client: Any | None = None,
+        timeout_seconds: float = 5.0,
     ) -> None:
         if not key_id.strip():
             raise ValueError("KMS_KEY_ID must be set when KMS_PROVIDER=aws-kms")
@@ -167,6 +169,7 @@ class AwsKmsEnvelopeKeyProvider:
         self._key_id = key_id.strip()
         self._region_name = region_name.strip()
         self._endpoint_url = endpoint_url.strip() if endpoint_url and endpoint_url.strip() else None
+        self.timeout_seconds = timeout_seconds
         self._client = client
 
     def wrap_key(self, plaintext_key: bytes) -> str:
@@ -220,7 +223,12 @@ class AwsKmsEnvelopeKeyProvider:
             import boto3
         except ImportError as exc:  # pragma: no cover
             raise ValueError("KMS_AWS_SDK_UNAVAILABLE") from exc
-        kwargs: dict[str, str] = {"region_name": self._region_name}
+        from app.core.kms import sdk_config
+
+        kwargs: dict[str, Any] = {
+            "region_name": self._region_name,
+            "config": sdk_config(self.timeout_seconds),
+        }
         if self._endpoint_url:
             kwargs["endpoint_url"] = self._endpoint_url
         self._client = boto3.client("kms", **kwargs)
@@ -325,10 +333,11 @@ class LocalKmsEnvelopeKeyProvider:
 
     _WRAPPED_KEY_PREFIX = "local-aesgcm-v1"
 
-    def __init__(self, master_key: bytes) -> None:
+    def __init__(self, master_key: bytes, previous: tuple[bytes, ...] = ()) -> None:
         if len(master_key) != 32:
             raise ValueError("KMS_MASTER_KEY_MUST_BE_32_BYTES")
         self._master_key = master_key
+        self._previous = previous
 
     @classmethod
     def from_base64_master_key(cls, encoded_master_key: str) -> LocalKmsEnvelopeKeyProvider:
@@ -362,11 +371,14 @@ class LocalKmsEnvelopeKeyProvider:
                 raise ValueError("UNSUPPORTED_KMS_WRAPPED_KEY")
             nonce = base64.urlsafe_b64decode(encoded_nonce.encode())
             ciphertext = base64.urlsafe_b64decode(encoded_ciphertext.encode())
-            data_key = AESGCM(self._master_key).decrypt(
-                nonce,
-                ciphertext,
-                self._WRAPPED_KEY_PREFIX.encode(),
-            )
+            for key in (self._master_key, *self._previous):
+                try:
+                    data_key = AESGCM(key).decrypt(nonce, ciphertext, self._WRAPPED_KEY_PREFIX.encode())
+                    break
+                except InvalidTag:
+                    continue
+            else:
+                raise ValueError("KMS_UNWRAP_DENIED")
         except (InvalidTag, ValueError) as exc:
             raise ValueError("KMS_UNWRAP_DENIED") from exc
         if len(data_key) != 32:
@@ -375,6 +387,16 @@ class LocalKmsEnvelopeKeyProvider:
 
 
 def configured_kms(settings: Settings) -> KmsKeyProvider:
+    if settings.KMS_PROVIDER == "local":
+        primary = settings.VAULT_LOCAL_KMS_MASTER_KEY.strip()
+        if settings.APP_ENV == "production" and not primary:
+            raise ValueError("VAULT_LOCAL_KMS_MASTER_KEY is required in production")
+        if primary:
+            previous = tuple(
+                base64.urlsafe_b64decode(key.strip())
+                for key in settings.VAULT_LOCAL_KMS_PREVIOUS_KEYS.split(",") if key.strip()
+            )
+            return LocalKmsEnvelopeKeyProvider(base64.urlsafe_b64decode(primary), previous)
     return build_kms_key_provider(
         provider=settings.KMS_PROVIDER,
         key_id=settings.KMS_KEY_ID,
@@ -410,6 +432,7 @@ def build_kms_key_provider(
             region_name=region_name,
             endpoint_url=endpoint_url or None,
             client=aws_client,
+            timeout_seconds=timeout_seconds,
         )
     if provider == "external-http":
         return ExternalHttpKmsKeyProvider(
@@ -708,7 +731,7 @@ class AsyncEnvelopeEncryptedSecretProvider:
     async def create_secret(self, name: str, plaintext: str, *, tenant_id: str) -> SecretRecord:
         _require_tenant_id(tenant_id)
         secret_id = f"sec_{uuid4().hex}"
-        record = self._encrypt_record(
+        record = await self._encrypt_record(
             secret_id=secret_id, name=name, plaintext=plaintext, version=1, tenant_id=tenant_id
         )
         await self._record_store.put(record)
@@ -724,7 +747,7 @@ class AsyncEnvelopeEncryptedSecretProvider:
         record = await self.get_record(secret_id, tenant_id=tenant_id)
         if record.status == SecretStatus.REVOKED:
             raise ValueError("SECRET_REVOKED")
-        return self._decrypt_record(record)
+        return await self._decrypt_record(record)
 
     async def unwrap_after_approval(
         self,
@@ -740,7 +763,7 @@ class AsyncEnvelopeEncryptedSecretProvider:
         current = await self.get_record(secret_id, tenant_id=tenant_id)
         if current.status == SecretStatus.REVOKED:
             raise ValueError("SECRET_REVOKED")
-        rotated = self._encrypt_record(
+        rotated = await self._encrypt_record(
             secret_id=secret_id,
             name=current.name,
             plaintext=new_plaintext,
@@ -755,7 +778,7 @@ class AsyncEnvelopeEncryptedSecretProvider:
         current.status = SecretStatus.REVOKED
         await self._record_store.put(current)
 
-    def _encrypt_record(
+    async def _encrypt_record(
         self, secret_id: str, name: str, plaintext: str, version: int, tenant_id: str
     ) -> SecretRecord:
         data_key = os.urandom(32)
@@ -768,13 +791,13 @@ class AsyncEnvelopeEncryptedSecretProvider:
             ciphertext=base64.urlsafe_b64encode(ciphertext).decode(),
             version=version,
             tenant_id=tenant_id,
-            encrypted_data_key=self._kms_provider.wrap_key(data_key),
+            encrypted_data_key=await self._call(self._kms_provider.wrap_key, data_key),
         )
 
-    def _decrypt_record(self, record: SecretRecord) -> str:
+    async def _decrypt_record(self, record: SecretRecord) -> str:
         if record.encrypted_data_key is None:
             raise ValueError("SECRET_DATA_KEY_MISSING")
-        data_key = self._kms_provider.unwrap_key(record.encrypted_data_key)
+        data_key = await self._call(self._kms_provider.unwrap_key, record.encrypted_data_key)
         if len(data_key) != 32:
             raise ValueError("SECRET_DATA_KEY_INVALID")
         try:
@@ -783,3 +806,10 @@ class AsyncEnvelopeEncryptedSecretProvider:
             return AESGCM(data_key).decrypt(nonce, ciphertext, record.id.encode()).decode()
         except (InvalidTag, ValueError) as exc:
             raise ValueError("SECRET_DECRYPT_FAILED") from exc
+
+    async def _call[T, R](self, method: Callable[[T], R], arg: T) -> R:
+        try:
+            async with asyncio.timeout(getattr(self._kms_provider, "timeout_seconds", 5.0)):
+                return await asyncio.to_thread(method, arg)
+        except TimeoutError:
+            raise ValueError("KMS_TIMEOUT") from None

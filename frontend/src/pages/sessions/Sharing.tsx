@@ -37,10 +37,10 @@ export function ShareDialog({ sessionId, close }: { sessionId?: string; close: (
         );
         msg.success(t('workspace.sessions.shareCreated'));
       } else {
-        const join = await api.post<SessionJoinRecord>(base + 'shares/' + encodeURIComponent(id.trim()) + '/join', {
+        const join = await api.post<SessionJoinRecord & { ws_ticket: string }>(base + 'shares/' + encodeURIComponent(id.trim()) + '/join', {
           share_token: token.trim()
         });
-        invitation = { join, token: token.trim() };
+        invitation = { join, token: join.ws_ticket };
         navigate('/sessions/' + join.session_id + '?space=workspace&joinId=' + join.join_id);
       }
     } catch (e) {
@@ -94,7 +94,6 @@ export function Observation({ joinId, sid }: { joinId: string; sid: string }) {
     msg = useApiMessage();
   const [events, setEvents] = useState<SessionObservationEvent[]>([]);
   const [status, setStatus] = useState('');
-  const [draft, setDraft] = useState('');
   const [token, setToken] = useState(() =>
     invitation?.join.join_id === joinId && invitation.join.session_id === sid ? invitation.token : ''
   );
@@ -103,8 +102,8 @@ export function Observation({ joinId, sid }: { joinId: string; sid: string }) {
     invitation = undefined;
     if (!token) return;
     setStatus('connecting');
-    const socket = new WebSocket(socketUrl(path + '/ws', token, 'share_token'));
-    socket.onopen = () => setStatus('active');
+    const socket = new WebSocket(socketUrl(path + '/ws'));
+    socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', ticket: token }));
     socket.onclose = (e) => {
       setStatus([4409, 4410].includes(e.code) ? 'closed' : 'failed');
       setToken('');
@@ -112,6 +111,7 @@ export function Observation({ joinId, sid }: { joinId: string; sid: string }) {
     socket.onmessage = (e) => {
       try {
         const event = JSON.parse(e.data);
+        if (event.type === 'session.observation.ready') setStatus('active');
         if (event.type === 'session.command') setEvents((items) => [...items.slice(-49), event]);
       } catch {
         setStatus('failed');
@@ -126,28 +126,7 @@ export function Observation({ joinId, sid }: { joinId: string; sid: string }) {
     <div className="jg-page">
       {token && <Alert type="info" message={t('workspace.sessions.waiting')} />}
       {status && <StatusBadge domain="session" status={status} />}
-      {!token && status !== 'closed' && (
-        <Form
-          layout="inline"
-          onFinish={() => {
-            setToken(draft.trim());
-            setDraft('');
-          }}
-        >
-          <Form.Item label={t('workspace.sessions.token')}>
-            <Input.Password
-              aria-label={t('workspace.sessions.token')}
-              autoComplete="off"
-              value={draft}
-              maxLength={512}
-              onChange={(e) => setDraft(e.target.value)}
-            />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" disabled={!draft.trim()}>
-            {t('workspace.sessions.join')}
-          </Button>
-        </Form>
-      )}
+      {!token && status !== 'closed' && <Alert type="info" message={t('workspace.sessions.newInvitation')} />}
       <pre className="jg-preview">{events.map((e) => e.command + '\n' + e.output_excerpt).join('\n')}</pre>
       <Button
         onClick={() =>
@@ -166,7 +145,7 @@ export function Observation({ joinId, sid }: { joinId: string; sid: string }) {
 export function Sharing({ sid }: { sid: string }) {
   const { t } = useI18n(),
     { api } = useAuth(),
-    { confirmLocal } = useConfirm();
+    { confirmAudited } = useConfirm();
   const shares = useResource<ListResponse<SessionShare>>(base + 'sessions/' + sid + '/shares');
   const joins = useResource<ListResponse<SessionJoinRecord>>(base + 'sessions/' + sid + '/joins');
   return (
@@ -186,11 +165,11 @@ export function Sharing({ sid }: { sid: string }) {
                 <Button
                   danger
                   onClick={() =>
-                    void confirmLocal({
+                    void confirmAudited({
                       title: t('common.actions.revoke'),
                       description: r.share_id,
-                      onConfirm: async () => {
-                        await api.post(base + 'shares/' + r.share_id + '/revoke');
+                      onConfirm: async ({ reason }) => {
+                        await api.post(base + 'shares/' + r.share_id + '/revoke', undefined, reason);
                         shares.reload();
                         joins.reload();
                       }

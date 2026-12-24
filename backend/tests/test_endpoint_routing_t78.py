@@ -111,7 +111,7 @@ async def test_endpoint_api_scopes_connectors_and_rules_to_tenant(
     await seed_routing_data(session_factory)
     install_admin()
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         endpoint = client.post(
             "/api/v1/endpoints/",
             json={"name": "SSH primary", "connector_id": 1, "protocol": "ssh"},

@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.audits.service import audit_service
 from app.api.governance_schemas import (
     LabelBinding,
@@ -219,7 +220,7 @@ async def update_label(
     return _label_response(label, grouped.get(label.id, []))
 
 
-@router.delete("/labels/{label_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/labels/{label_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_label(
     label_id: int,
     db: AsyncSession = Depends(get_db),
@@ -670,7 +671,7 @@ async def update_sql_report(
     return _report_response(row)
 
 
-@router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_sql_report(
     report_id: int,
     db: AsyncSession = Depends(get_db),

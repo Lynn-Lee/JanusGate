@@ -2,7 +2,9 @@
 
 > 面向 #t36 前端控制台、#t38 E2E smoke 和 #t41 QA 门禁。本文件记录当前后端稳定契约，后续新增 API 默认沿用。
 
-更新时间：2026-12-20
+更新时间：2026-12-24
+
+Wave 5 Batch 1 的租户选择、审计理由请求头、资产分页与 WS 认证见[接口文档](site/api.md)。
 范围：已实现 API 的联调契约。机器可读的完整路径和请求体以 `docs/site/openapi.json` 为准。本文后面的章节按功能补充错误码和安全约束。
 
 ## 基础约定
@@ -1921,13 +1923,13 @@ Elasticsearch/OpenSearch 的 `_search` 接口，查询体强制加入当前租�
 - ticket 明文只在签发响应中出现；数据库只保存 SHA-256 摘要，重复消费、跨租户或过期均 fail-closed。
 - 响应和审计边界不包含 RDP/VNC 密码、Vault secret、Guacamole 原始参数或目标连接串。
 
-### WebSocket `/api/v1/sessions/graphical/{lease_id}/ws?ticket=...`
+### WebSocket `/api/v1/sessions/graphical/{lease_id}/ws`
 
 用途：消费 `graphical-token` 返回的一次性 bearer ticket，把浏览器 Guacamole 流代理到内部 graphical gateway。WebSocket 连接不使用长期 JWT；ticket 本身绑定租户、用户、资产、账号和协议，且只允许消费一次。
 
 握手语义：
 
-1. 服务端按 `lease_id + ticket` 原子 claim；无效、过期或重复 ticket 立即关闭连接。
+1. 客户端在握手后 5 秒内先发 `{"type":"auth","ticket":"<ws_ticket>"}`，服务端按 `lease_id + ticket` 原子 claim；无效、过期或重复 ticket 立即关闭连接。
 2. 浏览器发送的 `select` 协议必须与租约的 `rdp` / `vnc` 一致。
 3. 服务端把浏览器的 `connect` 参数丢弃，使用 Asset/Account/Vault resolver 生成的参数向 guacd 建连；密码不回传浏览器。
 4. guacd 返回 `ready` 后租约进入 `active`；断开、超时或错误进入 `closed` / `failed`。
@@ -1994,7 +1996,7 @@ active 用户，跨租户或未知用户返回 `404 SESSION_SHARE_PARTICIPANT_NO
 ### POST `/api/v1/session-sharing/shares/{share_id}/join`
 
 指定观察者使用 `{ "share_token": "..." }` 建立 join 记录。token、租户、参与者、过期时间和
-active 会话必须同时匹配；成功响应只含 `join_id`、会话 ID、参与者 ID、状态和时间戳。
+active 会话必须同时匹配；单次兑换成功后响应包含独立的 `ws_ticket`、`join_id`、会话 ID、参与者 ID、状态和时间戳。离开后也不能重复兑换。
 
 ### POST `/api/v1/session-sharing/joins/{join_id}/leave`
 
@@ -2003,9 +2005,9 @@ active 会话必须同时匹配；成功响应只含 `join_id`、会话 ID、参
 
 分享创建、撤销、加入和离开均追加 `session` 类 hash-chain 审计事件。
 
-### WebSocket `/api/v1/session-sharing/joins/{join_id}/ws?share_token=...`
+### WebSocket `/api/v1/session-sharing/joins/{join_id}/ws`
 
-观察者使用同一个短期 `share_token` 建立只读观察流。服务端再次校验 join、分享状态、租户绑定、
+观察者在握手后 5 秒内以首帧 `{"type":"auth","ticket":"<ws_ticket>"}` 建立只读观察流。服务端再次校验 join、分享状态、租户绑定、
 过期时间和 session active 状态；成功后先发送 `session.observation.ready`，随后推送已脱敏的
 `session.command` 事件。连接不接收 stdin，不返回 connector URL、connection token 或凭据。
 

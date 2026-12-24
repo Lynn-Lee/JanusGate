@@ -86,7 +86,7 @@ async def test_email_mfa_login_sends_code_and_consumes_it_once(
     monkeypatch.setattr(auth_api.AuthService, "authenticate", _accept(account))
 
     with TestClient(app) as client:
-        login = client.post("/api/v1/auth/login", json={"username": "alice", "password": "pw"})
+        login = client.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": "pw"})
         assert login.status_code == 200
         body = login.json()
         assert body["mfa_method"] == "email"
@@ -123,7 +123,7 @@ async def test_email_mfa_delivery_failure_drops_code_and_hides_it(
     monkeypatch.setattr(auth_api.AuthService, "authenticate", _accept(account))
 
     with TestClient(app) as client:
-        response = client.post("/api/v1/auth/login", json={"username": "alice", "password": "pw"})
+        response = client.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": "pw"})
 
     assert response.status_code == 503
     assert response.json()["detail"] == "暂时无法发送验证码"
@@ -132,7 +132,7 @@ async def test_email_mfa_delivery_failure_drops_code_and_hides_it(
 
 
 def _accept(account: object):
-    async def authenticate(_db: object, _username: str, _password: str) -> object:
+    async def authenticate(_db: object, _username: str, _password: str, tenant_id: str = "default") -> object:
         return account
 
     return authenticate

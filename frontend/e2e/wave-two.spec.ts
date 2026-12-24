@@ -8,8 +8,15 @@ const grant = { id: 'grant-a', subject_id: '1', asset_id: '101', protocol: 'ssh'
 
 const list = (items: unknown[]) => ({ items, total: items.length });
 const dialog = (page: Page) => page.getByRole('dialog');
-async function save(page: Page) {
+async function confirmAudit(page: Page) {
+  const modal = dialog(page).filter({ has: page.getByLabel('Reason') });
+  await modal.getByLabel('Reason').fill('Role maintenance');
+  await modal.getByRole('button', { name: 'Confirm' }).click();
+  await expect(modal).toBeHidden();
+}
+async function save(page: Page, audited = false) {
   await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+  if (audited) await confirmAudit(page);
   await expect(dialog(page)).toBeHidden();
 }
 
@@ -395,11 +402,11 @@ test('custom roles enforce binding removal before deletion', async ({ page }) =>
     await box.click();
     await expect(box).toBeChecked();
   }
-  await save(page);
+  await save(page, true);
   const row = page.getByRole('row', { name: /Observer/ });
   await row.getByRole('button', { name: 'Edit' }).click();
   await dialog(page).getByLabel('Display Name').fill('Observer QA');
-  await save(page);
+  await save(page, true);
   await expect(row).toContainText('Observer QA');
   expect(roles[0]).toMatchObject({ name: 'observer', permissions: ['audit:read'], menu_permissions: ['audits'] });
   const form = page.locator('main form');
@@ -410,6 +417,7 @@ test('custom roles enforce binding removal before deletion', async ({ page }) =>
   await picker.locator('.ant-select-selector').click();
   await page.locator('.ant-select-item-option:visible').getByText('Observer QA').click();
   await form.getByRole('button', { name: 'Assign Role' }).click();
+  await confirmAudit(page);
   await expect(row.first().getByRole('button', { name: 'Delete' })).toBeDisabled();
   await expect(page.getByRole('row', { name: /test-member/ })).toContainText('Observer QA');
   const reason = page.getByText('Remove all role bindings before deleting this role');

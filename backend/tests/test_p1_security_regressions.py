@@ -129,7 +129,7 @@ def test_mfa_challenge_token_cannot_access_protected_api(monkeypatch: pytest.Mon
     mfa_user = user(totp_enabled=True)
     install_auth_dependencies(mfa_user)
 
-    async def authenticate(_db: Any, _username: str, _password: str) -> User:
+    async def authenticate(_db: Any, _username: str, _password: str, tenant_id: str) -> User:
         return mfa_user
 
     monkeypatch.setattr(AuthService, "authenticate", authenticate)

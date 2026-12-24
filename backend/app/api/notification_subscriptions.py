@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.resource_changes import commit_change
 from app.api.webhook_schemas import (
     InAppMessageListResponse,
@@ -216,7 +217,7 @@ async def _subscription(
     return row
 
 
-@router.delete("/notification-subscriptions/{key}", status_code=204)
+@router.delete("/notification-subscriptions/{key}", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_subscription(
     key: int, db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_login_user),

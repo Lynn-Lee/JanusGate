@@ -14,6 +14,7 @@ from app.api.account_template_schemas import (
     AccountTemplateResponse,
     AccountTemplateUpdate,
 )
+from app.api.audits.reason import audit_reason
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.models.account import Account, AccountTemplate
@@ -119,6 +120,7 @@ async def update_account_template(
     "/{template_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def delete_account_template(
     template_id: int,

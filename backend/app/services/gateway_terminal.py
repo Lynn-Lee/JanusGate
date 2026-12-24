@@ -70,6 +70,7 @@ async def _activate(db: AsyncSession, session: Session, lease: LeaseToken) -> No
         ),
         {"id": session.subject_id, "tenant_id": session.tenant_id},
     )
+    await db.refresh(session, attribute_names=["audit_event_ids"])
     session.audit_event_ids = [*session.audit_event_ids, event.id]
     await db.commit()
     if grant is not None:
@@ -108,6 +109,7 @@ async def close_owned_terminal(
             ),
             {"id": row.subject_id, "tenant_id": row.tenant_id},
         )
+        await db.refresh(row, attribute_names=["audit_event_ids"])
         row.audit_event_ids = [*row.audit_event_ids, event.id]
     await db.commit()
 

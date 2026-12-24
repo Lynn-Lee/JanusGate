@@ -1,3 +1,4 @@
+import { useAssetsById } from './assets/assetQueries';
 import { Overlay } from '../ui/Overlay';
 import { useState } from 'react';
 import { Button, Alert, Badge, Select, Space, Switch, Tabs, Typography } from 'antd';
@@ -11,7 +12,7 @@ import { tableState, useAccess, useResource } from './queries';
 import { CreateRequestDrawer } from './workflow/CreateRequestDrawer';
 import { RequestDetailDrawer } from './workflow/RequestDetailDrawer';
 import { ConnectDrawer } from './assets/ConnectDrawer';
-import type { Asset, JitGrant, ListResponse, TicketStep, WorkflowRequest } from './types';
+import type { JitGrant, ListResponse, TicketStep, WorkflowRequest } from './types';
 import { useDecisions } from './workflow/useDecisions';
 import {
   hasTicketFlow,
@@ -77,8 +78,9 @@ export function WorkflowPage() {
     [connect, setConnect] = useState<JitGrant>();
   const requests = useResource<ListResponse<WorkflowRequest>>('/api/v1/workflows/requests');
   const grants = useResource<ListResponse<JitGrant>>(!approvals && '/api/v1/workflows/grants/active');
-  const assets = useResource<Asset[]>(!approvals && '/api/v1/assets/?limit=200');
-  const inventory = Array.isArray(assets.data) ? assets.data : [];
+  const assets = useAssetsById(approvals ? [] :
+    [...requests.data?.items ?? [], ...grants.data?.items ?? []].map(item => item.asset_id));
+  const inventory = assets.data ?? [];
   const mine = String(user?.id);
   const authorized = (r: WorkflowRequest) => {
     if (r.requester_id === mine || r.status !== 'pending') return false;
@@ -321,7 +323,6 @@ export function WorkflowPage() {
       <Overlay value={detail}>{detail => <RequestDetailDrawer request={detail} close={() => setDetail(undefined)} actions={actions(detail)} />}</Overlay>
       <Overlay value={creating && !approvals ? true : undefined}>{() => (
         <CreateRequestDrawer
-          assets={inventory}
           seed={location.state}
           close={() => setCreating(false)}
           done={() => {

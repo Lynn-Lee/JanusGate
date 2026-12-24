@@ -130,8 +130,9 @@ async def test_join_websocket_requires_active_share_and_sends_ready_event(
     sharing_api.session_observation_broker = broker
     try:
         with TestClient(app) as client, client.websocket_connect(
-            "/api/v1/session-sharing/joins/join-1/ws?share_token=observe-token"
+            "/api/v1/session-sharing/joins/join-1/ws"
         ) as websocket:
+            websocket.send_json({"type": "auth", "ticket": "observe-token"})
             assert websocket.receive_json() == {
                 "type": "session.observation.ready",
                 "session_id": "session-a",
@@ -165,7 +166,7 @@ async def _seed_join(session_factory: async_sessionmaker[AsyncSession]) -> None:
                 session_id="session-a",
                 owner_subject_id="owner-1",
                 participant_subject_id="observer-1",
-                token_digest=hashlib.sha256(b"observe-token").hexdigest(),
+                token_digest=hashlib.sha256(b"observe:join-1:observe-token").hexdigest(),
                 status="active",
                 expires_at=now + timedelta(minutes=5),
                 created_at=now,

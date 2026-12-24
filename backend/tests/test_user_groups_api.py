@@ -99,7 +99,7 @@ async def test_user_group_crud_membership_and_cross_tenant(
     await seed_user(session_factory, user_id=2, tenant_id="tenant-a", username="bob")
     await seed_user(session_factory, user_id=3, tenant_id="tenant-b", username="other")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin", "rbac:manage", "rbac:read"])
         empty = client.get("/api/v1/user-groups/")
         assert empty.status_code == 200
@@ -435,7 +435,7 @@ async def test_delete_group_removes_asset_permissions_keeps_users(
     install_db(session_factory)
     await seed_user(session_factory, user_id=7, tenant_id="tenant-a", username="keepme")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin", "rbac:manage", "assets:write"])
         created = client.post(
             "/api/v1/user-groups/",

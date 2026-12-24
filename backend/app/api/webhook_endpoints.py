@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.resource_changes import commit_change
 from app.api.webhook_schemas import (
     NotificationChannelType,
@@ -193,7 +194,7 @@ async def edit_channel(
     return _webhook_endpoint_response(row)
 
 
-@router.delete("/{channel_id}", status_code=204)
+@router.delete("/{channel_id}", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_channel(
     channel_id: int, db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_login_user),

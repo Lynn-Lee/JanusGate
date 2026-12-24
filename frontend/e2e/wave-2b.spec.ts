@@ -32,8 +32,14 @@ test('terminal uses a ticket, measures RTT and guards paste', async ({ page }) =
   await page.route('**/sessions/s1/ws-ticket', (r) => r.fulfill({ json: { session_id: 's1', ws_ticket: 'opaque-one' } }));
   const input: string[] = [];
   await page.routeWebSocket(/terminal\/ws/, (socket) => {
-    expect(new URL(socket.url()).searchParams.get('ticket')).toBe('opaque-one');
+    expect(new URL(socket.url()).search).toBe('');
+    let first = true;
     socket.onMessage((raw) => {
+      if (first) {
+        expect(JSON.parse(raw.toString())).toEqual({ type: 'auth', ticket: 'opaque-one' });
+        first = false;
+        return;
+      }
       const frame = JSON.parse(String(raw));
       if (frame.type === 'ping') socket.send(JSON.stringify({ type: 'pong', ts: frame.ts }));
       if (frame.type === 'input') input.push(frame.data);
@@ -271,10 +277,15 @@ test('wizard reviews the subject and scope before a single batch write', async (
   await expect(dialog).toContainText('1 permission record');
   const sent = page.waitForRequest('**/asset-permissions/batch');
   await dialog.getByRole('button', { name: 'Grant access' }).click();
+  const confirm = dialog.filter({ has: page.getByLabel('Reason') });
+  await expect(confirm.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+  await confirm.getByLabel('Reason').fill('授权复核');
+  await confirm.getByRole('button', { name: 'Confirm' }).click();
+  expect(decodeURIComponent((await sent).headers().reason)).toBe('授权复核');
   expect((await sent).postDataJSON().items).toMatchObject([
     { subject_id: '3', resource_id: 'team', resource_type: 'node', action: 'connect' }
   ]);
-  await expect(dialog).not.toBeVisible();
+  await expect(dialog).toHaveCount(0);
 });
 
 for (const width of [1440, 1024, 390])
@@ -303,9 +314,15 @@ test('graphical gateway negotiates binary parameters, clipboard and key combos',
   const frames: string[] = [];
   let disconnect: () => void;
   await page.routeWebSocket(/graphical\/lease\/ws/, (socket) => {
-    expect(new URL(socket.url()).searchParams.get('ticket')).toBe('once' + tickets);
+    expect(new URL(socket.url()).search).toBe('');
+    let first = true;
     disconnect = () => void socket.close({ code: 1011 });
     socket.onMessage((data) => {
+      if (first) {
+        expect(JSON.parse(data.toString())).toEqual({ type: 'auth', ticket: 'once' + tickets });
+        first = false;
+        return;
+      }
       const text = data.toString();
       frames.push(text);
       if (text.startsWith('6.select')) socket.send(Buffer.from('4.args,8.hostname,8.password;'));

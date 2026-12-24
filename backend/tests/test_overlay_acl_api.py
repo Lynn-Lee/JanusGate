@@ -122,7 +122,7 @@ async def test_login_acl_crud_is_tenant_isolated(
 ) -> None:
     install_db(session_factory)
     await seed_user(session_factory, user_id=42, username="bob", tenant_id="tenant-a")
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
         created = client.post("/api/v1/login-acls/", json=_login_payload())
         listed_a = client.get("/api/v1/login-acls/")
@@ -164,7 +164,7 @@ async def test_login_asset_and_connect_method_crud(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     install_db(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["acl:write", "acl:read"])
         asset_acl = client.post("/api/v1/login-asset-acls/", json=_login_asset_payload())
         wrap = client.post(
@@ -209,7 +209,7 @@ async def test_overlay_acl_requires_permission(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     install_db(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=[])
         create_login = client.post("/api/v1/login-acls/", json=_login_payload())
         list_login = client.get("/api/v1/login-acls/")
@@ -279,7 +279,7 @@ async def test_delete_node_cascades_overlay_acls(
         )
         await session.commit()
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
         deleted = client.delete("/api/v1/asset-nodes/node-folder")
         listed_asset = client.get("/api/v1/login-asset-acls/")
@@ -295,7 +295,7 @@ async def test_login_acl_unknown_subject_returns_404(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     install_db(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
         created = client.post("/api/v1/login-acls/", json=_login_payload(subject_id="999"))
 

@@ -86,11 +86,12 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
         setSim(!!ticket.simulation);
         setMode(ticket.terminal_mode);
         raw = ticket.terminal_mode === 'raw_pty' && !ticket.simulation;
-        const ws = new WebSocket(socketUrl('/api/v1/sessions/' + id + '/terminal/ws', ticket.ws_ticket));
+        const ws = new WebSocket(socketUrl('/api/v1/sessions/' + id + '/terminal/ws'));
         socket = ws;
         ws.binaryType = 'arraybuffer';
         ws.onopen = () => {
           if (disposed) return;
+          ws.send(JSON.stringify({ type: 'auth', ticket: ticket.ws_ticket }));
           setState('connected');
           resize();
           term.current?.focus();

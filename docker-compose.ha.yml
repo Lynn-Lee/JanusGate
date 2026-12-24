@@ -1,3 +1,4 @@
+# RDP/VNC requires guacd. Helm: graphicalGateway.enabled=true. Compose: GRAPHICAL_GATEWAY_ENABLED=true and --profile graphical.
 # docker compose -f docker-compose.yml -f docker-compose.ha.yml up --build
 services:
   backend:

@@ -18,7 +18,7 @@ export function Catalog({ tab, write, creating, close, query }: {
 }) {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const [editing, edit] = useState<Item>();
   const [detail, select] = useState<Item>();
   const books = tab === 'playbooks';
@@ -36,9 +36,9 @@ export function Catalog({ tab, write, creating, close, query }: {
           { label: t('console.jobs.preview'), onClick: () => select(row) },
           ...(write ? [
             { label: t('common.actions.edit'), onClick: () => edit(row) },
-            { label: t('common.actions.delete'), danger: true, onClick: () => confirmLocal({
+            { label: t('common.actions.delete'), danger: true, onClick: () => confirmAudited({
               title: t('common.actions.delete'), description: row.name,
-              onConfirm: async () => { await api.delete(path + row.id); query.reload(); }
+              onConfirm: async ({ reason }) => { await api.delete(path + row.id, reason); query.reload(); }
             }) }
           ] : [])
         ]} /> }

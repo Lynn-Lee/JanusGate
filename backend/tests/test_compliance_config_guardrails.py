@@ -29,6 +29,7 @@ _PROD_COMPLIANCE: dict[str, Any] = {
 def _settings(**overrides: Any) -> Settings:
     base: dict[str, Any] = {
         "SECRET_KEY": "s" * 48,
+        "VAULT_LOCAL_KMS_MASTER_KEY": "a" * 43 + "=",
         "AUDIT_CHAIN_HMAC_SECRET": "a" * 48,
         "FIELD_ENCRYPTION_KEYS": "alpha=" + "0123456789abcdef" * 4,
         "_env_file": None,
@@ -215,6 +216,7 @@ def test_env_var_loading_enforces_production_guardrails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("VAULT_LOCAL_KMS_MASTER_KEY", "a" * 43 + "=")
     monkeypatch.setenv("SECRET_KEY", "s" * 48)
     monkeypatch.setenv("AUDIT_CHAIN_HMAC_SECRET", "a" * 48)
     monkeypatch.setenv("FIELD_ENCRYPTION_KEYS", "alpha=" + "0123456789abcdef" * 4)
@@ -237,3 +239,39 @@ def test_error_messages_do_not_echo_secret_material() -> None:
     assert WORM_TOKEN not in text
     assert "s" * 48 not in text
     assert "COMPLIANCE_REPORT_WORM_ARCHIVE_URL" in text
+
+
+def test_production_requires_explicit_vault_key_and_can_read_legacy():
+    import base64
+    import hashlib
+
+    from app.vault.provider import (
+        EnvelopeEncryptedSecretProvider,
+        InMemorySecretRecordStore,
+        LocalKmsEnvelopeKeyProvider,
+        configured_kms,
+    )
+
+    with pytest.raises(ValidationError, match="VAULT_LOCAL_KMS_MASTER_KEY"):
+        _production(VAULT_LOCAL_KMS_MASTER_KEY="")
+    with pytest.raises(ValidationError, match="KMS_MASTER_KEY"):
+        _production(VAULT_LOCAL_KMS_MASTER_KEY="invalid")
+    old = hashlib.sha256(b"s" * 48).digest()
+    with pytest.raises(ValidationError, match="independent"):
+        _production(VAULT_LOCAL_KMS_MASTER_KEY=base64.urlsafe_b64encode(old).decode())
+    legacy = LocalKmsEnvelopeKeyProvider(old)
+    config = _production(VAULT_LOCAL_KMS_PREVIOUS_KEYS=base64.urlsafe_b64encode(old).decode())
+    kms = configured_kms(config)
+    store = InMemorySecretRecordStore()
+    before = EnvelopeEncryptedSecretProvider(legacy, store)
+    encrypted = before.create_secret("credential", "old-value", tenant_id="blue")
+    after = EnvelopeEncryptedSecretProvider(kms, store)
+    assert after.unwrap(encrypted.id, tenant_id="blue") == "old-value"
+    after.rotate(encrypted.id, "new-value", tenant_id="blue")
+    assert after.unwrap(encrypted.id, tenant_id="blue") == "new-value"
+    with pytest.raises(ValueError, match="KMS_UNWRAP_DENIED"):
+        before.unwrap(encrypted.id, tenant_id="blue")
+    with pytest.raises(ValueError):
+        legacy.unwrap_key(kms.wrap_key(b"d" * 32))
+    assert _production(KMS_PROVIDER="aws-kms", KMS_AWS_REGION="test", KMS_KEY_ID="key",
+                       VAULT_LOCAL_KMS_MASTER_KEY="")

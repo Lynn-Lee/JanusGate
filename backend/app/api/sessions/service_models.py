@@ -102,6 +102,10 @@ class SessionRecord(BaseModel):
     updated_at: datetime
     closed_at: datetime | None = None
     failure_reason: str = ""
+    owner_instance_id: str | None = None
+    attach_id: str | None = None
+    last_heartbeat_at: datetime | None = None
+    close_reason: str | None = None
     audit_event_ids: list[str] = Field(default_factory=list)
 
 

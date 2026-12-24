@@ -92,3 +92,17 @@ describe('ApiClient docs screenshot fixture', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+
+it.each(['delete', 'patch', 'post'] as const)('encodes %s audit reasons outside the URL and body', async method => {
+  const api = new ApiClient();
+  const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({}));
+  const reason = '权限复核 50% / ticket 2';
+  const path = '/api/v1/roles/4';
+  if (method === 'delete') await api.delete(path, reason);
+  else await api[method](path, { name: 'ops' }, reason);
+  const [url, init] = send.mock.calls[0];
+  expect(url).toBe(path);
+  expect(new Headers(init?.headers).get('reason')).toBe(encodeURIComponent(reason));
+  expect(init?.body).toBe(method === 'delete' ? undefined : '{"name":"ops"}');
+});

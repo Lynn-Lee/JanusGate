@@ -268,7 +268,7 @@ async def test_ssh_ca_management_api_disables_tenant_authority_without_leaking_s
     install_ssh_ca_secrets()
     await seed_ssh_ca_fixture(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["ssh-certificate-authorities:read"])
         forbidden_disable = client.post("/api/v1/ssh-certificate-authorities/1/disable")
 

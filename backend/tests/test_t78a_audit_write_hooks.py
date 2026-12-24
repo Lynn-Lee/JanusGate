@@ -466,7 +466,7 @@ async def test_asset_and_account_operations_write_tenant_scoped_operate_logs(
     install_db(session_factory)
     await _seed_platform(session_factory)
     install_user(tenant_id="tenant-a")
-    client = TestClient(app)
+    client = TestClient(app, headers={"reason": "approved maintenance"})
 
     rejected = client.post(
         "/api/v1/assets/",
@@ -636,7 +636,7 @@ async def test_business_commit_failure_writes_no_operate_audit(
 
     app.dependency_overrides[get_db] = override_db
     install_user(tenant_id="tenant-a")
-    client = TestClient(app)
+    client = TestClient(app, headers={"reason": "approved maintenance"})
     # C-7：未处理异常由安全头中间件兜底为统一 500，不再外抛；业务失败不留审计。
     response = client.post(
         "/api/v1/accounts/",

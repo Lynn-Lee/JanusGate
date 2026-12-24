@@ -43,6 +43,10 @@ class SessionJoinResponse(BaseModel):
     left_at: datetime | None = None
 
 
+class SessionJoinIssued(SessionJoinResponse):
+    ws_ticket: str
+
+
 class SessionJoinListResponse(BaseModel):
     items: list[SessionJoinResponse]
     total: int

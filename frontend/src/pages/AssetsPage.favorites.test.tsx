@@ -66,9 +66,10 @@ function installFetch(options?: {
       return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
     }
     if (url.endsWith('/api/v1/auth/me')) return Response.json(currentUser);
+    if (url.endsWith('/api/v1/assets/node-counts')) return Response.json({ ungrouped: assets.length });
     if (url.endsWith('/api/v1/assets/platforms')) return Response.json([platform]);
-    if (url.includes('/api/v1/assets/?favorite=true') && method === 'GET') return Response.json(favorites);
-    if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') return Response.json(assets);
+    if (url.includes('/api/v1/assets/?favorite=true') && method === 'GET') return Response.json({ items: favorites, total: favorites.length });
+    if (url.split('?')[0].endsWith('/api/v1/assets/') && method === 'GET') return Response.json({ items: assets, total: assets.length });
     if (url.includes('/favorite') && (method === 'PUT' || method === 'DELETE')) {
       if (options?.failFavorite) {
         return Response.json({ message: '失败' }, { status: 500 });

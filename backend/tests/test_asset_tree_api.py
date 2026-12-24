@@ -82,7 +82,7 @@ async def test_tree_crud_root_guard_and_tenant_404(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     install_db(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
         listed = client.get("/api/v1/asset-nodes/")
         assert listed.status_code == 200
@@ -135,7 +135,7 @@ async def test_hang_ungroup_permissions_and_move_impact(
     await seed_asset(session_factory, asset_id=10, tenant_id="tenant-a", name="host-10")
     await seed_asset(session_factory, asset_id=11, tenant_id="tenant-a", name="host-11")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
         folder = client.post("/api/v1/asset-nodes/", json={"name": "folder"}).json()
         other = client.post("/api/v1/asset-nodes/", json={"name": "other"}).json()
@@ -248,7 +248,7 @@ async def test_use_surface_lists_only_connectable_assets(
     await seed_asset(session_factory, asset_id=10, tenant_id="tenant-a", name="allowed")
     await seed_asset(session_factory, asset_id=11, tenant_id="tenant-a", name="hidden")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin", "assets:read"])
         folder = client.post("/api/v1/asset-nodes/", json={"name": "folder"}).json()
         client.post(f"/api/v1/asset-nodes/{folder['id']}/assets", json={"asset_id": 10})

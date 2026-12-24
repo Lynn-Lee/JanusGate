@@ -1,3 +1,5 @@
+import { AssetSelect } from './assets/AssetSelect';
+import { useAssetsById } from './assets/assetQueries';
 import { MoreOutlined, PlusOutlined } from '@ant-design/icons';
 import { Button, Descriptions, Dropdown, Form, Input, InputNumber, Select, Switch, Tabs, Tag, Tooltip } from 'antd';
 import { useEffect, useState } from 'react';
@@ -13,7 +15,7 @@ import { Catalog } from './jobs/Catalog';
 import { tableState, useAccess, useResource } from './queries';
 import { useApiMessage } from './pageUtils';
 import { useTab } from './useTab';
-import type { Account, Asset, JobDefinition, JobExecution, JobPlaybook, JobVariable, ListResponse } from './types';
+import type { Account, JobDefinition, JobExecution, JobPlaybook, JobVariable, ListResponse } from './types';
 
 const base = '/api/v1/job-center/';
 const required = [{ required: true }];
@@ -26,7 +28,7 @@ export function JobsPage() {
   const mobile = useMedia('(max-width: 767px)');
   const { api } = useAuth();
   const toast = useApiMessage();
-  const { confirmLocal } = useConfirm();
+  const { confirm, confirmAudited } = useConfirm();
   const [tab, change] = useTab(['jobs', 'executions', 'playbooks', 'variables']);
   const [editing, edit] = useState<JobDefinition | null>();
   const [selected, select] = useState<JobDefinition>();
@@ -36,7 +38,7 @@ export function JobsPage() {
   const executions = useResource<ListResponse<JobExecution>>((tab === 'executions' || !!selected) && base + 'executions/');
   const playbooks = useResource<ListResponse<JobPlaybook>>(base + 'playbooks/');
   const variables = useResource<ListResponse<JobVariable>>(base + 'variables/');
-  const assets = useResource<Asset[]>(tab === 'jobs' && '/api/v1/assets/');
+  const assets = useAssetsById(jobs.data?.items.flatMap(job => job.target_asset_ids) ?? []);
   const accounts = useResource<ListResponse<Account>>(tab === 'jobs' && '/api/v1/accounts/');
   const assetName = (id: number) => assets.data?.find(a => a.id === id)?.name ?? '#' + id;
   const accountName = (id: number | null) => accounts.data?.items.find(a => a.id === id)?.username;
@@ -56,7 +58,7 @@ export function JobsPage() {
     return () => window.clearInterval(timer);
   }, [auto, tab, reload]);
 
-  const run = (job: JobDefinition) => confirmLocal({
+  const run = (job: JobDefinition) => confirm({
     title: t('console.jobs.runNow'), description: job.name,
     impacts: [job.check_mode ? t('console.jobs.dry') : t('console.jobs.execute'),
       job.target_asset_ids.map(assetName).join(', '), job.adhoc_args || kind(job)],
@@ -66,7 +68,7 @@ export function JobsPage() {
       executions.reload();
     }
   });
-  const tick = () => confirmLocal({
+  const tick = () => confirm({
     title: t('console.jobs.manualTick'), description: t('console.jobs.tickImpact'),
     onConfirm: async () => {
       const result = await api.post<{ queued: number }>(base + 'scheduler/tick', {});
@@ -83,11 +85,11 @@ export function JobsPage() {
       { label: t('common.actions.details'), onClick: () => select(job) },
       ...(write ? [
         { label: t('common.actions.edit'), onClick: () => edit(job) },
-        { label: toggle, onClick: () => confirmLocal({ title: toggle, description: job.name,
+        { label: toggle, onClick: () => confirm({ title: toggle, description: job.name,
           onConfirm: async () => { await api.patch(path, { enabled: !job.enabled }); jobs.reload(); } }) },
-        { label: t('common.actions.delete'), danger: true, onClick: () => confirmLocal({
+        { label: t('common.actions.delete'), danger: true, onClick: () => confirmAudited({
           title: t('common.actions.delete'), description: job.name,
-          onConfirm: async () => { await api.delete(path); jobs.reload(); }
+          onConfirm: async ({ reason }) => { await api.delete(path, reason); jobs.reload(); }
         }) }
       ] : [])
     ]} />;
@@ -154,7 +156,7 @@ export function JobsPage() {
         : <Form.Item label={t('common.table.command')} name="adhoc_args" rules={required}><Input maxLength={1024} /></Form.Item>}
       </Form.Item>
       <Form.Item label={t('console.jobs.assets')} name="target_asset_ids" rules={required}>
-        <Select mode="multiple" optionFilterProp="label" options={assets.data?.filter(a => a.is_active).map(a => ({ label: a.name, value: a.id }))} />
+        <AssetSelect<number[]> mode="multiple" activeOnly />
       </Form.Item>
       <Form.Item label={t('console.jobs.runAs')} name="runas_account_id">
         <Select allowClear showSearch optionFilterProp="label" options={accounts.data?.items.map(a => ({ value: a.id, label: a.username + ' · ' + assetName(a.asset_id) }))} />

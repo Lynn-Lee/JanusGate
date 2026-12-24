@@ -11,7 +11,7 @@ import type { AccountTemplate, ListResponse } from '../types';
 export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const messages = useApiMessage();
   const templates = useApiData(() => api.get<ListResponse<AccountTemplate>>('/api/v1/account-templates/'), []);
   const [open, setOpen] = useState(false);
@@ -32,12 +32,12 @@ export function AccountTemplatePanels({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (row: AccountTemplate) => {
-    void confirmLocal({
+    void confirmAudited({
       title: t('console.settings.deleteTemplate'),
       description: row.name,
       okText: t('common.actions.delete'),
-      onConfirm: async () => {
-        await api.delete(`/api/v1/account-templates/${row.id}`);
+      onConfirm: async ({ reason }) => {
+        await api.delete(`/api/v1/account-templates/${row.id}`, reason);
         messages.success(t('console.settings.deleted'));
         templates.reload();
       }

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.zone_schemas import ZoneCreate, ZoneListResponse, ZoneResponse, ZoneUpdate
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
@@ -143,7 +144,7 @@ async def update_zone(
     return _zone_response(zone, gateway_ids)
 
 
-@router.delete("/{zone_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+@router.delete("/{zone_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_zone(
     zone_id: int,
     db: AsyncSession = Depends(get_db),

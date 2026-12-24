@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
@@ -21,12 +22,14 @@ class AssetTreeRepository:
         )
         return list(result.scalars().all())
 
-    async def list_permissions(self, actor_scope: ActorScope) -> list[AssetPermissionModel]:
-        result = await self._session.execute(
-            scoped_select(AssetPermissionModel, actor_scope).order_by(
-                AssetPermissionModel.id.asc()
-            )
-        )
+    async def list_permissions(
+        self, actor_scope: ActorScope, asset_node_ids: dict[str, str | None] | None = None
+    ) -> list[AssetPermissionModel]:
+        p = AssetPermissionModel
+        query = scoped_select(p, actor_scope)
+        if asset_node_ids is not None:
+            query = query.where(or_(p.resource_type == "node", p.resource_id.in_(list(asset_node_ids))))
+        result = await self._session.execute(query.order_by(p.id))
         return list(result.scalars().all())
 
     async def list_asset_node_ids(

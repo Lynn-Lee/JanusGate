@@ -173,6 +173,7 @@ export default {
   'workspace.sessions.join': "加入观察",
   'workspace.sessions.leave': "离开观察",
   'workspace.sessions.live': "实时观察：{{status}}",
+  'workspace.sessions.newInvitation': '观察票据仅可使用一次，请向分享人索取新邀请。',
   'workspace.sessions.waiting': "等待会话命令事件；观察流只读，不支持输入。",
   'workspace.sessions.output': "输出摘要",
   'workspace.sessions.exit': "退出码",

@@ -1,5 +1,6 @@
 """基于数据库的 append-only 审计事件仓库（E-4a 拆分，#t61/C-3 语义不变）。"""
 
+import asyncio
 from collections import Counter
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -26,6 +27,7 @@ from app.api.audits.service_compliance import (
     calculate_compliance_report_content_hash,
 )
 from app.api.audits.service_hashing import calculate_anchor_hash
+from app.core.config import settings
 from app.models.audit import AuditChainAnchor, AuditEventModel
 
 
@@ -203,8 +205,12 @@ class AuditEventRepository:
             worm_sequence_number=0,
             worm_content_hash="",
         )
-        report.report_signature = self._compliance_report_signer.sign(report)
-        archive_record = self._append_compliance_report_archive(report)
+        try:
+            async with asyncio.timeout(settings.KMS_HTTP_TIMEOUT_SECONDS):
+                report.report_signature = await asyncio.to_thread(self._compliance_report_signer.sign, report)
+        except TimeoutError:
+            raise ValueError("KMS_TIMEOUT") from None
+        archive_record = await asyncio.to_thread(self._append_compliance_report_archive, report)
         report.worm_storage_status = "recorded"
         report.worm_record_id = archive_record.id
         report.worm_sequence_number = archive_record.sequence_number

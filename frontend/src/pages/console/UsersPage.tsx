@@ -8,7 +8,6 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { useI18n } from '../../i18n';
 import { useMedia } from '../../theme/Preferences';
 import { DataState, DataTable, EntityRef, PageHeader, RowActions, StatusBadge } from '../../ui';
-import { useApiMessage } from '../pageUtils';
 import { tableState, useAccess, useResource } from '../queries';
 import { UserGroupPanels } from '../settings/UserGroupPanels';
 import type { ListResponse } from '../types';
@@ -23,9 +22,8 @@ const base = '/api/v1/admin/users/';
 function Profile({ row, close, rbac }: { row: AdminUser; close: () => void; rbac: Rbac }) {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const mobile = useMedia('(max-width: 767px)');
-  const message = useApiMessage();
   const groups = rbac.groups.data?.items ?? [];
   return <DetailDrawer onClose={close} width={mobile ? '100%' : 520} title={t('common.actions.details')}>
     <div className="jg-stack-md">
@@ -42,15 +40,18 @@ function Profile({ row, close, rbac }: { row: AdminUser; close: () => void; rbac
         <h3>{t('console.users.tabGroups')}</h3>
         {groups.filter(g => g.member_ids.includes(row.id)).map(g => <div className="jg-w2-between" key={g.id}>
           <EntityRef kind="user_group" id={g.id} name={g.name} />
-          {rbac.write && <Button danger onClick={() => void confirmLocal({ title: t('common.actions.remove'), description: g.name,
-            impacts: [t('console.users.impact')], onConfirm: async () => {
-              await api.delete('/api/v1/user-groups/' + g.id + '/members/' + row.id); rbac.reload();
+          {rbac.write && <Button danger onClick={() => void confirmAudited({ title: t('common.actions.remove'), description: g.name,
+            impacts: [t('console.users.impact')], onConfirm: async ({ reason }) => {
+              await api.delete('/api/v1/user-groups/' + g.id + '/members/' + row.id, reason); rbac.reload();
             } })}>{t('common.actions.remove')}</Button>}
         </div>)}
         {rbac.write && <Select placeholder={t('console.users.join')} value={null}
           options={groups.filter(g => !g.member_ids.includes(row.id)).map(g => ({ value: g.id, label: g.name }))}
-          onChange={v => void api.post('/api/v1/user-groups/' + v + '/members', { user_ids: [row.id] })
-            .then(rbac.reload).catch(message.error)} />}
+          onChange={v => void confirmAudited({ title: t('console.users.join'), description: row.username,
+            onConfirm: async ({ reason }) => {
+              await api.post('/api/v1/user-groups/' + v + '/members', { user_ids: [row.id] }, reason);
+              rbac.reload();
+            } })} />}
       </>}
     </div>
   </DetailDrawer>;
@@ -60,7 +61,7 @@ function Users() {
   const { api, user } = useAuth();
   const { can } = useAccess();
   const { t } = useI18n();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const rbac = useRbac();
   const [term, setTerm] = useState('');
   const [source, setSource] = useState<string>();
@@ -79,25 +80,25 @@ function Users() {
   const actions = (row: AdminUser) => {
     const self = row.id === user?.id;
     const path = base + row.id;
-    const critical = (title: string, submit: () => Promise<unknown>, impacts: string[] = []) => ({
-      label: title, danger: true, onClick: () => void confirmLocal({ title, description: row.username, impacts,
-        severity: 'critical', requireMatchText: row.username, onConfirm: async () => {
-          await submit(); users.reload(); rbac.reload();
+    const critical = (title: string, submit: (reason: string) => Promise<unknown>, impacts: string[] = []) => ({
+      label: title, danger: true, onClick: () => void confirmAudited({ title, description: row.username, impacts,
+        severity: 'critical', requireMatchText: row.username, onConfirm: async ({ reason }) => {
+          await submit(reason); users.reload(); rbac.reload();
         } })
     });
     return [
       { label: t('common.actions.details'), onClick: () => setDetail(row) },
       { label: t('common.actions.edit'), onClick: () => setEdit(row) },
       ...(!self && row.security_key_count && can('security-keys:manage') ? [
-        critical(t('console.users.clearKeys'), () => api.post(path + '/security-keys/clear', { confirm: true }),
+        critical(t('console.users.clearKeys'), reason => api.post(path + '/security-keys/clear', { confirm: true }, reason),
           [t('console.users.clearHint', { name: row.username, count: row.security_key_count }),
             fallbackSentence(row.mfa_method_after_security_key_clear, t), t('console.users.identity')])
       ] : []),
       ...(!self ? [
-        critical(t(row.is_active ? 'common.actions.disable' : 'common.actions.enable'), () => api.patch(path, { is_active: !row.is_active })),
+        critical(t(row.is_active ? 'common.actions.disable' : 'common.actions.enable'), reason => api.patch(path, { is_active: !row.is_active }, reason)),
         ...(row.auth_type === 'local' ? [{ label: t('console.users.resetPassword'), onClick: () => setReset(row) }] : []),
-        critical(t('console.users.resetMfa'), () => api.post(path + '/mfa/reset'), [t('console.users.mfaImpact')]),
-        critical(t('console.users.delete'), () => api.delete(path))
+        critical(t('console.users.resetMfa'), reason => api.post(path + '/mfa/reset', undefined, reason), [t('console.users.mfaImpact')]),
+        critical(t('console.users.delete'), reason => api.delete(path, reason))
       ] : [])
     ];
   };

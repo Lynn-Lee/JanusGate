@@ -43,7 +43,7 @@ async def pty(client, audit_db, tmp_path, monkeypatch):
     c, _ = client
     ticket = c.post(SESSION + "/ws-ticket").json()
     assert ticket["terminal_mode"] == "raw_pty"
-    return c, SESSION + "/terminal/ws?ticket=" + ticket["ws_ticket"], scheduler
+    return c, ticket["ws_ticket"], scheduler
 
 
 @pytest.mark.parametrize("failure", ["begin", "write", "finalize"])
@@ -57,7 +57,8 @@ async def test_recording_failure_releases_terminal(pty, audit_db, monkeypatch, f
         raise OSError("disk full")
 
     monkeypatch.setattr(LocalGraphicalRecordingStore, failure, broken)
-    with c.websocket_connect(url) as ws:
+    with c.websocket_connect(SESSION + "/terminal/ws") as ws:
+        ws.send_json({"type": "auth", "ticket": url})
         if failure != "begin":
             assert ws.receive_json()["type"] == "ready"
             ws.send_bytes(b"status\r")
@@ -88,7 +89,8 @@ async def test_recording_failure_releases_terminal(pty, audit_db, monkeypatch, f
 @pytest.mark.parametrize("tamper", ["bytes", "command", "digest"])
 async def test_cast_integrity_and_chain(pty, audit_db, tmp_path, tamper):
     c, url, _ = pty
-    with c.websocket_connect(url) as ws:
+    with c.websocket_connect(SESSION + "/terminal/ws") as ws:
+        ws.send_json({"type": "auth", "ticket": url})
         assert ws.receive_json()["terminal_mode"] == "raw_pty"
         ws.send_bytes(b"date\r")
         assert ws.receive_bytes() + ws.receive_bytes() == "date\r\n\x1b[2J中".encode()
@@ -125,7 +127,8 @@ async def test_controlled_terminal_checks_complete_lines_before_forwarding(pty, 
     assert ticket["terminal_mode"] == "line_buffered"
     channel = scheduler.terminal_channel.return_value
     channel.run_command.side_effect = SshChannelError("SSH_COMMAND_DENIED", "blocked")
-    with c.websocket_connect(SESSION + "/terminal/ws?ticket=" + ticket["ws_ticket"]) as ws:
+    with c.websocket_connect(SESSION + "/terminal/ws") as ws:
+        ws.send_json({"type": "auth", "ticket": ticket["ws_ticket"]})
         assert ws.receive_json() == {"type": "ready", "terminal_mode": "line_buffered"}
         ws.send_bytes(b"blocked")
         assert ws.receive_bytes() == b"blocked"

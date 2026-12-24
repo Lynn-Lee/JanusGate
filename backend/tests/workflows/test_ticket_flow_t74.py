@@ -213,7 +213,7 @@ async def test_ticket_flow_api_crud_and_in_progress_delete_block() -> None:
         "permissions": ["workflow:admin", "workflow:approve"],
     }
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"reason": "approved maintenance"}) as client:
             created = client.post(
                 "/api/v1/workflows/ticket-flows",
                 json={
@@ -314,7 +314,7 @@ async def test_ticket_flow_api_accepts_command_review_type() -> None:
         "permissions": ["workflow:admin", "workflow:approve"],
     }
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"reason": "approved maintenance"}) as client:
             created = client.post(
                 "/api/v1/workflows/ticket-flows",
                 json={

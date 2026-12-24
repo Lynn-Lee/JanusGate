@@ -9,8 +9,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import String, cast, or_, tuple_
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import String, cast, func, or_, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.asset_tree_schemas import (
@@ -30,6 +30,7 @@ from app.api.asset_tree_schemas import (
     TreeAssetResponse,
     UngroupAsset,
 )
+from app.api.audits.reason import audit_reason
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.core.database import get_db, get_read_db
@@ -237,7 +238,7 @@ async def node_move_impact(
     )
 
 
-@router.post("/asset-nodes/{node_id}/move", response_model=NodeResponse)
+@router.post("/asset-nodes/{node_id}/move", response_model=NodeResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def move_asset_node(
     node_id: str,
     data: NodeMove,
@@ -253,7 +254,7 @@ async def move_asset_node(
     return _node_response(node)
 
 
-@router.delete("/asset-nodes/{node_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/asset-nodes/{node_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_asset_node(
     node_id: str,
     db: AsyncSession = Depends(get_db),
@@ -307,8 +308,11 @@ async def list_node_assets(
     if is_root(node):
         raise HTTPException(status_code=400, detail=ROOT_COPY)
     nodes = nodes_by_id(await list_nodes(db, actor_scope))
-    assets = [asset for asset in await list_assets(db, actor_scope) if asset.node_id == node.id]
+    assets = (await db.scalars(
+        scoped_select(Asset, actor_scope).where(Asset.node_id == node.id).order_by(Asset.id)
+    )).all()
     return TreeAssetListResponse(
+        total=len(assets),
         items=[
             TreeAssetResponse(
                 id=asset.id,
@@ -325,14 +329,29 @@ async def list_node_assets(
 
 @router.get("/asset-nodes/ungrouped-assets", response_model=TreeAssetListResponse)
 async def list_ungrouped_assets(
+    q: str = Query("", max_length=200),
+    limit: int | None = Query(None, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    ids: list[int] | None = Query(None, max_length=200),
+    exclude_node: str | None = None,
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(current_user),
 ) -> TreeAssetListResponse:
     _require_assets_permission(user, "assets:read")
     actor_scope = actor_scope_from_user(user)
     nodes = nodes_by_id(await list_nodes(db, actor_scope))
-    assets = await list_assets(db, actor_scope)
+    query = scoped_select(Asset, actor_scope)
+    if ids is not None:
+        query = query.where(Asset.id.in_(ids))
+    if exclude_node is not None:
+        query = query.where(or_(Asset.node_id.is_(None), Asset.node_id != exclude_node))
+    if term := q.strip():
+        query = query.where(or_(Asset.name.icontains(term, autoescape=True),
+                                Asset.address.icontains(term, autoescape=True)))
+    total = await db.scalar(query.with_only_columns(func.count(Asset.id)))
+    assets = await db.scalars(query.order_by(Asset.id).offset(offset).limit(limit))
     return TreeAssetListResponse(
+        total=total or 0,
         items=[
             TreeAssetResponse(
                 id=asset.id,
@@ -361,7 +380,7 @@ async def hang_asset_impact(
     )
 
 
-@router.post("/asset-nodes/{node_id}/assets", response_model=TreeAssetResponse)
+@router.post("/asset-nodes/{node_id}/assets", response_model=TreeAssetResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def hang_asset(
     node_id: str,
     data: HangAsset,
@@ -399,7 +418,7 @@ async def ungroup_impact(
     return ConnectImpactResponse(lost=await _ungroup_lost(db, actor_scope, asset_id))
 
 
-@router.post("/asset-nodes/ungroup", response_model=TreeAssetResponse)
+@router.post("/asset-nodes/ungroup", response_model=TreeAssetResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def ungroup_asset(
     data: UngroupAsset,
     db: AsyncSession = Depends(get_db),
@@ -442,6 +461,7 @@ async def list_node_permissions(
     "/asset-nodes/{node_id}/permissions",
     response_model=PermissionResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_node_permission(
     node_id: str,
@@ -497,6 +517,7 @@ async def list_asset_permissions(
     "/asset-permissions/by-asset/{asset_id}",
     response_model=PermissionResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_asset_permission(
     asset_id: int,
@@ -515,6 +536,7 @@ async def create_asset_permission(
 @router.delete(
     "/asset-permissions/{permission_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def delete_asset_permission(
     permission_id: str,
@@ -698,7 +720,7 @@ async def _ungroup_lost(
     )
 
 
-@router.post("/asset-permissions/batch", status_code=201)
+@router.post("/asset-permissions/batch", status_code=201, dependencies=[Depends(audit_reason, scope="function")])
 async def grant_batch(
     data: GrantBatch,
     user: dict[str, Any] = Depends(current_login_user),

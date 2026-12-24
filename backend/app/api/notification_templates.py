@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.webhook_schemas import (
     NotificationRuleStatus,
     NotificationTemplateCreate,
@@ -153,7 +154,7 @@ async def update_notification_template(
     return _template_response(template)
 
 
-@router.delete("/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{template_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_notification_template(
     template_id: int,
     db: AsyncSession = Depends(get_db),

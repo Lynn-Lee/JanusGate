@@ -1,6 +1,8 @@
 """
 JanusGate 应用配置 — pydantic-settings，类型安全，fail-closed 默认值。
 """
+import base64
+import hashlib
 import tempfile
 from pathlib import Path
 from typing import Final, Literal
@@ -116,11 +118,12 @@ class Settings(BaseSettings):
     VAULT_KV_PATH_PREFIX: str = "janusgate"
     VAULT_HTTP_TIMEOUT_SECONDS: float = 5.0
     VAULT_LOCAL_KMS_MASTER_KEY: str = ""
+    VAULT_LOCAL_KMS_PREVIOUS_KEYS: str = ""
     KMS_PROVIDER: Literal["local", "external-http", "aws-kms"] = "local"
     KMS_HTTP_ADDR: str = ""
     KMS_TOKEN: str = ""
     KMS_KEY_ID: str = ""
-    KMS_HTTP_TIMEOUT_SECONDS: float = 5.0
+    KMS_HTTP_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, le=120)
     KMS_AWS_REGION: str = ""
     KMS_AWS_ENDPOINT_URL: str = ""
 
@@ -551,6 +554,21 @@ class Settings(BaseSettings):
         from app.services.client_address import parse_trusted_proxy_cidrs
 
         parse_trusted_proxy_cidrs(self.TRUSTED_PROXY_CIDRS)
+        if self.KMS_PROVIDER == "local":
+            primary = self.VAULT_LOCAL_KMS_MASTER_KEY.strip()
+            if self.APP_ENV == "production" and not primary:
+                raise ValueError("VAULT_LOCAL_KMS_MASTER_KEY is required in production")
+            keys = self.VAULT_LOCAL_KMS_PREVIOUS_KEYS.strip()
+            for key in ([primary] if primary else []) + (keys.split(",") if keys else []):
+                try:
+                    decoded = base64.b64decode(key.strip(), altchars=b"-_", validate=True)
+                except ValueError:
+                    raise ValueError("KMS_MASTER_KEY_INVALID") from None
+                if len(decoded) != 32:
+                    raise ValueError("KMS_MASTER_KEY_MUST_BE_32_BYTES")
+                if (self.APP_ENV == "production" and key == primary
+                        and decoded == hashlib.sha256(self.SECRET_KEY.encode()).digest()):
+                    raise ValueError("VAULT_LOCAL_KMS_MASTER_KEY must be independent of SECRET_KEY")
         return self
 
 

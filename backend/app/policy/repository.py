@@ -102,6 +102,7 @@ async def build_tenant_policy_service(
     *,
     rules: list[PolicyRule] | None = None,
     approval_policies: list[ApprovalPolicyModel] | None = None,
+    asset_node_ids: dict[str, str | None] | None = None,
 ) -> PolicyDecisionService:
     """装配一个已加载某租户 ACL / 脱敏规则的 :class:`PolicyDecisionService`。
 
@@ -120,9 +121,9 @@ async def build_tenant_policy_service(
         command_filter_acls=await repository.list_command_filter_acls(actor_scope),
         command_groups=await repository.list_command_groups(actor_scope),
         data_masking_rules=await repository.list_data_masking_rules(actor_scope),
-        asset_permissions=await tree.list_permissions(actor_scope),
+        asset_permissions=await tree.list_permissions(actor_scope, asset_node_ids),
         nodes=await tree.list_nodes(actor_scope),
-        asset_node_ids=await tree.list_asset_node_ids(actor_scope),
+        asset_node_ids=asset_node_ids if asset_node_ids is not None else await tree.list_asset_node_ids(actor_scope),
         login_acls=await repository.list_login_acls(actor_scope),
         login_asset_acls=await repository.list_login_asset_acls(actor_scope),
         connect_method_acls=await repository.list_connect_method_acls(actor_scope),

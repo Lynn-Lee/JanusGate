@@ -119,7 +119,7 @@ async def test_login_sets_httponly_strict_cookie_matching_refresh_lifetime(
     await _setup(session_factory)
     with TestClient(app) as client:
         response = client.post(
-            "/api/v1/auth/login", json={"username": "root", "password": "Password123!"}
+            "/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "root", "password": "Password123!"}
         )
         assert response.status_code == 200, response.text
         raw = _refresh_cookie(response)
@@ -141,7 +141,7 @@ async def test_production_cookie_is_secure_and_responses_carry_hsts(
     monkeypatch.setattr(settings, "APP_ENV", "production")
     with TestClient(app) as client:
         response = client.post(
-            "/api/v1/auth/login", json={"username": "root", "password": "Password123!"}
+            "/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "root", "password": "Password123!"}
         )
         assert response.status_code == 200, response.text
         raw = _refresh_cookie(response)
@@ -176,7 +176,7 @@ async def test_totp_challenge_sets_no_cookie_and_2fa_completion_sets_one(
     monkeypatch.setattr(AuthService, "verify_totp", _verify_totp)
     with TestClient(app) as client:
         challenge = client.post(
-            "/api/v1/auth/login", json={"username": "root", "password": "Password123!"}
+            "/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "root", "password": "Password123!"}
         )
         assert challenge.status_code == 200, challenge.text
         assert challenge.json()["requires_2fa"] is True
@@ -440,7 +440,7 @@ async def test_passkey_login_sets_cookie(
 
     monkeypatch.setattr(passkeys_api, "verify_assertion", _fake_verify)
     with TestClient(app) as client:
-        options = client.post("/api/v1/auth/passkeys/login/options", json={"username": "root"})
+        options = client.post("/api/v1/auth/passkeys/login/options", json={"tenant_id": "tenant-a", "username": "root"})
         assert options.status_code == 200, options.text
         body = options.json()
         login = client.post(
@@ -495,7 +495,7 @@ async def test_security_key_login_sets_cookie_and_password_challenge_does_not(
     monkeypatch.setattr(security_keys_api, "_verify_owned_assertion", _fake_verify)
     with TestClient(app) as client:
         challenge = client.post(
-            "/api/v1/auth/login", json={"username": "root", "password": "Password123!"}
+            "/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "root", "password": "Password123!"}
         )
         assert challenge.status_code == 200, challenge.text
         assert challenge.json()["mfa_method"] == SECURITY_KEY
@@ -542,7 +542,7 @@ async def test_security_headers_cover_health_errors_and_auth_no_store(
         assert client.get("/api/v1/auth/me").headers["cache-control"] == "no-store"
         assert "cache-control" not in client.get("/health").headers
         login = client.post(
-            "/api/v1/auth/login", json={"username": "root", "password": "Password123!"}
+            "/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "root", "password": "Password123!"}
         )
         assert login.headers["cache-control"] == "no-store"
         assert "strict-transport-security" not in login.headers

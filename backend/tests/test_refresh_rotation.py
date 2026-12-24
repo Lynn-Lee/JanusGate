@@ -300,7 +300,7 @@ async def test_admin_revoke_revokes_the_rotated_refresh_too(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     await _setup(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         issued = _login(client, "root")
         sid = decode_token(issued["access_token"])["sid"]
         refreshed = _refresh(client, issued["refresh_token"])

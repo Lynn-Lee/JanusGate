@@ -29,7 +29,7 @@ export function WhoCanConnectTab({
   onReload: () => void;
 }) {
   const mobile = useMedia('(max-width: 767px)');
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const { t } = useI18n();
   const { api } = useAuth();
   const [open, setOpen] = useState(false);
@@ -75,11 +75,11 @@ export function WhoCanConnectTab({
     const subject = grant.subject_type === 'user_group'
       ? t('console.assets.members', { name: group?.name ?? grant.subject_id, count: group?.member_count ?? 0 })
       : t('console.assets.userName', { name: userById.get(grant.subject_id) ?? grant.subject_id });
-    return confirmLocal({
+    return confirmAudited({
       title: t('console.assets.confirmRemove', { subject }), okText: t('common.actions.remove'),
       description: t('console.assets.removeImpact', { target: assetId ?? node.name }),
-      onConfirm: async () => {
-        await api.delete(`/api/v1/asset-permissions/${grant.id}`);
+      onConfirm: async ({ reason }) => {
+        await api.delete(`/api/v1/asset-permissions/${grant.id}`, reason);
         onReload();
       }
     });

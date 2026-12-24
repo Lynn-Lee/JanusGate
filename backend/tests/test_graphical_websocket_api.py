@@ -85,6 +85,7 @@ class FakeGraphicalProxy:
     async def run(self, websocket, *, protocol, parameters, on_ready, on_server_data=None):  # noqa: ANN001
         self.calls.append({"protocol": protocol, "parameters": parameters})
         await on_ready("ws-gateway-1")
+        await websocket.send_bytes(b"ready")
 
 
 class FakeRecordingCoordinator:
@@ -118,9 +119,10 @@ def test_graphical_websocket_route_claims_resolves_activates_and_closes() -> Non
     app.dependency_overrides[get_graphical_recording_coordinator] = lambda: recording
     try:
         with TestClient(app) as client, client.websocket_connect(
-            "/api/v1/sessions/graphical/glease-test/ws?ticket=ticket-test"
-        ):
-            pass
+            "/api/v1/sessions/graphical/glease-test/ws"
+        ) as socket:
+            socket.send_json({"type": "auth", "ticket": "ticket-test"})
+            assert socket.receive_bytes() == b"ready"
     finally:
         app.dependency_overrides.clear()
 
@@ -171,8 +173,9 @@ def test_graphical_websocket_failure_stores_class_name_not_exception_text(
     seen = ""
     try:
         with TestClient(app) as client, client.websocket_connect(
-            "/api/v1/sessions/graphical/glease-test/ws?ticket=ticket-test"
+            "/api/v1/sessions/graphical/glease-test/ws"
         ) as socket:
+            socket.send_json({"type": "auth", "ticket": "ticket-test"})
             seen = socket.receive_text()
     except Exception as exc:
         seen = f"{seen}{exc}"

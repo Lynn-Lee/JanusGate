@@ -136,6 +136,7 @@ it('revokes a different device while keeping this session', async () => {
   expect(await screen.findByText('Current session')).toBeVisible();
   expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(1);
   await click('Revoke');
+  await field('Reason', 'lost device');
   await click('Confirm');
   await waitFor(() => expect(calls.some(call => call.url === 'POST /auth/sessions/elsewhere/revoke')).toBe(true));
 });
@@ -234,7 +235,8 @@ it.each([['Disable', 'PATCH'], ['Delete', 'DELETE']])('confirms job %s first', a
   await userEvent.click(await screen.findByRole('menuitem', { name }));
   const url = method + ' /job-center/jobs/1';
   expect(calls.some(call => call.url === url)).toBe(false);
-  await field('Reason', 'approved');
+  if (method === 'DELETE') await field('Reason', 'approved');
+  else expect(screen.queryByLabelText('Reason')).toBeNull();
   await click('Confirm');
   await waitFor(() => expect(calls.some(call => call.url === url)).toBe(true));
 });

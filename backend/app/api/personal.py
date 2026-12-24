@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.audits.routes import login_session_page, revoke_session
 from app.api.audits.schemas import LoginSessionList
 from app.core.config import settings
@@ -45,7 +46,7 @@ async def personal_sessions(
     return await login_session_page(user, redis, limit, offset, personal=True)
 
 
-@router.post("/sessions/{sid}/revoke", status_code=204)
+@router.post("/sessions/{sid}/revoke", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def revoke_personal_session(
     sid: str, user: dict[str, Any] = Depends(current_login_user), redis: Redis = Depends(get_redis)
 ) -> None:

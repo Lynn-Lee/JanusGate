@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.job_center_schemas import (
     JobPlaybookCreate,
     JobPlaybookResponse,
@@ -94,7 +95,7 @@ async def edit_variable(
     return JobVariableResponse.model_validate(row, from_attributes=True)
 
 
-@router.delete("/playbooks/{key}", status_code=204)
+@router.delete("/playbooks/{key}", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_playbook(
     key: int,
     db: AsyncSession = Depends(get_db),
@@ -106,7 +107,7 @@ async def delete_playbook(
     await commit_change(db, user, "playbook", key, "delete")
 
 
-@router.delete("/variables/{key}", status_code=204)
+@router.delete("/variables/{key}", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_variable(
     key: int,
     db: AsyncSession = Depends(get_db),

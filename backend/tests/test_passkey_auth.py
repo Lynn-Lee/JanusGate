@@ -107,8 +107,8 @@ async def test_passkey_login_verifies_signature_and_rejects_replay(
     app.dependency_overrides[get_redis] = lambda: redis
     monkeypatch.setattr(auth_api, "_token_data_for_user", _tokens)
 
-    with TestClient(app) as client:
-        options = client.post("/api/v1/auth/passkeys/login/options", json={"username": "alice"})
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
+        options = client.post("/api/v1/auth/passkeys/login/options", json={"username": "alice", "tenant_id": "tenant-a"})
         body = options.json()
         authenticator_data = _auth_data()
         client_data = json.dumps(
@@ -136,7 +136,7 @@ async def test_passkey_login_verifies_signature_and_rejects_replay(
                 "signature": b64url_encode(signature),
             },
         )
-        bad_options = client.post("/api/v1/auth/passkeys/login/options", json={"username": "alice"})
+        bad_options = client.post("/api/v1/auth/passkeys/login/options", json={"username": "alice", "tenant_id": "tenant-a"})
         bad = client.post(
             "/api/v1/auth/passkeys/login",
             json={
@@ -186,7 +186,7 @@ async def test_passkey_register_requires_login_challenge(
         serialization.Encoding.DER,
         serialization.PublicFormat.SubjectPublicKeyInfo,
     )
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         options = client.post("/api/v1/auth/passkeys/register/options")
         challenge = options.json()["challenge"]
         authenticator_data = _auth_data(0)

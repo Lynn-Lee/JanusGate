@@ -67,7 +67,7 @@ def api(
     app.dependency_overrides[get_db] = _session
     app.dependency_overrides[get_read_db] = _session
     app.dependency_overrides[get_redis] = lambda: redis
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         yield client
     app.dependency_overrides.clear()
 

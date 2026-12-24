@@ -80,6 +80,7 @@ class TreeAssetResponse(BaseModel):
 
 class TreeAssetListResponse(BaseModel):
     items: list[TreeAssetResponse]
+    total: int = 0
 
 
 class PermissionResponse(BaseModel):

@@ -166,11 +166,11 @@ async def test_password_login_matches_mfa_selectors(
 
     plain_login = api.post(
         "/api/v1/auth/login",
-        json={"username": plain.username, "password": PASSWORD},
+        json={"tenant_id": "tenant-a", "username": plain.username, "password": PASSWORD},
     )
     keyed_login = api.post(
         "/api/v1/auth/login",
-        json={"username": with_key.username, "password": PASSWORD},
+        json={"tenant_id": "tenant-a", "username": with_key.username, "password": PASSWORD},
     )
     assert plain_login.status_code == 200, plain_login.text
     assert keyed_login.status_code == 200, keyed_login.text

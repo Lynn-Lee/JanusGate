@@ -99,7 +99,7 @@ async def test_interactive_login_rejected_by_login_acl(
         with TestClient(app) as client:
             response = client.post(
                 "/api/v1/auth/login",
-                json={"username": "alice", "password": "correct-password"},
+                json={"tenant_id": "tenant-a", "username": "alice", "password": "correct-password"},
             )
     finally:
         app.dependency_overrides.clear()
@@ -121,7 +121,7 @@ async def test_interactive_login_without_login_acl_still_works(
         with TestClient(app) as client:
             response = client.post(
                 "/api/v1/auth/login",
-                json={"username": "alice", "password": "correct-password"},
+                json={"tenant_id": "tenant-a", "username": "alice", "password": "correct-password"},
             )
     finally:
         app.dependency_overrides.clear()

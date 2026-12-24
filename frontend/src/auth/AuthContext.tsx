@@ -64,7 +64,7 @@ type AuthContextValue = {
   restoring: boolean;
   pendingTwoFa: boolean;
   mfaMethod: string;
-  login: (username: string, password: string) => Promise<LoginOutcome>;
+  login: (username: string, password: string, tenant_id?: string) => Promise<LoginOutcome>;
   completePasskeyLogin: (assertion: SecurityKeyAssertion) => Promise<LoginOutcome>;
   completeOidcTicket: (ticket: string) => Promise<LoginOutcome>;
   completeOAuth2Ticket: (ticket: string) => Promise<LoginOutcome>;
@@ -200,8 +200,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { status: 'authenticated' };
   }, [api, clearSession, saveAccessToken]);
 
-  const login = useCallback(async (username: string, password: string) =>
-    acceptLogin(await api.post<LoginResult>('/api/v1/auth/login', { username, password })), [api, acceptLogin]);
+  const login = useCallback(async (username: string, password: string, tenant_id?: string) =>
+    acceptLogin(await api.post<LoginResult>('/api/v1/auth/login', { username, password, tenant_id })), [api, acceptLogin]);
 
   const completePasskeyLogin = useCallback(async (assertion: SecurityKeyAssertion) =>
     acceptLogin(await api.post<LoginResult>('/api/v1/auth/passkeys/login', assertion)), [api, acceptLogin]);

@@ -4,27 +4,26 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n';
 import { AccountFormDrawer } from './AccountFormDrawer';
-import type { Account, TreeAsset } from '../types';
+import type { Account } from '../types';
 
 const { api, confirm, saved } = vi.hoisted(() => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() }, confirm: vi.fn(), saved: vi.fn()
 }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ api }) }));
-vi.mock('../../hooks/useConfirm', () => ({ useConfirm: () => ({ confirmLocal: confirm }) }));
+vi.mock('../../hooks/useConfirm', () => ({ useConfirm: () => ({ confirmAudited: confirm }) }));
 
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.setItem('jg.locale', 'en-US');
-  confirm.mockImplementation(({ onConfirm }) => onConfirm());
+  confirm.mockImplementation(({ onConfirm }) => onConfirm({ reason: 'change' }));
 });
 
 async function open(edit = false, external = false, secretId = 'secret-previous') {
   api.get.mockImplementation(async (path: string) => path.includes('vault-capabilities')
-    ? { vault_provider: external ? 'http' : 'local', supports_inline_secret: !external } : { items: [] });
+    ? { vault_provider: external ? 'http' : 'local', supports_inline_secret: !external } : path.includes('/ungrouped-assets?') ? { items: [{ id: 1, name: 'Test host', address: 'test' }], total: 1 } : { items: [] });
   const account = { id: 7, username: 'ops', asset_id: 1, protocol: 'ssh', credential_type: 'password',
     secret_id: secretId, status: 'active', rotation_policy: 'manual' } as Account;
-  render(<App><I18nProvider><AccountFormDrawer saved={saved} close={vi.fn()} account={edit ? account : null}
-    assets={[{ id: 1, name: 'Test host', address: 'test' } as TreeAsset]} /></I18nProvider></App>);
+  render(<App><I18nProvider><AccountFormDrawer saved={saved} close={vi.fn()} account={edit ? account : null} /></I18nProvider></App>);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   if (!edit) {
     fireEvent.mouseDown(document.querySelector('#asset_id')!);

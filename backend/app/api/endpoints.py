@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.endpoint_schemas import (
     EndpointCreate,
     EndpointListResponse,
@@ -226,7 +227,7 @@ async def edit_endpoint(
     return _endpoint_response(row)
 
 
-@router.delete("/endpoints/{key}", status_code=204)
+@router.delete("/endpoints/{key}", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_endpoint(
     key: str, db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_login_user),
@@ -258,7 +259,7 @@ async def edit_endpoint_rule(
     return _rule_response(row)
 
 
-@router.delete("/endpoint-rules/{key}", status_code=204)
+@router.delete("/endpoint-rules/{key}", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_endpoint_rule(
     key: str, db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_login_user),

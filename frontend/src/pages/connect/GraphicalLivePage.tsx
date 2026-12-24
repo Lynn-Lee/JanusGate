@@ -106,8 +106,8 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         return;
       }
       if (disposed) return;
-      const url = socketUrl('/api/v1/sessions/graphical/' + encodeURIComponent(ticket.lease_id!) + '/ws', ticket.ws_ticket);
-      const tunnel = gatewayTunnel(url, s.protocol, host, () => {
+      const url = socketUrl('/api/v1/sessions/graphical/' + encodeURIComponent(ticket.lease_id!) + '/ws');
+      const tunnel = gatewayTunnel(url, ticket.ws_ticket, s.protocol, host, () => {
         if (!disposed) setReady(true);
       }, fail);
       const remote = new Guacamole.Client(tunnel);
@@ -190,7 +190,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       title: t('connect.chrome.disconnect'),
       description: t('workspace.sessions.closeImpact'),
       severity: 'danger',
-      reasonMode: 'optional',
+      reasonMode: observe ? 'none' : 'optional',
       onConfirm: async ({ reason }) => {
         if (!observe) await api.post('/api/v1/sessions/' + s.id + '/close', reason ? { reason } : {});
         client.current?.disconnect();

@@ -28,7 +28,6 @@ export default {
   'common.state.error': "Request failed",
   'common.confirm.reason': "Reason",
   'common.confirm.placeholder': "Enter a reason",
-  'common.confirm.local': "This service does not store reasons. Your entry is only used to confirm this action.",
   'common.confirm.match': "Type {{name}} to confirm",
   'common.confirm.decision': "Review comments",
   'common.table.status': "Status",

@@ -95,3 +95,38 @@ test.describe('口令登录与内存令牌模型', () => {
     await expect(page).toHaveURL(/\/login\?next=%2Fsettings$/);
   });
 });
+
+
+test('租户参数和手工切换同时约束登录选项、SSO 和口令', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.route('**/auth/oidc/login-options?*', route => {
+    const tenant = new URL(route.request().url()).searchParams.get('tenant_id');
+    return route.fulfill({ json: { enabled: true, display_name: tenant + ' SSO' } });
+  });
+  await page.route('**/auth/oidc/start?*', route => route.fulfill({ contentType: 'text/plain', body: 'SSO' }));
+  await page.goto('/login?tenant=blue');
+  const input = page.getByLabel('租户 ID（可选）');
+  await expect(input).toHaveValue('blue');
+  await expect(page.getByRole('button', { name: /blue SSO/ })).toBeVisible();
+  await input.fill('green');
+  await page.getByRole('button', { name: /green SSO/ }).click();
+  await expect(page).toHaveURL(/oidc\/start\?.*tenant_id=green/);
+  await page.goto('/login?tenant_id=blue&next=%2Fassets');
+  const request = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/auth/login'));
+  await loginThroughUi(page);
+  expect((await request).postDataJSON().tenant_id).toBe('blue');
+  await expect(page).toHaveURL(/\/assets$/);
+});
+
+
+test('登录子域解析和 URL 参数优先级', async ({ page, baseURL }) => {
+  await installApiFixtures(page);
+  const login = new URL('/login', baseURL);
+  login.hostname = 'blue.localhost';
+  await page.goto(login.href);
+  const input = page.getByLabel('租户 ID（可选）');
+  await expect(input).toHaveValue('blue');
+  login.searchParams.set('tenant', 'green');
+  await page.goto(login.href);
+  await expect(input).toHaveValue('green');
+});

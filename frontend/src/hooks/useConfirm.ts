@@ -1,7 +1,6 @@
 import { App } from 'antd';
 import { ExclamationCircleFilled } from '@ant-design/icons';
 import { createElement, useCallback, useEffect, useRef } from 'react';
-import { useI18n } from '../i18n';
 import { ConfirmBody } from '../ui/ConfirmBody';
 
 export interface ConfirmOptions {
@@ -22,7 +21,6 @@ export interface ConfirmOptions {
 }
 
 export function useConfirm() {
-  const { t } = useI18n();
   const { modal } = App.useApp();
   const dialogs = useRef(new Set<() => void>());
   useEffect(() => {
@@ -52,10 +50,8 @@ export function useConfirm() {
     });
     dialogs.current.add(cancel);
   }), [modal]);
-  // 旧接口不接收理由，明确告知用户此输入只参与本地确认。
-  const confirmLocal = (options: ConfirmOptions) => confirm({
-    severity: 'danger', ...options, reasonMode: 'required',
-    impacts: [...(options.impacts ?? []), t('common.confirm.local')]
+  const confirmAudited = (options: Omit<ConfirmOptions, 'reasonMode'>) => confirm({
+    severity: 'danger', ...options, reasonMode: 'required'
   });
-  return { confirm, confirmLocal };
+  return { confirm, confirmAudited };
 }

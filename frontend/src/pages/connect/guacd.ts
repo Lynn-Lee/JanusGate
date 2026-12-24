@@ -1,7 +1,7 @@
 import Guacamole from 'guacamole-common-js';
 
 // The gateway speaks binary guacd instructions, not the text-only Guacamole servlet tunnel.
-export function gatewayTunnel(url: string, protocol: string, stage: HTMLElement, ready: () => void, fail: (code?: number) => void) {
+export function gatewayTunnel(url: string, ticket: string, protocol: string, stage: HTMLElement, ready: () => void, fail: (code?: number) => void) {
   const tunnel = new Guacamole.WebSocketTunnel(url);
   const parser = new Guacamole.Parser();
   const encoder = new TextEncoder(),
@@ -28,7 +28,10 @@ export function gatewayTunnel(url: string, protocol: string, stage: HTMLElement,
   tunnel.connect = () => {
     socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
-    socket.onopen = () => send('select', protocol);
+    socket.onopen = () => {
+      socket.send(JSON.stringify({ type: 'auth', ticket }));
+      send('select', protocol);
+    };
     socket.onclose = (event) => {
       if (!closed) fail(event.code);
     };

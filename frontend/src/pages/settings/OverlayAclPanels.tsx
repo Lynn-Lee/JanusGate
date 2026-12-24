@@ -1,3 +1,4 @@
+import { AssetSelect } from '../assets/AssetSelect';
 import { DataState, DataTable } from '../../ui';
 import { useI18n } from '../../i18n';
 import { useConfirm } from '../../hooks/useConfirm';
@@ -9,7 +10,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { UserSelect } from '../../components/UserSelect';
 import { fetchAllDirectoryUsers } from '../../api/directory';
 import { useApiData, useApiMessage } from '../pageUtils';
-import type { Asset, AssetNode, ListResponse } from '../types';
+import type { AssetNode, ListResponse } from '../types';
 import {
   ACTION_OPTIONS,
   LOGIN_OVERLAY_ACTION_OPTIONS,
@@ -49,14 +50,13 @@ function AclActionFields({ allowReview = false }: { allowReview?: boolean }) {
 export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const messages = useApiMessage();
   const loginAcls = useApiData(() => api.get<ListResponse<LoginAcl>>('/api/v1/login-acls/'), []);
   const loginAssetAcls = useApiData(() => api.get<ListResponse<LoginAssetAcl>>('/api/v1/login-asset-acls/'), []);
   const connectMethodAcls = useApiData(() => api.get<ListResponse<ConnectMethodAcl>>('/api/v1/connect-method-acls/'), []);
   const directoryUsers = useApiData(() => fetchAllDirectoryUsers(api), []);
   const nodes = useApiData(() => api.get<ListResponse<AssetNode>>('/api/v1/asset-nodes/'), []);
-  const assets = useApiData(() => api.get<Asset[]>('/api/v1/assets/'), []);
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginEditing, setLoginEditing] = useState<LoginAcl | null>(null);
   const [assetOpen, setAssetOpen] = useState(false);
@@ -71,13 +71,9 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
     () => (nodes.data?.items ?? []).filter((node) => !node.is_root).map((node) => ({ value: node.id, label: node.name })),
     [nodes.data]
   );
-  const assetOptions = useMemo(
-    () => (assets.data ?? []).map((asset) => ({ value: String(asset.id), label: asset.name })),
-    [assets.data]
-  );
 
-  const confirmDelete = (name: string, onOk: () => Promise<void>) => {
-    void confirmLocal({
+  const confirmDelete = (name: string, onOk: (payload: { reason: string }) => Promise<void>) => {
+    void confirmAudited({
       title: t('console.acl.delete'),
       description: name,
       okText: t('common.actions.delete'),
@@ -120,8 +116,8 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   type="link"
                   danger
                   onClick={() =>
-                    confirmDelete(String(record.id), async () => {
-                      await api.delete(`/api/v1/login-acls/${record.id}`);
+                    confirmDelete(String(record.id), async ({ reason }) => {
+                      await api.delete(`/api/v1/login-acls/${record.id}`, reason);
                       messages.success(t('console.settings.deleted'));
                       loginAcls.reload();
                     })
@@ -173,8 +169,8 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   type="link"
                   danger
                   onClick={() =>
-                    confirmDelete(String(record.id), async () => {
-                      await api.delete(`/api/v1/login-asset-acls/${record.id}`);
+                    confirmDelete(String(record.id), async ({ reason }) => {
+                      await api.delete(`/api/v1/login-asset-acls/${record.id}`, reason);
                       messages.success(t('console.settings.deleted'));
                       loginAssetAcls.reload();
                     })
@@ -222,8 +218,8 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
                   type="link"
                   danger
                   onClick={() =>
-                    confirmDelete(String(record.id), async () => {
-                      await api.delete(`/api/v1/connect-method-acls/${record.id}`);
+                    confirmDelete(String(record.id), async ({ reason }) => {
+                      await api.delete(`/api/v1/connect-method-acls/${record.id}`, reason);
                       messages.success(t('console.settings.deleted'));
                       connectMethodAcls.reload();
                     })
@@ -301,14 +297,15 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               subject_id: String(values.subject_id),
               reviewer_subject_ids: values.action === 'review' ? values.reviewer_subject_ids || [] : []
             };
-            if (loginEditing) {
-              await api.patch(`/api/v1/login-acls/${loginEditing.id}`, payload);
-            } else {
-              await api.post('/api/v1/login-acls/', payload);
-            }
-            setLoginOpen(false);
-            messages.success(t('console.settings.saved'));
-            loginAcls.reload();
+            await confirmAudited({ title: t('common.actions.save'), description: t('console.acl.target'),
+              onConfirm: async ({ reason }) => {
+                if (loginEditing) await api.patch(`/api/v1/login-acls/${loginEditing.id}`, payload, reason);
+                else await api.post('/api/v1/login-acls/', payload, reason);
+                setLoginOpen(false);
+                messages.success(t('console.settings.saved'));
+                loginAcls.reload();
+              }
+            });
           }}
         >
           <Form.Item label={t('common.table.name')} name="name">
@@ -349,14 +346,15 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               messages.error(t('console.acl.midnight'));
               return;
             }
-            if (assetEditing) {
-              await api.patch(`/api/v1/login-asset-acls/${assetEditing.id}`, payload);
-            } else {
-              await api.post('/api/v1/login-asset-acls/', payload);
-            }
-            setAssetOpen(false);
-            messages.success(t('console.settings.saved'));
-            loginAssetAcls.reload();
+            await confirmAudited({ title: t('common.actions.save'), description: t('console.acl.target'),
+              onConfirm: async ({ reason }) => {
+                if (assetEditing) await api.patch(`/api/v1/login-asset-acls/${assetEditing.id}`, payload, reason);
+                else await api.post('/api/v1/login-asset-acls/', payload, reason);
+                setAssetOpen(false);
+                messages.success(t('console.settings.saved'));
+                loginAssetAcls.reload();
+              }
+            });
           }}
         >
           <Form.Item label={t('common.table.name')} name="name">
@@ -368,7 +366,9 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
           <Form.Item noStyle shouldUpdate={(prev, next) => prev.resource_type !== next.resource_type}>
             {({ getFieldValue }) => (
               <Form.Item label={t('console.acl.target')} name="resource_id" rules={[{ required: true, message: t('console.acl.select') }]}>
-                <Select options={getFieldValue('resource_type') === 'node' ? nodeOptions : assetOptions} showSearch optionFilterProp="label" />
+                {getFieldValue('resource_type') === 'node'
+                    ? <Select options={nodeOptions} showSearch optionFilterProp="label" />
+                    : <AssetSelect<string> stringIds />}
               </Form.Item>
             )}
           </Form.Item>
@@ -403,14 +403,15 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
               resource_type: applyTo === 'all' ? null : applyTo,
               resource_id: applyTo === 'all' ? null : values.resource_id
             };
-            if (methodEditing) {
-              await api.patch(`/api/v1/connect-method-acls/${methodEditing.id}`, payload);
-            } else {
-              await api.post('/api/v1/connect-method-acls/', payload);
-            }
-            setMethodOpen(false);
-            messages.success(t('console.settings.saved'));
-            connectMethodAcls.reload();
+            await confirmAudited({ title: t('common.actions.save'), description: t('console.acl.target'),
+              onConfirm: async ({ reason }) => {
+                if (methodEditing) await api.patch(`/api/v1/connect-method-acls/${methodEditing.id}`, payload, reason);
+                else await api.post('/api/v1/connect-method-acls/', payload, reason);
+                setMethodOpen(false);
+                messages.success(t('console.settings.saved'));
+                connectMethodAcls.reload();
+              }
+            });
           }}
         >
           <Form.Item label={t('common.table.name')} name="name">
@@ -432,7 +433,9 @@ export function OverlayAclPanels({ canWrite }: { canWrite: boolean }) {
             {({ getFieldValue }) =>
               getFieldValue('apply_to') === 'all' ? null : (
                 <Form.Item label={t('console.acl.targetHint')} name="resource_id" rules={[{ required: true }]}>
-                  <Select options={getFieldValue('apply_to') === 'node' ? nodeOptions : assetOptions} showSearch optionFilterProp="label" />
+                  {getFieldValue('apply_to') === 'node'
+                    ? <Select options={nodeOptions} showSearch optionFilterProp="label" />
+                    : <AssetSelect<string> stringIds />}
                 </Form.Item>
               )
             }

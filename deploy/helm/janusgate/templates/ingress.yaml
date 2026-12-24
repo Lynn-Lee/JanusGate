@@ -9,6 +9,7 @@ metadata:
   {{- if .Values.connectionGateway.enabled }}
   {{- $_ := set $annotations "nginx.ingress.kubernetes.io/use-regex" "true" }}
   {{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600" }}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-send-timeout" "3600" }}
   {{- end }}
   {{- with $annotations }}
   annotations:

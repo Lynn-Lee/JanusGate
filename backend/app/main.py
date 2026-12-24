@@ -117,7 +117,7 @@ def create_app(settings: Settings = settings) -> FastAPI:
         allow_origins=settings.CORS_ORIGINS,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "reason"],
     )
     # C-7（基线 S-08）：安全头与 refresh cookie 清理放在最外层，覆盖正常响应、
     # 已处理异常、CORS 预检与未处理异常兜底 500；不覆盖已有头，不与 GZip/CORS

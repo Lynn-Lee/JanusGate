@@ -38,7 +38,7 @@
 
 `POST /api/v1/sessions/graphical-token` 先授权，再写会话和审计，最后签发租约。TTL 为 300 秒。
 
-`WebSocket /api/v1/sessions/graphical/{lease_id}/ws?ticket=` 的顺序是：
+`WebSocket /api/v1/sessions/graphical/{lease_id}/ws` 的首帧提交一次性 ticket，后续顺序如下。
 
 1. `claim_gateway_ticket`。
 2. `resolve_graphical` 得到 hostname、port、username、password。

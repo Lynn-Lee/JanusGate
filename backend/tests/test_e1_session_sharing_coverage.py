@@ -6,6 +6,7 @@ token 校验、过期、重复 join、幂等 leave。不发放连接材料，语
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -14,7 +15,6 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 from starlette.requests import Request
 
 from app.api import session_sharing as sharing
@@ -35,9 +35,9 @@ REQUEST = Request({"type": "http", "client": ("127.0.0.1", 12345)})
 
 
 @pytest.fixture
-async def session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
+async def session_factory(tmp_path) -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
     engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        f"sqlite+aiosqlite:///{tmp_path}/shares.db"
     )
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -204,3 +204,25 @@ async def test_cross_tenant_isolation(session_factory: async_sessionmaker[AsyncS
         with pytest.raises(HTTPException) as exc:
             await sharing.revoke_session_share(share_id, db=session, user=FOREIGN)
         assert exc.value.detail == "SESSION_SHARE_NOT_FOUND"
+
+async def test_concurrent_share_redemption_and_replay_after_leave(session_factory):
+    async with session_factory() as db:
+        share_id, token = await _create_share(db)
+
+    async def redeem():
+        async with session_factory() as db:
+            try:
+                return await sharing.join_shared_session(
+                    share_id, SessionShareJoinRequest(share_token=token),
+                    request=REQUEST, db=db, user=OBSERVER,
+                )
+            except HTTPException as exc:
+                assert exc.status_code == 409
+                return None
+
+    results = await asyncio.gather(redeem(), redeem())
+    [winner] = [result for result in results if result is not None]
+    assert winner.ws_ticket != token
+    async with session_factory() as db:
+        await sharing.leave_shared_session(winner.join_id, db=db, user=OBSERVER)
+    assert await redeem() is None

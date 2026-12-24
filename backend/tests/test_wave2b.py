@@ -67,7 +67,7 @@ async def client(audit_db):
                     connection_url="private",
                 )
             )
-    with TestClient(app) as c:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as c:
         yield c, who
 
 
@@ -108,9 +108,10 @@ def test_termination(client):
 def test_ticket_and_cast(client):
     c, who = client
     assert c.post(SESSION.replace("s1", "s2") + "/ws-ticket").status_code == 403
-    ws = SESSION + "/terminal/ws?ticket="
+    ws = SESSION + "/terminal/ws"
     issued = c.post(SESSION + "/ws-ticket").json()
-    with c.websocket_connect(ws + issued["ws_ticket"]) as socket:
+    with c.websocket_connect(ws) as socket:
+        socket.send_json({"type": "auth", "ticket": issued["ws_ticket"]})
         socket.send_json({"type": "ping", "ts": 123})
         assert socket.receive_json() == {"type": "pong", "ts": 123}
         socket.send_json({"type": "resize", "cols": 90, "rows": 28})
@@ -120,8 +121,9 @@ def test_ticket_and_cast(client):
         socket.send_json({"type": "close"})
     with (
         pytest.raises(WebSocketDisconnect) as exc,
-        c.websocket_connect(ws + issued["ws_ticket"]) as replay,
+        c.websocket_connect(ws) as replay,
     ):
+        replay.send_json({"type": "auth", "ticket": issued["ws_ticket"]})
         replay.receive_json()
     assert exc.value.code == 4401
     recording = c.get(SESSION + "/recordings").json()[0]
@@ -236,8 +238,14 @@ async def test_share_observer_is_disconnected(client, audit_db, change, code):
     who["id"] = 2
     joined = c.post(path + "/join", json={"share_token": share["share_token"]}).json()
     join = base + "/joins/" + joined["join_id"]
-    with c.websocket_connect(join + "/ws?share_token=" + share["share_token"]) as socket:
+    with c.websocket_connect(join + "/ws") as socket:
+        socket.send_json({"type": "auth", "ticket": joined["ws_ticket"]})
         assert socket.receive_json()["type"] == "session.observation.ready"
+        with c.websocket_connect(join + "/ws") as replay:
+            replay.send_json({"type": "auth", "ticket": joined["ws_ticket"]})
+            with pytest.raises(WebSocketDisconnect) as denied:
+                replay.receive_json()
+            assert denied.value.code == 4401
         event = {"type": "session.command", "session_id": "s1", "command": "status"}
         c.portal.call(session_observation_broker.publish, "s1", event)
         assert socket.receive_json() == event
@@ -267,9 +275,9 @@ async def test_share_observer_is_disconnected(client, audit_db, change, code):
 @pytest.mark.parametrize(
     "path",
     [
-        "/sessions/s1/terminal/ws?ticket=invalid",
-        "/sessions/graphical/lease/ws?ticket=invalid",
-        "/session-sharing/joins/test/ws?share_token=invalid",
+        "/sessions/s1/terminal/ws",
+        "/sessions/graphical/lease/ws",
+        "/session-sharing/joins/test/ws",
     ],
 )
 def test_ws_origin_rejected_before_accept(client, path):
@@ -289,8 +297,9 @@ def test_ws_allows_same_host_or_configured_origin(client, monkeypatch, origin):
     monkeypatch.setattr(settings, "CORS_ORIGINS", ["https://console.example"])
     ticket = c.post(SESSION + "/ws-ticket").json()["ws_ticket"]
     with c.websocket_connect(
-        SESSION + "/terminal/ws?ticket=" + ticket, headers={"origin": origin}
+        SESSION + "/terminal/ws", headers={"origin": origin}
     ) as socket:
+        socket.send_json({"type": "auth", "ticket": ticket})
         socket.send_json({"type": "ping", "ts": 1})
         assert socket.receive_json()["type"] == "pong"
         socket.send_json({"type": "close"})
@@ -336,7 +345,8 @@ def test_admin_observation_is_read_only(client):
     who["permissions"].append("sessions:manage")
     data = c.post(path).json()
     assert data["mode"] == "observe"
-    with c.websocket_connect(SESSION + "/terminal/ws?ticket=" + data["ws_ticket"]) as socket:
+    with c.websocket_connect(SESSION + "/terminal/ws") as socket:
+        socket.send_json({"type": "auth", "ticket": data["ws_ticket"]})
         socket.send_json({"type": "ping", "ts": 5})
         assert socket.receive_json()["type"] == "pong"
         socket.send_json({"type": "input", "data": "test"})
@@ -348,18 +358,20 @@ def test_admin_observation_is_read_only(client):
 
 def test_live_termination_and_binding(client):
     c, who = client
-    url = SESSION + "/terminal/ws?ticket="
+    url = SESSION + "/terminal/ws"
     token = c.post(SESSION + "/ws-ticket").json()["ws_ticket"]
     with (
         pytest.raises(WebSocketDisconnect) as wrong,
-        c.websocket_connect(url.replace("s1", "s2") + token) as wrong_socket,
+        c.websocket_connect(url.replace("s1", "s2")) as wrong_socket,
     ):
+        wrong_socket.send_json({"type": "auth", "ticket": token})
         wrong_socket.receive_json()
     assert wrong.value.code == 4401
     issued = c.post(SESSION + "/ws-ticket").json()
     ttl = datetime.fromisoformat(issued["expires_at"]) - datetime.now(UTC)
     assert 0 < ttl.total_seconds() <= 30
-    with c.websocket_connect(url + issued["ws_ticket"]) as socket:
+    with c.websocket_connect(url) as socket:
+        socket.send_json({"type": "auth", "ticket": issued["ws_ticket"]})
         socket.send_bytes(b"status\r")
         assert b"status" in socket.receive_bytes()
         who.update(id=2, permissions=["sessions:manage"])
@@ -390,11 +402,12 @@ async def test_expired_ticket_and_no_production_simulation(client, monkeypatch):
             expires_at=datetime.now(UTC) - timedelta(seconds=1),
         )
     )
-    path = SESSION + "/terminal/ws?ticket="
+    path = SESSION + "/terminal/ws"
     with (
         pytest.raises(WebSocketDisconnect) as expired,
-        c.websocket_connect(path + issue.connection_token) as socket,
+        c.websocket_connect(path) as socket,
     ):
+        socket.send_json({"type": "auth", "ticket": issue.connection_token})
         socket.receive_json()
     assert expired.value.code == 4401
     monkeypatch.setattr(settings, "APP_ENV", "production")
@@ -402,8 +415,9 @@ async def test_expired_ticket_and_no_production_simulation(client, monkeypatch):
     assert not ticket["simulation"]
     with (
         pytest.raises(WebSocketDisconnect) as unavailable,
-        c.websocket_connect(path + ticket["ws_ticket"]) as socket,
+        c.websocket_connect(path) as socket,
     ):
+        socket.send_json({"type": "auth", "ticket": ticket["ws_ticket"]})
         socket.receive_json()
     assert unavailable.value.code == 4501
 
@@ -497,3 +511,64 @@ def test_csv_formula_cells(text):
     from app.api.audits.filters import neutralize
 
     assert neutralize(text) == "'" + text
+
+
+@pytest.mark.parametrize("frame", ["{}", "bad", '{"type":"ping"}', b"raw"])
+def test_ws_requires_auth_first(client, frame):
+    c, _ = client
+    with c.websocket_connect(SESSION + "/terminal/ws") as ws:
+        if isinstance(frame, bytes):
+            ws.send_bytes(frame)
+        else:
+            ws.send_text(frame)
+        with pytest.raises(WebSocketDisconnect) as error:
+            ws.receive_json()
+        assert error.value.code == 4401
+
+
+async def test_required_reason_is_signed_for_grant_and_delete(client, audit_db):
+    from urllib.parse import quote
+
+    from app.api.audits.chain_verification import verify_tenant_chain
+    from app.models.audit import AuditEventModel
+
+    c, who = client
+    who["permissions"] = ["assets:write"]
+    path = BASE + "/asset-permissions/"
+    grant = {"items": [{"subject_type": "user", "subject_id": "1",
+                        "resource_type": "asset", "resource_id": "11", "protocol": "ssh"}]}
+    del c.headers["reason"]
+    assert c.post(path + "batch", json=grant).status_code == 422
+    for value in ("", "%20%20", "a" * 501):
+        assert c.post(path + "batch", json=grant, headers={"reason": value}).status_code == 422
+    result = c.post(path + "batch", json=grant, headers={"reason": quote(" 临时授权 ")})
+    [permission] = result.json()["ids"]
+    assert c.delete(path + permission).status_code == 422
+    assert c.delete(path + permission, headers={"reason": "retired"}).status_code == 204
+    async with audit_db() as db:
+        events = (await db.scalars(select(AuditEventModel).order_by(AuditEventModel.sequence_number))).all()
+        assert [e.event_metadata["reason"] for e in events] == ["临时授权", "retired"]
+        assert (await verify_tenant_chain(db, tenant_id="t")).ok
+
+
+def test_audited_mutation_contract():
+    import re
+
+    for path, methods in app.openapi()["paths"].items():
+        for verb, operation in methods.items():
+            deletion = verb == "delete" and not path.endswith("/favorite")
+            policy = verb in {"post", "patch"} and re.search(
+                r"/(roles|role-bindings|user-groups|asset-permissions|[\w-]+-acls|"
+                r"workflows/(approval-policies|ticket-flows))/", path + "/"
+            ) and not path.endswith("/simulate")
+            if deletion or policy:
+                assert any(p["name"] == "reason" and p["in"] == "header" and p["required"]
+                           for p in operation.get("parameters", [])), (path, verb)
+
+
+def test_idle_socket_auth_timeout(client):
+    c, _ = client
+    with c.websocket_connect(SESSION + "/terminal/ws") as ws:
+        with pytest.raises(WebSocketDisconnect) as error:
+            ws.receive_json()
+        assert error.value.code == 4401

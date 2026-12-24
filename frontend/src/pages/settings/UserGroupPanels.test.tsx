@@ -1,3 +1,4 @@
+import { confirmAudit } from '../../test/confirmAudit';
 import { App as AntApp } from 'antd';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -112,6 +113,7 @@ describe('UserGroupPanels', () => {
     const modal = await screen.findByRole('dialog', { name: '创建用户组' });
     await userEvent.type(within(modal).getByLabelText('名称'), '新组');
     await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
+    await confirmAudit();
 
     await waitFor(() =>
       expect(
@@ -136,6 +138,7 @@ describe('UserGroupPanels', () => {
     const modal = await screen.findByRole('dialog', { name: '编辑用户组' });
     expect(within(modal).getByLabelText('名称')).toHaveValue('运维一组');
     await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
+    await confirmAudit();
 
     await waitFor(() =>
       expect(calls.some((call) => call.method === 'PATCH' && call.url.endsWith('/api/v1/user-groups/7'))).toBe(true)

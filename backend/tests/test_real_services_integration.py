@@ -317,7 +317,7 @@ async def test_real_redis_refresh_concurrent_reuse_issues_once_and_revokes_famil
     redis: Redis = real_env.redis
     async with _client() as client:
         login = await client.post(
-            "/api/v1/auth/login", json={"username": f"root-{suffix}", "password": PASSWORD}
+            "/api/v1/auth/login", json={"tenant_id": tenant, "username": f"root-{suffix}", "password": PASSWORD}
         )
         assert login.status_code == 200, login.text
         issued = login.json()
@@ -580,7 +580,7 @@ async def test_real_pg_create_user_then_immediate_login_works(real_env: SimpleNa
         assert user.id is not None
     async with _client() as client:
         login = await client.post(
-            "/api/v1/auth/login", json={"username": username, "password": PASSWORD}
+            "/api/v1/auth/login", json={"tenant_id": f"tenant-{suffix}", "username": username, "password": PASSWORD}
         )
         assert login.status_code == 200, login.text
         tokens = login.json()
@@ -608,7 +608,7 @@ async def test_real_pg_password_change_cutoff_still_revokes_old_tokens(
         user_id = int(user.id)
     async with _client() as client:
         login = await client.post(
-            "/api/v1/auth/login", json={"username": username, "password": PASSWORD}
+            "/api/v1/auth/login", json={"tenant_id": f"tenant-{suffix}", "username": username, "password": PASSWORD}
         )
         assert login.status_code == 200, login.text
         old = login.json()
@@ -631,7 +631,7 @@ async def test_real_pg_password_change_cutoff_still_revokes_old_tokens(
         )
         assert me_again.status_code == 401
         new_login = await client.post(
-            "/api/v1/auth/login", json={"username": username, "password": new_password}
+            "/api/v1/auth/login", json={"tenant_id": f"tenant-{suffix}", "username": username, "password": new_password}
         )
         assert new_login.status_code == 200, new_login.text
 

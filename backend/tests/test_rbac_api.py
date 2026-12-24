@@ -73,10 +73,10 @@ async def test_list_roles_seeds_builtin_and_requires_read(
 
 @pytest.mark.asyncio
 async def test_create_custom_role_and_binding(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: async_sessionmaker[AsyncSession], audit_db,
 ) -> None:
     install_db(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["rbac:manage", "rbac:read"])
         created = client.post(
             "/api/v1/roles/",
@@ -100,6 +100,19 @@ async def test_create_custom_role_and_binding(
         )
         assert binding.status_code == 201
         assert binding.json()["subject_id"] == "bob"
+        assert client.delete("/api/v1/role-bindings/" + binding.json()["id"]).status_code == 204
+        assert client.delete("/api/v1/roles/" + role_id).status_code == 204
+
+    from sqlalchemy import select
+
+    from app.api.audits.chain_verification import verify_tenant_chain
+    from app.models.audit import AuditEventModel
+
+    async with audit_db() as db:
+        events = (await db.scalars(select(AuditEventModel))).all()
+        assert len(events) == 4
+        assert all(e.event_metadata["reason"] == "approved maintenance" for e in events)
+        assert (await verify_tenant_chain(db, tenant_id="tenant-a")).ok
 
 
 @pytest.mark.asyncio
@@ -107,7 +120,7 @@ async def test_builtin_role_is_immutable(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     install_db(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["rbac:manage", "rbac:read"])
         listed = client.get("/api/v1/roles/")
         builtin = next(item for item in listed.json()["items"] if item["builtin_key"] == "user")

@@ -27,6 +27,7 @@ from app.api.account_schemas import (
     CredentialRotationResponse,
     VaultCapabilities,
 )
+from app.api.audits.reason import audit_access_change, audit_body_reason, audit_reason
 from app.api.audits.typed import record_operate_after_commit
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
@@ -206,7 +207,7 @@ async def create_account(
 
 
 
-@router.patch("/{account_id}", response_model=AccountResponse)
+@router.patch("/{account_id}", response_model=AccountResponse, dependencies=[Depends(audit_access_change, scope="function")])
 async def update_account(
     account_id: int,
     data: AccountUpdate,
@@ -447,6 +448,7 @@ async def list_account_backups(
 @router.post(
     "/{account_id}/backups/{backup_id}/restore",
     response_model=AccountBackupRestoreResponse,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def restore_account_backup_route(
     account_id: int,
@@ -494,6 +496,7 @@ async def list_credential_rotations(
     "/{account_id}/rotations",
     response_model=CredentialRotationResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_body_reason, scope="function")],
 )
 async def schedule_credential_rotation(
     account_id: int,

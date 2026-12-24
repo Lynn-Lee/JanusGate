@@ -69,12 +69,13 @@ class Shell:
             "path": f"/api/v1/{path}/terminal/ws",
             "scheme": "ws",
             "headers": [],
-            "query_string": f"ticket={ticket['ws_ticket']}".encode(),
+            "query_string": b"",
             "client": ("127.0.0.1", 12345),
             "server": ("test", 80),
             "subprotocols": [],
         }
         await self.incoming.put({"type": "websocket.connect"})
+        await self.send({"type": "auth", "ticket": ticket["ws_ticket"]})
         task = asyncio.create_task(app(scope, self.incoming.get, self.outgoing.put))
         try:
             assert (await asyncio.wait_for(self.outgoing.get(), 5))["type"] == "websocket.accept"

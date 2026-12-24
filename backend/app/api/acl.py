@@ -45,6 +45,7 @@ from app.api.acl_schemas import (
     LoginAssetAclResponse,
     LoginAssetAclUpdate,
 )
+from app.api.audits.reason import audit_reason
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_user
 from app.models.acl import (
@@ -85,6 +86,7 @@ async def list_command_filter_acls(
     "/command-filter-acls/",
     response_model=CommandFilterAclResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_command_filter_acl(
     data: CommandFilterAclCreate,
@@ -126,7 +128,7 @@ async def get_command_filter_acl(
     return _acl_response(acl, groups_by_id)
 
 
-@router.patch("/command-filter-acls/{acl_id}", response_model=CommandFilterAclResponse)
+@router.patch("/command-filter-acls/{acl_id}", response_model=CommandFilterAclResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def update_command_filter_acl(
     acl_id: str,
     data: CommandFilterAclUpdate,
@@ -163,7 +165,7 @@ async def update_command_filter_acl(
     return _acl_response(acl, groups_by_id)
 
 
-@router.delete("/command-filter-acls/{acl_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/command-filter-acls/{acl_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_command_filter_acl(
     acl_id: str,
     db: AsyncSession = Depends(get_db),
@@ -276,7 +278,7 @@ async def update_data_masking_rule(
     return _masking_response(rule)
 
 
-@router.delete("/data-masking-rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/data-masking-rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_data_masking_rule(
     rule_id: str,
     db: AsyncSession = Depends(get_db),
@@ -305,7 +307,7 @@ async def list_login_acls(
     return LoginAclListResponse(items=items, total=len(items))
 
 
-@router.post("/login-acls/", response_model=LoginAclResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/login-acls/", response_model=LoginAclResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(audit_reason, scope="function")])
 async def create_login_acl(
     data: LoginAclCreate,
     db: AsyncSession = Depends(get_db),
@@ -340,7 +342,7 @@ async def get_login_acl(
     return await _login_acl_response(db, acl)
 
 
-@router.patch("/login-acls/{acl_id}", response_model=LoginAclResponse)
+@router.patch("/login-acls/{acl_id}", response_model=LoginAclResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def update_login_acl(
     acl_id: str,
     data: LoginAclUpdate,
@@ -366,7 +368,7 @@ async def update_login_acl(
     return await _login_acl_response(db, acl)
 
 
-@router.delete("/login-acls/{acl_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/login-acls/{acl_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_login_acl(
     acl_id: str,
     db: AsyncSession = Depends(get_db),
@@ -398,6 +400,7 @@ async def list_login_asset_acls(
     "/login-asset-acls/",
     response_model=LoginAssetAclResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_login_asset_acl(
     data: LoginAssetAclCreate,
@@ -442,7 +445,7 @@ async def get_login_asset_acl(
     )
 
 
-@router.patch("/login-asset-acls/{acl_id}", response_model=LoginAssetAclResponse)
+@router.patch("/login-asset-acls/{acl_id}", response_model=LoginAssetAclResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def update_login_asset_acl(
     acl_id: str,
     data: LoginAssetAclUpdate,
@@ -484,7 +487,7 @@ async def update_login_asset_acl(
     return _login_asset_acl_response(acl)
 
 
-@router.delete("/login-asset-acls/{acl_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/login-asset-acls/{acl_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_login_asset_acl(
     acl_id: str,
     db: AsyncSession = Depends(get_db),
@@ -516,6 +519,7 @@ async def list_connect_method_acls(
     "/connect-method-acls/",
     response_model=ConnectMethodAclResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_connect_method_acl(
     data: ConnectMethodAclCreate,
@@ -557,7 +561,7 @@ async def get_connect_method_acl(
     )
 
 
-@router.patch("/connect-method-acls/{acl_id}", response_model=ConnectMethodAclResponse)
+@router.patch("/connect-method-acls/{acl_id}", response_model=ConnectMethodAclResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def update_connect_method_acl(
     acl_id: str,
     data: ConnectMethodAclUpdate,
@@ -592,7 +596,7 @@ async def update_connect_method_acl(
     return _connect_method_acl_response(acl)
 
 
-@router.delete("/connect-method-acls/{acl_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/connect-method-acls/{acl_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_connect_method_acl(
     acl_id: str,
     db: AsyncSession = Depends(get_db),

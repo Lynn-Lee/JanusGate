@@ -202,7 +202,7 @@ async def test_radius_login_fails_closed_without_calling_server(
     app.dependency_overrides[get_redis] = lambda: MemoryRedis()
     with TestClient(app) as client:
         response = client.post(
-            "/api/v1/auth/login", json={"username": "alice", "password": "radius-password"}
+            "/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": "radius-password"}
         )
     assert response.status_code == 401
     assert response.json()["detail"] == "用户名或密码错误"

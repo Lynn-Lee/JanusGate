@@ -72,7 +72,7 @@ async def test_account_template_crud_and_delete_unlinks(
     install_user(tenant_id="tenant-a", permissions=["accounts:read", "accounts:write"])
     await seed_asset(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         empty = client.get("/api/v1/account-templates/")
         assert empty.status_code == 200
         assert empty.json()["total"] == 0
@@ -110,7 +110,7 @@ async def test_account_template_crud_and_delete_unlinks(
         )
         await session.commit()
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         deleted = client.delete(f"/api/v1/account-templates/{template_id}")
         assert deleted.status_code == 204
 

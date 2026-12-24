@@ -13,7 +13,9 @@ from uuid import uuid4
 from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.requests import HTTPConnection
 
@@ -40,7 +42,7 @@ from app.connectors.ssh_channel import SshChannelError
 from app.connectors.ssh_interactive import InteractiveCommandParser, SshInteractiveSession
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.deps import current_login_user, require_ws_origin
+from app.core.deps import current_login_user, require_ws_origin, websocket_ticket
 from app.graphical.lease import GraphicalSessionLeaseService
 from app.models.graphical import GraphicalSessionLease as Lease
 from app.models.session import SessionModel as Session
@@ -642,15 +644,17 @@ async def exchange(
 async def terminal(
     ws: WebSocket,
     session_id: str,
-    ticket: str = "",
+    ticket: str = Depends(websocket_ticket),
     db: AsyncSession = Depends(get_db),
     store: ConnectionTokenStore = Depends(ticket_store),
     service: SessionGatewayService = Depends(app_service),
 ) -> None:
-    await ws.accept()
     now = datetime.now(UTC)
     try:
         token = await store.consume(ticket, now)
+    except RedisError:
+        await ws.close(1013)
+        return
     except ValueError:
         await ws.close(4401)
         return
@@ -700,6 +704,8 @@ async def terminal(
                     await asyncio.gather(*tasks, return_exceptions=True)
                     if db.in_transaction():
                         await db.rollback()
+    except (RedisError, IntegrityError):
+        await ws.close(1013)
     except AttachmentConflictError:
         await ws.close(4409)
     except PermissionError:

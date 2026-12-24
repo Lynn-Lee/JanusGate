@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
+from app.api.audits.reason import audit_reason
 from app.api.job_catalog import router as catalog_router
 from app.api.job_center_schemas import (
     JobCreate,
@@ -261,7 +262,7 @@ async def edit_job(
     return _job_response(job)
 
 
-@router.delete("/jobs/{job_id}", status_code=204)
+@router.delete("/jobs/{job_id}", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_job(
     job_id: int, db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_login_user),

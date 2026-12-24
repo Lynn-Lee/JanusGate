@@ -13,7 +13,7 @@ class SshCertificateIssueRequest(BaseModel):
 
 
 class SshCertificateRevokeRequest(BaseModel):
-    reason: str = Field(min_length=1, max_length=240)
+    reason: str = Field(min_length=1, max_length=240, pattern=r"\S")
 
 
 class SshCertificateResponse(BaseModel):

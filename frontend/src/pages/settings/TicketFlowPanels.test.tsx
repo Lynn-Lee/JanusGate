@@ -1,3 +1,4 @@
+import { confirmAudit } from '../../test/confirmAudit';
 import { App as AntApp } from 'antd';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -148,6 +149,7 @@ describe('TicketFlowPanels', () => {
     const modal = await screen.findByRole('dialog', { name: '编辑审批流' });
     expect(within(modal).getByLabelText('名称')).toHaveValue('命令复核单级');
     await userEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
+    await confirmAudit();
 
     await waitFor(() =>
       expect(
