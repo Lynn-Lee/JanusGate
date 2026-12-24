@@ -58,7 +58,7 @@ export function CredentialFields({ form, account, replace, onReplace, source, on
     {account && <>
       <div className="jg-managed-secret">
         <LockOutlined /> {t('console.accounts.secretManaged')}{' '}
-        <code className="jg-mono">••••{account.secret_id.length > 4 && account.secret_id.slice(-4)}</code>
+        <code className="jg-mono">secret_••••{account.secret_id.length > 4 && account.secret_id.slice(-4)}</code>
       </div>
       <Form.Item label={t('console.accounts.secretAction')}>
         <Segmented block value={replace ? 'replace' : 'keep'} onChange={v => {

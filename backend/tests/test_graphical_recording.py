@@ -1,6 +1,8 @@
 """#t70 图形录像本地存储生命周期测试。"""
 
 import hashlib
+import os
+import stat
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -13,6 +15,26 @@ from app.graphical.recording import (
     LocalGraphicalRecordingStore,
 )
 from app.models.session_recording import SessionRecording
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+@pytest.mark.parametrize("mask", [0, 0o777])
+async def test_local_recording_permissions(tmp_path, terminal, mask) -> None:
+    root = tmp_path / "recordings"
+    previous = os.umask(mask)
+    try:
+        store = LocalGraphicalRecordingStore(root, terminal=terminal)
+        handle = await store.begin(recording_id=7, tenant_id="tenant-a")
+        for directory in (root, root / "tenant-a", handle.temp_path.parent):
+            assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+        assert stat.S_IMODE(handle.temp_path.stat().st_mode) == 0o600
+        await store.write(handle, b"frame")
+        assert stat.S_IMODE(handle.temp_path.stat().st_mode) == 0o600
+        await store.finalize(handle)
+        for path in (handle.final_path, handle.manifest_path):
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    finally:
+        os.umask(previous)
 
 
 @pytest.mark.asyncio

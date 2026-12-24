@@ -106,7 +106,23 @@ class LocalGraphicalRecordingStore:
     def __init__(self, root: str | Path, *, terminal: bool = False) -> None:
         self._directory, self._extension = ("terminal", "cast") if terminal else ("graphical", "guac")
         self._root = Path(root)
-        self._root.mkdir(parents=True, exist_ok=True)
+        # A pre-provisioned volume root may belong to the container runtime.
+        if not self._root.is_dir():
+            self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._root.chmod(0o700)
+
+    @staticmethod
+    def _prepare_directory(directory: Path) -> None:
+        for path in (directory.parent, directory):
+            path.mkdir(mode=0o700, exist_ok=True)
+            path.chmod(0o700, follow_symlinks=False)
+
+    @staticmethod
+    def _create_private_file(path: Path, data: bytes = b"") -> None:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
 
     async def begin(self, *, recording_id: int, tenant_id: str) -> GraphicalRecordingHandle:
         """创建不可播放的 `.part` 文件，直到 finalize 才出现播放 manifest。"""
@@ -115,7 +131,7 @@ class LocalGraphicalRecordingStore:
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_ID_INVALID")
         tenant_key = self._tenant_key(tenant_id)
         directory = self._root / tenant_key / self._directory
-        await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread(self._prepare_directory, directory)
         temp_path, final_path, manifest_path = self._paths(
             tenant_key, recording_id
         )
@@ -123,7 +139,7 @@ class LocalGraphicalRecordingStore:
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_EXISTS")
         if temp_path.exists():
             raise GraphicalRecordingError("GRAPHICAL_RECORDING_IN_PROGRESS")
-        await asyncio.to_thread(temp_path.touch)
+        await asyncio.to_thread(self._create_private_file, temp_path)
         return GraphicalRecordingHandle(
             recording_id=recording_id,
             tenant_id=tenant_id,
@@ -231,14 +247,14 @@ class LocalGraphicalRecordingStore:
 
     @staticmethod
     def _append(path: Path, data: bytes) -> None:
-        with path.open("ab") as stream:
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND), "ab") as stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
 
     @staticmethod
     def _write_atomic(temp_path: Path, final_path: Path, data: bytes) -> None:
-        temp_path.write_bytes(data)
+        LocalGraphicalRecordingStore._create_private_file(temp_path, data)
         os.replace(temp_path, final_path)
 
     @staticmethod

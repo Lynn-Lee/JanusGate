@@ -400,8 +400,11 @@ async def _raw(
             interrupted = None
         await audit.flush()
         await cast.seal()
-    except Exception:
-        logger.error("closing session after terminal stream or recording failure")
+    except Exception as exc:
+        logger.error(
+            "closing session after terminal stream or recording failure: %s",
+            type(exc.__cause__ or exc).__name__,
+        )
         try:
             await service.connector_scheduler.release(connector)
         finally:

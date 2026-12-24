@@ -47,7 +47,7 @@ async def pty(client, audit_db, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("failure", ["begin", "write", "finalize"])
-async def test_recording_failure_releases_terminal(pty, audit_db, monkeypatch, failure):
+async def test_recording_failure_releases_terminal(pty, audit_db, monkeypatch, failure, caplog):
     c, url, scheduler = pty
     original = LocalGraphicalRecordingStore.write
 
@@ -81,6 +81,8 @@ async def test_recording_failure_releases_terminal(pty, audit_db, monkeypatch, f
         assert s.status == "closed" and s.failure_reason == "RECORDING_WRITE_FAILED"
         assert (await db.scalar(select(SessionRecording))).status == "failed"
     assert c.post(SESSION + "/ws-ticket").status_code == 409
+    assert "closing session after terminal stream or recording failure: OSError" in caplog.text
+    assert "disk full" not in caplog.text
 
 
 @pytest.mark.parametrize("tamper", ["bytes", "command", "digest"])

@@ -18,11 +18,11 @@ beforeEach(() => {
   confirm.mockImplementation(({ onConfirm }) => onConfirm());
 });
 
-async function open(edit = false, external = false) {
+async function open(edit = false, external = false, secretId = 'secret-previous') {
   api.get.mockImplementation(async (path: string) => path.includes('vault-capabilities')
     ? { vault_provider: external ? 'http' : 'local', supports_inline_secret: !external } : { items: [] });
   const account = { id: 7, username: 'ops', asset_id: 1, protocol: 'ssh', credential_type: 'password',
-    secret_id: 'secret-previous', status: 'active', rotation_policy: 'manual' } as Account;
+    secret_id: secretId, status: 'active', rotation_policy: 'manual' } as Account;
   render(<App><I18nProvider><AccountFormDrawer saved={saved} close={vi.fn()} account={edit ? account : null}
     assets={[{ id: 1, name: 'Test host', address: 'test' } as TreeAsset]} /></I18nProvider></App>);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
@@ -47,6 +47,14 @@ it('sends inline password verbatim and clears secrets after saving', async () =>
   expect(screen.queryByDisplayValue('  test-opaque  ')).toBeNull();
 });
 
+it.each([['Z9x2', 'secret_••••'], ['secret-previous', 'secret_••••ious']])(
+  'masks the stored reference %s on edit', async (id, masked) => {
+    await open(true, false, id);
+    expect(screen.getByText(masked)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(id);
+  }
+);
+
 it('keeps credentials on edit and requires a replacement after a type change', async () => {
   await open(true);
   expect(screen.queryByDisplayValue('secret-previous')).toBeNull();
@@ -64,6 +72,8 @@ it('keeps credentials on edit and requires a replacement after a type change', a
   expect(await screen.findByText(/Invalid key format/)).toBeVisible();
   const pem = '-----BEGIN ENCRYPTED PRIVATE KEY-----\r\nYWJj\r\n-----END ENCRYPTED PRIVATE KEY-----';
   const picker = document.querySelector<HTMLInputElement>('input[type=file]')!;
+  expect(picker).toHaveClass('jg-file-input');
+  expect(picker).not.toHaveAttribute('aria-label');
   await userEvent.upload(picker, new File(['z'.repeat(65537)], 'large.pem'));
   expect(await screen.findByText('Private key file must not exceed 64 KB')).toBeVisible();
   await userEvent.upload(picker, new File([pem], 'id_ed25519'));

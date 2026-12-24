@@ -207,7 +207,8 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
             : grants.loading ? <DataState variant="loading" rows={2} /> : grant && info && !review ? <>
               <section className="jg-w2-allowed" data-tone={warning ? 'warning' : info.max === 1 ? 'info' : 'success'}>
                 <div className="jg-row">
-                  <StatusBadge domain="grant" status={warning ? 'expiring' : info.max === 1 ? 'single_use' : 'active'} />
+                  <StatusBadge domain="grant" status={info.soon ? 'expiring' : info.last ? 'last_use'
+                    : info.max === 1 ? 'single_use' : 'active'} />
                   <span className="jg-mono">{info.remaining === null ? t('workspace.connect.usesUnlimited')
                     : t(info.last ? 'workspace.connect.usesLastOne' : 'workspace.connect.usesRemaining',
                       { remaining: info.remaining, max: info.max })}</span>
@@ -220,24 +221,28 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
               <Form.Item label={t('workspace.connect.noteLabel')} extra={t('workspace.connect.noteLocalHint')} htmlFor="session-note">
                 <Input.TextArea id="session-note" rows={2} maxLength={200} /></Form.Item>
               {canOpen && <Checkbox checked={autoOpen} onChange={event => setAutoOpen(event.target.checked)}>{t('connect.chrome.autoOpen')}</Checkbox>}
-            </> : <section className="jg-w2-request">
+            </> : <>
               {!review && !active && recent && (
                 usage(recent, now).exhausted
-                  ? <p><StatusBadge domain="grant" status="exhausted" /> {t('workspace.connect.grantExhausted')}</p>
-                  : <p><StatusBadge domain="grant" status="expired" /> {t('workspace.connect.grantExpiredHint', {
+                  ? <p className="jg-w2-grant-notice" data-tone="danger">
+                    <StatusBadge domain="grant" status="exhausted" /> {t('workspace.connect.grantExhausted')}</p>
+                  : <p className="jg-w2-grant-notice" data-tone="neutral">
+                    <StatusBadge domain="grant" status="expired" /> {t('workspace.connect.grantExpiredHint', {
                     time: new Date(recent.expires_at).toLocaleString(locale)
                   })}</p>
               )}
-              {renew && active && <Button onClick={() => setRenew(false)}>{t('common.actions.cancel')}</Button>}
-              <strong>{t(review ? 'workspace.connect.review' : 'workspace.connect.grantRequired')}</strong>
-              {!review && <Form.Item label={t('workspace.connect.duration')}>
-                <Segmented name="connect-duration" value={ttl} onChange={setTtl} options={[{ value: 1800, label: t('workspace.connect.ttl30m') },
-                  { value: 7200, label: t('workspace.connect.ttl2h') }, { value: 28800, label: t('workspace.connect.ttl8h') }]} />
-              </Form.Item>}
-              <Form.Item required label={t('workspace.connect.reason')} htmlFor="access-reason">
-                <Input.TextArea id="access-reason" value={reason} maxLength={500} rows={3} onChange={e => setReason(e.target.value)} />
-              </Form.Item>
-            </section>}
+              <section className="jg-w2-request">
+                {renew && active && <Button onClick={() => setRenew(false)}>{t('common.actions.cancel')}</Button>}
+                <strong>{t(review ? 'workspace.connect.review' : 'workspace.connect.grantRequired')}</strong>
+                {!review && <Form.Item label={t('workspace.connect.duration')}>
+                  <Segmented name="connect-duration" value={ttl} onChange={setTtl} options={[{ value: 1800, label: t('workspace.connect.ttl30m') },
+                    { value: 7200, label: t('workspace.connect.ttl2h') }, { value: 28800, label: t('workspace.connect.ttl8h') }]} />
+                </Form.Item>}
+                <Form.Item required label={t('workspace.connect.reason')} htmlFor="access-reason">
+                  <Input.TextArea id="access-reason" value={reason} maxLength={500} rows={3} onChange={e => setReason(e.target.value)} />
+                </Form.Item>
+              </section>
+            </>}
         </Form>}
     </div>
   </DetailDrawer>;

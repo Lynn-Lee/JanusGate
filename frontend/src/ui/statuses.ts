@@ -23,6 +23,7 @@ const tones = {
   'status.session.closing': 'info',
   'status.grant.single_use': 'info',
   'status.grant.expiring': 'warning',
+  'status.grant.last_use': 'warning',
   'status.grant.exhausted': 'neutral',
   'status.grant.used': 'neutral',
   'status.audit_result.not_configured': 'neutral',

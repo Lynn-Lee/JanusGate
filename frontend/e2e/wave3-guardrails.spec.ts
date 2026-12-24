@@ -352,9 +352,9 @@ test('G-09 mode, bundled fonts and 44px chrome', async ({ page }, info) => {
   api.loggedIn = true;
   const fonts: string[] = [];
   page.on('request', req => { if (req.resourceType() === 'font') fonts.push(req.url()); });
-  await page.route('**/api/v1/sessions/s1', r => r.fulfill({ json: {
-    id: 's1', status: 'active', protocol: 'ssh', asset_id: '101', account_id: 'ops', created_at: '2026-12-19T00:00:00Z'
-  } }));
+  const session = { id: 's1', status: 'active', protocol: 'ssh', asset_id: '101', asset_name: 'production-bastion-01',
+    account_id: 'ops', created_at: '2026-12-19T00:00:00Z' };
+  await page.route('**/api/v1/sessions/s1', r => r.fulfill({ json: session }));
   await page.route('**/sessions/s1/ws-ticket', r => r.fulfill({ json: { ws_ticket: 'qa', terminal_mode: 'raw_pty' } }));
   await page.routeWebSocket(/terminal\/ws/, socket => socket.onMessage(raw => {
     if (JSON.parse(String(raw)).type === 'ping')
@@ -366,12 +366,32 @@ test('G-09 mode, bundled fonts and 44px chrome', async ({ page }, info) => {
   expect(await page.evaluate(async () => Promise.all([400, 600].map(async weight =>
     (await document.fonts.load(weight + ' 14px "JetBrains Mono"', 'A─')).length > 0)))).toEqual([true, true]);
   expect(fonts.filter(url => !url.startsWith('http://127.0.0.1:8417/'))).toEqual([]);
-  for (const viewport of viewports) {
-    await page.setViewportSize(viewport);
+  const expectBarFits = async (label: string) => {
     await expect(page.locator('.jg-term-bar')).toHaveCSS('height', '44px');
     expect(await page.locator('.jg-term-bar').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const protocol = page.locator('.jg-term-protocol');
+    await expect(protocol).toBeVisible();
+    await expect(protocol).toHaveText(label);
+    expect(await protocol.evaluate(el => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      const style = getComputedStyle(el);
+      const available = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return el.scrollWidth <= el.clientWidth && Math.round(text.getBoundingClientRect().width) <= available;
+    })).toBe(true);
+  };
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await expectBarFits('SSH');
     await page.screenshot({ path: info.outputPath('mode-' + viewport.width + '.png') });
   }
   await page.locator('.jg-controlled-notice button').click();
   await expect(page.locator('.jg-controlled-notice')).toHaveCount(0);
+  await page.route('**/api/v1/sessions/s1', r => r.fulfill({ json: {
+    ...session, protocol: 'k8s', k8s_stream_mode: 'attach', pod: 'deployment-frontend-01'
+  } }));
+  await page.reload();
+  await expect(page.locator('.jg-term-mode')).toHaveAttribute('data-mode', 'line_buffered');
+  await page.evaluate(() => document.fonts.ready);
+  await expectBarFits('K8S ATTACH');
 });

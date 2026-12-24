@@ -403,5 +403,5 @@
   .jg-term-mode > :last-child { display: inline; }
   .jg-term-mode { padding: 0 4px; }
   .jg-term-bar:has(.jg-term-mode) [data-rtt] { display: none; }
-  .jg-term-bar:has(.jg-term-mode) .jg-term-protocol { max-width: 54px; text-overflow: ellipsis; overflow: hidden; }
+  .jg-term-protocol { flex: none; padding: 2px 5px; }
 }

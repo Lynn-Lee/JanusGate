@@ -270,6 +270,8 @@ Batch 2A 对齐 `dev` `e5ae6fc7b`，下表包含 Batch 1 已合入内容及本�
 | W4-06 终端录像 | 代码与本地验收已落地 | `w4c1a2b3c4d5`、`services/terminal_recording.py`、`session_recordings.py`、`replay/player.ts`。asciicast v2、尺寸与全屏重放、输出及命令 SHA-256 入链、失败断开。复用本地卷与 S3 适配器 | 外部对象存储现场验收、大文件分段读取 |
 | W4-07 图形录像 | 部分实现 | `GRAPHICAL_RECORDING_ROOT` 生产路径校验、Compose 命名卷、Helm PVC、单副本配置与回放测试 | 真实集群重建和目标机回放验收 |
 
+PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，工作区未合入）沿用上表状态和现场验收范围。W4-03 的 `ConnectDrawer` 区分最后一次与即将到期，单列耗尽和过期提示，双语明暗主题测试覆盖徽章对比度和等宽数字。W4-04 的 `LocalFileButton` 隐藏原生控件，`CredentialFields` 统一脱敏摘要。W4-05 的移动终端顶栏保留协议全称。W4-06 的 `terminal.py` 在失败关闭时记录异常类名，W4-06/07 共用的 `graphical/recording.py` 收紧本地目录和文件权限至 `0700` 和 `0600`。
+
 本批不含 W4-08。D5=B 的 PoC 范围不包含多副本 HA。
 
 ## 4. 还没做的工作
