@@ -27,12 +27,14 @@ os.environ.setdefault(
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 
 
-from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy import create_engine, event  # noqa: E402
+from sqlalchemy.exc import DisconnectionError  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import ConnectionPoolEntry  # noqa: E402
 
 from app.api.audits.service import audit_service, repository  # noqa: E402
 from app.core.database import Base  # noqa: E402
@@ -102,6 +104,14 @@ async def audit_db(
         f"sqlite+aiosqlite:///{db_path}",
         connect_args={"check_same_thread": False, "timeout": 30},
     )
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def reject_dead_connection(_dbapi: object, record: ConnectionPoolEntry, _proxy: object) -> None:
+        # TestClient cancellation can interrupt invalidation after aiosqlite starts stopping.
+        driver = record.driver_connection
+        if not driver._running or driver._connection is None:
+            raise DisconnectionError("Audit SQLite connection is stopping or closed")
+
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     original_write = audit_service._session_factory
