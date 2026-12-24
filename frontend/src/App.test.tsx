@@ -48,7 +48,7 @@ function mockFetch() {
     if (url.endsWith('/api/v1/workflows/requests')) {
       return Response.json({ items: [], total: 0 });
     }
-    if (url.endsWith('/api/v1/workflows/grants/active')) {
+    if (url.split('?')[0].endsWith('/api/v1/workflows/grants/active')) {
       return Response.json({ items: [], total: 0 });
     }
     if (url.endsWith('/api/v1/audits/events')) {

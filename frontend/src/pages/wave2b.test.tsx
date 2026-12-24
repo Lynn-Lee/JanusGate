@@ -240,6 +240,13 @@ test('plays only output frames, preserves command offsets and never falls back o
   expect(player.frames).toEqual([{ ms: 2000, text: 'ok' }]);
   expect(player.markers[0].ms).toBe(2000);
   expect(clock(3661000, true)).toBe('01:01:01');
+  api.getBlob.mockResolvedValueOnce({ text: async () =>
+    '{"version":2,"width":101,"height":34}\n[0,"o","\\u001b[2J"]\n[0.25,"r","123x45"]\n[1,"o","中文"]\n' });
+  const cast = await load();
+  expect(cast.size).toEqual({ cols: 101, rows: 34 });
+  expect(cast.frames).toEqual([
+    { ms: 0, text: '\x1b[2J' }, { ms: 250, text: '', size: { cols: 123, rows: 45 } }, { ms: 1000, text: '中文' }
+  ]);
   api.getBlob.mockRejectedValueOnce({ status: 403 });
   await expect(load()).rejects.toMatchObject({ status: 403 });
   api.getBlob.mockRejectedValueOnce({ status: 404 });

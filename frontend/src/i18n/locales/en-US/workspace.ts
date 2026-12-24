@@ -1,4 +1,13 @@
 export default {
+  'workspace.connect.usesUnlimited': "Unlimited within window",
+  'workspace.connect.usesRemaining': "{{remaining}} / {{max}} uses left",
+  'workspace.connect.usesLastOne': "Last 1 / {{max}} use left",
+  'workspace.connect.singleUseHint': "Single-use policy: consumed after connection succeeds; failed attempts are not deducted.",
+  'workspace.connect.expiringSoon': "Expires in < {{minutes}} min",
+  'workspace.connect.requestRenewal': "Request renewal",
+  'workspace.connect.grantExhausted': "Previous temporary grant has been exhausted. Request new access below.",
+  'workspace.connect.grantExpiredHint': "Previous temporary grant expired at {{time}}. Request new access below.",
+  'workspace.connect.ticketExpires': "Connection ticket expires at",
   'workspace.profile.subtitle': "Manage display preferences, password, MFA, and personal access credentials",
   'workspace.profile.navPreferences': "Appearance & Preferences",
   'workspace.profile.navPassword': "Password",

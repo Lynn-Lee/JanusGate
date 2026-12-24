@@ -29,7 +29,7 @@ class NoopSessionRevoker:
 
 
 class WorkflowStore(Protocol):
-    async def approval_limit(self, request: WorkflowRequestRecord) -> int | None: ...
+    async def session_constraints(self, request: WorkflowRequestRecord) -> tuple[int | None, str]: ...
 
     async def save_request(self, request: WorkflowRequestRecord) -> WorkflowRequestRecord:
         """Persist a workflow request."""

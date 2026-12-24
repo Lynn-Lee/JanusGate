@@ -111,7 +111,7 @@ def parse_verified_assertion(
     if not recipient or root.get("Destination") != recipient:
         raise ValueError("SAML_RECIPIENT_INVALID")
     issuers = root.findall(f"{{{SAML_ASSERTION}}}Issuer")
-    if issuers and (len(issuers) != 1 or issuers[0].text != expected_issuer):
+    if issuers and (len(issuers) != 1 or _text(issuers[0]) != expected_issuer):
         raise ValueError("SAML_ISSUER_INVALID")
     try:
         result = XMLVerifier().verify(
@@ -129,12 +129,12 @@ def parse_verified_assertion(
     assertion_id = assertion.get("ID")
     if assertion.tag != f"{{{SAML_ASSERTION}}}Assertion" or not assertion_id or not assertion_id.strip():
         raise ValueError("SAML_SIGNATURE_INVALID")
-    if not expected_issuer or _one(assertion, "Issuer").text != expected_issuer:
+    if not expected_issuer or _text(_one(assertion, "Issuer")) != expected_issuer:
         raise ValueError("SAML_ISSUER_INVALID")
 
     subject = _one(assertion, "Subject")
     name_id = _one(subject, "NameID")
-    username = (name_id.text or "").strip()
+    username = _text(name_id)
     if len(name_id) or not username or any(char.isspace() for char in username):
         raise ValueError("SAML_NAME_ID_INVALID")
     confirmation = _one(subject, "SubjectConfirmation")
@@ -150,7 +150,7 @@ def parse_verified_assertion(
     conditions = _one(assertion, "Conditions")
     restrictions = conditions.findall(f"{{{SAML_ASSERTION}}}AudienceRestriction")
     if not restrictions or any(
-        not any(node.text == audience for node in group.findall(f"{{{SAML_ASSERTION}}}Audience"))
+        not any(_text(node) == audience for node in group.findall(f"{{{SAML_ASSERTION}}}Audience"))
         for group in restrictions
     ):
         raise ValueError("SAML_AUDIENCE_INVALID")
@@ -158,6 +158,10 @@ def parse_verified_assertion(
     expires = min(_deadline(conditions, current), _deadline(data, current))
     # 去重记录覆盖整个接受窗口，包含时钟偏差和不足一秒的尾部。
     return VerifiedAssertion(username, assertion_id, math.ceil((expires - current).total_seconds()))
+
+
+def _text(node: etree._Element) -> str:
+    return "".join(node.itertext()).strip()
 
 
 def _one(parent: etree._Element, name: str) -> etree._Element:

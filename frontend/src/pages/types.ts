@@ -106,6 +106,9 @@ export type TicketFlow = {
 };
 
 export type JitGrant = {
+  max_uses?: number | null;
+  used_count?: number;
+  remaining_uses?: number | null;
   id: string;
   tenant_id: string;
   workflow_request_id: string;
@@ -124,7 +127,10 @@ export type JitGrant = {
 
 export type ListResponse<T> = { items: T[]; total: number };
 
+export type TerminalMode = 'raw_pty' | 'line_buffered';
+
 export type SessionRecord = {
+  terminal_mode?: TerminalMode;
   lease_id?:string;
   subject_id?:string;
   subject_username?:string;

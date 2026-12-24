@@ -77,7 +77,10 @@
 [data-theme="dark"] .jg-mini .jg-asset-card { border-color: var(--jg-border-default); box-shadow: none; }
 .asset-favorite-star--filled { color: var(--jg-warning-dot); }
 .asset-favorite-star--empty { color: var(--jg-text-tertiary); }
-.jg-w2-result, .jg-w2-allowed, .jg-w2-request { padding: 12px; border-radius: var(--jg-radius-md); margin-bottom: 16px; overflow-wrap: anywhere; }
+.jg-w2-result, .jg-w2-allowed, .jg-w2-grant-notice, .jg-w2-request { padding: 12px; border-radius: var(--jg-radius-md); margin-bottom: 16px; overflow-wrap: anywhere; }
+.jg-w2-grant-notice[data-tone="danger"] { color: var(--jg-danger-fg); background: var(--jg-danger-bg); border: 1px solid var(--jg-danger-border); }
+.jg-w2-grant-notice[data-tone="neutral"] { color: var(--jg-neutral-fg); background: var(--jg-neutral-bg); border: 1px solid var(--jg-neutral-border); }
+.jg-w2-allowed .jg-status, .jg-w2-grant-notice .jg-status { background: var(--jg-bg-surface); }
 .jg-w2-allowed { color: var(--jg-success-fg); background: var(--jg-success-bg); border: 1px solid var(--jg-success-border); }
 .jg-w2-request { color: var(--jg-warning-fg); background: var(--jg-warning-bg); border: 1px solid var(--jg-warning-border); }
 .jg-w2-request .ant-form-item { margin: 12px 0 0; }
@@ -104,3 +107,13 @@
   .jg-table-tools > .ant-select, .jg-table-tools .ant-input-search { max-width: 100%; }
   .jg-table .ant-table-cell-fix-right .jg-row { gap: 2px; }
 }
+.jg-managed-secret { padding: 8px 12px; background: var(--jg-bg-subtle); border: 1px solid var(--jg-border-default); border-radius: var(--jg-radius-sm); }
+.jg-w2-allowed { display: flex; flex-direction: column; gap: 8px; font-variant-numeric: tabular-nums; }
+.jg-w2-allowed .jg-row { justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.jg-w2-allowed .jg-mono { border-radius: var(--jg-radius-pill); background: var(--jg-bg-surface); padding: 2px 8px; font-size: 12px; }
+.jg-w2-allowed small { font: 12px/18px var(--jg-font-sans); }
+.jg-w2-allowed[data-tone="info"] { color: var(--jg-info-fg); background: var(--jg-info-bg); border-color: var(--jg-info-border); }
+.jg-w2-allowed[data-tone="warning"] { color: var(--jg-warning-fg); background: var(--jg-warning-bg); border-color: var(--jg-warning-border); }
+.jg-w2-allowed time.jg-tabular { color: inherit; }
+.jg-credential-source .ant-segmented-item-label { height: auto; white-space: normal; line-height: 18px; padding-block: 5px; }
+.jg-managed-secret { margin: 8px 0; }

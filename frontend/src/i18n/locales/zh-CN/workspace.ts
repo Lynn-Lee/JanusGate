@@ -1,4 +1,13 @@
 export default {
+  'workspace.connect.usesUnlimited': "有效期内不限次数",
+  'workspace.connect.usesRemaining': "剩余 {{remaining}} / {{max}} 次",
+  'workspace.connect.usesLastOne': "仅剩最后 1 / {{max}} 次",
+  'workspace.connect.singleUseHint': "单次策略：连接建立成功后消耗本次授权；连接失败不扣减次数。",
+  'workspace.connect.expiringSoon': "不足 {{minutes}} 分钟到期",
+  'workspace.connect.requestRenewal': "提前申请续期",
+  'workspace.connect.grantExhausted': "上次临时授权可用次数已耗尽，请重新申请访问权限。",
+  'workspace.connect.grantExpiredHint': "上次临时授权已于 {{time}} 过期，请重新申请访问权限。",
+  'workspace.connect.ticketExpires': "连接票据有效期至",
   'workspace.profile.subtitle': "管理界面偏好、登录密码、多因素认证与个人访问凭证",
   'workspace.profile.navPreferences': "外观与偏好",
   'workspace.profile.navPassword': "密码管理",

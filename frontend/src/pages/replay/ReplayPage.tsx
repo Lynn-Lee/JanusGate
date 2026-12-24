@@ -10,7 +10,7 @@ import {
 } from '@ant-design/icons';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useMedia } from '../../theme/Preferences';
-import { buildAntdTheme } from '../../theme/antdTheme';
+import { cinemaTheme } from '../../theme/antdTheme';
 import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
 import { DataState, TimeText } from '../../ui';
@@ -23,15 +23,13 @@ import { clock, fullscreen } from '../connect/transport';
 import { loadPlayback, mountPlayer, type Playback } from './player';
 import '../../theme/terminal.css';
 
-const cinemaTheme = buildAntdTheme('dark');
-
 export default function ReplayPage() {
   const { id } = useParams(),
     { api } = useAuth(),
     { t } = useI18n();
   const query = useApiData(() => loadPlayback(api, id!), [id]);
   return (
-    <main className="jg-stage" aria-label={t('workspace.sessions.window')}>
+    <main data-theme="dark" className="jg-stage" aria-label={t('workspace.sessions.window')}>
       <ConfigProvider theme={cinemaTheme}>
         <QueryBlock query={query}>{query.data && <Player media={query.data} id={id!} />}</QueryBlock>
       </ConfigProvider>

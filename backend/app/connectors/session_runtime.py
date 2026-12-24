@@ -536,6 +536,7 @@ class ConnectorRuntimeScheduler:
         if (
             record
             and record.gateway_session_id == session_id
+            and record.mode in (ConnectorSessionMode.INTERACTIVE, ConnectorSessionMode.K8S)
             and isinstance(record.channel, (SshInteractiveSession, K8sStreamingSession))
         ):
             return record.channel

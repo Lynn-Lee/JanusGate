@@ -17,11 +17,19 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 
 SSH、K8s 等在连接器建连后扣次，RDP 和 VNC 在网关返回 ready 时扣次。失败后可重新申请连接票据，票据本身仍为一次性。并发争用最后一次时，仅一个会话进入活动状态。`POST /api/v1/sessions/` 遇到 SSH 建连超时或失败返回 502 和 `SSH_CONNECT_TIMEOUT` 或 `SSH_CONNECT_FAILED`。
 
+SSH 认证失败返回 502 和 `SSH_AUTH_FAILED`。图形通道 ready 后即使下游同步失败，仍保留已消费次数，租约与会话一同关闭。连接抽屉使用授权的 `expires_at` 和剩余次数，图形票据单独标注有效期。单次、最后一次或不足 15 分钟时有提示，过期或耗尽后可重新申请。
+
+## 终端和录像
+
+会话创建、详情、列表及 `POST /api/v1/sessions/{session_id}/ws-ticket` 返回 `terminal_mode`。真实终端 WS 的首个 `ready` 帧也包含该字段。策略可选 `raw_pty` 与 `line_buffered`，详见[拦截边界](connectors-ssh.md)。票据的 `expires_at` 仅用于握手。原始模式使用双向二进制帧，兼容 JSON input，控制帧为 resize、ping、close。观察者只读。
+
+`GET /api/v1/session-recordings/{recording_id}/cast` 向本人及范围内有读取权限的审计员返回 `application/x-asciicast`。首行给出版本 2 和初始列、行，后续各行记录相对秒数、输出 `o` 或尺寸变化 `r` 与内容。封存事件 `session.recording.sealed` 包含 `content_sha256`、`commands_sha256` 和字节数。未完成或完整性检查失败返回 409。读取接口不解析客户端提供的存储地址。
+
 ## Wave 4 账号凭据
 
 `GET /api/v1/accounts/vault-capabilities` 需要 `accounts:read`，返回 `vault_provider`（`local` 或 `http`）和 `supports_inline_secret`。两种提供方均支持直接录入。该接口只读取配置，不验证外部 Vault 的实际写权限。
 
-`POST /api/v1/accounts/` 必须提供一项凭据。`PATCH /api/v1/accounts/{id}` 省略凭据时保留原引用。请只通过 HTTPS 提交凭据。
+`POST /api/v1/accounts/` 必须提供一项凭据。`PATCH /api/v1/accounts/{id}` 省略凭据时保留原引用。凭据类型仅支持 `password` 和 `private_key`，更改类型需同时提供新凭据或新引用。请只通过 HTTPS 提交凭据。
 
 - `credential_source=inline` 时传入 `credential_secret`，通过 `credential_type=password`（默认）或 `private_key` 指明类型。也可单独使用原有的 `password` 或 `private_key` 字段。SSH 加密私钥可附带 `passphrase`。服务端在内存中解锁后将可用私钥写入 Vault。
 - `credential_source=vault_ref` 时必须传入 `secret_id`，不能附带明文凭据或导入口令。
@@ -62,14 +70,14 @@ SSH、K8s 等在连接器建连后扣次，RDP 和 VNC 在网关返回 ready 时
 | WS `/session-sharing/joins/{join_id}/ws` | 使用 share_token 订阅脱敏事件。转发前和空闲时每秒从主库复核分享、有效期、加入记录与会话。撤销、过期、离开或普通关闭时以 4409 断开，管理员终止会话时以 4410 断开。 |
 | GET `/session-recordings/commands?query=…` | `audit:read` 或 `session-recordings:read`。SQL 与 Elasticsearch 均最多返回 200 条匹配记录，total 表示匹配总数。 |
 | GET `/sessions/{session_id}/recordings`、`/session-recordings/{recording_id}` | 会话或录像所有者及有对应管理或审计权限的用户可查看。返回脱敏元数据，不暴露存储地址。 |
-| GET `/session-recordings/{recording_id}/cast` | 录像本人或具有 `session-recordings:read`、`sessions:manage`、`audit:read`。从同租户命令事件按时间生成 asciinema v2 流，媒体类型为 `application/x-asciicast`。头部 mode 为 commands，服务端不会打开用户提交的文件路径。 |
+| GET `/session-recordings/{recording_id}/cast` | 录像本人或具有 `session-recordings:read`、`sessions:manage`、`audit:read`。返回校验后的 asciicast v2 流，媒体类型为 `application/x-asciicast`。旧版和受控会话从同租户命令事件生成 `mode=commands` 的回放。服务端不会打开用户提交的文件路径。 |
 | GET `/audits/events`、`/audits/events/export?format=csv` | `audit:read`。保留 event_type、category、severity，新增 session_id、actor（用户名或用户编号）、q、start_time、end_time、result 和 siem_delivery_status。建议传带时区的 ISO 时间，未指定时区按 UTC 处理。CSV 需登录，导出前记审计，公式前缀以单引号转义。 |
 | GET `/audits/reports/trends?days=30` | `audit:read`。1 至 90 个 UTC 日，返回 daily、top_actors、top_assets，排名按高危及严重事件数计算。 |
 | POST `/asset-permissions/batch` | `assets:write`。items 包含 1 至 200 个单条授权对象，每条增加 resource_type（asset 或 node）和 resource_id。仅支持 connect。同租户同主体、资源、账号、协议的批内重复项和现有有效授权计入 skipped，不更改已有期限。created 和 ids 仅统计新建项，整批重复提交返回 0 个新建项和空 ids。 |
 
 终端、图形和分享旁观 WebSocket 均在握手前检查 Origin。浏览器来源须与请求 Host（含非默认端口）一致或列在 `CORS_ORIGINS` 中。未附带 Origin 的非浏览器客户端仍需通过原有票据或分享凭证校验。
 
-浏览器使用 `WS /sessions/{session_id}/terminal/ws?ticket=…`。支持 UTF-8 二进制输入和 JSON 帧。输入帧为 `{"type":"input","data":"…"}`，输出类型为 output。resize 带整数 cols、rows，ping 带整数 ts，pong 原样返回 ts。close 关闭传输，关闭会话使用本人 close 接口。关闭码 4401 表示票据无效，4403 表示禁止访问，4409 表示会话不可用，4410 表示管理员终止，4501 表示本实例没有对应通道。图形 WebSocket 使用 `/sessions/graphical/{lease_id}/ws?ticket=…` 的二进制 Guacamole 协议。两类通道均不接收查询字符串中的登录 JWT。
+浏览器使用 `WS /sessions/{session_id}/terminal/ws?ticket=…`。支持 UTF-8 二进制输入和 JSON 帧。原始模式输出二进制帧，支持跨帧 UTF-8。受控模式使用 `{"type":"input","data":"…"}` 与 output 帧。resize 带整数 cols、rows，ping 带整数 ts，pong 原样返回 ts。close 关闭传输，关闭会话使用本人 close 接口。关闭码 4401 表示票据无效，4403 表示禁止访问，4409 表示会话不可用，4410 表示管理员终止，4501 表示本实例没有对应通道。图形 WebSocket 使用 `/sessions/graphical/{lease_id}/ws?ticket=…` 的二进制 Guacamole 协议。两类通道均不接收查询字符串中的登录 JWT。
 
 ## Wave 2A 管理与连接接口
 

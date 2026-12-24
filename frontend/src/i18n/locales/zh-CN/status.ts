@@ -1,4 +1,8 @@
 export default {
+  'status.grant.single_use': "单次授权",
+  'status.grant.expiring': "即将失效",
+  'status.grant.last_use': "最后 1 次",
+  'status.grant.exhausted': "已耗尽",
   'status.session.issued': "已签发",
   'status.session.expired': "已过期",
   'status.session.active': "进行中",

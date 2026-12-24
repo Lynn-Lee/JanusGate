@@ -1,27 +1,36 @@
-"""Browser transport over the existing policy-checked command channels."""
+"""Browser PTY stream, controlled line submission and read-only observation."""
 
 import asyncio
+import codecs
 import json
+import logging
 import secrets
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.session_recordings import _publish_observation_event, _redact_command_excerpt
 from app.api.sessions.access import load_session, organization, visible
-from app.api.sessions.routes import build_connection_token_store, get_session_revoker
+from app.api.sessions.routes import (
+    build_connection_token_store,
+    get_session_revoker,
+    recording_store,
+)
 from app.api.sessions.service import ConnectionToken, SessionGatewayService, _session_utc
 from app.api.sessions.service_models import EMPTY_ID
 from app.connectors.k8s_exec import K8sChannelError
+from app.connectors.k8s_interactive import K8sStreamingSession
 from app.connectors.session_runtime import ConnectorRuntimeScheduler
 from app.connectors.ssh_channel import SshChannelError
+from app.connectors.ssh_interactive import InteractiveCommandParser, SshInteractiveSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import current_login_user, require_ws_origin
@@ -30,9 +39,12 @@ from app.models.graphical import GraphicalSessionLease as Lease
 from app.models.session import SessionModel as Session
 from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.models.workflow import JitGrantModel
+from app.policy.schemas import TerminalMode
 from app.rbac.permissions import require_permission_or_403
 from app.services.session_observation import session_observation_broker
+from app.services.terminal_recording import TerminalRecording, command_bytes
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["sessions"])
 tickets = build_connection_token_store(
     redis_key_prefix=settings.SESSION_CONNECTION_TOKEN_REDIS_KEY_PREFIX + "ws:"
@@ -41,6 +53,7 @@ attached: set[str] = set()
 
 
 class Ticket(BaseModel):
+    terminal_mode: TerminalMode = "raw_pty"
     session_id: str
     ws_ticket: str
     expires_at: datetime
@@ -140,6 +153,7 @@ async def issue(
         expires_at=expiry,
         lease_id=lease.id if lease else None,
         mode=mode,
+        terminal_mode=s.terminal_mode,
         simulation=mode == "terminal" and simulated(s),
     )
 
@@ -259,6 +273,173 @@ async def observe(ws: WebSocket, sid: str) -> None:
         await sub.aclose()
 
 
+class EchoAudit:
+    """Only index submitted text corroborated by PTY echo. Never index blind input."""
+
+    def __init__(self, recording: TerminalRecording):
+        self.cast = recording
+        self.parser = InteractiveCommandParser()
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.tail = b""
+        self.pending = ""
+        self.excerpt = b""
+        self.sequence = 0
+        self.submitted = datetime.now(UTC)
+
+    def output(self, data: bytes) -> None:
+        self.tail = (self.tail + data)[-16384:]
+        if self.pending:
+            self.excerpt += data[:16384 - len(self.excerpt)]
+
+    async def input(self, data: bytes) -> None:
+        for line in self.parser.feed(self.decoder.decode(data)):
+            await self.flush()
+            self.pending = line
+            self.submitted = datetime.now(UTC)
+            self.excerpt = self.tail if line.encode() in self.tail else b""
+            self.tail = b""
+
+    async def flush(self) -> None:
+        line, raw = self.pending, self.excerpt
+        self.pending, self.excerpt = "", b""
+        if not line or line.encode() not in raw:
+            return
+        rec = self.cast.row
+        self.sequence += 1
+        output = raw.split(line.encode(), 1)[1].decode(errors="replace").replace("\0", "")
+        event = SessionCommandEvent(
+            tenant_id=rec.tenant_id, session_id=rec.session_id, recording_id=rec.id,
+            sequence=self.sequence, command=_redact_command_excerpt(line),
+            output_excerpt=_redact_command_excerpt(output)[:4096], occurred_at=self.submitted,
+        )
+        self.cast.commands.update(command_bytes(event))
+        self.cast.db.add(event)
+        await self.cast.db.commit()
+        await _publish_observation_event(event)
+
+
+def _size(frame: dict[str, Any]) -> tuple[int, int]:
+    cols, rows = frame.get("cols"), frame.get("rows")
+    if type(cols) is not int or type(rows) is not int or not (1 <= cols <= 1000 and 1 <= rows <= 500):
+        raise ValueError
+    return cols, rows
+
+
+async def _stream(
+    ws: WebSocket, channel: SshInteractiveSession | K8sStreamingSession,
+    cast: TerminalRecording, audit: EchoAudit,
+) -> bool:
+    await ws.send_json({"type": "ready", "terminal_mode": "raw_pty"})
+    read = asyncio.create_task(channel.read_output())
+    receive = asyncio.create_task(ws.receive())
+    try:
+        while True:
+            done, _ = await asyncio.wait({read, receive}, return_when=asyncio.FIRST_COMPLETED)
+            if read in done:
+                chunk = read.result()
+                if not chunk:
+                    return True
+                await cast.output(chunk)
+                audit.output(chunk)
+                await ws.send_bytes(chunk)
+                read = asyncio.create_task(channel.read_output())
+            if receive not in done:
+                continue
+            message = receive.result()
+            if message["type"] == "websocket.disconnect":
+                return False
+            data = message.get("bytes")
+            if data is None:
+                frame = json.loads(message["text"])
+                if not isinstance(frame, dict):
+                    raise ValueError
+                kind = frame.get("type")
+                if kind == "close":
+                    return False
+                if kind == "resize":
+                    cols, rows = _size(frame)
+                    await cast.frame("r", f"{cols}x{rows}")
+                    await channel.resize(cols, rows)
+                elif kind == "ping" and type(frame.get("ts")) is int:
+                    await ws.send_json({"type": "pong", "ts": frame["ts"]})
+                elif kind == "input" and isinstance(frame.get("data"), str):
+                    data = frame["data"].encode()
+                else:
+                    raise ValueError
+            if data is not None:
+                if len(data) > 65536:
+                    raise ValueError
+                await channel.write_stdin(data)
+                await audit.input(data)
+            receive = asyncio.create_task(ws.receive())
+    finally:
+        read.cancel()
+        receive.cancel()
+        await asyncio.gather(read, receive, return_exceptions=True)
+
+
+async def _raw(
+    ws: WebSocket, s: Session, token: ConnectionToken, db: AsyncSession,
+    service: SessionGatewayService, channel: SshInteractiveSession | K8sStreamingSession,
+    rec: SessionRecording,
+) -> None:
+    sid, connector = s.id, s.connector_session_id
+    cast: TerminalRecording | None = None
+    eof = False
+    try:
+        cast = TerminalRecording(db, rec, recording_store(terminal=True))
+        await cast.begin()
+        audit = EchoAudit(cast)
+        try:
+            eof = await _stream(ws, channel, cast, audit)
+        except (WebSocketDisconnect, ValueError, asyncio.CancelledError, OSError, SshChannelError, K8sChannelError) as exc:
+            # A normal client disconnect, invalid frame or policy revocation still
+            # seals everything already delivered to the browser.
+            interrupted: BaseException | None = exc
+        else:
+            interrupted = None
+        await audit.flush()
+        await cast.seal()
+    except Exception as exc:
+        logger.error(
+            "closing session after terminal stream or recording failure: %s",
+            type(exc.__cause__ or exc).__name__,
+        )
+        try:
+            await service.connector_scheduler.release(connector)
+        finally:
+            if cast:
+                await cast.abort()
+            await db.rollback()
+            now = datetime.now(UTC)
+            await db.execute(update(Session).where(
+                Session.id == sid, Session.tenant_id == token.tenant_id, Session.closed_at.is_(None),
+            ).values(status="closed", closed_at=now, updated_at=now, failure_reason="RECORDING_WRITE_FAILED"))
+            await db.execute(update(SessionRecording).where(
+                SessionRecording.session_id == sid, SessionRecording.tenant_id == token.tenant_id,
+                SessionRecording.status == "recording",
+            ).values(status="failed", ended_at=now, failure_reason="RECORDING_WRITE_FAILED"))
+            await db.commit()
+            await audit_service.stage_event(db, AuditEventCreate(
+                event_type="session.recording.failed", category=AuditCategory.session, action="terminate",
+                resource_type="session", resource_id=sid, session_id=sid, severity=AuditSeverity.high,
+            ), {"id": token.subject_id, "tenant_id": token.tenant_id})
+            await db.commit()
+        with suppress(RuntimeError, WebSocketDisconnect):
+            await ws.close(1011)
+        return
+    if isinstance(interrupted, (OSError, SshChannelError, K8sChannelError)):
+        eof = True
+    elif interrupted is not None:
+        raise interrupted
+    if eof:
+        await service.close_session(session_id=sid, subject_id=token.subject_id,
+                                    tenant_id=token.tenant_id, reason="TERMINAL_EOF")
+        await ws.close(4409)
+    elif ws.client_state.name == "CONNECTED":
+        await ws.close(1000)
+
+
 async def interact(
     ws: WebSocket,
     s: Session,
@@ -286,18 +467,25 @@ async def interact(
         storage_uri="commands://" + uuid4().hex,
         started_at=datetime.now(UTC),
     )
+    if channel and not observer:
+        if s.terminal_mode == "raw_pty":
+            await _raw(ws, s, token, db, service, channel, rec)
+            return
+        await ws.send_json({"type": "ready", "terminal_mode": "line_buffered"})
     if not observer:
         db.add(rec)
         await db.commit()
+    decoder = codecs.getincrementaldecoder("utf-8")()
     line = ""
     seq = 0
     try:
         while True:
+            frame: dict[str, Any]
             msg = await ws.receive()
             if msg["type"] == "websocket.disconnect":
                 break
             if msg.get("bytes") is not None:
-                frame = {"type": "input", "data": msg["bytes"].decode()}
+                frame = {"type": "input", "data": decoder.decode(msg["bytes"])}
             else:
                 frame = json.loads(msg["text"])
             if not isinstance(frame, dict):
@@ -313,13 +501,7 @@ async def interact(
                     await ws.close(4403)
                     break
             elif kind == "resize":
-                cols, rows = frame.get("cols"), frame.get("rows")
-                if (
-                    type(cols) is not int
-                    or type(rows) is not int
-                    or not (1 <= cols <= 1000 and 1 <= rows <= 500)
-                ):
-                    raise ValueError
+                cols, rows = _size(frame)
                 if channel:
                     await channel.resize(cols, rows)
             elif (

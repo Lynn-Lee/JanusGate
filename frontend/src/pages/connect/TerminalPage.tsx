@@ -22,6 +22,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
 import { JANUS_TERMINAL_THEME as theme } from './terminalTheme';
 import { clock, type ConnectionProps } from './transport';
+import { terminalOptions } from './terminalOptions';
 import { useTerminalSocket } from './useTerminalSocket';
 
 const risky = /\brm\s+-\w*[rf]\w*\s|\b(mkfs|shutdown|reboot)\b|dd\s+if=|:\(\)\s*\{|curl.*\|\s*(?:ba)?sh/i;
@@ -48,11 +49,8 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
   useEffect(() => {
     const el = host.current!;
     const x = new Terminal({
-      theme,
-      minimumContrastRatio: 4.5,
-      fontFamily: 'ui-monospace, Menlo, monospace',
+      ...terminalOptions(observe),
       cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,
-      disableStdin: observe,
       screenReaderMode: true
     });
     term.current = x;
@@ -96,11 +94,14 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       fitted.dispose();
     };
   }, [observe]);
-  const { state, sim, forced, rtt, attempt, seconds, retry, stop, requestId } = useTerminalSocket(
+  const { state, mode, sim, forced, rtt, attempt, seconds, retry, stop, requestId } = useTerminalSocket(
     encodeURIComponent(s.id),
     observe,
     term
   );
+  const terminalMode = sim || observe ? undefined : mode ?? s.terminal_mode;
+  const controlled = terminalMode === 'line_buffered';
+  const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     if (term.current) {
       term.current.options.fontSize = font;
@@ -176,7 +177,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
                 ? t('connect.state.unauthorized')
                 : t('workspace.sessions.disconnected');
   return (
-    <main className="jg-stage">
+    <main data-theme="dark" className="jg-stage">
       <header ref={bar} className="jg-term-bar">
         <a href="/workspace/home" target="_blank" rel="noopener">
           <BrandLogo size={20} variant="mark" />
@@ -190,11 +191,19 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
         <span className="jg-term-protocol">
           {s.protocol.toUpperCase()} {s.protocol !== 'ssh' && s.k8s_stream_mode?.toUpperCase()}
         </span>
+        {terminalMode && (
+          <Tooltip title={t(controlled ? 'connect.mode.lineBufferedTip' : 'connect.mode.rawPtyTip')}>
+            <span className="jg-term-mode" data-mode={terminalMode} tabIndex={0}>
+              <span>{t(controlled ? 'connect.mode.lineBuffered' : 'connect.mode.rawPtyShort')}</span>
+              <span>{t(controlled ? 'connect.mode.lineBufferedShort' : 'connect.mode.rawPtyShort')}</span>
+            </span>
+          </Tooltip>
+        )}
         <span className="jg-term-info" title={s.account_id}>
           {[s.account_id, s.pod, s.container].filter(Boolean).join(' · ')}
         </span>
         {state === 'connected' && !observe && (
-          <span className="jg-rec" title={t('connect.chrome.commandMode')}>
+          <span className="jg-rec" title={t('connect.chrome.recordingTip')}>
             {t('connect.chrome.recording')}
           </span>
         )}
@@ -240,6 +249,12 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       <span role="status" aria-live="polite" className="jg-visually-hidden">
         {status} · {font}px
       </span>
+      {controlled && state === 'connected' && !dismissed && (
+        <div className="jg-observe jg-controlled-notice">
+          <span title={t('connect.mode.lineBufferedBanner')}>{t('connect.mode.lineBufferedBanner')}</span>
+          <button aria-label={t('common.actions.dismiss')} onClick={() => setDismissed(true)}><CloseOutlined /></button>
+        </div>
+      )}
       {(observe || sim) && (
         <div className="jg-observe">{t(observe ? 'connect.graphical.readonlyBanner' : 'connect.state.simulation')}</div>
       )}

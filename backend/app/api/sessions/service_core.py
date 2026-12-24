@@ -162,6 +162,9 @@ class SessionGatewayServiceCore:
                 "connector_trusted": True,
             }
         )
+        obligations = decision.get("obligations") or {}
+        if (grant_binding and grant_binding.constraints.get("terminal_mode") == "line_buffered") or obligations.get("terminal_mode") == "line_buffered":
+            session.terminal_mode = "line_buffered"
         asset_login_grant_id = ""
         if decision.get("decision") != "allow":
             reason_code = str(decision.get("reason_code", "POLICY_DENY"))

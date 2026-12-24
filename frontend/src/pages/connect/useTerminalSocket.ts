@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { ApiError } from '../../api/client';
+import type { TerminalMode } from '../types';
 import { useAuth } from '../../auth/AuthContext';
 import { socketUrl, type WsTicket } from './transport';
 
@@ -10,6 +11,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
   const { api } = useAuth();
   const [state, setState] = useState<SocketState>('connecting');
   const [rtt, setRtt] = useState<number>();
+  const [mode, setMode] = useState<TerminalMode>();
   const [sim, setSim] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [seconds, setSeconds] = useState(0);
@@ -26,8 +28,19 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
     };
     const resize = () => send({ type: 'resize', cols: term.current?.cols, rows: term.current?.rows });
+    let raw = false;
     const input = term.current?.onData((data) => {
-      if (!observe) send({ type: 'input', data });
+      if (observe) return;
+      if (!raw) return send({ type: 'input', data });
+      const bytes = new TextEncoder().encode(data);
+      for (let i = 0; i < bytes.length && socket?.readyState === WebSocket.OPEN; i += 32768) {
+        socket.send(bytes.subarray(i, i + 32768));
+      }
+    });
+    const binary = term.current?.onBinary?.((data) => {
+      if (!observe && raw && socket?.readyState === WebSocket.OPEN) {
+        socket.send(Uint8Array.from(data, c => c.charCodeAt(0)));
+      }
     });
     const subscription = term.current?.onResize(resize);
     const lost = (code: number) => {
@@ -71,6 +84,8 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
         );
         if (disposed) return;
         setSim(!!ticket.simulation);
+        setMode(ticket.terminal_mode);
+        raw = ticket.terminal_mode === 'raw_pty' && !ticket.simulation;
         const ws = new WebSocket(socketUrl('/api/v1/sessions/' + id + '/terminal/ws', ticket.ws_ticket));
         socket = ws;
         ws.binaryType = 'arraybuffer';
@@ -95,6 +110,11 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
             }
             try {
               const frame = JSON.parse(e.data);
+              if (frame.type === 'ready' && ['raw_pty', 'line_buffered'].includes(frame.terminal_mode)) {
+                raw = frame.terminal_mode === 'raw_pty';
+                setMode(frame.terminal_mode);
+                if (frame.request_id) setRequestId(frame.request_id);
+              }
               if (frame.type === 'output') term.current?.write(frame.data);
               if (frame.type === 'pong') {
                 setRtt(Math.max(0, Date.now() - frame.ts));
@@ -102,6 +122,8 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
                 attempts = 0;
               }
               if (frame.type === 'terminated') {
+                ws.onclose = null;
+                window.clearInterval(pingTimer);
                 setRequestId(frame.request_id);
                 setForced(frame.reason === 'ADMIN_TERMINATED');
                 setState('terminated');
@@ -125,6 +147,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
       window.clearInterval(retryTimer);
       window.clearInterval(pingTimer);
       input?.dispose();
+      binary?.dispose();
       subscription?.dispose();
       socket?.close();
     };
@@ -136,6 +159,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
   }, [id, api, observe, revision, term]);
   return {
     state,
+    mode,
     rtt,
     sim,
     forced,

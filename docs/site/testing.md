@@ -98,3 +98,11 @@ E-4a（评估基线 Q-04 后端部分）把三个巨型后端服务文件按职�
 - `frontend-quality` job：保留 ESLint / typecheck / Vitest / build，新增 `npm run test:coverage`（覆盖率门槛）、`npx playwright install --with-deps chromium` 与 `npm run test:e2e`。`e2e/` 与 `playwright.config.ts` 已纳入 `tsconfig.json` include 与 `npm run lint` 目标（P3-2），不再是 typecheck/lint 盲区；fixtures 用浏览器 `btoa` 而非 Node `Buffer`，可在 DOM lib 下通过 typecheck。
 - `backend-quality` job：全量 `pytest` 增加 `--cov-report=json:coverage.json`，随后 `scripts/check-admin-coverage.sh backend/coverage.json` 校验管理端模块门槛。
 - 结构化门禁：`backend/tests/test_ci_deploy_gates.py::test_e1_playwright_e2e_and_coverage_gates_wired` 锁定上述依赖/脚本/配置/CI 步骤/产物忽略；`backend/tests/test_docs_site.py::test_e1_testing_docs_are_wired` 锁定本页进文档站 manifest 与导航。
+
+## Wave 4 真实目标
+
+CI 的 `real-target-integration` 通过独立 Compose profile `real-targets` 启动 Debian OpenSSH 和 HTTPS Keycloak。SSH 只绑定回环 8222，IdP 只绑定回环 8443。使用一次性账号口令和临时 ed25519 密钥，私钥不进入镜像，测试通过 Vault 写入凭据并核对容器公钥。重现步骤见 `.github/workflows/ci.yml` 的同名任务。请使用隔离的测试库和全新的 Compose 项目。
+
+- `JANUSGATE_REQUIRE_REAL_SSH=1` 启用 F2-01 至 F2-08。标准 bash、dash、多行 MOTD、彩色提示符与命令归属的建连限时 15 秒。第六项覆盖 Tab、Ctrl-C、窗口尺寸、中文、vi、top、sudo 和录像完整性。最后两项验证不可达与认证失败、错误脱敏、次数与资源回收。
+- `JANUSGATE_REQUIRE_REAL_IDP=1` 启用真实签名登录和票据兑换。测试专用 TLS 证书与一次性密码仅用于导入的 QA realm。
+- `scripts/ci-real-targets-gate.py` 读取 JUnit 和 pytest 日志，要求八个命名 SSH 用例、真实 IdP 冒烟、至少 24 个 SAML 用例与 12 个授权用例，禁止跳过或失败。缺少目标、证书或密钥时作业失败。

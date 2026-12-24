@@ -1,4 +1,8 @@
 export default {
+  'status.grant.single_use': "Single-use",
+  'status.grant.expiring': "Expiring soon",
+  'status.grant.last_use': "Last use",
+  'status.grant.exhausted': "Exhausted",
   'status.session.issued': "Issued",
   'status.session.expired': "Expired",
   'status.session.active': "Active",

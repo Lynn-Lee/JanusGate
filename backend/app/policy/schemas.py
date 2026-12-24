@@ -6,6 +6,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
+TerminalMode = Literal["raw_pty", "line_buffered"]
+
 
 class PolicyDecision(StrEnum):
     """Final policy decision values."""
@@ -100,6 +102,7 @@ class PolicyRule(BaseModel):
     team_ids: list[str] = Field(default_factory=list)
     project_ids: list[str] = Field(default_factory=list)
     max_session_ttl_seconds: int = 900
+    terminal_mode: TerminalMode = "raw_pty"
     approval_use_type: Literal["single-use", "limited-use", "time-window"] = "time-window"
     approval_max_uses: int | None = Field(default=None, gt=0, strict=True)
 

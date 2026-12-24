@@ -15,15 +15,21 @@ async function save(page: Page) {
 
 async function contrast(target: Locator) {
   return target.evaluate(element => {
-    const luminance = (color: string) => {
-      const [r, g, b] = color.match(/[\d.]+/g)!.map(Number).map(c => c / 255)
+    const over = (color: string, base: number[]) => {
+      const channels = color.match(/[\d.]+/g)!.map(Number);
+      const alpha = channels[3] ?? 1;
+      return base.map((value, i) => channels[i] * alpha + value * (1 - alpha));
+    };
+    const luminance = (color: number[]) => {
+      const [r, g, b] = color.map(c => c / 255)
         .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
-    let box = element;
-    while (getComputedStyle(box).backgroundColor === 'rgba(0, 0, 0, 0)' && box.parentElement) box = box.parentElement;
-    const bg = luminance(getComputedStyle(box).backgroundColor);
-    const fg = luminance(getComputedStyle(element).color);
+    const background = (el: Element): number[] => over(getComputedStyle(el).backgroundColor,
+      el.parentElement ? background(el.parentElement) : [255, 255, 255]);
+    const surface = background(element);
+    const bg = luminance(surface);
+    const fg = luminance(over(getComputedStyle(element).color, surface));
     return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
   });
 }
@@ -73,7 +79,8 @@ test('home and filtered assets open the connection drawer without storing a tick
   await page.route('**/assets/101/connectable-accounts', r => r.fulfill({ json: list([
     { account_id: 'root', username: 'root', protocol: 'ssh', verify_status: 'success' }
   ]) }));
-  await page.route('**/workflows/grants/active', r => r.fulfill({ json: list([grant]) }));
+  await page.route(/\/workflows\/grants\/active(?:\?include_recent_inactive=true)?$/, r =>
+    r.fulfill({ json: list([{ ...grant, max_uses: 3, used_count: 1, remaining_uses: 2 }]) }));
   await page.route('**/sessions/connection-token', r => r.fulfill({ json: { connection_token: 'fixture-connection' } }));
   await page.route('**/sessions/', r => {
     expect(r.request().postDataJSON()).toEqual({ jit_grant_id: 'grant-a', asset_id: '101',
@@ -82,6 +89,7 @@ test('home and filtered assets open the connection drawer without storing a tick
   });
   await expect(page.locator('main h1')).toContainText('Operator');
   await page.getByRole('article').getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(dialog(page).getByText('2 / 3 uses left')).toBeVisible();
   await dialog(page).getByLabel('Session Note').fill('local only');
   const selected = dialog(page).locator('.ant-radio-button-wrapper-checked').getByText('SSH');
   await expect.poll(() => contrast(selected)).toBeGreaterThanOrEqual(4.5);
@@ -108,6 +116,47 @@ test('home and filtered assets open the connection drawer without storing a tick
   await page.getByRole('button', { name: /Folders/ }).click();
   await expect(dialog(page).getByText('East')).toBeVisible();
 });
+
+for (const theme of ['light', 'dark']) {
+  for (const locale of ['zh-CN', 'en-US']) {
+    test('grant badge contrast and request notices ' + theme + ' ' + locale, async ({ page }) => {
+      const zh = locale === 'zh-CN';
+      await page.getByRole('button', { name: 'Theme' }).click();
+      await page.getByText(theme === 'dark' ? 'Dark' : 'Light', { exact: true }).click();
+      if (zh) await page.getByRole('button', { name: 'Language' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(page.locator('html')).toHaveAttribute('lang', locale);
+      await page.route('**/assets/101/connectable-accounts', r => r.fulfill({ json: list([
+        { account_id: 'root', username: 'root', protocol: 'ssh', verify_status: 'success' }
+      ]) }));
+      for (const [label, limits, tone] of [
+        [zh ? '单次授权' : 'Single-use', { max_uses: 1, remaining_uses: 1 }, 'info'],
+        [zh ? '最后 1 次' : 'Last use', { max_uses: 3, remaining_uses: 1 }, 'warning'],
+        [zh ? '已耗尽' : 'Exhausted', { status: 'used', max_uses: 3, remaining_uses: 0 }, 'danger'],
+        [zh ? '已过期' : 'Expired', { status: 'expired', expires_at: '2025-01-01T00:00:00Z' }, 'neutral']
+      ] as const) {
+        await page.reload();
+        await page.route('**/workflows/grants/active?include_recent_inactive=true', r =>
+          r.fulfill({ json: list([{ ...grant, ...limits }]) }), { times: 1 });
+        await page.getByRole('article').getByRole('button', { name: zh ? '连接' : 'Connect', exact: true }).click();
+        const inactive = tone === 'danger' || tone === 'neutral';
+        const card = dialog(page).locator(inactive ? '.jg-w2-grant-notice' : '.jg-w2-allowed');
+        const badge = card.locator('.jg-status');
+        await expect(badge).toHaveText(label);
+        await expect(badge).toBeVisible();
+        expect(await contrast(badge), label).toBeGreaterThanOrEqual(4.5);
+        await expect(card).toHaveAttribute('data-tone', tone);
+        if (inactive) {
+          expect(await contrast(card), label + ' notice').toBeGreaterThanOrEqual(4.5);
+          await expect(dialog(page).locator('.jg-w2-grant-notice + .jg-w2-request #access-reason')).toBeVisible();
+        } else {
+          await expect(card.locator('.jg-mono')).toHaveCSS('font-variant-numeric', /tabular-nums/);
+          await expect(badge).toHaveAttribute('data-tone', tone);
+        }
+      }
+    });
+  }
+}
 
 test('mobile KPI failures keep text readable and combine alert retries', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -401,4 +450,45 @@ test('six Wave 2A pages fit desktop, tablet and mobile in English', async ({ pag
         path: info.outputPath(path.replace(/\W/g, '-') + '-' + width + '.png') });
     }
   }
+});
+
+test('account creation keeps local private key files in the browser until submit', async ({ page }, info) => {
+  await page.route('**/accounts/vault-capabilities', r => r.fulfill({
+    json: { vault_provider: 'local', supports_inline_secret: true }
+  }));
+  let writes = 0;
+  await page.route('**/api/v1/accounts/', r => {
+    if (r.request().method() === 'POST') writes++;
+    return r.fulfill({ json: list([]) });
+  });
+  await page.goto('/console/accounts');
+  await page.getByRole('button', { name: 'Create Account' }).click();
+  await expect(dialog(page).locator('#password')).toHaveAttribute('autocomplete', 'new-password');
+  await dialog(page).locator('.ant-select').filter({ has: page.locator('#credential_type') }).click();
+  await page.locator('.ant-select-item-option').filter({ hasText: 'Private key' }).click();
+  const picker = dialog(page).locator('input[type=file]');
+  await expect(picker).toHaveCSS('display', 'none');
+  await expect(picker).toBeHidden();
+  const upload = dialog(page).getByRole('button', { name: 'Load from file' });
+  const chooser = page.waitForEvent('filechooser');
+  await upload.click();
+  await (await chooser).setFiles({ name: 'large.pem', mimeType: 'text/plain', buffer: Buffer.alloc(65537) });
+  await expect(dialog(page).getByText('Private key file must not exceed 64 KB')).toBeVisible();
+  const keyboardChooser = page.waitForEvent('filechooser');
+  await upload.press('Enter');
+  await (await keyboardChooser).setFiles({ name: 'sample.pem', mimeType: 'text/plain',
+    buffer: Buffer.from('-----BEGIN PRIVATE KEY-----\r\nYWJj\r\n-----END PRIVATE KEY-----') });
+  await expect(dialog(page).getByText(/Valid private key detected/)).toBeVisible();
+  await expect(dialog(page).locator('#passphrase')).toHaveAttribute('autocomplete', 'new-password');
+  await dialog(page).getByText('External Vault reference ID').click();
+  await expect(dialog(page).locator('#private_key')).toHaveCount(0);
+  await expect(dialog(page).locator('#secret_id')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => dialog(page).evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const body = el.querySelector('.ant-drawer-body')!;
+    return rect.left >= 0 && rect.right <= innerWidth && body.scrollWidth <= body.clientWidth;
+  })).toBe(true);
+  await page.screenshot({ path: info.outputPath('account-390.png'), animations: 'disabled' });
+  expect(writes).toBe(0);
 });

@@ -27,17 +27,28 @@ os.environ.setdefault(
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 
 
-from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy import create_engine, event  # noqa: E402
+from sqlalchemy.exc import DisconnectionError  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import ConnectionPoolEntry  # noqa: E402
 
 from app.api.audits.service import audit_service, repository  # noqa: E402
 from app.core.database import Base  # noqa: E402
 from app.main import app  # noqa: E402
 from app.observability.metrics import metrics_registry  # noqa: E402
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    if collection_path.parent.name == "e2e_targets" and "real_targets" not in config.option.markexpr:
+        if collection_path.name == "test_real_openssh.py":
+            return os.getenv("JANUSGATE_REQUIRE_REAL_SSH") != "1"
+        if collection_path.name == "test_real_keycloak.py":
+            return os.getenv("JANUSGATE_REQUIRE_REAL_IDP") != "1"
+    return None
 
 
 @pytest.fixture
@@ -93,6 +104,14 @@ async def audit_db(
         f"sqlite+aiosqlite:///{db_path}",
         connect_args={"check_same_thread": False, "timeout": 30},
     )
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def reject_dead_connection(_dbapi: object, record: ConnectionPoolEntry, _proxy: object) -> None:
+        # TestClient cancellation can interrupt invalidation after aiosqlite starts stopping.
+        driver = record.driver_connection
+        if not driver._running or driver._connection is None:
+            raise DisconnectionError("Audit SQLite connection is stopping or closed")
+
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     original_write = audit_service._session_factory
@@ -105,3 +124,54 @@ async def audit_db(
         audit_service._session_factory = original_write
         audit_service._read_session_factory = original_read
         await engine.dispose()
+
+
+def _guard_aiosqlite_close_after_worker_stop() -> None:
+    """Keep aiosqlite close from waiting forever on a stopped worker thread.
+
+    Test fixtures use file-backed aiosqlite. When a pooled connection is
+    abandoned and later terminated, SQLAlchemy awaits
+    ``aiosqlite.Connection.close()``. That coroutine ends by awaiting the
+    future returned by ``stop()``. If the worker thread has already exited,
+    or exits before it handles this stop sentinel, nobody completes the
+    future. During TestClient portal shutdown the close task is cancelled
+    while awaiting the sqlite close, the cancellation is delivered there,
+    and the ``finally`` then waits on the stop future without being
+    cancellable again, so the portal thread never joins and pytest times out.
+    """
+    import asyncio
+
+    import aiosqlite
+
+    async def close(self: aiosqlite.Connection) -> None:
+        if self._connection is None:
+            return
+        cancelled: asyncio.CancelledError | None = None
+        try:
+            if self._running and self._thread.is_alive():
+                try:
+                    await self._execute(self._conn.close)
+                except asyncio.CancelledError as exc:
+                    cancelled = exc
+                except Exception:
+                    pass
+        finally:
+            self._connection = None
+            if self._thread.is_alive():
+                future = self.stop()
+                if future is not None:
+                    try:
+                        await asyncio.wait_for(future, timeout=2)
+                    except TimeoutError:
+                        pass
+                    except asyncio.CancelledError as exc:
+                        cancelled = cancelled or exc
+            else:
+                self._running = False
+        if cancelled is not None:
+            raise cancelled
+
+    aiosqlite.Connection.close = close  # type: ignore[method-assign]
+
+
+_guard_aiosqlite_close_after_worker_stop()

@@ -54,12 +54,12 @@ class SQLAlchemyWorkflowStore:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def approval_limit(self, request: WorkflowRequestRecord) -> int | None:
+    async def session_constraints(self, request: WorkflowRequestRecord) -> tuple[int | None, str]:
         policies = await SQLAlchemyWorkflowRepository(self._session).list_approval_policies(
             tenant_id=request.tenant_id
         )
         if not policies:
-            return None
+            return None, "raw_pty"
         decision = _approval_input(request)
         if request.account_id.isdecimal() and request.asset_id.isdecimal():
             account = await self._session.scalar(select(Account).where(
@@ -72,7 +72,7 @@ class SQLAlchemyWorkflowStore:
                 decision.resource.team_id = account.team_id or ""
                 decision.resource.project_id = account.project_id or ""
                 decision.context["username"] = account.username
-        return PolicyDecisionService(approval_policies=policies).approval_limit(decision)
+        return PolicyDecisionService(approval_policies=policies).session_constraints(decision)
 
     async def save_request(self, request: WorkflowRequestRecord) -> WorkflowRequestRecord:
         model = await self._request_model(request.id)

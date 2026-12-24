@@ -1,4 +1,11 @@
 export default {
+  'connect.mode.rawPty': "原始 PTY",
+  'connect.mode.rawPtyShort': "PTY",
+  'connect.mode.rawPtyTip': "原始 PTY 透传终端：支持 vim、top、Tab 补全与全屏交互，全程录制原始流并旁路审计。",
+  'connect.mode.lineBuffered': "按行受控",
+  'connect.mode.lineBufferedShort': "行控",
+  'connect.mode.lineBufferedTip': "按行受控模式（高危策略）：按回车提交整行命令并经安全策略拦截校验，不支持全屏交互程序。",
+  'connect.mode.lineBufferedBanner': "当前会话处于高危「按行受控模式」，按回车提交命令执行；不支持 vim/top 等全屏程序。",
   'connect.graphical.unavailable': "暂不支持图形会话旁观",
   'connect.chrome.commandMode': "按回车提交整行命令，回放记录命令与输出摘要。",
   'connect.chrome.rttTimeout': "心跳超时",

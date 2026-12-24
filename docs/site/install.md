@@ -470,9 +470,11 @@ Helm：密钥材料只进 Secret（`secret.fieldEncryptionKeys` / `secret.fieldE
 解密失败一律 fail-closed：抛 `FieldDecryptionError`（消息只有稳定码），不再把密文当
 明文返回。各调用点的对外口径见[管理员手册](admin.md)「字段加密密钥与 fail-closed（C-4）」。
 
-## Wave 4 Batch 1 升级（54 versions，唯一 head `w4b1a2b3c4d5`）
+## Wave 4 Batch 2A 升级（55 versions，唯一 head `w4c1a2b3c4d5`）
 
 维护窗口内先备份数据库，停止旧后端写入，再执行 `alembic upgrade head`。迁移 `w4a1a2b3c4d5` 增加租户 IdP Entity ID。使用 SAML 的管理员须先保留本地登录入口，升级后按[管理员手册](admin.md)补填实体 ID。迁移 `w4b1a2b3c4d5` 保留存量授权的次数和限制，新签发的会话授权默认可重连。回退前先关闭在途连接并导出策略和 IdP 配置，降级会移除新增配置列。
+
+迁移 `w4c1a2b3c4d5` 为审批策略和会话新增终端模式，为现有录像表增加格式与命令摘要。升级前关闭在途会话，确认 `GRAPHICAL_RECORDING_ROOT` 和对象存储可写且有足够容量。若高危资产需要逐行拦截，请在恢复访问前将对应审批策略设为 `line_buffered` 并重新签发授权。存量策略默认使用原始 PTY。回退至 Batch 1 前导出新录像和策略并备份数据库，执行 `alembic downgrade w4b1a2b3c4d5` 将删除新增字段，旧版不能校验或播放新格式。
 
 ## 单副本部署与图形录像
 

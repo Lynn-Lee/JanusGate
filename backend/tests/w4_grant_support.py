@@ -42,13 +42,13 @@ class GrantFlow:
     def as_user(self, name, *permissions):
         self.actor = {"id": name, "username": name, "tenant_id": "t", "permissions": permissions}
 
-    async def approve(self, limit=None, protocol="ssh"):
-        self.scope = {"asset_id": "asset-1", "account_id": "root", "protocol": protocol}
+    async def approve(self, limit=None, protocol="ssh", *, asset="asset-1", account="root", **options):
+        self.scope = {"asset_id": asset, "account_id": account, "protocol": protocol}
         self.as_user("admin", "workflow:admin")
         policy = await self.client.post("workflows/approval-policies", json={
-            "resource_selector": {"asset_id": "asset-1", "account_id": "root"},
+            "resource_selector": {"asset_id": asset, "account_id": account},
             "action_selector": "session.connect", "approver_subject_ids": ["reviewer"],
-            "max_grant_ttl_seconds": 28800,
+            "max_grant_ttl_seconds": 28800, **options,
             **({"approval_max_uses": limit} if limit is not None else {}),
         })
         assert policy.status_code == 201

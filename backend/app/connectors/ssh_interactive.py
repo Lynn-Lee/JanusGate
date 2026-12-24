@@ -1,23 +1,11 @@
-"""SSH 交互式 PTY 通道与命令流解析（#t69：PTY 交互 + 命令流解析接入 #t46）。
-
-本模块在 :mod:`app.connectors.ssh_channel` 的安全连接之上提供交互式 shell 能力，
-并把交互式会话中操作员执行的命令逐条解析、投递到命令事件管线。包含两部分：
-
-- :class:`InteractiveCommandParser`：纯粹、无 I/O 的命令行重建器，从操作员的**键盘输入
-  流**（而非终端回显）中还原出实际敲下的命令。堡垒机审计关注的是「用户到底执行了什么」，
-  因此以输入流为准，并正确处理退格、Ctrl-C/Ctrl-U 取消与 ANSI 转义序列。
-- :class:`SshInteractiveSession`：在安全连接上开 PTY shell，采用 **prompt 跟踪**做输出
-  归属（真实堡垒机的常用技法，也让审计与测试确定化），每条命令投递一条
-  :class:`~app.connectors.ssh_channel.CommandEvent`。
-
-安全约束继承自 :meth:`SshChannel.open`（P0#7/15/16/17），本模块不放宽任何一项。
-"""
+"""双向 SSH PTY。仅显式按行执行时才调用命令策略和输出分隔逻辑。"""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import logging
+import secrets
 from typing import Any
 
 import asyncssh
@@ -42,11 +30,6 @@ _ESC = "\x1b"
 _BACKSPACE = {"\x7f", "\x08"}
 _CTRL_C = "\x03"
 _CTRL_U = "\x15"
-
-# 默认 prompt 哨兵：真实部署应把目标 shell 的 PS1 设为一个唯一标记，以便精确切分
-# 每条命令的输出。测试用进程内 shell 会写出该标记。
-DEFAULT_PROMPT = "jgt$ "
-
 
 class InteractiveCommandParser:
     """从操作员键盘输入流重建命令行的纯解析器。
@@ -104,7 +87,7 @@ class InteractiveCommandParser:
             # 取消当前行：该行不会被 shell 执行，故不作为命令产出。
             self._line.clear()
             return None
-        if char >= " " and char != "\x7f":
+        if char >= " " and char != "\x7f" and len(self._line) < 4096:
             self._line.append(char)
         # 其它控制字符（Tab、Ctrl-D 等）在解析层忽略。
         return None
@@ -138,20 +121,13 @@ class InteractiveCommandParser:
 
 
 class SshInteractiveSession:
-    """交互式 PTY 会话：在安全连接上开 shell 并把每条命令投递到命令事件管线。
-
-    采用 prompt 跟踪切分命令输出：:meth:`open` 消费到首个 prompt 后就绪，
-    :meth:`run_command` 发送一条命令并读取到下一个 prompt，作为该命令的输出。
-    """
-
     def __init__(
         self,
         channel: SshChannel,
-        process: asyncssh.SSHClientProcess[str],
+        process: asyncssh.SSHClientProcess[bytes],
         sink: CommandEventSink,
         parser: InteractiveCommandParser,
         *,
-        prompt: str,
         start_sequence: int,
         read_chunk: int,
         read_timeout: float,
@@ -161,7 +137,6 @@ class SshInteractiveSession:
         self._process = process
         self._sink = sink
         self._parser = parser
-        self._prompt = prompt
         self._sequence = start_sequence
         self._read_chunk = read_chunk
         self._read_timeout = read_timeout
@@ -174,11 +149,10 @@ class SshInteractiveSession:
         credential: SshCredential,
         sink: CommandEventSink,
         *,
-        prompt: str = DEFAULT_PROMPT,
-        term_type: str = "xterm",
+        term_type: str = "xterm-256color",
         start_sequence: int = 0,
         connect_timeout: float = 10.0,
-        read_chunk: int = 1024,
+        read_chunk: int = 32768,
         read_timeout: float = 30.0,
         policy: CommandPolicyGuard | None = None,
         subject: SubjectRef | None = None,
@@ -190,12 +164,6 @@ class SshInteractiveSession:
         jump_target: SshTarget | None = None,
         jump_credential: SshCredential | None = None,
     ) -> SshInteractiveSession:
-        """建立安全连接、打开 PTY shell，并消费到首个 prompt 后返回就绪会话。
-
-        :param read_timeout: 单次读取 prompt 的超时秒数；目标长时间不产出 prompt 时避免永久挂起。
-        :raises SshChannelError: 建立连接或打开交互进程失败；失败时不遗留连接。
-        """
-
         resolved = policy or await default_command_policy_guard(
             subject=subject,
             resource=resource,
@@ -213,28 +181,31 @@ class SshInteractiveSession:
             jump_credential=jump_credential,
         )
         try:
-            process = await channel.start_interactive(term_type=term_type)
-        except BaseException:
+            async with asyncio.timeout(connect_timeout):
+                process = await channel.start_interactive(term_type=term_type)
+        except BaseException as exc:
             with contextlib.suppress(asyncssh.Error, OSError):
                 await channel.close()
+            if isinstance(exc, TimeoutError):
+                raise SshChannelError("SSH_CONNECT_TIMEOUT", "PTY creation timed out") from exc
             raise
-        session = cls(
+        return cls(
             channel,
             process,
             sink,
             InteractiveCommandParser(),
-            prompt=prompt,
             start_sequence=start_sequence,
             read_chunk=read_chunk,
             read_timeout=read_timeout,
             policy=resolved,
         )
-        try:
-            await session._read_until_prompt()  # 消费初始 banner 与首个 prompt
-        except BaseException:
-            await session.close()
-            raise
-        return session
+
+    async def write_stdin(self, data: bytes) -> None:
+        self._process.stdin.write(data)
+        await self._process.stdin.drain()
+
+    async def read_output(self) -> bytes:
+        return await self._process.stdout.read(self._read_chunk)
 
     async def resize(self, columns: int, rows: int) -> None:
         self._process.change_terminal_size(columns, rows)
@@ -257,8 +228,24 @@ class SshInteractiveSession:
                 audit_event_id=decision.audit_event_id,
             )
         try:
-            self._process.stdin.write(command_line + "\n")
-            raw = await self._read_until_prompt()
+            # Only line mode uses a per-command terminator. Literal controls never
+            # appear in the PTY echo of printf, and the login prompt is irrelevant.
+            nonce = secrets.token_hex(16)
+            end = f"\x1e{nonce}\x1f".encode()
+            marker = f"printf '\\036{nonce}\\037'"
+            await self.write_stdin(f"{canonical}\n{marker}\n".encode())
+            buf = bytearray()
+            async with asyncio.timeout(self._read_timeout):
+                while end not in buf:
+                    chunk = await self.read_output()
+                    if not chunk:
+                        raise SshChannelError("SSH_INTERACTIVE_IO_FAILED", "unexpected EOF")
+                    buf.extend(chunk)
+                    if len(buf) > 1024 * 1024:
+                        raise SshChannelError("SSH_INTERACTIVE_IO_FAILED", "output limit exceeded")
+            raw = bytes(buf).split(end)[0].decode(errors="replace").replace(marker, "")
+        except TimeoutError as exc:
+            raise SshChannelError("SSH_INTERACTIVE_READ_TIMEOUT", "command timed out") from exc
         except (asyncssh.Error, OSError) as exc:
             raise SshChannelError(
                 "SSH_INTERACTIVE_IO_FAILED",
@@ -288,30 +275,6 @@ class SshInteractiveSession:
 
     async def __aexit__(self, *_exc: object) -> None:
         await self.close()
-
-    async def _read_until_prompt(self) -> str:
-        """读取输出直到出现 prompt 标记；返回 prompt 之前的内容。
-
-        :raises SshChannelError: 单次读取超过 ``read_timeout`` 仍未见 prompt
-            （``SSH_INTERACTIVE_READ_TIMEOUT``），避免目标不产出 prompt 时永久挂起。
-        """
-
-        buf = ""
-        while self._prompt not in buf:
-            try:
-                chunk = await asyncio.wait_for(
-                    self._process.stdout.read(self._read_chunk),
-                    timeout=self._read_timeout,
-                )
-            except TimeoutError as exc:
-                raise SshChannelError(
-                    "SSH_INTERACTIVE_READ_TIMEOUT",
-                    "timed out waiting for shell prompt",
-                ) from exc
-            if not chunk:  # EOF：进程已退出，返回已读到的内容。
-                return buf
-            buf += chunk
-        return buf[: buf.rfind(self._prompt)]
 
     def _clean_output(self, raw: str, command: str) -> str:
         """剥离 PTY 回显的命令行本身，返回规整后的命令输出。"""

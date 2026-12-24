@@ -1,4 +1,11 @@
 export default {
+  'connect.mode.rawPty': "Raw PTY",
+  'connect.mode.rawPtyShort': "PTY",
+  'connect.mode.rawPtyTip': "Raw PTY passthrough: supports vim, top, Tab completion, and full-screen apps with raw stream recording.",
+  'connect.mode.lineBuffered': "Controlled",
+  'connect.mode.lineBufferedShort': "Line",
+  'connect.mode.lineBufferedTip': "Line-buffered controlled mode (high-risk policy): submits whole lines on Enter for policy checks; full-screen apps are unsupported.",
+  'connect.mode.lineBufferedBanner': "Line-buffered controlled mode active. Press Enter to execute commands; full-screen apps (vim/top) are disabled.",
   'connect.graphical.unavailable': "Graphical observation is unavailable",
   'connect.chrome.commandMode': "Press Enter to submit a command. Replay includes commands and output summaries.",
   'connect.chrome.rttTimeout': "Heartbeat timed out",

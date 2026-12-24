@@ -57,7 +57,8 @@ async def sync_graphical_session(
             )
             db.add(model)
         elif model.closed_at is not None:
-            return
+            if model.status != status:
+                return
         else:
             model.status = status
             model.updated_at = now

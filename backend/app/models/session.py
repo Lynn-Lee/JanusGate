@@ -11,6 +11,7 @@ from sqlalchemy import JSON, DateTime, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.policy.schemas import TerminalMode
 
 
 class SessionModel(Base):
@@ -22,6 +23,7 @@ class SessionModel(Base):
     asset_id: Mapped[str] = mapped_column(String(120), nullable=False)
     account_id: Mapped[str] = mapped_column(String(120), nullable=False)
     connector_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    terminal_mode: Mapped[TerminalMode] = mapped_column(String(20), server_default="raw_pty", default="raw_pty")
     protocol: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     connection_token_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")

@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.policy.schemas import TerminalMode
+
 EMPTY_ID = ""
 
 
@@ -79,6 +81,7 @@ class ConnectionTokenIssue(BaseModel):
 
 
 class SessionRecord(BaseModel):
+    terminal_mode: TerminalMode = "raw_pty"
     id: str
     subject_id: str
     tenant_id: str = "default"

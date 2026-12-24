@@ -227,7 +227,7 @@ class WorkflowApprovalMixin(WorkflowServiceCore):
                 },
             )
         else:
-            limit = await self.store.approval_limit(request) if request.action == "session.connect" else 1
+            limit, mode = await self.store.session_constraints(request) if request.action == "session.connect" else (1, "raw_pty")
             grant = JitGrantRecord(
                 id=self.grant_id_factory(),
                 tenant_id=request.tenant_id,
@@ -247,6 +247,7 @@ class WorkflowApprovalMixin(WorkflowServiceCore):
                     "account_id": request.account_id,
                     "protocol": request.protocol,
                     "action": request.action,
+                    **({"terminal_mode": mode} if mode == "line_buffered" else {}),
                     "usage": grant_usage(limit),
                     "max_uses": limit,
                     "used_count": 0,

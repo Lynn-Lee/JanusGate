@@ -18,6 +18,8 @@ class SessionRecording(Base):
     account_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     protocol: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="recording")
+    recording_format: Mapped[str] = mapped_column(String(24), server_default="legacy", default="legacy")
+    commands_sha256: Mapped[str] = mapped_column(String(64), server_default="", default="")
     storage_uri: Mapped[str] = mapped_column(String(512), nullable=False)
     content_sha256: Mapped[str] = mapped_column(
         String(64), nullable=False, default="", server_default=""

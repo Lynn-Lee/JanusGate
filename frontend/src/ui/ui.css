@@ -63,7 +63,8 @@
   .jg-status[data-pulse='true']::before { animation: jg-pulse 2s infinite; }
 }
 time.jg-tabular { white-space: nowrap; color: var(--jg-text-secondary); }
-.jg-mono, .jg-request-id .jg-mono { font: 400 12.5px/18px var(--jg-font-mono); }
+.jg-file-input[type="file"][hidden] { display: none; }
+.jg-mono, .jg-request-id .jg-mono { font: 400 12.5px/18px var(--jg-font-mono); font-variant-numeric: tabular-nums; }
 .jg-request-id { text-align: right; overflow-wrap: anywhere; }
 .jg-entity { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; white-space: nowrap; }
 .jg-entity > :nth-child(2) { text-overflow: ellipsis; overflow: hidden; }

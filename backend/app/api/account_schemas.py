@@ -24,11 +24,13 @@ class AccountCredentialInput(BaseModel):
     password: SecretStr | None = Field(default=None, exclude=True, repr=False)
     private_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
     passphrase: SecretStr | None = Field(default=None, exclude=True, repr=False)
-    credential_type: str | None = None
+    credential_type: Literal["password", "private_key"] | None = None
 
     @model_validator(mode="after")
     def validate_credentials(self) -> Self:
         supplied = self.model_fields_set & {"credential_secret", "password", "private_key", "secret_id"}
+        if "credential_type" in self.model_fields_set and self.credential_type is None:
+            raise ValueError("Credential type must not be null")
         if self.credential_source == "inline" and (not supplied or "secret_id" in supplied):
             raise ValueError("Inline credentials require a password or private key")
         if self.credential_source == "vault_ref" and (
@@ -57,7 +59,7 @@ class AccountCredentialInput(BaseModel):
             if kind != "secret_id":
                 if self.credential_type not in (None, kind):
                     raise ValueError("Credential type mismatch")
-                self.credential_type = kind
+                self.credential_type = "private_key" if kind == "private_key" else "password"
         return self
 
 

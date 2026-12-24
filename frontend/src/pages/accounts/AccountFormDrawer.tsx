@@ -6,7 +6,9 @@ import { useMedia } from '../../theme/Preferences';
 import { useConfirm } from '../../hooks/useConfirm';
 import { useAuth } from '../../auth/AuthContext';
 import { DataState, StatusBadge } from '../../ui';
-import { useApiError, useApiMessage } from '../pageUtils';
+import type { ApiError } from '../../api/client';
+import { CredentialFields, type AccountValues } from './CredentialFields';
+import { useApiMessage } from '../pageUtils';
 import { useResource } from '../queries';
 import type { Account, AccountTemplate, ListResponse, TreeAsset } from '../types';
 import { policies, policy, protocols } from './labels';
@@ -26,18 +28,30 @@ export function AccountFormDrawer({
     { t } = useI18n(),
     { confirmLocal } = useConfirm(),
     mobile = useMedia('(max-width: 767px)');
-  const [form] = Form.useForm<Partial<Account>>();
+  const [form] = Form.useForm<AccountValues>();
+  const caps = useResource<{ vault_provider: 'local' | 'http'; supports_inline_secret: boolean }>('/api/v1/accounts/vault-capabilities');
+  const [replace, setReplace] = useState(!a);
+  const [choice, setChoice] = useState<string>();
+  const external = caps.data?.vault_provider === 'http';
+  const supportsInline = caps.data?.supports_inline_secret !== false;
+  const source = !supportsInline ? 'vault_ref' : choice ?? (external ? 'vault_ref' : 'inline');
+  const cancel = () => { form.resetFields(); close(); };
   const templates = useResource<ListResponse<AccountTemplate>>('/api/v1/account-templates/');
-  const [error, setError] = useApiError(),
+  const [error, setError] = useState<ApiError>(),
     [busy, setBusy] = useState(false),
     msg = useApiMessage();
   const proto = Form.useWatch('protocol', form);
   const k8s = ['k8s', 'kubernetes'].includes(proto ?? '');
   const tokens = Form.useWatch('use_token_request', form);
-  const save = async (values: Partial<Account>) => {
-    const payload = { ...values };
-    if (!payload.secret_id) delete payload.secret_id;
+  const save = async (values: AccountValues) => {
+    const { password, private_key, passphrase, secret_id, credential_type, ...fields } = values;
+    const credential = source === 'vault_ref' ? { secret_id } : {
+      credential_secret: credential_type === 'private_key' ? private_key : password,
+      ...(credential_type === 'private_key' && passphrase ? { passphrase } : {})
+    };
+    const payload = replace ? { ...fields, credential_source: source, credential_type, ...credential } : fields;
     const send = async () => {
+      setError(undefined);
       setBusy(true);
       try {
         if (a) {
@@ -46,17 +60,19 @@ export function AccountFormDrawer({
           await api.patch('/api/v1/accounts/' + a.id, payload);
         } else await api.post('/api/v1/accounts/', payload);
         msg.success(t(a ? 'console.accounts.updated' : 'console.accounts.created'));
+        form.resetFields();
         saved();
+      } catch (err) {
+        setError(err as ApiError);
       } finally {
         setBusy(false);
       }
     };
     if (
       a &&
-      (payload.secret_id ||
+      (replace ||
         a.status !== values.status ||
-        (a.use_token_request && !values.use_token_request) ||
-        a.credential_type !== values.credential_type)
+        (a.use_token_request && !values.use_token_request))
     ) {
       await confirmLocal({
         title: t('console.accounts.changeAccess'),
@@ -64,45 +80,43 @@ export function AccountFormDrawer({
         impacts: [t('console.accounts.changeImpact')],
         onConfirm: send
       });
-    } else
-      try {
-        await send();
-      } catch (e) {
-        setError(e);
-      }
+    } else await send();
   };
   return (
     <DetailDrawer
       rootClassName="jg-drawer"
       width={mobile ? '100%' : 520}
       title={t(a ? 'console.accounts.edit' : 'console.accounts.create')}
-      onClose={close}
+      onClose={cancel}
       closable={!busy}
       keyboard={!busy}
       maskClosable={!busy}
       footer={
         <div className="jg-row">
-          <Button onClick={close} disabled={busy}>
+          <Button onClick={cancel} disabled={busy}>
             {t('common.actions.cancel')}
           </Button>
-          <Button loading={busy} type="primary" onClick={() => form.submit()}>
+          <Button loading={busy} disabled={caps.loading} type="primary" onClick={() => form.submit()}>
             {t('common.actions.save')}
           </Button>
         </div>
       }
     >
-      {error && <DataState variant="error" message={error} />}
+      {error && <DataState variant="error" message={t('console.accounts.saveFailed')} requestId={error.requestId} />}
       <Form
         form={form}
         layout="vertical"
         onFinish={save}
-        disabled={busy}
+        disabled={busy || caps.loading}
+        onValuesChange={({ protocol }) => {
+          if (protocol && protocol !== 'ssh') form.setFieldValue('credential_type', 'password');
+        }}
         initialValues={
           a
-            ? { ...a, secret_id: undefined }
+            ? { ...a, credential_type: a.credential_type ?? 'password', secret_id: undefined }
             : {
                 protocol: 'ssh',
-                credential_type: 'private_key',
+                credential_type: 'password',
                 status: 'active',
                 rotation_policy: 'manual',
                 token_ttl_seconds: 900
@@ -124,7 +138,8 @@ export function AccountFormDrawer({
             onChange={(id) => {
               const template = templates.data?.items.find((v) => v.id === id);
               if (template)
-                form.setFieldsValue({ username: template.default_username, protocol: a?.protocol ?? template.protocol });
+                form.setFieldsValue({ username: template.default_username, protocol: a?.protocol ?? template.protocol,
+                  ...(!a && template.protocol !== 'ssh' ? { credential_type: 'password' } : {}) });
             }}
           />
         </Form.Item>
@@ -134,21 +149,8 @@ export function AccountFormDrawer({
         <Form.Item label={t('common.table.protocol')} name="protocol">
           <Select disabled={!!a} options={protocols} />
         </Form.Item>
-        <Form.Item label={t('common.table.method')} name="credential_type">
-          <Select
-            options={[
-              { value: 'private_key', label: t('console.accounts.key') },
-              { value: 'password', label: t('console.audit.passwordMethod') }
-            ]}
-          />
-        </Form.Item>
-        <Form.Item label={t('console.accounts.secret')} name="secret_id" rules={[{ required: !a, whitespace: true }]}>
-          <Input.Password
-            autoComplete="off"
-            placeholder={a ? t('console.accounts.secretMasked') : undefined}
-            maxLength={120}
-          />
-        </Form.Item>
+        <CredentialFields form={form} account={a} replace={replace} onReplace={setReplace} source={source}
+          onSource={setChoice} supportsInline={supportsInline} external={external} />
         <Form.Item label={t('common.table.status')} name="status">
           <Select
             options={['active', 'inactive'].map((value) => ({

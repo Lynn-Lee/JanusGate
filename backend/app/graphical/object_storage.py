@@ -169,11 +169,13 @@ class S3CompatibleGraphicalRecordingStore(GraphicalRecordingStore):
         bucket: str,
         key_prefix: str,
         spool_root: str | Path,
+        terminal: bool = False,
     ) -> None:
         self._client = client
         self._bucket = bucket
         self._key_prefix = key_prefix.strip("/")
-        self._spool = LocalGraphicalRecordingStore(spool_root)
+        self._spool = LocalGraphicalRecordingStore(spool_root, terminal=terminal)
+        self._extension = "cast" if terminal else "guac"
 
     async def begin(self, *, recording_id: int, tenant_id: str) -> GraphicalRecordingHandle:
         return await self._spool.begin(recording_id=recording_id, tenant_id=tenant_id)
@@ -195,7 +197,7 @@ class S3CompatibleGraphicalRecordingStore(GraphicalRecordingStore):
             started_at=local_manifest.started_at,
             ended_at=local_manifest.ended_at,
         )
-        await self._client.put_object(key, data, content_type="application/octet-stream")
+        await self._client.put_object(key, data, content_type="application/x-asciicast" if self._extension == "cast" else "application/octet-stream")
         await self._client.put_object(
             f"{key}.manifest.json",
             _manifest_json(manifest),
@@ -240,7 +242,7 @@ class S3CompatibleGraphicalRecordingStore(GraphicalRecordingStore):
     def _content_key(self, tenant_id: str, recording_id: int) -> str:
         if not tenant_id or "/" in tenant_id or ".." in tenant_id:
             raise GraphicalRecordingError("GRAPHICAL_TENANT_INVALID")
-        return f"{self._key_prefix}/{tenant_id}/{recording_id}.guac"
+        return f"{self._key_prefix}/{tenant_id}/{recording_id}.{self._extension}"
 
 
 def _signature_key(secret: str, date_stamp: str, region: str, service: str) -> bytes:

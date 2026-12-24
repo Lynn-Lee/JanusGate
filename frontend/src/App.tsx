@@ -5,6 +5,7 @@ import enUS from 'antd/locale/en_US';
 import { PreferencesProvider, usePreferences } from './theme/Preferences';
 import { buildAntdTheme } from './theme/antdTheme';
 import { I18nProvider, useI18n } from './i18n';
+import './theme/fonts.css';
 import './theme/variables.css';
 import zhCN from 'antd/locale/zh_CN';
 import { Outlet, Navigate, useLocation, Route, BrowserRouter, Routes } from 'react-router-dom';

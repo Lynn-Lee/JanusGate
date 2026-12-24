@@ -1,6 +1,6 @@
 import type { SessionRecord } from '../types';
 export type ConnectionProps = { session: SessionRecord; observe: boolean };
-export type WsTicket = { ws_ticket: string; lease_id?: string; simulation?: boolean };
+export type WsTicket = { terminal_mode?: SessionRecord['terminal_mode']; ws_ticket: string; lease_id?: string; simulation?: boolean };
 export function socketUrl(path: string, ticket: string, key = 'ticket') {
   const url = new URL((import.meta.env.VITE_API_BASE_URL || '') + path, location.origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';

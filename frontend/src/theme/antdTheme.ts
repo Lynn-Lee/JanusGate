@@ -157,3 +157,5 @@ export function buildAntdTheme(mode: ThemeMode, density: DensityMode = 'default'
     }
   };
 }
+
+export const cinemaTheme = buildAntdTheme('dark');

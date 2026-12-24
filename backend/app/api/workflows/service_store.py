@@ -41,8 +41,8 @@ class InMemoryWorkflowStore:
         self._requests: dict[str, WorkflowRequestRecord] = {}
         self._grants: dict[str, JitGrantRecord] = {}
 
-    async def approval_limit(self, request: WorkflowRequestRecord) -> int | None:
-        return self._policy.approval_limit(_approval_input(request))
+    async def session_constraints(self, request: WorkflowRequestRecord) -> tuple[int | None, str]:
+        return self._policy.session_constraints(_approval_input(request))
 
     async def save_request(self, request: WorkflowRequestRecord) -> WorkflowRequestRecord:
         self._requests[request.id] = request

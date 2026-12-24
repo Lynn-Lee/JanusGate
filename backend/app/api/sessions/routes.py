@@ -220,7 +220,7 @@ _endpoint_router = SqlAlchemyEndpointRouter(AsyncSessionLocal)
 _graphical_lease_service = GraphicalSessionLeaseService(AsyncSessionLocal)
 
 
-def _build_graphical_recording_coordinator() -> GraphicalRecordingCoordinator:
+def recording_store(*, terminal: bool = False) -> GraphicalRecordingStore:
     if settings.GRAPHICAL_RECORDING_STORE == "s3":
         client = S3CompatibleObjectStorageClient(
             endpoint=settings.GRAPHICAL_RECORDING_S3_ENDPOINT,
@@ -230,15 +230,18 @@ def _build_graphical_recording_coordinator() -> GraphicalRecordingCoordinator:
             session_token=settings.GRAPHICAL_RECORDING_S3_SESSION_TOKEN,
             bucket=settings.GRAPHICAL_RECORDING_S3_BUCKET,
         )
-        store: GraphicalRecordingStore = S3CompatibleGraphicalRecordingStore(
+        return S3CompatibleGraphicalRecordingStore(
+            terminal=terminal,
             client=client,
             bucket=settings.GRAPHICAL_RECORDING_S3_BUCKET,
             key_prefix=settings.GRAPHICAL_RECORDING_S3_PREFIX,
             spool_root=settings.GRAPHICAL_RECORDING_ROOT,
         )
-    else:
-        store = LocalGraphicalRecordingStore(settings.GRAPHICAL_RECORDING_ROOT)
-    return GraphicalRecordingCoordinator(session_factory=AsyncSessionLocal, store=store)
+    return LocalGraphicalRecordingStore(settings.GRAPHICAL_RECORDING_ROOT, terminal=terminal)
+
+
+def _build_graphical_recording_coordinator() -> GraphicalRecordingCoordinator:
+    return GraphicalRecordingCoordinator(session_factory=AsyncSessionLocal, store=recording_store())
 
 
 _graphical_recording_coordinator = _build_graphical_recording_coordinator()
@@ -446,6 +449,7 @@ async def graphical_websocket(
     recording_id: int | None = None
     recording_handle = None
     recording_finished = False
+    recording_error = False
     try:
         lease = await lease_service.claim_gateway_ticket(lease_id, ticket)
         request = ConnectorDispatchRequest(
@@ -495,8 +499,13 @@ async def graphical_websocket(
                 )
 
         async def on_server_data(data: bytes) -> None:
+            nonlocal recording_error
             if recording_handle is not None:
-                await recording.write(recording_handle, data)
+                try:
+                    await recording.write(recording_handle, data)
+                except Exception:
+                    recording_error = True
+                    raise
 
         stream = asyncio.create_task(
             proxy.run(
@@ -523,12 +532,14 @@ async def graphical_websocket(
             await asyncio.gather(stream, return_exceptions=True)
         if activated:
             if recording_id is not None and recording_handle is not None:
+                recording_error = True
                 await recording.finalize(
                     recording_id,
                     tenant_id=lease.tenant_id,
                     handle=recording_handle,
                 )
                 recording_finished = True
+                recording_error = False
             await lease_service.close(lease_id, tenant_id=lease.tenant_id)
             await _sync_graphical_terminal(lease_service, lease, status="closed")
         else:
@@ -546,72 +557,36 @@ async def graphical_websocket(
                 reason_code="GRAPHICAL_GATEWAY_NOT_READY",
             )
             await _sync_graphical_terminal(lease_service, lease, status="failed")
-    except GraphicalLeaseError as exc:
-        if lease is None:
+    except Exception as exc:
+        if isinstance(exc, GraphicalLeaseError) and lease is None:
             await websocket.close(code=4401)
             return
-        if recording_id is not None and recording_handle and not recording_finished:
-            await recording.abort(
-                recording_id,
-                tenant_id=lease.tenant_id,
-                handle=recording_handle,
-                reason="GRAPHICAL_GATEWAY_NOT_READY",
+        disconnected = isinstance(exc, WebSocketDisconnect)
+        reason = "GRAPHICAL_CLIENT_DISCONNECTED" if disconnected else graphical_failure_reason(exc)
+        if isinstance(exc, GraphicalLeaseError):
+            reason = exc.code
+        elif not disconnected:
+            log_redacted_exception(
+                logger, "graphical gateway session failed", exc, allowlist=GRAPHICAL_LOG_ALLOWLIST,
             )
-        await lease_service.fail(lease_id, tenant_id=lease.tenant_id, reason_code=exc.code)
-        await _sync_graphical_terminal(lease_service, lease, status="failed")
-        await websocket.close(code=4409)
-    except WebSocketDisconnect:
         if lease is not None:
-            if (
-                recording_id is not None
-                and recording_handle is not None
-                and not recording_finished
-                and not recording_handle.finalized
-            ):
-                await recording.abort(
-                    recording_id,
-                    tenant_id=lease.tenant_id,
-                    handle=recording_handle,
-                    reason="GRAPHICAL_CLIENT_DISCONNECTED",
-                )
-            if activated:
-                await lease_service.close(lease_id, tenant_id=lease.tenant_id)
-                await _sync_graphical_terminal(lease_service, lease, status="closed")
-            else:
-                await lease_service.fail(
-                    lease_id,
-                    tenant_id=lease.tenant_id,
-                    reason_code="GRAPHICAL_CLIENT_DISCONNECTED",
-                )
-                await _sync_graphical_terminal(lease_service, lease, status="failed")
-    except Exception as exc:
-        reason = graphical_failure_reason(exc)
-        log_redacted_exception(
-            logger,
-            "graphical gateway session failed",
-            exc,
-            allowlist=GRAPHICAL_LOG_ALLOWLIST,
-        )
-        if lease is not None:
-            if (
-                recording_id is not None
-                and recording_handle is not None
-                and not recording_finished
-                and not recording_handle.finalized
-            ):
-                await recording.abort(
-                    recording_id,
-                    tenant_id=lease.tenant_id,
-                    handle=recording_handle,
-                    reason=reason,
-                )
-            await lease_service.fail(
-                lease_id,
-                tenant_id=lease.tenant_id,
-                reason_code=reason,
-            )
-            await _sync_graphical_terminal(lease_service, lease, status="failed")
-        if websocket.client_state.name != "DISCONNECTED":
+            # ready 已原子扣次。即便同步或录制失败，已建立的会话也只能收敛到 closed。
+            try:
+                if recording_id is not None and recording_handle is not None and not recording_finished and not getattr(recording_handle, "finalized", False):
+                    if activated and not recording_error:
+                        await recording.finalize(recording_id, tenant_id=lease.tenant_id, handle=recording_handle)
+                    else:
+                        await recording.abort(recording_id, tenant_id=lease.tenant_id, handle=recording_handle, reason=reason)
+            finally:
+                if activated:
+                    await lease_service.close(lease_id, tenant_id=lease.tenant_id)
+                    await _sync_graphical_terminal(lease_service, lease, status="closed")
+                else:
+                    await lease_service.fail(lease_id, tenant_id=lease.tenant_id, reason_code=reason)
+                    await _sync_graphical_terminal(lease_service, lease, status="failed")
+        if isinstance(exc, GraphicalLeaseError):
+            await websocket.close(code=4409)
+        elif not disconnected and websocket.client_state.name != "DISCONNECTED":
             from app.graphical.security import (
                 GRAPHICAL_CONNECT_DENIED_COPY,
                 is_graphical_connect_denied,
@@ -717,7 +692,7 @@ async def create_session(
         _raise_connect_denied(exc)
     except Exception as exc:
         code = getattr(exc, "code", "")
-        if isinstance(exc, SshChannelError) and code in {"SSH_CONNECT_TIMEOUT", "SSH_CONNECT_FAILED"}:
+        if isinstance(exc, SshChannelError) and code in {"SSH_CONNECT_TIMEOUT", "SSH_CONNECT_FAILED", "SSH_AUTH_FAILED"}:
             raise HTTPException(status_code=502, detail=code) from None
         if (
             code in _OVERLAY_CONNECT_DENY_REASONS

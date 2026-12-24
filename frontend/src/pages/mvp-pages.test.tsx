@@ -155,7 +155,7 @@ function installFetch() {
     }
     if (url.endsWith('/api/v1/asset-nodes/ungrouped-assets')) return Response.json({ items: [] });
     if (url.endsWith('/api/v1/workflows/requests') && method === 'GET') return Response.json({ items: [location.pathname==='/console/approvals'?{...request,requester_id:'2'}:request], total: 1 });
-    if (url.endsWith('/api/v1/workflows/grants/active')) return Response.json({ items: [grant], total: 1 });
+    if (url.split('?')[0].endsWith('/api/v1/workflows/grants/active')) return Response.json({ items: [grant], total: 1 });
     if (url.endsWith('/api/v1/sessions/') && method === 'GET') return Response.json({ items: [session], total: 1 });
     if (url.includes('/api/v1/session-recordings/graphical-replayable')) return Response.json({ items: {} });
     if (url.endsWith('/api/v1/session-recordings/1/commands') && method === 'GET') return Response.json({ items: [sessionCommand], total: 1 });
@@ -903,7 +903,7 @@ describe('#t69 host key overlay and connect list', () => {
           total: 1
         });
       }
-      if (url.endsWith('/api/v1/workflows/grants/active') && method === 'GET') {
+      if (url.split('?')[0].endsWith('/api/v1/workflows/grants/active') && method === 'GET') {
         return Response.json({ items: [k8sGrant], total: 1 });
       }
       if (url.endsWith('/api/v1/sessions/connection-token') && method === 'POST') {

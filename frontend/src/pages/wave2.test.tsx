@@ -207,3 +207,31 @@ it('looks up a platform protocol and edits the serialized selection', async () =
   await waitFor(() => expect(calls.find(c => c.method === 'PATCH')?.body)
     .toEqual({ name: 'Servers', category: 'host', is_active: true, protocols: '["ssh"]' }));
 });
+
+it.each([
+  [{ max_uses: null, remaining_uses: null }, 'Unlimited within window', true],
+  [{ max_uses: 1, used_count: 0 }, '1 / 1 uses left', true],
+  [{ constraints: { max_uses: 4, used_count: 3 } }, 'Last 1 / 4 use left', true],
+  [{ max_uses: 3, remaining_uses: 0 }, 'Exhausted', false],
+  [{ status: 'expired', expires_at: '2025-01-01T10:00:00Z' }, 'Expired', false]
+] as const)('renders grant usage %s', async (limits, label, allowed) => {
+  mount('/assets', { '/workflows/grants/active': list({ ...grant, ...limits }) });
+  await userEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const drawer = within(await screen.findByRole('dialog'));
+  expect(await drawer.findByText(label)).toBeVisible();
+  if (allowed) expect(drawer.getByRole('button', { name: 'Start Session' })).toBeEnabled();
+  else {
+    expect(drawer.queryByText('Start Session')).toBeNull();
+    expect(drawer.getByRole('button', { name: 'Submit Access Request' })).toBeDisabled();
+  }
+});
+
+it('offers renewal within 15 minutes without spending the remaining use', async () => {
+  const calls = mount('/assets', { '/workflows/grants/active': list({
+    ...grant, expires_at: new Date(Date.now() + 600000).toISOString(), max_uses: 3, remaining_uses: 2
+  }) });
+  await userEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Request renewal' }));
+  expect(await screen.findByLabelText('Request reason')).toBeVisible();
+  expect(calls.some(c => c.path.includes('connection-token'))).toBe(false);
+});
