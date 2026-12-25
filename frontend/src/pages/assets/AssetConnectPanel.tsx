@@ -121,7 +121,7 @@ export function AssetConnectPanel() {
           { title: t('workspace.assets.platform'), hidden: mobile, width: '19%', render: (_, a) => <div className="jg-row">
             <span>{platform.get(a.platform_id)?.name ?? t('workspace.assets.platformId', { id: a.platform_id })}</span>
             {protocols(a).map(p => <Tag key={p}>{p.toUpperCase()}</Tag>)}</div> },
-          { priority: 'optional', title: t('workspace.assets.labels'), hidden: mobile, width: '13%', render: (_, a) => <Labels items={tags(a)} /> },
+          { priority: 'secondary', title: t('workspace.assets.labels'), hidden: mobile, width: '13%', render: (_, a) => <Labels items={tags(a)} /> },
           { priority: 'essential', title: t('common.table.status'), hidden: mobile, width: 96, render: (_, a) => <StatusBadge domain="account" status={a.is_active} /> },
           { priority: 'essential', title: t('common.table.action'), width: 80, render: (_, a) => menu('workflows') || can('sessions:connect')
             ? <RowActions actions={[{ label: t('workspace.assets.connect'), disabled: !a.is_active,
