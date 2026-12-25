@@ -131,9 +131,9 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
         { title: t('workspace.assets.platform'), hidden: mobile, width: 90,
           render: (_, a) => <EntityRef kind="platform" id={a.platform_id} name={a.platform?.name} copyable={false} /> },
         { priority: 'optional', title: t('console.assets.folder'), hidden: mobile, width: 74, render: (_, a) => nodes.find(n => n.id === a.node_id)?.name ?? t('workspace.assets.ungrouped') },
-        { priority: 'optional', title: t('console.assets.zone'), hidden: mobile, width: 72, render: (_, a) => a.zone_id ? zones.data?.items.find(z => z.id === a.zone_id)?.name ??
+        { priority: 'secondary', title: t('console.assets.zone'), hidden: mobile, width: 72, render: (_, a) => a.zone_id ? zones.data?.items.find(z => z.id === a.zone_id)?.name ??
           t('console.assets.zoneId', { id: a.zone_id }) : t('console.assets.directConnection') },
-        { priority: 'optional', title: t('workspace.assets.labels'), hidden: mobile, width: 68, render: (_, a) => <Labels items={a.labels} /> },
+        { priority: 'secondary', title: t('workspace.assets.labels'), hidden: mobile, width: 68, render: (_, a) => <Labels items={a.labels} /> },
         { priority: 'essential', title: t('common.table.status'), hidden: mobile, width: 96, render: (_, a) => <StatusBadge domain="account" status={a.is_active} /> },
         { priority: 'essential', title: t('common.table.action'), width: compact ? 86 : 156, render: (_, a) => <RowActions visible={compact ? 1 : 2} actions={[
           ...(!compact ? [{ label: t('console.assets.detail'), onClick: () => change('detail', a.id) }] : []),
