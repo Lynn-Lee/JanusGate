@@ -21,6 +21,14 @@ connectionGateway:
   enabled: true
   replicaCount: 2
 
+# Native SSH (W6-01) is opt-in: create the shared host key Secret first, then set
+# sshGateway.enabled=true and sshGateway.hostKey.existingSecret. Ingress does not
+# carry raw TCP, so expose the separate SSH Service.
+sshGateway:
+  enabled: false
+  service:
+    type: LoadBalancer
+
 ingress:
   enabled: true
   className: nginx

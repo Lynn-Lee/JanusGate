@@ -361,42 +361,49 @@ async def _api_key_user(raw_key: str) -> dict[str, Any]:
         user = await AuthService.verify_api_key(session, key_id, secret)
         if user is None:
             raise _UNAUTHORIZED
-        tenant_id = getattr(user, "tenant_id", None) or "default"
-        if user.is_superuser:
-            await ensure_superuser_binding(session, tenant_id=tenant_id, user_id=str(user.id))
-        else:
-            await ensure_default_user_binding(session, tenant_id=tenant_id, user_id=str(user.id))
-        group_ids = await resolve_enabled_group_ids(session, user_id=user.id, tenant_id=tenant_id)
-        org_context = await resolve_organization_context(
-            session, user=user, tenant_id=tenant_id, group_ids=group_ids
-        )
-        effective = await RbacResolver.resolve(
-            session,
-            actor_scope=rbac_scope_from_user(
-                {
-                    "id": user.id,
-                    "tenant_id": tenant_id,
-                    "active_organization_id": org_context.active_organization_id,
-                    "team_id": org_context.team_id,
-                    "project_id": org_context.project_id,
-                }
-            ),
-            group_ids=group_ids,
-            is_superuser=user.is_superuser,
-        )
-        return {
-            "id": user.id,
-            "username": user.username,
-            "tenant_id": tenant_id,
-            "organization_id": org_context.organization_id,
-            "team_id": org_context.team_id,
-            "project_id": org_context.project_id,
-            "active_organization_id": org_context.active_organization_id,
-            "permissions": list(effective.permissions),
-            "menu_permissions": list(effective.menu_permissions),
-            "group_ids": list(group_ids),
-            "auth_method": API_KEY_AUTH_METHOD,
-        }
+        principal = await resolve_principal(session, user)
+    return {**principal, "auth_method": API_KEY_AUTH_METHOD}
+
+
+async def resolve_principal(session: AsyncSession, user: User) -> dict[str, Any]:
+    """按数据库当前状态解析租户、用户组、组织与 RBAC 权限。需要写库会话。"""
+
+    tenant_id = getattr(user, "tenant_id", None) or "default"
+    if user.is_superuser:
+        await ensure_superuser_binding(session, tenant_id=tenant_id, user_id=str(user.id))
+    else:
+        await ensure_default_user_binding(session, tenant_id=tenant_id, user_id=str(user.id))
+    group_ids = await resolve_enabled_group_ids(session, user_id=user.id, tenant_id=tenant_id)
+    org_context = await resolve_organization_context(
+        session, user=user, tenant_id=tenant_id, group_ids=group_ids
+    )
+    effective = await RbacResolver.resolve(
+        session,
+        actor_scope=rbac_scope_from_user(
+            {
+                "id": user.id,
+                "tenant_id": tenant_id,
+                "active_organization_id": org_context.active_organization_id,
+                "team_id": org_context.team_id,
+                "project_id": org_context.project_id,
+            }
+        ),
+        group_ids=group_ids,
+        is_superuser=user.is_superuser,
+    )
+    return {
+        "id": user.id,
+        "username": user.username,
+        "tenant_id": tenant_id,
+        "organization_id": org_context.organization_id,
+        "team_id": org_context.team_id,
+        "project_id": org_context.project_id,
+        "active_organization_id": org_context.active_organization_id,
+        "permissions": list(effective.permissions),
+        "menu_permissions": list(effective.menu_permissions),
+        "group_ids": list(group_ids),
+        "auth_method": API_KEY_AUTH_METHOD,
+    }
 
 
 def require_permission(perm: str) -> Callable[[dict[str, Any]], Any]:

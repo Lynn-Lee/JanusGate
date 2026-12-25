@@ -44,7 +44,7 @@ from app.observability.metrics import metrics_registry  # noqa: E402
 
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
     if collection_path.parent.name == "e2e_targets" and "real_targets" not in config.option.markexpr:
-        if collection_path.name == "test_real_openssh.py":
+        if collection_path.name in ("test_real_openssh.py", "test_real_openssh_proxy_gateway.py"):
             return os.getenv("JANUSGATE_REQUIRE_REAL_SSH") != "1"
         if collection_path.name == "test_real_keycloak.py":
             return os.getenv("JANUSGATE_REQUIRE_REAL_IDP") != "1"

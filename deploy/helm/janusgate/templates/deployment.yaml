@@ -39,9 +39,13 @@ spec:
       {{- include "janusgate.podSpec" (dict "root" . "role" $role "container" "backend") | nindent 6 }}
 
 {{- define "janusgate.podSpec" -}}
+{{- $ssh := and .root.Values.sshGateway.enabled (ne .role "control_plane") -}}
 {{- $role := .role -}}
 {{- $container := .container -}}
 {{- with .root -}}
+{{- if and $ssh (eq .Values.config.appEnv "production") (not .Values.sshGateway.hostKey.existingSecret) }}
+{{- fail "sshGateway in production requires sshGateway.hostKey.existingSecret" }}
+{{- end }}
 serviceAccountName: {{ include "janusgate.serviceAccountName" . }}
 {{- with .Values.imagePullSecrets }}
 imagePullSecrets:
@@ -59,6 +63,11 @@ containers:
       - name: http
         containerPort: {{ .Values.container.port }}
         protocol: TCP
+      {{- if $ssh }}
+      - name: ssh
+        containerPort: {{ .Values.sshGateway.port }}
+        protocol: TCP
+      {{- end }}
     env:
       - name: SERVICE_ROLE
         value: {{ $role | quote }}
@@ -78,6 +87,11 @@ containers:
         mountPath: {{ .Values.config.graphicalRecordingRoot | quote }}
       - name: tmp
         mountPath: /tmp
+      {{- if and $ssh .Values.sshGateway.hostKey.existingSecret }}
+      - name: ssh-host-key
+        mountPath: /etc/janusgate/ssh
+        readOnly: true
+      {{- end }}
 volumes:
   - name: recordings
     {{- if eq .Values.config.graphicalRecordingStore "local" }}
@@ -89,6 +103,12 @@ volumes:
     {{- end }}
   - name: tmp
     emptyDir: {}
+  {{- if and $ssh .Values.sshGateway.hostKey.existingSecret }}
+  - name: ssh-host-key
+    secret:
+      secretName: {{ .Values.sshGateway.hostKey.existingSecret | quote }}
+      defaultMode: 0440
+  {{- end }}
 {{- with .Values.nodeSelector }}
 nodeSelector:
   {{- toYaml . | nindent 2 }}

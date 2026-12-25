@@ -11,6 +11,7 @@ Phase 5 #t59 文档站 foundation 面向安装、运维和 API 集成读者，�
 - [认证安全](auth-security.md)：C-7 令牌存储评审（access 内存 + refresh HttpOnly Cookie）、Cookie 属性与 CSRF、后端 CSP/安全响应头、菜单权限收敛与路由守卫、部署要求与残余风险。
 - [操作 Runbook](runbooks.md)：发布、多副本 smoke、回滚、密钥处理和运行时告警演练清单；配套 `fixtures/operation-runbook-evidence.json` 与 `fixtures/runtime-alert-evidence.json` 固定操作证据归档字段。
 - [SSH 连接器通道](connectors-ssh.md)：#t69 已合入的 SSH / SFTP / PTY 通道、安全约束（P0#7/15/16/17）和命令事件入库端点。
+- [原生 SSH 代理网关](native-ssh-gateway.md)：W6-01，用 `ssh` / `scp` / `sftp` 直连，复用授权、JIT、录像与审计。
 - [连接器信任模型](connectors-trust.md)：C-6 一次性 enrollment token 签发/注册强制、摘要存储与原子消费、mTLS 指纹与 attestation 绑定、稳定错误码与 SDK 用法。
 - [K8s 连接器通道](connectors-k8s.md)：#t72 `exec` / 交互 PTY / `attach`（WebSocket `v4.channel.k8s.io`）的 namespace 与容器建连前强制、TLS 强校验、凭据仅内存、会话级审计摘要。
 - [数据库协议代理](connectors-db.md)：#t71 PostgreSQL / MySQL / MariaDB / SQL Server / Oracle 代理、SQL 语句级命令事件、#t65 过滤/脱敏联动与 TLS 强校验。

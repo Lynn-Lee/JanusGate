@@ -511,6 +511,8 @@ Compose 默认使用命名卷 `graphical_recordings`，Helm 默认申请 20Gi Re
 - 如启用 `DATABASE_READ_REPLICA_URL`，确认读副本延迟不会影响需要强一致的写后读路径。
 - Helm HPA 在 memory token store 下会 fail-closed，必须先切到 Redis-backed token store。
 
+原生 SSH 接入默认关闭。启用、主机私钥和端口暴露见[原生 SSH 代理网关](native-ssh-gateway.md)。
+
 ## 回滚入口
 
 ```bash

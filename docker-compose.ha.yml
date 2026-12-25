@@ -22,6 +22,22 @@ services:
     environment:
       <<: *shared
       SERVICE_ROLE: gateway
+    # 两个副本必须用同一把主机私钥：SSH_GATEWAY_HOST_KEY_DIR 指向存放它的目录，
+    # SSH_GATEWAY_HOST_KEY_PATH=/etc/janusgate/ssh/<文件名>。
+    volumes:
+      - ${SSH_GATEWAY_HOST_KEY_DIR:-ssh_gateway_keys}:/etc/janusgate/ssh:ro
+
+  # 原生 SSH 的 TCP 入口：docker compose ... --profile ssh up，并设 SSH_GATEWAY_ENABLED=true。
+  ssh-proxy:
+    profiles: ["ssh"]
+    image: ${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}/nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    depends_on:
+      connection-gateway:
+        condition: service_healthy
+    volumes:
+      - ./deploy/nginx-ssh-stream.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "${JANUSGATE_BIND_ADDRESS:-127.0.0.1}:${SSH_GATEWAY_PUBLISH_PORT:-2222}:2222"
 
   proxy:
     image: ${JANUSGATE_IMAGE_REGISTRY:-docker.io/library}/nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
@@ -41,3 +57,6 @@ services:
     depends_on:
       proxy:
         condition: service_started
+
+volumes:
+  ssh_gateway_keys:

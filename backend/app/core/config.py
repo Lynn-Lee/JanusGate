@@ -99,6 +99,17 @@ class Settings(BaseSettings):
     GRAPHICAL_RECORDING_S3_SECRET_KEY: str = ""
     GRAPHICAL_RECORDING_S3_SESSION_TOKEN: str = ""
 
+    # ── Native SSH proxy gateway（W6-01）──
+    # 默认关闭；开启后 gateway / all 角色监听原生 SSH。
+    SSH_GATEWAY_ENABLED: bool = False
+    SSH_GATEWAY_HOST: str = "0.0.0.0"  # nosec B104
+    SSH_GATEWAY_PORT: int = Field(default=2222, ge=0, le=65535)
+    # PEM / OpenSSH 私钥文件。所有网关副本必须用同一把；开发环境留空时每次启动临时生成。
+    SSH_GATEWAY_HOST_KEY_PATH: str | None = None
+    SSH_GATEWAY_BANNER: str = ""
+    SSH_GATEWAY_MAX_CONNECTIONS: int = Field(default=100, ge=1)
+    SSH_GATEWAY_LOGIN_GRACE_SECONDS: int = Field(default=60, gt=0)
+
     # ── Command search storage (#t78) ──
     COMMAND_SEARCH_BACKEND: Literal["database", "elasticsearch"] = "database"
     COMMAND_SEARCH_ENDPOINT: str = ""
@@ -396,6 +407,13 @@ class Settings(BaseSettings):
             raise ValueError("REDIS_SENTINEL_MASTER_NAME must be set when REDIS_MODE=sentinel")
         if self.REDIS_MODE == "cluster" and not self.REDIS_CLUSTER_URLS.strip():
             raise ValueError("REDIS_CLUSTER_URLS must be set when REDIS_MODE=cluster")
+        if (
+            self.APP_ENV == "production"
+            and self.SSH_GATEWAY_ENABLED
+            and self.SERVICE_ROLE != "control_plane"
+            and not self.SSH_GATEWAY_HOST_KEY_PATH
+        ):
+            raise ValueError("SSH_GATEWAY_HOST_KEY_PATH is required in production")
         if self.APP_ENV == "production":
             root = Path(self.GRAPHICAL_RECORDING_ROOT)
             temporary = (Path("/tmp"), Path("/var/tmp"))  # nosec B108 - prohibited roots

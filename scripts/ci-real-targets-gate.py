@@ -31,3 +31,5 @@ if len(names("test_saml_keycloak_acceptance", "test_saml_xsw_defense")) < 24:
     sys.exit("Missing S1 tests")
 if len(names("test_w4_grant_usage_policy", "test_w4_session_grant_consumption", "test_w4_graphical_grant_usage")) < 12:
     sys.exit("Missing F1/S6 tests")
+if len(names("test_real_openssh_proxy_gateway")) < 4:
+    sys.exit("Missing W6-01 native SSH gateway tests")

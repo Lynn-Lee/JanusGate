@@ -10,6 +10,26 @@ connectionGateway:
     - /api/v1/sessions/graphical/[^/]+/ws$
     - /api/v1/session-sharing/joins/[^/]+/ws$
 
+# Native SSH proxy gateway (W6-01). Listens on the connectionGateway pods, or on
+# the single backend pods when connectionGateway is disabled. Never on control_plane.
+# Every replica must present the same host key, so production requires a Secret:
+#   ssh-keygen -t ed25519 -N '' -f ssh_host_ed25519_key
+#   kubectl create secret generic janusgate-ssh-hostkey --from-file=ssh_host_ed25519_key
+sshGateway:
+  enabled: false
+  port: 2222
+  banner: ""
+  maxConnections: "100"
+  loginGraceSeconds: "60"
+  hostKey:
+    existingSecret: ""
+    secretKey: ssh_host_ed25519_key
+  service:
+    # ClusterIP by default. Use LoadBalancer or NodePort to reach it from outside.
+    type: ClusterIP
+    port: 2222
+    annotations: {}
+
 # Local recordings use a PVC by default. Set config.graphicalRecordingStore=s3
 # for object storage, or supply an existing writable PVC.
 recordings:

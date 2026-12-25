@@ -1,0 +1,15 @@
+# W6-01 原生 SSH 代理网关（单副本）。见 docs/site/native-ssh-gateway.md。
+#   docker compose -f docker-compose.yml -f docker-compose.ssh.yml up -d
+# 生产必须提供持久主机私钥：SSH_GATEWAY_HOST_KEY_DIR 指向存放它的目录，
+# SSH_GATEWAY_HOST_KEY_PATH=/etc/janusgate/ssh/<文件名>。HA 部署改用 docker-compose.ha.yml 的 ssh profile。
+services:
+  backend:
+    environment:
+      SSH_GATEWAY_ENABLED: "true"
+    ports:
+      - "${JANUSGATE_BIND_ADDRESS:-127.0.0.1}:${SSH_GATEWAY_PUBLISH_PORT:-2222}:2222"
+    volumes:
+      - ${SSH_GATEWAY_HOST_KEY_DIR:-ssh_gateway_keys}:/etc/janusgate/ssh:ro
+
+volumes:
+  ssh_gateway_keys:

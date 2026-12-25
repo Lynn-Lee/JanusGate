@@ -64,6 +64,8 @@ SSH 和 Kubernetes 交互终端由服务端选择模式。创建或更新审批�
 - **落库**：`POST /api/v1/connectors/{connector_id}/file-transfers` 把传输事件写入审计 hash chain。列表接口是 `GET /api/v1/audits/file-transfers`。
 - **分块流式（C-8，S-13）**：上传/下载按 `SFTP_TRANSFER_CHUNK_BYTES`（默认 256 KiB）分块读写并增量计算 SHA-256 与字节计数，内部工作内存只与块大小相关，不再整文件入内存。另提供流式 API `upload_stream(remote_path, chunks)`（异步字节迭代器）与 `download_stream(remote_path)`（异步产出块）。`upload_bytes`/`download_bytes` 保留并走分块路径。单次传输超过 `SFTP_MAX_TRANSFER_BYTES`（默认 100 MiB）时 fail-closed，抛稳定码 `SSH_SFTP_TRANSFER_TOO_LARGE` 并投递 `status=failed` 事件（`sha256` 空串），不静默截断。两项配置启动校验 >0。成功事件的 `sha256`/`size_bytes` 与方向/状态语义不变。
 
+用系统 `ssh` / `scp` / `sftp` 客户端接入见[原生 SSH 代理网关](native-ssh-gateway.md)，它复用本页的目标连接约束。
+
 ## 主机密钥采集（scan → 审批 → 固定）
 
 严格主机密钥校验（P0#17）要求 `SshTarget` 预置可信主机公钥，而这个 key 需要一条安全的获取途径。`backend/app/connectors/ssh_hostkey.py` 提供堡垒机常见的「采集主机密钥」步骤：

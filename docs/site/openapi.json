@@ -43106,7 +43106,7 @@
     "/health/ready": {
       "get": {
         "summary": "Health Ready",
-        "description": "就绪检查：并发探测数据库（SELECT 1）与 Redis（PING）。\n\n两项都通过返回 200；任一失败或超时返回 503。响应只含各依赖的 ok/error\n状态，不回显异常原文。/health 保持轻量 liveness，不查外部依赖。",
+        "description": "就绪检查：并发探测数据库（SELECT 1）与 Redis（PING）。\n\n启用原生 SSH 网关的进程另查监听器。全部通过返回 200；任一失败或超时返回 503。响应只含各依赖的 ok/error\n状态，不回显异常原文。/health 保持轻量 liveness，不查外部依赖。",
         "operationId": "health_ready_health_ready_get",
         "responses": {
           "200": {
