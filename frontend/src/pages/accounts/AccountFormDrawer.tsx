@@ -13,6 +13,7 @@ import { useApiMessage } from '../pageUtils';
 import { useResource } from '../queries';
 import type { Account, AccountTemplate, ListResponse } from '../types';
 import { policies, policy, protocols } from './labels';
+import { parseWindowsAccount, windowsProtocols } from './windowsAccount';
 
 export function AccountFormDrawer({
   account: a,
@@ -42,12 +43,20 @@ export function AccountFormDrawer({
   const proto = Form.useWatch('protocol', form);
   const k8s = ['k8s', 'kubernetes'].includes(proto ?? '');
   const tokens = Form.useWatch('use_token_request', form);
+  const windows = windowsProtocols.includes(proto ?? '');
+  const username = Form.useWatch('username', form);
+  const domain = Form.useWatch('domain', form);
+  const parsed = windows && username ? parseWindowsAccount(username, domain ?? '') : undefined;
   const save = async (values: AccountValues) => {
     const { password, private_key, passphrase, secret_id, credential_type, ...fields } = values;
     const credential = source === 'vault_ref' ? { secret_id } : {
       credential_secret: credential_type === 'private_key' ? private_key : password,
       ...(credential_type === 'private_key' && passphrase ? { passphrase } : {})
     };
+    if (windowsProtocols.includes(values.protocol ?? a?.protocol ?? '')) {
+      fields.domain = fields.domain?.trim() || null;
+      if (a && fields.domain === (a.domain ?? null)) delete fields.domain;
+    } else delete fields.domain;
     const payload = replace ? { ...fields, credential_source: source, credential_type, ...credential } : fields;
     if (a) {
       delete payload.asset_id;
@@ -135,12 +144,29 @@ export function AccountFormDrawer({
             }}
           />
         </Form.Item>
-        <Form.Item label={t('common.table.username')} name="username" rules={[{ required: true, whitespace: true }]}>
+        <Form.Item label={t('common.table.username')} name="username" dependencies={['domain', 'protocol']}
+          extra={windows && (parsed && !parsed.error && parsed.domain
+            ? <span data-testid="account-domain-preview">{t('console.accounts.domainDetected', { domain: parsed.domain, user: parsed.user })}</span>
+            : t('console.accounts.domainHint'))}
+          rules={[{ required: true, whitespace: true }, ({ getFieldValue }) => ({
+            validator: (_, value: string) => {
+              if (!value || !windowsProtocols.includes(getFieldValue('protocol'))) return Promise.resolve();
+              const result = parseWindowsAccount(value, getFieldValue('domain') ?? '');
+              return result.error
+                ? Promise.reject(new Error(t(result.error === 'conflict' ? 'console.accounts.domainConflict' : 'console.accounts.domainInvalid')))
+                : Promise.resolve();
+            }
+          })]}>
           <Input maxLength={100} />
         </Form.Item>
         <Form.Item label={t('common.table.protocol')} name="protocol">
           <Select disabled={!!a} options={protocols} />
         </Form.Item>
+        {windows && (
+          <Form.Item label={t('console.accounts.domainLabel')} name="domain">
+            <Input maxLength={120} placeholder="CORP / corp.example.com" data-testid="account-domain-input" />
+          </Form.Item>
+        )}
         <CredentialFields form={form} account={a} replace={replace} onReplace={setReplace} source={source}
           onSource={setChoice} supportsInline={supportsInline} external={external} />
         <Form.Item label={t('common.table.status')} name="status">

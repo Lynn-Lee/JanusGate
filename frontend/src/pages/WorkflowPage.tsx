@@ -6,7 +6,6 @@ import { Button, Alert, Badge, Select, Switch, Tabs, Typography } from 'antd';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
-import { useMedia } from '../theme/Preferences';
 import { DataState, DataTable, PageHeader, RowActions, EntityRef, StatusBadge, TimeText } from '../ui';
 import { useApiMessage } from './pageUtils';
 import { tableState, useAccess, useResource } from './queries';
@@ -61,8 +60,7 @@ export function WorkflowPage() {
     { can } = useAccess(),
     msg = useApiMessage(),
     location = useLocation();
-  const approvals = location.pathname === '/console/approvals',
-    mobile = useMedia('(max-width: 767px)');
+  const approvals = location.pathname === '/console/approvals';
   const { params, update, q, filter, pagination } = useUrlFilters({
     tab: ['first', 'second'], status: ['pending','approved','rejected','revoked','expired']
   });
@@ -151,6 +149,32 @@ export function WorkflowPage() {
         : [])
     ];
   }
+  const decisionButtons = (r: WorkflowRequest, card: boolean) => actions(r).map(a =>
+    <Button key={a.label} type={card ? (a.danger ? 'default' : 'primary') : 'link'} size={card ? 'middle' : 'small'}
+      danger={a.danger} data-testid={'workflow-row-' + (a.danger ? 'reject-' : 'approve-') + r.id} onClick={a.onClick}>
+      {a.label}
+    </Button>);
+  const hostRisk = (r: WorkflowRequest) => {
+    const risk = hostKeyMeta(r)?.state;
+    return (risk === 'changed' || risk === 'unknown') && <Button type="link" size="small" onClick={() => setDetail(r)}>
+      <StatusBadge domain="host_key" status={risk} tone={risk === 'changed' ? 'danger' : 'warning'}
+        label={t(risk === 'changed' ? 'workspace.assets.hostChanged' : 'workspace.assets.hostUnknown')} />
+    </Button>;
+  };
+  const requestCard = (r: WorkflowRequest) => <>
+    <div className="jg-row">
+      <EntityRef kind="request" id={r.id} copyable={false} onClick={() => setDetail(r)} />
+      <StatusBadge domain="workflow" status={r.status} />
+    </div>
+    <div>{ticketTypeLabel(r, t)} · {r.requester_name || r.requester_username}</div>
+    <EntityRef kind="asset" id={r.asset_id} name={r.asset_name || assetFor(r.asset_id)?.name} copyable={false} />
+    <div>{r.target_account_name || r.account_id} · {r.protocol.toUpperCase()}</div>
+    <div>{commandText(r) ? truncateCommand(commandText(r)) : r.reason}</div>
+    {hostRisk(r)}
+    {actions(r).length > 0 && <div className="jg-mobile-card-actions">
+      {approvals && authorized(r) ? decisionButtons(r, true) : <RowActions actions={actions(r)} />}
+    </div>}
+  </>;
   return (
     <section className="jg-page jg-w2b">
       <PageHeader
@@ -204,7 +228,7 @@ export function WorkflowPage() {
             { title: t('console.assets.expires'), render: (_, g) => <TimeText value={g.expires_at} /> },
             {
               title: t('common.table.action'),
-              fixed: mobile ? false : 'right',
+              fixed: 'right',
               render: (_, g) => (
                 <Button disabled={!assetFor(g.asset_id)} onClick={() => setConnect(g)}>
                   {t('workspace.assets.connect')}
@@ -220,6 +244,9 @@ export function WorkflowPage() {
           pagination={pagination}
           dataSource={visible}
           rowKey="id"
+          mobileCardRender={requestCard}
+          rowClassName={r => r.id === requestId ? 'jg-row-active' : ''}
+          onRow={r => ({ 'aria-current': r.id === requestId ? 'true' : undefined })}
           search={{ value: q, onChange: filter('q') }}
           filters={
             <>
@@ -253,37 +280,30 @@ export function WorkflowPage() {
           empty={{ title: t('workspace.requests.empty') }}
           columns={[
             {
-              title: t('workflow.columns.ticket'), width: mobile ? '50%' : '14%',
+              title: t('workflow.columns.ticket'), width: '14%', priority: 'essential',
               render: (_, r) => <>
                 <EntityRef kind="request" id={r.id} copyable={false} onClick={() => setDetail(r)} />
                 <div>{ticketTypeLabel(r, t)}</div>
-                {mobile && <><div>{r.requester_name || r.requester_username}</div>
-                  <EntityRef kind="asset" id={r.asset_id} name={r.asset_name} copyable={false} />
-                  <div className="jg-ellipsis">{commandText(r) || r.reason}</div>
-                  <StatusBadge domain="workflow" status={r.status} /></>}
               </>
             },
-            { title: t('workspace.requests.requester'), width: '11%', hidden: mobile,
+            { title: t('workspace.requests.requester'), width: '11%',
               render: (_, r) => <EntityRef kind="user" id={r.requester_id} name={r.requester_name || r.requester_username} copyable={false} /> },
-            { title: t('workflow.columns.target'), width: '19%', hidden: mobile,
+            { title: t('workflow.columns.target'), width: '19%', priority: 'essential',
               render: (_, r) => <>
                 <EntityRef kind="asset" id={r.asset_id} name={r.asset_name || assetFor(r.asset_id)?.name}
                   meta={r.asset_address || assetFor(r.asset_id)?.address} copyable={false} />
                 <div className="jg-ellipsis">{r.target_account_name || r.account_id} · {r.protocol.toUpperCase()}</div>
               </> },
-            { title: t('workflow.columns.reasonAndRisk'), hidden: mobile,
+            { title: t('workflow.columns.reasonAndRisk'),
               render: (_, r) => {
-                const command = commandText(r), risk = hostKeyMeta(r)?.state;
+                const command = commandText(r);
                 return <><div className="jg-ellipsis" title={command || r.reason}>{command ? truncateCommand(command, 60) : r.reason}</div>
-                  {(risk === 'changed' || risk === 'unknown') && <Button type="link" size="small" onClick={() => setDetail(r)}>
-                    <StatusBadge domain="host_key" status={risk} tone={risk === 'changed' ? 'danger' : 'warning'}
-                      label={t(risk === 'changed' ? 'workspace.assets.hostChanged' : 'workspace.assets.hostUnknown')} />
-                  </Button>}</>;
+                  {hostRisk(r)}</>;
               } },
-            { title: t('workspace.requests.progress'), width: '13%', hidden: mobile,
+            { title: t('workspace.requests.progress'), width: '13%', priority: 'optional',
               render: (_, r) => hasTicketFlow(r) ? <FlowProgress request={r} /> : r.approver_name || r.approver_username || '—' },
             {
-              title: t('workflow.columns.statusAndSla'), width: '14%', hidden: mobile,
+              title: t('workflow.columns.statusAndSla'), width: '14%', priority: 'essential',
               render: (_, r) => {
                 const since = r.submitted_at || r.created_at;
                 const elapsed = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60000));
@@ -301,12 +321,11 @@ export function WorkflowPage() {
             },
             {
               title: t('common.table.action'),
-              fixed: mobile ? false : 'right',
-              width: mobile ? '50%' : 148,
-              render: (_, r) => approvals && authorized(r) ? <div className="jg-workflow-actions">
-                {actions(r).map(a => <Button key={a.label} type="link" size="small" danger={a.danger}
-                  data-testid={'workflow-row-' + (a.danger ? 'reject-' : 'approve-') + r.id} onClick={a.onClick}>{a.label}</Button>)}
-              </div> : <RowActions actions={actions(r)} />
+              fixed: 'right', priority: 'essential',
+              width: 148,
+              render: (_, r) => approvals && authorized(r)
+                ? <div className="jg-workflow-actions">{decisionButtons(r, false)}</div>
+                : <RowActions actions={actions(r)} />
             }
           ]}
         />

@@ -56,6 +56,14 @@ async def audit_reason(
         yield
 
 
+@asynccontextmanager
+async def header_reason(request: Request, actor: dict[str, Any], reason: str) -> AsyncIterator[None]:
+    """供只有读到现值后才能判断是否高危的路由依赖使用。"""
+
+    async with _mutation(request, actor, _decode(reason)):
+        yield
+
+
 def audit_access_change(fields: set[str]) -> Callable[..., AsyncIterator[None]]:
     description = "Percent-encoded UTF-8 reason required when PATCH includes any of: " + ", ".join(sorted(fields))
 

@@ -67,6 +67,7 @@ class AccountCreate(AccountCredentialInput):
     asset_id: int
     username: str = Field(min_length=1, max_length=100)
     protocol: str = Field(default="ssh", min_length=1, max_length=32)
+    domain: str | None = Field(default=None, max_length=120)
     organization_id: str | None = Field(default=None, min_length=1, max_length=64)
     team_id: str | None = Field(default=None, min_length=1, max_length=64)
     project_id: str | None = Field(default=None, min_length=1, max_length=64)
@@ -93,6 +94,7 @@ class AccountUpdate(AccountCredentialInput):
     token_ttl_seconds: int | None = Field(default=None, ge=TOKEN_TTL_MIN, le=TOKEN_TTL_MAX)
     template_id: int | None = None
     username: str | None = Field(default=None, min_length=1, max_length=100)
+    domain: str | None = Field(default=None, max_length=120)
 
 
 class AccountResponse(BaseModel):
@@ -101,6 +103,7 @@ class AccountResponse(BaseModel):
     asset_id: int
     username: str
     protocol: str
+    domain: str | None = None
     secret_id: str
     organization_id: str | None
     team_id: str | None

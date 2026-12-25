@@ -52,7 +52,15 @@ class AssetCreate(BaseModel):
     zone_id: int | None = None
 
 
+ClipboardPolicy = Literal["bidirectional", "copy_only", "paste_only", "disabled"]
+RdpTlsMode = Literal["strict", "pinned", "insecure"]
+RDP_FINGERPRINT_PATTERN = r"^$|^SHA256:([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$"
+
+
 class AssetUpdate(BaseModel):
+    clipboard_policy: ClipboardPolicy | None = None
+    rdp_tls_mode: RdpTlsMode | None = None
+    rdp_cert_fingerprint: str | None = Field(default=None, pattern=RDP_FINGERPRINT_PATTERN)
     name: str | None = Field(default=None, min_length=1, max_length=100)
     address: str | None = Field(default=None, min_length=1, max_length=200)
     port: int | None = Field(None, ge=1, le=65535)
@@ -79,6 +87,9 @@ class AssetResponse(BaseModel):
     created_at: str
     namespace: str = ""
     has_server_ca: bool = False
+    clipboard_policy: ClipboardPolicy = "bidirectional"
+    rdp_tls_mode: RdpTlsMode = "strict"
+    rdp_cert_fingerprint: str = ""
     connect_protocols: list[str] = Field(default_factory=list)
     zone_id: int | None = None
     is_favorite: bool = False

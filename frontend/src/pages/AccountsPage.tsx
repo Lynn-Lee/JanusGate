@@ -173,7 +173,7 @@ export function AccountsPage() {
         }
         columns={[
           {
-            title: t('common.table.username'),
+            priority: 'essential', title: t('common.table.username'),
             width: 175,
             render: (_, a) => (
               <>
@@ -183,19 +183,19 @@ export function AccountsPage() {
             )
           },
           {
-            title: t('common.table.asset'),
+            priority: 'essential', title: t('common.table.asset'),
             width: 200,
             render: (_, a) => <EntityRef kind="asset" id={a.asset_id} name={asset(a)?.name} meta={asset(a)?.address} />
           },
           { title: t('common.table.protocol'), render: (_, a) => (a.protocol?.toUpperCase() || '—') + ' · ' + credential(a, t) },
-          { title: t('common.table.status'), render: (_, a) => <StatusBadge domain="account" status={a.status} /> },
+          { priority: 'essential', title: t('common.table.status'), render: (_, a) => <StatusBadge domain="account" status={a.status} /> },
           {
             title: t('console.accounts.verifyStatus'),
             render: (_, a) => <StatusBadge domain="verify" status={a.verify_status || 'unverified'} />
           },
-          { title: t('console.accounts.policy'), render: (_, a) => policy(a.rotation_policy, t) },
+          { priority: 'optional', title: t('console.accounts.policy'), render: (_, a) => policy(a.rotation_policy, t) },
           {
-            title: t('common.table.action'),
+            priority: 'essential', title: t('common.table.action'),
             fixed: mobile ? false : 'right',
             width: 210,
             render: (_, a) => (

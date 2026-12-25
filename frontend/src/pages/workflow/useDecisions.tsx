@@ -32,10 +32,10 @@ export function useDecisions(refresh: () => void) {
       description: reject ? (
         rejection
       ) : (
-        <>
-          {t('console.approvals.review')}
+        <div className="jg-stack-sm">
+          <div>{t('console.approvals.review')}</div>
           {!special && (
-            <label>
+            <label className="jg-row">
               {t('workflow.drawer.ttl')}{' '}
               <InputNumber
                 min={1}
@@ -48,11 +48,15 @@ export function useDecisions(refresh: () => void) {
               />
             </label>
           )}
-        </>
+        </div>
       ),
       impacts: [
         request.id,
-        [request.requester_username || request.requester_id, request.asset_id, request.account_id].join(' · '),
+        [
+          request.requester_username || request.requester_id,
+          request.asset_name || request.asset_id,
+          request.target_account_name || request.account_id
+        ].join(' · '),
         ...((changed || first) && hostKey?.fingerprint ? [hostKey.fingerprint] : [])
       ],
       reasonMode: 'required',

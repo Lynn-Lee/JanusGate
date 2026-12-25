@@ -27,6 +27,9 @@ class SessionShare(Base):
     owner_subject_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     participant_subject_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     token_digest: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    permission: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="readonly", server_default="readonly"
+    )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active", index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(

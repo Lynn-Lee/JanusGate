@@ -537,7 +537,8 @@ describe('MVP pages', () => {
     await userEvent.type(screen.getByPlaceholderText('分享 Token'), 'opaque-share-token');
     await userEvent.click(screen.getByRole('button', { name: '加入观察' }));
     expect(await screen.findByRole('button', { name: '离开观察' })).toBeInTheDocument();
-    expect(location.search).toContain('joinId=join-1');
+    expect(location.pathname).toBe('/connect/session-1');
+    expect(location.search).toContain('mode=share&shareId=share-1');
     expect(location.href).not.toContain('opaque-share-token');
   });
 

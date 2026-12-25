@@ -114,6 +114,7 @@ from app.services.sms_mfa import (
     consume_sms_code,
     issue_sms_code,
 )
+from app.services.tenant_settings import load_setting_map
 from app.services.user_groups import resolve_enabled_group_ids
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
@@ -771,6 +772,15 @@ async def get_me(
     if not db_user:
         raise HTTPException(404, "用户不存在")
     timezone = DEFAULT_TENANT_TIMEZONE
+    watermark = True
+    try:
+        watermark = bool(
+            (await load_setting_map(db, str(db_user.tenant_id or "default")))[
+                "terminal_watermark_enabled"
+            ]
+        )
+    except Exception:
+        watermark = True
     try:
         tenant_id = str(getattr(db_user, "tenant_id", None) or user.get("tenant_id") or "default")
         tenant = (
@@ -800,6 +810,7 @@ async def get_me(
         menu_permissions=list(user.get("menu_permissions") or []),
         timezone=timezone,
         auth_type=db_user.auth_type or "local",
+        watermark_enabled=watermark,
         active_organization_id=org_context.active_organization_id,
         organizations=[
             UserMeOrganization(id=org.id, name=org.name, status=org.status)

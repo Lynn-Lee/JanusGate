@@ -45,6 +45,11 @@ from app.services.automation_worker import (
     AutomationQueueUnavailableError,
     RedisStreamClient,
 )
+from app.services.windows_account import (
+    WINDOWS_PROTOCOLS,
+    WindowsAccountError,
+    split_windows_account,
+)
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 from app.vault.provider import (
     AsyncEnvelopeEncryptedSecretProvider,
@@ -172,7 +177,9 @@ async def create_account(
         db=db, tenant_id=tenant_id, template_id=data.template_id
     )
 
+    domain = _checked_domain(data.protocol, data.username, data.domain)
     account = Account(
+        domain=domain,
         tenant_id=tenant_id,
         asset_id=data.asset_id,
         username=data.username,
@@ -228,6 +235,14 @@ async def update_account(
     ):
         raise HTTPException(422, "CREDENTIAL_REPLACEMENT_REQUIRED")
     payload = data.model_dump(exclude_unset=True)
+    if "domain" in payload or "username" in payload:
+        domain = _checked_domain(
+            account.protocol,
+            payload.get("username") or account.username,
+            payload.get("domain", account.domain),
+        )
+        if "domain" in payload:
+            payload["domain"] = domain
     if "organization_id" in payload or "team_id" in payload or "project_id" in payload:
         await _assert_tenant_scope(
             db=db,
@@ -255,6 +270,7 @@ async def update_account(
         "token_ttl_seconds",
         "template_id",
         "username",
+        "domain",
     ):
         if field in payload:
             setattr(account, field, payload[field])
@@ -620,6 +636,7 @@ def _account_response(account: Account) -> AccountResponse:
         asset_id=account.asset_id,
         username=account.username,
         protocol=account.protocol,
+        domain=account.domain,
         secret_id=account.secret_id,
         organization_id=account.organization_id,
         team_id=account.team_id,
@@ -637,6 +654,19 @@ def _account_response(account: Account) -> AccountResponse:
         credential_type=getattr(account, "credential_type", None),
         gateway_verify_status=str(getattr(account, "gateway_verify_status", None) or "unverified"),
     )
+
+
+def _checked_domain(protocol: str, username: str, domain: str | None) -> str | None:
+    value = (domain or "").strip() or None
+    if protocol.lower() not in WINDOWS_PROTOCOLS:
+        if value:
+            raise HTTPException(422, "ACCOUNT_DOMAIN_UNSUPPORTED")
+        return None
+    try:
+        split_windows_account(username, value)
+    except WindowsAccountError as exc:
+        raise HTTPException(422, exc.code) from exc
+    return value
 
 
 def _rotation_response(rotation: CredentialRotation) -> CredentialRotationResponse:

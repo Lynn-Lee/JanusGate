@@ -1,5 +1,9 @@
+/* GENERATED FROM tokens.ts — DO NOT EDIT MANUALLY
+   theme:generated 标记之间的 --jg-term-* 由 `npm run theme:sync` 生成；其余样式手工维护，禁止字面色值。 */
+/* theme:generated:start */
 .jg-stage,
 .jg-timeline {
+  --jg-term-watermark: rgba(226, 232, 240, 0.08);
   --jg-term-chrome-bg: #111622;
   --jg-term-bg: #0b101b;
   --jg-term-border: #242e42;
@@ -9,9 +13,6 @@
   --jg-term-hover: #1e293b;
   --jg-term-danger: #f87171;
   --jg-term-yellow: #fbbf24;
-  color-scheme: dark;
-  color: var(--jg-term-fg);
-  background: var(--jg-term-bg);
   --jg-term-info-bg: #60a5fa29;
   --jg-term-info-border: #60a5fa52;
   --jg-term-error: #fca5a5;
@@ -29,6 +30,17 @@
   --jg-term-divider: #2a364b;
   --jg-term-toolbar: #111622ed;
   --jg-term-selected: #203962;
+  --jg-term-mode-raw-bg: rgba(34, 197, 94, .14);
+  --jg-term-mode-raw-border: rgba(74, 222, 128, .32);
+  --jg-term-mode-line-bg: rgba(245, 158, 11, .16);
+  --jg-term-mode-line-border: rgba(251, 191, 36, .36);
+}
+/* theme:generated:end */
+.jg-stage,
+.jg-timeline {
+  color-scheme: dark;
+  color: var(--jg-term-fg);
+  background: var(--jg-term-bg);
 }
 .jg-stage {
   width: 100%;
@@ -82,7 +94,7 @@
   min-width: 0;
 }
 .jg-term-name {
-  font-size: 13.5px;
+  font-size: 14px;
 }
 .jg-term-info,
 .jg-term-duration,
@@ -91,7 +103,7 @@
   color: var(--jg-term-secondary);
 }
 .jg-term-protocol {
-  font: 11px var(--jg-font-mono);
+  font: 12px var(--jg-font-mono);
   padding: 3px 7px;
   color: var(--jg-term-blue);
   background: var(--jg-term-info-bg);
@@ -109,7 +121,7 @@
 }
 .jg-rec {
   color: var(--jg-term-error);
-  font: bold 11.5px var(--jg-font-mono);
+  font: bold 12px var(--jg-font-mono);
   white-space: nowrap;
 }
 .jg-rec::before {
@@ -360,7 +372,7 @@
     font-size: 12px;
   }
   .jg-term-bar .jg-mono {
-    font-size: 10px;
+    font-size: 12px;
   }
 }
 .jg-timeline input::placeholder {
@@ -385,13 +397,13 @@
   font: 500 12px/20px var(--jg-font-mono);
   border-radius: var(--jg-radius-pill);
   color: var(--jg-term-online);
-  background: rgba(34, 197, 94, .14);
-  border: 1px solid rgba(74, 222, 128, .32);
+  background: var(--jg-term-mode-raw-bg);
+  border: 1px solid var(--jg-term-mode-raw-border);
 }
 .jg-term-mode[data-mode="line_buffered"] {
   color: var(--jg-term-yellow);
-  background: rgba(245, 158, 11, .16);
-  border-color: rgba(251, 191, 36, .36);
+  background: var(--jg-term-mode-line-bg);
+  border-color: var(--jg-term-mode-line-border);
 }
 .jg-controlled-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 4px; }
 .jg-controlled-notice > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
@@ -441,3 +453,47 @@
   .jg-term-bar .jg-term-tools { min-width: 0; overflow-x: auto; }
 }
 
+@media (max-width: 767px) {
+  .jg-term-tools > button:not(.ant-switch),
+  .jg-playbar button:not(.ant-switch) { min-width: 36px; height: 36px; }
+  .jg-term-tools > button.jg-key-action,
+  .jg-playbar button.jg-key-action { min-width: 44px; height: 44px; }
+  /* 触控热区放大后工具栏改为横向滚动，避免挤出舞台 */
+  .jg-pill { height: 48px; overflow-x: auto; justify-content: safe center; }
+  .jg-term-tools > * { flex-shrink: 0; }
+}
+
+.jg-watermark {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: none;
+  user-select: none;
+  background-repeat: repeat;
+}
+.jg-term-tools > button[aria-pressed='true'] {
+  background: var(--jg-term-hover);
+  color: var(--jg-term-blue);
+}
+.jg-collaborators {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--jg-term-info-bg);
+  border: 1px solid var(--jg-term-info-border);
+  color: var(--jg-term-blue);
+}
+.jg-term-tools > button.jg-collaborators {
+  display: inline-flex;
+  gap: 4px;
+  width: auto;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.jg-share-link {
+  overflow-wrap: anywhere;
+  font-family: var(--jg-font-mono);
+}

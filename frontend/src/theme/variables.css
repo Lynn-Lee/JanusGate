@@ -1,83 +1,125 @@
+/* GENERATED FROM tokens.ts — DO NOT EDIT MANUALLY
+   theme:generated 标记之间的变量由 `npm run theme:sync` 生成。 */
+/* theme:generated:start */
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
   --jg-bg-brand-panel: #EEF3FA;
-
-  /* Background */
   --jg-bg-canvas: #F6F8FA;
   --jg-bg-surface: #FFFFFF;
   --jg-bg-elevated: #FFFFFF;
   --jg-bg-subtle: #EEF2F6;
   --jg-bg-hover: #E6ECF3;
   --jg-bg-active: #DCE5F0;
-
-  /* Border */
   --jg-border-subtle: #E8EDF3;
   --jg-border-default: #D5DEE8;
   --jg-border-control: #8594A6;
   --jg-border-strong: #64748B;
-
-  /* Text */
   --jg-text-primary: #0F172A;
   --jg-text-secondary: #475569;
   --jg-text-tertiary: #64748B;
   --jg-text-disabled: #94A3B8;
   --jg-text-inverse: #FFFFFF;
-
-  /* Brand */
   --jg-brand-primary: #1D4ED8;
   --jg-brand-hover: #1E40AF;
   --jg-brand-active: #1E3A8A;
   --jg-brand-text: #1D4ED8;
   --jg-brand-soft-bg: #EFF6FF;
   --jg-brand-soft-border: #BFDBFE;
-
-  /* Focus */
   --jg-focus-ring: rgba(29, 78, 216, 0.28);
   --jg-focus-outline: #1D4ED8;
-
-  /* Semantic */
   --jg-success-fg: #15803D;
   --jg-success-bg: #ECFDF3;
   --jg-success-border: #BBF7D0;
   --jg-success-dot: #16A34A;
-
   --jg-warning-fg: #B45309;
   --jg-warning-bg: #FFFBEB;
   --jg-warning-border: #FDE68A;
   --jg-warning-dot: #D97706;
-
   --jg-danger-fg: #B91C1C;
   --jg-danger-bg: #FEF2F2;
   --jg-danger-border: #FECACA;
   --jg-danger-dot: #DC2626;
-
+  --jg-danger-solid-bg: #DC2626;
+  --jg-danger-solid-bg-hover: #B91C1C;
+  --jg-danger-solid-bg-active: #991B1B;
   --jg-info-fg: #1D4ED8;
   --jg-info-bg: #EFF6FF;
   --jg-info-border: #BFDBFE;
   --jg-info-dot: #2563EB;
-
   --jg-neutral-fg: #475569;
   --jg-neutral-bg: #F1F5F9;
   --jg-neutral-border: #CBD5E1;
   --jg-neutral-dot: #64748B;
-
-  /* Shadow */
   --jg-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
   --jg-shadow-md: 0 6px 16px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
   --jg-shadow-lg: 0 18px 40px -8px rgba(15, 23, 42, 0.14);
-
-  /* Typography */
   --jg-font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --jg-font-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Monaco, Consolas, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans Mono CJK SC', monospace;
-
-  /* Radius */
   --jg-radius-xs: 4px;
   --jg-radius-sm: 6px;
   --jg-radius-md: 8px;
   --jg-radius-lg: 10px;
   --jg-radius-pill: 9999px;
+}
 
+:root[data-theme='dark'],
+[data-theme='dark'] {
+  color-scheme: dark;
+  --jg-bg-brand-panel: #0E1525;
+  --jg-bg-canvas: #0B0F17;
+  --jg-bg-surface: #121824;
+  --jg-bg-elevated: #182131;
+  --jg-bg-subtle: #1C2536;
+  --jg-bg-hover: #243045;
+  --jg-bg-active: #2C3A52;
+  --jg-border-subtle: #1F293B;
+  --jg-border-default: #2A364B;
+  --jg-border-control: #64748B;
+  --jg-border-strong: #64748B;
+  --jg-text-primary: #F1F5F9;
+  --jg-text-secondary: #A3B3C6;
+  --jg-text-tertiary: #7E91A8;
+  --jg-text-disabled: #4E5D73;
+  --jg-text-inverse: #FFFFFF;
+  --jg-brand-primary: #2563EB;
+  --jg-brand-hover: #3B82F6;
+  --jg-brand-active: #1D4ED8;
+  --jg-brand-text: #60A5FA;
+  --jg-brand-soft-bg: rgba(59, 130, 246, 0.14);
+  --jg-brand-soft-border: rgba(96, 165, 250, 0.32);
+  --jg-focus-ring: rgba(96, 165, 250, 0.36);
+  --jg-focus-outline: #60A5FA;
+  --jg-success-fg: #4ADE80;
+  --jg-success-bg: rgba(34, 197, 94, 0.14);
+  --jg-success-border: rgba(74, 222, 128, 0.30);
+  --jg-success-dot: #22C55E;
+  --jg-warning-fg: #FBBF24;
+  --jg-warning-bg: rgba(245, 158, 11, 0.15);
+  --jg-warning-border: rgba(251, 191, 36, 0.32);
+  --jg-warning-dot: #F59E0B;
+  --jg-danger-fg: #F87171;
+  --jg-danger-bg: rgba(239, 68, 68, 0.15);
+  --jg-danger-border: rgba(248, 113, 113, 0.32);
+  --jg-danger-dot: #EF4444;
+  --jg-danger-solid-bg: #DC2626;
+  --jg-danger-solid-bg-hover: #B91C1C;
+  --jg-danger-solid-bg-active: #991B1B;
+  --jg-info-fg: #60A5FA;
+  --jg-info-bg: rgba(59, 130, 246, 0.15);
+  --jg-info-border: rgba(96, 165, 250, 0.32);
+  --jg-info-dot: #3B82F6;
+  --jg-neutral-fg: #94A3B8;
+  --jg-neutral-bg: rgba(148, 163, 184, 0.14);
+  --jg-neutral-border: rgba(148, 163, 184, 0.28);
+  --jg-neutral-dot: #64748B;
+  --jg-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --jg-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --jg-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.65);
+}
+/* theme:generated:end */
+
+:root {
   /* Shell Dimensions */
   --jg-sider-width: 240px;
   --jg-sider-collapsed-width: 64px;
@@ -94,76 +136,6 @@
   --jg-z-popover: 1050;
   --jg-z-toast: 1100;
   --jg-z-skip-link: 2000;
-}
-
-:root[data-theme='dark'],
-[data-theme='dark'] {
-  color-scheme: dark;
-  --jg-bg-brand-panel: #0E1525;
-
-  /* Background */
-  --jg-bg-canvas: #0B0F17;
-  --jg-bg-surface: #121824;
-  --jg-bg-elevated: #182131;
-  --jg-bg-subtle: #1C2536;
-  --jg-bg-hover: #243045;
-  --jg-bg-active: #2C3A52;
-
-  /* Border */
-  --jg-border-subtle: #1F293B;
-  --jg-border-default: #2A364B;
-  --jg-border-control: #475569;
-  --jg-border-strong: #64748B;
-
-  /* Text */
-  --jg-text-primary: #F1F5F9;
-  --jg-text-secondary: #A3B3C6;
-  --jg-text-tertiary: #7E91A8;
-  --jg-text-disabled: #4E5D73;
-  --jg-text-inverse: #FFFFFF;
-
-  /* Brand */
-  --jg-brand-primary: #2563EB;
-  --jg-brand-hover: #3B82F6;
-  --jg-brand-active: #1D4ED8;
-  --jg-brand-text: #60A5FA;
-  --jg-brand-soft-bg: rgba(59, 130, 246, 0.14);
-  --jg-brand-soft-border: rgba(96, 165, 250, 0.32);
-
-  /* Focus */
-  --jg-focus-ring: rgba(96, 165, 250, 0.36);
-  --jg-focus-outline: #60A5FA;
-
-  /* Semantic */
-  --jg-success-fg: #4ADE80;
-  --jg-success-bg: rgba(34, 197, 94, 0.14);
-  --jg-success-border: rgba(74, 222, 128, 0.30);
-  --jg-success-dot: #22C55E;
-
-  --jg-warning-fg: #FBBF24;
-  --jg-warning-bg: rgba(245, 158, 11, 0.15);
-  --jg-warning-border: rgba(251, 191, 36, 0.32);
-  --jg-warning-dot: #F59E0B;
-
-  --jg-danger-fg: #F87171;
-  --jg-danger-bg: rgba(239, 68, 68, 0.15);
-  --jg-danger-border: rgba(248, 113, 113, 0.32);
-  --jg-danger-dot: #EF4444;
-
-  --jg-info-fg: #60A5FA;
-  --jg-info-bg: rgba(59, 130, 246, 0.15);
-  --jg-info-border: rgba(96, 165, 250, 0.32);
-  --jg-info-dot: #3B82F6;
-
-  --jg-neutral-fg: #94A3B8;
-  --jg-neutral-bg: rgba(148, 163, 184, 0.14);
-  --jg-neutral-border: rgba(148, 163, 184, 0.28);
-  --jg-neutral-dot: #64748B;
-
-  /* Shadow */
-  --jg-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --jg-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
-  --jg-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.65);
 }
 
 /* 全局基础重置与通用工具类 */

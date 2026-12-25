@@ -40,6 +40,8 @@ class Account(Base):
     asset_id: Mapped[int] = mapped_column(Integer, ForeignKey("assets.id"), nullable=False, index=True)
     username: Mapped[str] = mapped_column(String(100), nullable=False)
     protocol: Mapped[str] = mapped_column(String(32), nullable=False, default="ssh")
+    # Windows AD 域（仅 rdp / winrm）。
+    domain: Mapped[str | None] = mapped_column(String(120), nullable=True)
     secret_id: Mapped[str] = mapped_column(String(120), nullable=False)
     organization_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     team_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)

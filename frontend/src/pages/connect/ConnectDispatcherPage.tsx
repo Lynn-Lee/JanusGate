@@ -8,11 +8,24 @@ import { BrandLogo, DataState, TimeText, StatusBadge } from '../../ui';
 import type { SessionRecord } from '../types';
 import { active, webProtocols } from './transport';
 import '../../theme/terminal.css';
+import { takeShareToken } from './invitation';
 const TerminalPage = lazy(() => import('./TerminalPage'));
 const GraphicalLivePage = lazy(() => import('./GraphicalLivePage'));
 
+const SharedTerminalPage = lazy(() => import('./SharedTerminalPage'));
+
 export default function ConnectDispatcherPage() {
-  return <ConfigProvider theme={cinemaTheme}><Connection /></ConfigProvider>;
+  return <ConfigProvider theme={cinemaTheme}><Route /></ConfigProvider>;
+}
+
+// 受邀者无权读取会话记录，分享链接不走会话查询。
+function Route() {
+  const { sessionId } = useParams();
+  const [params] = useSearchParams();
+  const shareId = params.get('mode') === 'share' ? params.get('shareId') : null;
+  if (!shareId) return <Connection />;
+  takeShareToken(shareId);
+  return <SharedTerminalPage key={shareId} sessionId={sessionId!} shareId={shareId} />;
 }
 
 function Connection() {
@@ -40,7 +53,9 @@ function Connection() {
       <section className="jg-center-panel jg-stack-md">
         <BrandLogo variant="mark" size={32} />
         {loading ? (
-          <Spin />
+          <div role="status" aria-label={t('connect.state.loadingSession')}>
+            <Spin aria-label={t('connect.state.loadingSession')} />
+          </div>
         ) : error ? (
           <DataState
             variant="error"

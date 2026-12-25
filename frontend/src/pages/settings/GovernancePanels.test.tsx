@@ -15,11 +15,12 @@ import {
 } from './GovernancePanels';
 
 function installFetch(options?: { failRun?: boolean; failBinding?: boolean; failEdit?: boolean; failDelete?: boolean }) {
-  const calls: { url: string; method: string; body?: string }[] = [];
+  const calls: { url: string; method: string; body?: string; reason?: string }[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
+    calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined,
+      reason: new Headers(init?.headers).get('reason') ?? undefined });
     if (url.endsWith('/api/v1/auth/token/refresh')) {
       return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
     }
@@ -162,6 +163,28 @@ describe('GovernanceSettingCard', () => {
       ).toBe(true)
     );
     expect(await screen.findByText('已保存系统配置')).toBeInTheDocument();
+  });
+});
+
+describe('GovernanceSettingCard watermark', () => {
+  it('collects an audit reason before changing the watermark switch', async () => {
+    const { fetchMock, calls } = installFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    renderWith(<GovernanceSettingCard />);
+
+    await userEvent.click(await screen.findByTestId('watermark-switch'));
+    await userEvent.click(screen.getByRole('button', { name: '保存系统配置' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: /确\s?认/ });
+    expect(confirm).toBeDisabled();
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+
+    await userEvent.type(within(dialog).getByRole('textbox'), '合规豁免');
+    await userEvent.click(confirm);
+
+    await waitFor(() => expect(calls.find((call) => call.method === 'PUT')?.reason).toBe(encodeURIComponent('合规豁免')));
+    const body = JSON.parse(calls.find((call) => call.method === 'PUT')!.body!);
+    expect(body.items).toContainEqual({ key: 'terminal_watermark_enabled', value: false });
   });
 });
 

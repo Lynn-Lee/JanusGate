@@ -31,6 +31,10 @@ SETTING_SPECS: dict[str, dict[str, Any]] = {
         "value_type": "bool",
         "default": True,
     },
+    "terminal_watermark_enabled": {
+        "value_type": "bool",
+        "default": True,
+    },
     "ui_timezone": {
         "value_type": "str",
         "max_length": 64,

@@ -42,7 +42,9 @@
 
 ## 2. 阶段状态
 
-Wave 6 W6-01 原生 SSH 代理网关对齐 `dev` `ecac3aaa6`，代码与本地验证已落地，默认关闭，目标环境未验收，见第 3.16 节。
+Wave 6 W6-01 原生 SSH 代理网关对齐 `dev` `ecac3aaa6`，代码与本地验证已落地，默认关闭，目标环境未验收，见第 3.18 节。
+
+Wave 5 Batch 3 对齐 `dev` `ecac3aaa6`，主题、响应式、协作、水印与 Windows 安全项已在工作区实现，未提交。现场验收仍待完成，功能域保持部分实现。
 
 Wave 5 Batch 1 对齐 `origin/dev` `866a1d2ae`，网关 P2、审计理由、资产分页、票据和 KMS 加固、多租户登录已在工作区实现，未提交。现场环境和全量门禁仍待确认，功能域保持部分实现。
 
@@ -273,19 +275,11 @@ Batch 2A 对齐 `dev` `e5ae6fc7b`。Batch 2B 对齐 `origin/dev` `2c678d621`。
 | W4-05 交互终端 | 代码与本地验收已落地 | G-W4-05，SSH/K8s 双向字节与策略按行受控，`terminal.py`、`useTerminalSocket.ts`、会话与票据模式。OpenSSH F2-01 至 08 通过，G-09、深色舞台和自托管字体已接入 | 真实 Kubernetes 集群和 Windows 字体现场验收 |
 | W4-06 终端录像 | 代码与本地验收已落地 | `w4c1a2b3c4d5`、`services/terminal_recording.py`、`session_recordings.py`、`replay/player.ts`。asciicast v2、尺寸与全屏重放、输出及命令 SHA-256 入链、失败断开。复用本地卷与 S3 适配器 | 外部对象存储现场验收、大文件分段读取 |
 | W4-07 图形录像 | 部分实现 | `GRAPHICAL_RECORDING_ROOT` 生产路径校验、Compose 命名卷、Helm PVC、共享卷配置与回放测试 | 真实集群重建和目标机回放验收 |
-| W4-08 独立连接网关 | 已纳入本批 dev 基线，现场未验收 | [ADR 15](15-standalone-connection-gateway-ha-adr.md)、`w4d1a2b3c4d5`、`main.py`、`services/gateway_coordination.py`、`session_lease.py`、`gateway_terminal.py`、Helm 与 Compose。S2 覆盖跨副本收发、4409 互斥、续租、TTL、重连、孤儿回收和审计链 | Kubernetes 实删网关 Pod、共享存储与真实目标联调。原生 SSH 接入见第 3.16 节 |
+| W4-08 独立连接网关 | 已纳入本批 dev 基线，现场未验收 | [ADR 15](15-standalone-connection-gateway-ha-adr.md)、`w4d1a2b3c4d5`、`main.py`、`services/gateway_coordination.py`、`session_lease.py`、`gateway_terminal.py`、Helm 与 Compose。S2 覆盖跨副本收发、4409 互斥、续租、TTL、重连、孤儿回收和审计链 | Kubernetes 实删网关 Pod、共享存储与真实目标联调。原生 SSH 接入见第 3.18 节 |
 
 PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿用上表状态和现场验收范围。W4-03 的 `ConnectDrawer` 区分最后一次与即将到期，单列耗尽和过期提示，双语明暗主题测试覆盖徽章对比度和等宽数字。W4-04 的 `LocalFileButton` 隐藏原生控件，`CredentialFields` 统一脱敏摘要。W4-05 的移动终端顶栏保留协议全称。W4-06 的 `terminal.py` 在失败关闭时记录异常类名，W4-06/07 共用的 `graphical/recording.py` 收紧本地目录和文件权限至 `0700` 和 `0600`。
 
 首轮 PoC（D5=B）范围不含多副本现场验收。
-
-### 3.16 Wave 6 W6-01 原生 SSH 代理网关（2026-12-24）
-
-对齐 `dev` `ecac3aaa6`。使用说明见[原生 SSH 代理网关](../site/native-ssh-gateway.md)，设计见 [ADR 15](15-standalone-connection-gateway-ha-adr.md)。
-
-| 任务 | 状态 | 代码和测试 | 未做与未验收 |
-| --- | --- | --- | --- |
-| W6-01 F11 | 代码已合入分支，目标环境未验收 | `app/ssh_gateway/`：用户名目标解析、口令/TOTP 认证、常驻授权与 JIT、shell/exec/SFTP/`scp -O`、租约、录像 fail-closed、审计、强制终止。`test_ssh_proxy_gateway.py` 用系统 `ssh`/`scp` 对回环目标；`e2e_targets/test_real_openssh_proxy_gateway.py` 对 OpenSSH 容器。Helm、Compose 配置 | SSH 公钥登录、WebAuthn/短信/邮件二次验证、PROXY protocol、端口转发未做。kubectl 与数据库原生接入（F11 的后续扩展）未做。Windows 客户端、真实集群多副本、负载均衡后的客户端 IP 未验收 |
 
 ### 3.15 Wave 5 Batch 1（2026-12-24）
 
@@ -302,6 +296,34 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 本机 SQLite 内存库、ASGI 直连、单租户 1 万台 SSH 资产、单节点授权。每组预热 3 次后串行测 30 次，limit 50，offset 9950 时 P95 为 28.4 ms，按名称搜索命中 11 条时为 17.0 ms。仅作本次开发观测。
 
 本地回归记录（非 CI 结论）：SQLite 并发追加审计 ID 修复后连续 100 次完整保留。前端 Vitest 392 项、Chromium 86 项通过，预览端口 8417。后端覆盖率运行达到 81.23%，管理端分组达标。沙箱禁止本地端口绑定，122 项网络测试无法完成，完整门禁仍需在允许回环监听的环境复核。
+
+### 3.16 Wave 5 Batch 3 Phase A（2026-12-24）
+
+对齐 `dev` `ecac3aaa6`。以下改动在分支 `feat/wave5-batch3-theme-collab-windows` 工作区，未提交、未合入。
+
+| 任务 | 状态 | 代码和测试 | 未验收项 |
+| --- | --- | --- | --- |
+| W5-07 主题单一来源 | 工作区已实现 | `tokens.ts` 生成 `variables.css` 与 `terminal.css` 变量，`theme:check`、护栏 W5-G10 和 `tokens.parity.test.ts` | 设计走查 |
+| W5-06 Connect 收口 | 工作区已实现 | 图形工具栏提示与按下态、加载态名称、移动端触控区、舞台字号下限 | 真实 RDP/VNC 目标上的工具栏 |
+| W5-08 响应式列表 | 工作区已实现 | `DataTable` 列优先级与移动卡片，统一三档断点，护栏 W5-G11、W5-G12 | 真机触控 |
+
+### 3.17 Wave 5 Batch 3 Phase B（2026-12-24）
+
+对齐 `dev` `ecac3aaa6`。分支 `feat/wave5-batch3-theme-collab-windows` 工作区，未提交、未合入。迁移 `w5a1a2b3c4d5`，57 versions。
+
+| 任务 | 状态 | 代码和测试 | 未验收项与偏差 |
+| --- | --- | --- | --- |
+| W5-10 终端协作 | 工作区已实现 | `services/pty_fanout.py`、`session_sharing.py`、`SharedTerminalPage.tsx`；`test_w5b3_collab_windows.py`、`test_pr91_review_fixes.py`、`wave5-batch3.spec.ts`；慢观察者有界队列与发送超时；未登录受邀者登录后保留令牌 | 观察者经 `/session-sharing/joins/{id}/ws` 接入，未改用 `terminal/ws`。跨副本扇出未在真实 Redis 验收；Redis Cluster 客户端无 pub/sub 时旁观停用 |
+| W5-13 水印、全屏、关闭兜底 | 工作区已实现 | `terminal_watermark_enabled`、`WatermarkOverlay.tsx`、`CloseFallbackPanel.tsx`；水印开关变更须填理由 | 水印为前端追溯手段 |
+| W5-15 Windows 与 SSH 安全 | 工作区已实现 | `windows_account.py`、`asset_security.py`、资产 RDP 证书模式与剪贴板策略 | 真实 Windows 域、guacd `cert-fingerprints` 与剪贴板参数未验收。无 RDP 证书探测；WinRM 无连接器；剪贴板策略在资产级，未加到平台或 ACL |
+
+### 3.18 Wave 6 W6-01 原生 SSH 代理网关（2026-12-24）
+
+对齐 `dev` `ecac3aaa6`。使用说明见[原生 SSH 代理网关](../site/native-ssh-gateway.md)，设计见 [ADR 15](15-standalone-connection-gateway-ha-adr.md)。
+
+| 任务 | 状态 | 代码和测试 | 未做与未验收 |
+| --- | --- | --- | --- |
+| W6-01 F11 | 代码已合入分支，目标环境未验收 | `app/ssh_gateway/`：用户名目标解析、口令/TOTP 认证、常驻授权与 JIT、shell/exec/SFTP/`scp -O`、租约、录像 fail-closed、审计、强制终止。`test_ssh_proxy_gateway.py` 用系统 `ssh`/`scp` 对回环目标；`e2e_targets/test_real_openssh_proxy_gateway.py` 对 OpenSSH 容器。Helm、Compose 配置 | SSH 公钥登录、WebAuthn/短信/邮件二次验证、PROXY protocol、端口转发未做。kubectl 与数据库原生接入（F11 的后续扩展）未做。Windows 客户端、真实集群多副本、负载均衡后的客户端 IP 未验收 |
 
 ## 4. 还没做的工作
 
@@ -445,6 +467,8 @@ W6-01 增加原生 `ssh`/`scp`/`sftp` 接入（默认关闭，现场未验收）
 
 Wave 5 Batch 1 增加操作理由留存、资产服务端搜索、单次票据、KMS 护栏和登录租户选择。真实环境与性能目标仍需验证。
 
+Wave 5 Batch 3 增加实时协作、终端水印、Windows 域账号、主机指纹管理和剪贴板策略（第 3.17 节），现场未验收。
+
 0 个功能域等价，19 个部分实现，0 个未开始。
 
 Wave 4 Batch 2A 已用本机标准 OpenSSH 和 Keycloak 验证建连、终端录制与签名登录。真实 Kubernetes、外部 Vault、S3 及图形录像持久化仍待现场验收，相关功能域保持部分实现。
@@ -467,7 +491,7 @@ UI Wave 1（PR #80 已合入 `dev`，`a1b7a6b54`）补充身份认证、RBAC、�
 | 资产授权 | 节点继承和 AssetPermission；用户组主体；停用/移出立刻失效 | — |
 | ACL | 命令、脱敏、三类 overlay（含登录/资产登录 review）、命令复核。命令过滤加固（B-4，已提交 dev `f0845171e`，S-03 部分收口）：规范化（NFKC/零宽字符/续接/ANSI-C 引用/引号转义/路径前缀/赋值前缀）逐段判定（; 换行 && \|\| \| & 子 shell $() 反引号 花括号组 sh -c eval 剥壳），高危类别无 ACL 命中默认拒绝（`COMMAND_HIGH_RISK_DEFAULT_DENY`），空/畸形/超长/超复杂度 fail-closed，显式 accept ACL 与审批 grant 是白名单出口；SQL 仅显式协议走 SQL 拆分分支（注释/dollar-quoting/转义引号豁免，无首词启发式）；SSH/K8s 按行受控和 SQL 执行前生效，原始 PTY 只做旁路审计；定位为纵深防御而非强安全边界（见第 3.5 节与第 4 节第 42 条） | 默认最小密码长度 8；命令过滤不穷尽交互式 shell 绕过（别名/脚本/编码/动态执行/同形 Unicode），真正管控依赖资产授权、最小权限、会话录制审计与审批 |
 | 账号 | Vault 口令及私钥录入 API 与抽屉、八类作业、网关校验、备份和恢复；轮换与账号作业失败 `error_code` 只落白名单枚举或异常类名；AWS KMS CMK adapter 已合入。secret 租户隔离（B-7，已提交 dev `f0845171e`）：`secret_records.tenant_id`（迁移 `b7v1a2b3c4d5`，存量按拥有者回填），创建/读取/解包/轮换/撤销强制同租户，跨租户按 `SECRET_NOT_FOUND`、缺租户 fail-closed，会话/作业/备份恢复/SSH CA 均传入所属租户（见第 3.5 节与第 4 节第 45 条） | 更广风险类型、真实 AWS CMK 现场证据；外部 Vault HTTP 路径租户隔离由部署侧承担、真实 PG 多租户并发现场未验收（B-7；C-2 已补单节点真实 PG 租户隔离 CI 用例，多副本现场仍未验收）；账号备份封存与本地 KMS fallback 仍由 `SECRET_KEY` 派生（C-4 未纳入，第 4 节第 50 条） |
-| 会话 | 独立连接网关、租约与故障回收、SSH、K8s 双模式终端、数据库（PG SCRAM + MySQL caching_sha2 + SQL Server TDS + Oracle TNS 子集）、建连成功后计次、图形租约（`failure_reason` 只留白名单码或异常类名，对齐 `dev` `07cc2ab07`）、控制台内重放、共享、端点路由、原生 SSH/scp/SFTP 代理网关（W6-01，见第 3.16 节） | 多副本集群与故障现场验收、真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪）；真 SQL Server / 真 Oracle 现场证据另补 |
+| 会话 | 独立连接网关、租约与故障回收、SSH、K8s 双模式终端、数据库（PG SCRAM + MySQL caching_sha2 + SQL Server TDS + Oracle TNS 子集）、建连成功后计次、图形租约（`failure_reason` 只留白名单码或异常类名，对齐 `dev` `07cc2ab07`）、控制台内重放、共享、端点路由、原生 SSH/scp/SFTP 代理网关（W6-01，见第 3.18 节） | 多副本集群与故障现场验收、真/云 Windows RDP 现场验收（禁 Win Docker；代码已就绪）；真 SQL Server / 真 Oracle 现场证据另补 |
 | 录制 | 原始终端输出与尺寸帧、录像与命令摘要入链、命令时间线、本地图形录像默认挂载命名卷或 PVC（`failure_reason` 只留白名单码或异常类名，对齐 `dev` `07cc2ab07`）、控制台内 Guacamole 重放、S3/MinIO 适配器与 smoke、ES/OpenSearch | 客户现场录像；可写 OSS 或自有环境 MinIO smoke（非云端机内起 MinIO） |
 | 连接器 | 注册、心跳、SSH/SFTP、K8s exec/PTY/attach、数据库代理（SCRAM + caching_sha2 + SQL Server + Oracle）、guacd。信任模型接入（C-6，已提交 dev `f0845171e`）：enrollment token 持久化（`connector_enrollment_tokens`/`c6v1a2b3c4d5`，只存摘要、一次性原子消费），管理端签发 + 连接器凭 token 注册（`POST /connectors/enrollment-tokens`、`POST /connectors/enroll`），免 token 直建路径移除，mTLS 指纹与 attestation nonce/digest 绑定强制，SDK 签发/注册/心跳/轮换（见第 3.5 节与第 4 节第 51 条） | 真集群 PTY 现场证据；协议目录种子 ≠ 已接线通道（DB2/MongoDB 等未接线；UI 灰显「尚未支持」）；attestation 为注册期绑定非硬件远程证明、传输层 mTLS 终止由部署承担、会话 connection token 签发路径未改造、过期 token 清理未做（C-6，第 4 节第 51 条） |
 | 工单 | JIT 按策略限制有效期内成功建连次数、资产授权多级、命令复核、登录申请、资产登录复核 | ITSM、现场联调 |

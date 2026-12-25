@@ -61,10 +61,10 @@ function LazyRoute({ children }: { children: ReactNode }) {
 
 function ProtectedFullscreen() {
   const {user, restoring, isAuthenticated} = useAuth();
-  const {pathname, search} = useLocation();
+  const {pathname, search, hash} = useLocation();
   const {t}=useI18n();
   if (restoring || (isAuthenticated && !user)) return <div className="jg-restoring jg-restoring-full" role="status"><BrandLogo variant="mark" size={32}/><Spin/>{t('nav.shell.restoring')}</div>;
-  if (!isAuthenticated) return <Navigate to={'/login?next='+encodeURIComponent(pathname+search)} replace/>;
+  if (!isAuthenticated) return <Navigate to={'/login?next='+encodeURIComponent(pathname+search+hash)} replace/>;
   if (!user?.menu_permissions?.includes('sessions') && !(pathname.startsWith('/replay/') && user?.menu_permissions?.includes('audits'))) return <StatusPage code="403" />;
   return <Outlet key={pathname+search}/>;
 }

@@ -132,6 +132,9 @@ for (const theme of ['light','dark']) {
       const reject = page.getByTestId('workflow-row-reject-req-1');
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
+        // 列裁剪与卡片切换会重新挂载单元格，等布局稳定再取节点
+        await expect(page.locator('.jg-workflows thead th')).toHaveCount(width >= 1280 ? 7 : width >= 768 ? 6 : 0);
+        await expect(page.getByTestId('datatable-mobile-card')).toHaveCount(width < 768 ? 1 : 0);
         await aa(approve);
         await aa(reject);
         await expect.poll(() => page.locator('.jg-workflows .ant-table-body, .jg-workflows .ant-table-content').first().evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);

@@ -147,6 +147,7 @@ async def test_tenant_settings_reject_secret_keys_and_write_revisions(
             "session_idle_timeout_minutes",
             "password_min_length",
             "weak_password_check_enabled",
+            "terminal_watermark_enabled",
             "ui_timezone",
         }
 

@@ -22,6 +22,7 @@ import { download } from '../download';
 import { clock, fullscreen } from '../connect/transport';
 import { loadPlayback, mountPlayer, type Playback } from './player';
 import '../../theme/terminal.css';
+import { WatermarkOverlay } from '../connect/WatermarkOverlay';
 
 export default function ReplayPage() {
   const { id } = useParams(),
@@ -183,7 +184,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
           >
             <DownloadOutlined />
           </button>
-          <button aria-label={t('connect.chrome.fullscreen')} onClick={fullscreen}>
+          <button className="jg-key-action" aria-label={t('connect.chrome.fullscreen')} onClick={fullscreen}>
             <FullscreenOutlined />
           </button>
           <button aria-label={t('replay.controls.timeline')} aria-pressed={open} onClick={() => setOpen(!open)}>
@@ -191,6 +192,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
           </button>
         </div>
       </header>
+      <WatermarkOverlay sessionId={record.session_id} />
       {media.commandOnly && <div className="jg-observe">{t('replay.notice.commandOnly')}</div>}
       {error && <DataState variant="error" message={t('workspace.sessions.unavailable')} />}
       <section className="jg-cinema">

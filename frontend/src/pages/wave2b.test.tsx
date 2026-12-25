@@ -144,8 +144,8 @@ test('authorization failure is distinct from administrator termination', async (
 });
 
 test('a refreshed observation needs a new invitation', async () => {
-  open('/sessions/id1?space=workspace&joinId=join-1');
-  expect(await screen.findByText(/Ask the owner/)).toBeVisible();
+  open('/connect/id1?mode=share&shareId=spent');
+  expect(await screen.findByText(/ask the owner for a new link/)).toBeVisible();
   expect(sockets).toHaveLength(0);
 });
 

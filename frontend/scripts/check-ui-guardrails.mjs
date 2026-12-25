@@ -1,10 +1,11 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { syncThemeTokens } from './sync-theme-tokens.mjs';
 
 const root = fileURLToPath(new URL('../src/', import.meta.url));
 const palette = new Set([
-  'theme/tokens.ts', 'theme/variables.css', 'theme/terminal.css', 'pages/connect/terminalTheme.ts', 'ui/BrandLogo.tsx'
+  'theme/tokens.ts', 'theme/variables.css', 'theme/terminal.css', 'ui/BrandLogo.tsx'
 ]);
 const dynamic = new Map([
   ['pages/audits/AuditReportsPage.tsx', 'height'],
@@ -14,6 +15,13 @@ const dynamic = new Map([
 let violations = 0;
 let checked = 0;
 let styles = 0;
+for (const problem of await syncThemeTokens({ check: true })) {
+  console.error('W5-G10 theme drift ' + problem);
+  violations++;
+}
+// W5-G11：CSS 只允许三档断点，可读文本 >= 12px
+const widths = new Set(['max-width: 767px', 'max-width: 1023px', 'max-width: 1279px',
+  'min-width: 768px', 'min-width: 1024px', 'min-width: 1280px']);
 for (const path of readdirSync(root, { recursive: true }).sort()) {
   if (!/\.(tsx?|css)$/.test(path) || /\.test\.tsx?$/.test(path)) continue;
   const source = readFileSync(root + path, 'utf8');
@@ -28,6 +36,16 @@ for (const path of readdirSync(root, { recursive: true }).sort()) {
   if (path.endsWith('.css')) {
     for (const hit of source.matchAll(/\.jg-(?:replay[\w-]*|card-grid|settings-nav(?:-item)?|settings-section)\b/g)) {
       fail(hit.index, 'G-02 obsolete selector');
+    }
+    for (const rule of source.matchAll(/@media[^{]*/g)) {
+      for (const hit of rule[0].matchAll(/(?:min|max)-width\s*:\s*[\d.]+\w+/g)) {
+        if (!widths.has(hit[0].replace(/\s*:\s*/, ': '))) fail(rule.index, 'W5-G11 breakpoint ' + hit[0]);
+      }
+      if (/\bwidth\s*[<>]/.test(rule[0])) fail(rule.index, 'W5-G11 range syntax breakpoint');
+    }
+    for (const hit of source.matchAll(/(?<![\w-])(font-size|font)\s*:\s*([^;}]+)/g)) {
+      const size = /(?<![\w.-])(\d*\.?\d+)px/.exec(hit[2]);
+      if (size && Number(size[1]) < 12) fail(hit.index, 'W5-G11 font below 12px: ' + size[0]);
     }
     continue;
   }

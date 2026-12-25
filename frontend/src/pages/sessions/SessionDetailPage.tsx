@@ -7,7 +7,7 @@ import { useI18n } from '../../i18n';
 import { DataTable, EntityRef, PageHeader, TimeText, StatusBadge } from '../../ui';
 import { useResource, useAccess, tableState } from '../queries';
 import { QueryBlock } from '../QueryBlock';
-import { Sharing, Observation, ShareDialog } from './Sharing';
+import { Sharing, ShareDialog } from './Sharing';
 import { useSessionActions } from './useSessionActions';
 import { active, clock, launch, webProtocols } from '../connect/transport';
 import type { SessionRecord, SessionCommandEvent, AuditListResponse, ListResponse } from '../types';
@@ -17,10 +17,7 @@ export default function SessionDetailPage() {
   const { state } = useLocation();
   const { menu, can } = useAccess();
   const { id } = useParams();
-  const join = params.get('joinId');
-  return join ? (
-    <Observation key={JSON.stringify([id, join])} joinId={join} sid={id!} />
-  ) : (
+  return (
     <Detail
       key={id}
       sid={id!}

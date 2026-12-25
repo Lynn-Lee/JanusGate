@@ -255,6 +255,7 @@ export function GovernanceSettingCard() {
   const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
+  const { confirmAudited } = useConfirm();
   const settings = useApiData(() => api.get<SettingList>('/api/v1/governance/settings'), []);
   const [saving, setSaving] = useState(false);
   const items = settings.data?.items ?? [];
@@ -263,18 +264,31 @@ export function GovernanceSettingCard() {
     session_idle_timeout_minutes: number;
     password_min_length: number;
     weak_password_check_enabled: boolean;
+    terminal_watermark_enabled: boolean;
   }) => {
-    setSaving(true);
-    try {
+    const submit = async (reason?: string) => {
       await api.put('/api/v1/governance/settings', {
         items: [
           { key: 'session_idle_timeout_minutes', value: values.session_idle_timeout_minutes },
           { key: 'password_min_length', value: values.password_min_length },
           { key: 'weak_password_check_enabled', value: values.weak_password_check_enabled },
+          { key: 'terminal_watermark_enabled', value: values.terminal_watermark_enabled },
         ]
-      });
+      }, reason);
       messages.success(t('console.governance.saved'));
       settings.reload();
+    };
+    if (values.terminal_watermark_enabled !== (settingValue(items, 'terminal_watermark_enabled') ?? true)) {
+      await confirmAudited({
+        title: t('console.governance.save'),
+        description: t('console.governance.watermarkEnabled'),
+        onConfirm: ({ reason }) => submit(reason)
+      });
+      return;
+    }
+    setSaving(true);
+    try {
+      await submit();
     } catch (error) {
       messages.error(error);
     } finally {
@@ -294,6 +308,7 @@ export function GovernanceSettingCard() {
             session_idle_timeout_minutes: settingValue(items, 'session_idle_timeout_minutes') ?? 30,
             password_min_length: settingValue(items, 'password_min_length') ?? 8,
             weak_password_check_enabled: settingValue(items, 'weak_password_check_enabled') ?? true,
+            terminal_watermark_enabled: settingValue(items, 'terminal_watermark_enabled') ?? true,
           }}
           onFinish={(values) =>
             void save(
@@ -301,6 +316,7 @@ export function GovernanceSettingCard() {
                 session_idle_timeout_minutes: number;
                 password_min_length: number;
                 weak_password_check_enabled: boolean;
+                terminal_watermark_enabled: boolean;
               }
             )
           }
@@ -313,6 +329,9 @@ export function GovernanceSettingCard() {
           </Form.Item>
           <Form.Item label={t('console.governance.check')} name="weak_password_check_enabled" valuePropName="checked">
             <Switch />
+          </Form.Item>
+          <Form.Item label={t('console.governance.watermarkEnabled')} name="terminal_watermark_enabled" valuePropName="checked">
+            <Switch data-testid="watermark-switch" />
           </Form.Item>
           <Button type="primary" htmlType="submit" loading={saving}>
             {t('console.governance.save')}

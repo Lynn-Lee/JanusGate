@@ -146,6 +146,7 @@ GRAPHICAL_RECORDING_SELF_MANAGED_GET_ROUTE_ROUTING_INVENTORY = {
 }
 
 SESSION_SHARING_DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
+    ("GET", "/session-sharing/sessions/{session_id}/capability"),
     ("GET", "/session-sharing/sessions/{session_id}/shares"),
     ("GET", "/session-sharing/sessions/{session_id}/joins"),
 }

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ADMIN_USER, ASSET_FIXTURES, PLATFORM_FIXTURES, installApiFixtures } from './fixtures';
 
 const viewports = [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 390, height: 844 }];
@@ -85,11 +85,14 @@ function inspectPage() {
     const el = node.parentElement;
     const label = node.textContent?.trim();
     if (!label || !el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
-        el.closest('script,style,.xterm-accessibility,.jg-visually-hidden,[hidden]')) continue;
+        el.closest('script,style,.xterm-accessibility,.jg-visually-hidden,[hidden],:disabled,[aria-disabled=true]')) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 1 || rect.height <= 1) continue;
     if (/^(nav|common|console|workspace|auth|errors|status|connect|replay)\.[\w.]+$/.test(label)) failures.add(label);
     const style = getComputedStyle(el);
+    if (el.closest('.jg-stage') && !el.closest('.xterm') && parseFloat(style.fontSize) < 12) {
+      failures.add('font ' + style.fontSize + ' ' + label.slice(0, 32));
+    }
     const bg = background(el);
     const fg = over(parse(style.color), bg);
     const a = luminance(fg);
@@ -342,6 +345,8 @@ for (const state of ['offline', 'retry', 'terminated', 'unauthorized', 'closed',
       if (state === 'retry') await expect(page.getByText('Stop retrying')).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       expect(await page.evaluate(inspectPage)).toEqual([]);
+      expect(await page.evaluate(async () =>
+        (await document.fonts.load('14px "JetBrains Mono"', 'A')).length > 0)).toBe(true);
       await page.screenshot({ path: info.outputPath(state + '-' + viewport.width + '.png'), animations: 'disabled' });
     }
   });
@@ -394,4 +399,81 @@ test('G-09 mode, bundled fonts and 44px chrome', async ({ page }, info) => {
   await expect(page.locator('.jg-term-mode')).toHaveAttribute('data-mode', 'line_buffered');
   await page.evaluate(() => document.fonts.ready);
   await expectBarFits('K8S ATTACH');
+});
+
+const pendingTicket = { id: 'req-1', requester_id: '2', requester_username: 'lee', asset_id: '101', asset_name: 'prod-db-01',
+  account_id: '9', target_account_name: 'deploy', action: 'connect', protocol: 'ssh', reason: 'release window',
+  status: 'pending', can_decide: true, requested_ttl_seconds: 3600, created_at: '2026-12-19T00:00:00Z' };
+
+async function operations(page: Page, theme: string) {
+  const state = await fixtures(page, 'en-US', theme);
+  state.loggedIn = true;
+  await page.route('**/workflows/requests', r => r.fulfill({ json: { items: [pendingTicket], total: 1 } }));
+  const online = { id: 's9', asset_id: '101', asset_name: 'prod-db-01', account_id: 'ops', subject_id: '2',
+    subject_username: 'lee', protocol: 'ssh', status: 'active', created_at: '2026-12-19T00:00:00Z' };
+  await page.route('**/api/v1/audits/online-sessions', r => r.fulfill({ json: { items: [online], total: 1 } }));
+}
+
+const noOverflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+
+for (const theme of ['light', 'dark']) {
+  test('W5-G12 390px approval and monitor cards ' + theme, async ({ page }, info) => {
+    await operations(page, theme);
+    await page.setViewportSize(viewports[2]);
+    for (const [route, ids] of [
+      ['/console/approvals', ['workflow-row-approve-req-1', 'workflow-row-reject-req-1']],
+      ['/console/sessions', ['mobile-session-terminate-s9']]
+    ] as const) {
+      await page.goto(route);
+      await expect(page.getByTestId('datatable-mobile-card')).toBeVisible();
+      for (const id of ids) {
+        await expect(page.getByTestId(id)).toBeInViewport();
+        expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      expect(await noOverflow(page), route).toBe(true);
+      expect(await page.evaluate(inspectPage), route).toEqual([]);
+      await page.screenshot({ path: info.outputPath(ids[0] + '.png'), animations: 'disabled' });
+    }
+    await page.getByTestId('mobile-session-terminate-s9').click();
+    await expect(page.getByRole('dialog')).toContainText('prod-db-01');
+    expect(await noOverflow(page)).toBe(true);
+  });
+}
+
+test('W5-G12 dark danger button, control border and disabled text', async ({ page }) => {
+  await operations(page, 'dark');
+  await page.goto('/console/approvals');
+  await page.getByTestId('workflow-row-reject-req-1').click();
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: 'Reject' });
+  await expect(submit).toBeDisabled();
+  const color = (locator: Locator) => locator.evaluate(el => getComputedStyle(el).color);
+  const disabled = await color(submit);
+  expect(disabled).not.toBe(await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--jg-text-secondary)';
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }));
+  const field = dialog.getByLabel('Review comments');
+  await field.fill('outside window');
+  await field.blur();
+  await page.mouse.move(0, 0);
+  await expect(submit).toBeEnabled();
+  const ratio = (locator: Locator, property: 'color' | 'borderTopColor') => locator.evaluate((el, property) => {
+    const parse = (value: string) => value.match(/[\d.]+/g)!.map(Number);
+    const luminance = (value: number[]) => value.slice(0, 3).reduce((sum, channel, i) => {
+      const v = channel / 255;
+      return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    let under: Element | null = property === 'color' ? el : el.parentElement;
+    while (under && parse(getComputedStyle(under).backgroundColor)[3] === 0) under = under.parentElement;
+    const a = luminance(parse(getComputedStyle(el)[property]));
+    const b = luminance(parse(getComputedStyle(under ?? document.body).backgroundColor));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }, property);
+  await expect.poll(() => ratio(submit, 'color')).toBeGreaterThanOrEqual(4.5);
+  await expect.poll(() => ratio(field, 'borderTopColor')).toBeGreaterThanOrEqual(3);
 });
