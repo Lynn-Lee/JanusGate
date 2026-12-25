@@ -37,6 +37,16 @@ data:
   GRAPHICAL_GATEWAY_HOST: {{ include "janusgate.graphicalGateway.fullname" . | quote }}
   GRAPHICAL_GATEWAY_PORT: {{ .Values.graphicalGateway.service.port | quote }}
   GRAPHICAL_GATEWAY_TIMEOUT_SECONDS: {{ .Values.config.graphicalGatewayTimeoutSeconds | quote }}
+  SSH_GATEWAY_ENABLED: {{ .Values.sshGateway.enabled | quote }}
+  {{- if .Values.sshGateway.enabled }}
+  SSH_GATEWAY_PORT: {{ .Values.sshGateway.port | quote }}
+  SSH_GATEWAY_BANNER: {{ .Values.sshGateway.banner | quote }}
+  SSH_GATEWAY_MAX_CONNECTIONS: {{ .Values.sshGateway.maxConnections | quote }}
+  SSH_GATEWAY_LOGIN_GRACE_SECONDS: {{ .Values.sshGateway.loginGraceSeconds | quote }}
+  {{- if .Values.sshGateway.hostKey.existingSecret }}
+  SSH_GATEWAY_HOST_KEY_PATH: {{ printf "/etc/janusgate/ssh/%s" .Values.sshGateway.hostKey.secretKey | quote }}
+  {{- end }}
+  {{- end }}
   GRAPHICAL_RECORDING_ROOT: {{ .Values.config.graphicalRecordingRoot | quote }}
   GRAPHICAL_RECORDING_STORE: {{ .Values.config.graphicalRecordingStore | quote }}
   GRAPHICAL_RECORDING_S3_ENDPOINT: {{ .Values.config.graphicalRecordingS3Endpoint | quote }}

@@ -1,0 +1,25 @@
+{{- if .Values.sshGateway.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "janusgate.fullname" . }}-ssh
+  labels:
+    {{- include "janusgate.labels" . | nindent 4 }}
+  {{- with .Values.sshGateway.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.sshGateway.service.type }}
+  ports:
+    - name: ssh
+      port: {{ .Values.sshGateway.service.port }}
+      targetPort: ssh
+      protocol: TCP
+  selector:
+    {{- if .Values.connectionGateway.enabled }}
+    {{- include "janusgate.gateway.selectorLabels" . | nindent 4 }}
+    {{- else }}
+    {{- include "janusgate.selectorLabels" . | nindent 4 }}
+    {{- end }}
+{{- end }}

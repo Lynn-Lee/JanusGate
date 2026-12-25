@@ -23,6 +23,7 @@ cp "$repo_root/docs/site/api.md" "$output_abs/api.md"
 cp "$repo_root/docs/site/auth-security.md" "$output_abs/auth-security.md"
 cp "$repo_root/docs/site/runbooks.md" "$output_abs/runbooks.md"
 cp "$repo_root/docs/site/connectors-ssh.md" "$output_abs/connectors-ssh.md"
+sed 's|(\.\./architecture/15-|(architecture/15-|g' "$repo_root/docs/site/native-ssh-gateway.md" > "$output_abs/native-ssh-gateway.md"
 cp "$repo_root/docs/site/connectors-trust.md" "$output_abs/connectors-trust.md"
 cp "$repo_root/docs/site/connectors-k8s.md" "$output_abs/connectors-k8s.md"
 cp "$repo_root/docs/site/connectors-db.md" "$output_abs/connectors-db.md"
@@ -120,6 +121,7 @@ cat > "$output_abs/manifest.json" <<'JSON'
     "auth-security.md",
     "runbooks.md",
     "connectors-ssh.md",
+    "native-ssh-gateway.md",
     "connectors-trust.md",
     "connectors-k8s.md",
     "connectors-db.md",

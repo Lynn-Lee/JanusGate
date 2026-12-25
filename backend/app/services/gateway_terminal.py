@@ -23,7 +23,7 @@ from app.services.session_lease import LeaseToken
 from app.workflows.audit import record_grant_use_after_commit
 
 
-async def _activate(db: AsyncSession, session: Session, lease: LeaseToken) -> None:
+async def activate_session(db: AsyncSession, session: Session, lease: LeaseToken) -> None:
     now = datetime.now(UTC)
     first = session.status == "issued"
     sid = session.id
@@ -142,7 +142,7 @@ async def open_terminal(
         if channel is None:
             raise SshChannelError("CONNECTOR_UNSUPPORTED_MODE", "Terminal channel required")
         try:
-            await _activate(db, session, lease)
+            await activate_session(db, session, lease)
         except BaseException:
             # Release DB locks before the attachment finalizer opens a separate transaction.
             with CancelScope(shield=True):

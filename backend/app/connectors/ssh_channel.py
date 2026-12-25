@@ -26,7 +26,11 @@ from typing import Any, Protocol
 
 import asyncssh
 
-from app.connectors.command_policy import CommandPolicyGuard, default_command_policy_guard
+from app.connectors.command_policy import (
+    CommandPolicyDecision,
+    CommandPolicyGuard,
+    default_command_policy_guard,
+)
 from app.connectors.exception_detail import connector_failure_detail
 from app.core.config import settings
 from app.policy.schemas import ResourceRef, SubjectRef
@@ -447,6 +451,34 @@ class SshChannel:
             raise SshChannelError(
                 "SSH_INTERACTIVE_OPEN_FAILED",
                 connector_failure_detail(logger, "ssh interactive open failed", exc),
+            ) from exc
+
+    async def authorize(self, command: str) -> CommandPolicyDecision:
+        """执行前命令判定，供需要自行泵流的调用方使用。"""
+
+        return await self._policy.authorize(command)
+
+    def mask_text(self, text: str) -> str:
+        return self._policy.mask_text(text)
+
+    async def start_process(
+        self,
+        command: str | None = None,
+        *,
+        term_type: str | None = None,
+        term_size: tuple[int, int] = (80, 24),
+    ) -> asyncssh.SSHClientProcess[bytes]:
+        """打开字节流进程：``command`` 为空是登录 shell，``term_type`` 为空不申请 PTY。"""
+
+        pty: dict[str, Any] = (
+            {"term_type": term_type, "term_size": term_size} if term_type else {}
+        )
+        try:
+            return await self._connection.create_process(command, encoding=None, **pty)
+        except asyncssh.Error as exc:
+            raise SshChannelError(
+                "SSH_INTERACTIVE_OPEN_FAILED",
+                connector_failure_detail(logger, "ssh process open failed", exc),
             ) from exc
 
     async def start_sftp(self) -> asyncssh.SFTPClient:

@@ -5,10 +5,10 @@ JanusGate — FastAPI 应用入口。
 
 import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from typing import Any, cast
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
@@ -77,7 +77,11 @@ from app.observability.logging import configure_logging
 from app.observability.metrics import metrics_response, prometheus_metrics_middleware
 from app.observability.tracing import configure_tracing
 from app.services.gateway_coordination import GatewayRuntime
-from app.services.session_observation import RedisSessionObservationBroker
+from app.services.session_observation import (
+    RedisSessionObservationBroker,
+    session_observation_broker,
+)
+from app.ssh_gateway import SshGateway
 
 
 @asynccontextmanager
@@ -91,7 +95,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     try:
         async with app.state.gateway.lifespan():
-            yield
+            # 嵌在网关运行时内：先停 SSH 接入并收尾会话，再释放租约与 Redis。
+            ssh = app.state.ssh_gateway
+            async with ssh.lifespan() if ssh else nullcontext():
+                yield
     finally:
         tracer_provider = getattr(app.state, "tracer_provider", None)
         if tracer_provider is not None:
@@ -147,6 +154,15 @@ def create_app(settings: Settings = settings) -> FastAPI:
         )
         app.state.observation_broker = RedisSessionObservationBroker(
             gateway.redis, channel_prefix=settings.SESSION_OBSERVATION_CHANNEL_PREFIX
+        )
+
+    app.state.ssh_gateway = None
+    if settings.SSH_GATEWAY_ENABLED and settings.SERVICE_ROLE != "control_plane":
+        app.state.ssh_gateway = SshGateway(
+            settings,
+            runtime=gateway,
+            service=lambda: app.state.session_service,
+            broker=lambda: getattr(app.state, "observation_broker", session_observation_broker),
         )
 
     if settings.SERVICE_ROLE != "gateway":
@@ -241,22 +257,22 @@ async def _redis_ready() -> bool:
         await client.aclose()
 
 
-async def health_ready() -> Response:
+async def health_ready(request: Request) -> Response:
     """就绪检查：并发探测数据库（SELECT 1）与 Redis（PING）。
 
-    两项都通过返回 200；任一失败或超时返回 503。响应只含各依赖的 ok/error
+    启用原生 SSH 网关的进程另查监听器。全部通过返回 200；任一失败或超时返回 503。响应只含各依赖的 ok/error
     状态，不回显异常原文。/health 保持轻量 liveness，不查外部依赖。
     """
     database_ok, redis_ok = await asyncio.gather(_database_ready(), _redis_ready())
-    ready = database_ok and redis_ok
+    checks = {"database": database_ok, "redis": redis_ok}
+    if ssh := getattr(request.app.state, "ssh_gateway", None):
+        checks["ssh_gateway"] = ssh.ready
+    ready = all(checks.values())
     return JSONResponse(
         status_code=200 if ready else 503,
         content={
             "status": "ok" if ready else "unavailable",
-            "checks": {
-                "database": "ok" if database_ok else "error",
-                "redis": "ok" if redis_ok else "error",
-            },
+            "checks": {name: "ok" if ok else "error" for name, ok in checks.items()},
         },
     )
 

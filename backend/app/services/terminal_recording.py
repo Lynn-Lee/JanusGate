@@ -61,7 +61,7 @@ class TerminalRecording:
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.commands = hashlib.sha256()
 
-    async def begin(self) -> None:
+    async def begin(self, *, width: int = 80, height: int = 24, term: str = "xterm-256color") -> None:
         rec = self.row
         rec.recording_format = FORMAT
         self.db.add(rec)
@@ -72,10 +72,10 @@ class TerminalRecording:
             _json_line(
                 {
                     "version": 2,
-                    "width": 80,
-                    "height": 24,
+                    "width": width,
+                    "height": height,
                     "timestamp": int(rec.started_at.timestamp()),
-                    "env": {"TERM": "xterm-256color"},
+                    "env": {"TERM": term},
                     "mode": "raw_pty",
                 }
             ),

@@ -19,6 +19,14 @@
 
 ## W6-01 扩展
 
-后续 ssh_proxy 可在网关进程监听 TCP 2222。原生认证适配器把授权映射到 ConnectionTokenStore 的一次性票据和会话身份，复用网关接入、SessionAttachLock、实例注册与回收、ConnectorDispatchRequest、TerminalRecording 和 AuditService。监听器只适配双向字节流、窗口变化和断开，沿用控制面授权边界。本批不开放原生端口。
+`app/ssh_gateway` 在 gateway / all 进程监听 TCP 2222（默认关闭，`SSH_GATEWAY_ENABLED`）。监听器随 `GatewayRuntime` 生命周期启停，停机先于租约和 Redis 释放。
+
+- 认证后按 Web 路径授权：`issue_connection_token` → `create_session(defer_terminal=True)`。随后复用 `GatewayRuntime.attach` 租约、`activate_session` 同事务扣次、`TerminalRecording` 和 `AuditService`。
+- 连接器只建立已认证的目标连接（`dispatch_ssh_transport`），PTY、exec、SFTP 由网关按客户端请求打开。登录 shell 和 SFTP 先开通道再扣次；exec 一开即执行，先扣次再开。
+- 一条原生 TCP 连接对应一条逻辑会话，断开即关闭，不做重新挂接。
+- 网关角色读写主库做原生认证和建会话，这是对“控制面签发会话”分工的例外：原生客户端没有 REST 和 ws-ticket 环节。
+- 撤销、强制终止、授权到期、停用用户靠每秒复查主库传播，与 Web 终端一致。
+
+使用说明见[原生 SSH 代理网关](../site/native-ssh-gateway.md)。
 
 验收见 backend/tests/test_gateway_ha_s2.py。CI 强制使用 PostgreSQL、Redis 和回环 AsyncSSH PTY，固定随机种子覆盖四种签发与接入组合。开发机无 Redis 时使用共享内存替身，禁止监听回环端口时使用内存回显通道。真实 Kubernetes 删除 Pod、跨节点共享存储、Redis 故障转移与目标机联调需单独验收。

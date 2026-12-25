@@ -20,7 +20,7 @@ from app.api.sessions.service_models import (
 
 
 class SessionAuthorizationMixin(SessionGatewayServiceCore):
-    async def _authorize_direct(self, *, tenant_id: str, subject_id: str, subject_group_ids: tuple[str, ...],
+    async def authorize_direct(self, *, tenant_id: str, subject_id: str, subject_group_ids: tuple[str, ...],
                                 asset_id: str, account_id: str, protocol: str) -> None:
         decision = await self.policy_client.evaluate({
             "subject": {"id": subject_id, "type": "user", "tenant_id": tenant_id},
@@ -50,7 +50,7 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
         if not jit_grant_id:
             if action != "session.connect":
                 raise PermissionError("APPROVAL_REQUIRED")
-            await self._authorize_direct(tenant_id=tenant_id, subject_id=subject_id, subject_group_ids=subject_group_ids,
+            await self.authorize_direct(tenant_id=tenant_id, subject_id=subject_id, subject_group_ids=subject_group_ids,
                                          asset_id=asset_id, account_id=account_id, protocol=protocol)
         else:
             grant = await self.jit_grant_client.get_grant(jit_grant_id, tenant_id=tenant_id)
@@ -116,7 +116,7 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
         client_ip_source: str = "direct",
     ) -> JitGrantSessionBinding | None:
         if not jit_grant_id:
-            await self._authorize_direct(tenant_id=tenant_id, subject_id=subject_id, subject_group_ids=subject_group_ids,
+            await self.authorize_direct(tenant_id=tenant_id, subject_id=subject_id, subject_group_ids=subject_group_ids,
                                          asset_id=asset_id, account_id=account_id, protocol=protocol)
             return None
 

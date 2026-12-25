@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
@@ -222,13 +222,17 @@ class ConnectorSessionRuntime:
         self._id_factory = id_factory or (lambda: f"cs_{uuid4().hex}")
         self._sessions: dict[str, ConnectorSessionRecord] = {}
 
-    async def open(self, request: ConnectorDispatchRequest) -> ConnectorSessionRecord:
+    async def open(
+        self, request: ConnectorDispatchRequest, *, mode: ConnectorSessionMode | None = None
+    ) -> ConnectorSessionRecord:
         """解析并打开一条连接器会话，登记后返回其记录。
 
         :raises SshChannelError: 参数不可解析、缺少所需 sink，或建立通道失败。
         """
 
         spec = await self._resolver.resolve(request)
+        if mode is not None:
+            spec = replace(spec, mode=mode)
         channel = await self._open_channel(spec, request)
         connector_session_id = self._id_factory()
         record = ConnectorSessionRecord(
@@ -528,6 +532,15 @@ class ConnectorRuntimeScheduler:
             "connector_session_id": record.connector_session_id,
             "connection_url": f"connector-runtime://{record.connector_session_id}{mode}",
         }
+
+    async def dispatch_ssh_transport(
+        self, request: ConnectorDispatchRequest
+    ) -> tuple[str, SshChannel]:
+        """只建立已认证的目标 SSH 连接，PTY / exec / SFTP 由原生网关按客户端请求打开。"""
+
+        record = await self._runtime.open(request, mode=ConnectorSessionMode.EXEC)
+        assert isinstance(record.channel, SshChannel)  # nosec B101
+        return record.connector_session_id, record.channel
 
     def terminal_channel(
         self, connector_session_id: str, session_id: str
