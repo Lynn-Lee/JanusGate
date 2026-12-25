@@ -6,13 +6,14 @@ import json
 import logging
 from datetime import UTC, datetime
 from typing import Any, Literal
+from typing import cast as cast_to
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import Select, String, and_, cast, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.audits.reason import audit_reason
+from app.api.audits.reason import audit_access_change, audit_reason
 from app.api.audits.typed import record_operate_after_commit
 from app.api.sessions.routes import _raise_connect_denied
 from app.api.sessions.service import ConnectorDispatchRequest
@@ -41,6 +42,7 @@ from app.schemas.asset import (
     AssetPage,
     AssetResponse,
     AssetUpdate,
+    ClipboardPolicy,
     ConnectableAccount,
     ConnectableAccounts,
     K8sPodListResponse,
@@ -48,6 +50,7 @@ from app.schemas.asset import (
     PlatformCreate,
     PlatformResponse,
     PlatformUpdate,
+    RdpTlsMode,
 )
 from app.services.asset import AssetService
 from app.services.asset_favorite import delete_favorite, list_favorite_asset_ids, put_favorite
@@ -225,7 +228,14 @@ async def create_asset(
     return _asset_response(asset)
 
 
-@router.patch("/{asset_id}", response_model=AssetResponse)
+@router.patch(
+    "/{asset_id}",
+    response_model=AssetResponse,
+    dependencies=[Depends(
+        audit_access_change({"rdp_tls_mode", "rdp_cert_fingerprint", "clipboard_policy"}),
+        scope="function",
+    )],
+)
 async def update_asset(
     asset_id: int,
     data: AssetUpdate,
@@ -235,6 +245,12 @@ async def update_asset(
     """更新资产；zone_id 为空表示直连。不得在此创建网域。"""
 
     payload = data.model_dump(exclude_unset=True)
+    if "rdp_tls_mode" in payload or "rdp_cert_fingerprint" in payload:
+        current = await AssetService.get_asset(db, asset_id)
+        if current and (payload.get("rdp_tls_mode") or current.rdp_tls_mode) == "pinned" and not (
+            payload.get("rdp_cert_fingerprint", current.rdp_cert_fingerprint)
+        ):
+            raise HTTPException(422, "RDP_CERT_FINGERPRINT_REQUIRED")
     if data.is_active is True:
         existing = await AssetService.get_asset(db, asset_id)
         if not existing or existing.tenant_id != actor_scope_from_user(user).tenant_id:
@@ -511,6 +527,9 @@ def _asset_response(
         connect_protocols=list(connect_protocols or []),
         zone_id=getattr(asset, "zone_id", None),
         is_favorite=is_favorite,
+        clipboard_policy=cast_to(ClipboardPolicy, asset.clipboard_policy or "bidirectional"),
+        rdp_tls_mode=cast_to(RdpTlsMode, asset.rdp_tls_mode or "strict"),
+        rdp_cert_fingerprint=asset.rdp_cert_fingerprint or "",
     )
 
 

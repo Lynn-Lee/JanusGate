@@ -3,14 +3,13 @@ import { GrantCountdownPill, Renewal, useRemaining } from './GrantCountdownPill'
 import { IdleTimeoutAlert } from './IdleTimeoutAlert';
 import { Link, useNavigate } from 'react-router-dom';
 import Guacamole from 'guacamole-common-js';
-import { Button, Drawer, Dropdown, Input } from 'antd';
+import { Button, Drawer, Dropdown, Input, Tooltip } from 'antd';
 import {
   CopyOutlined,
   KeyOutlined,
   PushpinOutlined,
   ExpandAltOutlined,
   PoweroffOutlined,
-  FullscreenOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
 import { useI18n } from '../../i18n';
@@ -20,7 +19,10 @@ import { useMedia } from '../../theme/Preferences';
 import { RequestId } from '../../ui';
 import type { ApiError } from '../../api/client';
 import { gatewayTunnel, fitDisplay } from './guacd';
-import { socketUrl, fullscreen, type WsTicket, type ConnectionProps } from './transport';
+import { WatermarkOverlay } from './WatermarkOverlay';
+import { CloseFallbackPanel, useCloseTab } from './CloseFallbackPanel';
+import { FullscreenButton } from './FullscreenButton';
+import { socketUrl, type WsTicket, type ConnectionProps } from './transport';
 
 const combos: Record<string, number[]> = {
   'Ctrl+Alt+Del': [0xffe3, 0xffe9, 0xffff],
@@ -33,6 +35,9 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
   const { api } = useAuth(),
     { t } = useI18n(),
     { confirm } = useConfirm();
+  const { blocked, closeTab } = useCloseTab();
+  const clipboard = s.clipboard_policy ?? 'bidirectional';
+  const noCopy = clipboard === 'paste_only', noPaste = clipboard === 'copy_only';
   const [native, setNative] = useState(false),
     [clip, setClip] = useState(false),
     [text, setText] = useState('');
@@ -98,7 +103,8 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       }
     };
     async function load() {
-      if (observe) throw new Error('GRAPHICAL_OBSERVATION_UNAVAILABLE');
+      // 图形会话没有实时扇出，旁观直接展示降级说明。
+      if (observe) return;
       let ticket: WsTicket;
       try {
         ticket = await api.post<WsTicket>('/api/v1/sessions/' + encodeURIComponent(s.id) + '/ws-ticket');
@@ -155,7 +161,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
           remote.sendMouseState((e as Guacamole.Mouse.Event).state, true);
         });
         remote.onclipboard = (stream, type) => {
-          if (!type.startsWith('text/plain')) return;
+          if (noCopy || clipboard === 'disabled' || !type.startsWith('text/plain')) return;
           const reader = new Guacamole.StringReader(stream);
           let value = '';
           reader.ontext = (chunk) => {
@@ -184,9 +190,9 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       client.current = null;
       host.replaceChildren();
     };
-  }, [s, api, observe, attempt, navigate]);
+  }, [s, api, observe, attempt, navigate, clipboard, noCopy]);
   const sendClipboard = () => {
-    if (!client.current || observe) return;
+    if (!client.current || observe || noPaste || clipboard === 'disabled') return;
     const writer = new Guacamole.StringWriter(client.current.createClipboardStream('text/plain'));
     writer.sendText(text);
     writer.sendEnd();
@@ -198,6 +204,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       [...combos[key]].reverse().forEach((k) => client.current?.sendKeyEvent(0, k));
     }
   };
+  const tip = (label: string) => label + ' · ' + t('connect.graphical.toolbarShortcut');
   const disconnect = () =>
     confirm({
       title: t('connect.chrome.disconnect'),
@@ -207,7 +214,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       onConfirm: async ({ reason }) => {
         if (!observe) await api.post('/api/v1/sessions/' + s.id + '/close', reason ? { reason } : {});
         client.current?.disconnect();
-        window.close();
+        closeTab();
       }
     });
   return (
@@ -231,40 +238,63 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         {ready && <span className="jg-rec" title={t('connect.chrome.recordingTip')}>{t('connect.chrome.recording')}</span>}
         {!observe && (
           <>
-            <button aria-label={t('connect.graphical.clipboard')} onClick={() => setClip(true)}>
-              <CopyOutlined />
-            </button>
+            <Tooltip title={clipboard === 'disabled' ? t('connect.fallback.clipboardDisabled') : tip(t('connect.graphical.clipboard'))}>
+              <button data-testid="graphical-clipboard-btn" disabled={clipboard === 'disabled'}
+                aria-label={t('connect.graphical.clipboard')} aria-pressed={clip} onClick={() => setClip(true)}>
+                <CopyOutlined />
+              </button>
+            </Tooltip>
             <Dropdown
               trigger={['click']}
               menu={{ items: Object.keys(combos).map((key) => ({ key, label: key })), onClick: ({ key }) => keys(key) }}
             >
-              <button aria-label={t('connect.graphical.keys')}>
-                <KeyOutlined />
-              </button>
+              <Tooltip title={tip(t('connect.graphical.keys'))}>
+                <button aria-label={t('connect.graphical.keys')}>
+                  <KeyOutlined />
+                </button>
+              </Tooltip>
             </Dropdown>
           </>
         )}
-        <button
-          aria-label={t(native ? 'connect.graphical.fitWindow' : 'connect.graphical.nativeScale')}
-          onClick={() => setNative(!native)}
-        >
-          <ExpandAltOutlined />
-        </button>
-        <button aria-label={t('connect.chrome.fullscreen')} onClick={fullscreen}>
-          <FullscreenOutlined />
-        </button>
-        <button aria-label={t('connect.graphical.pin')} aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
-          <PushpinOutlined />
-        </button>
-        {!observe && !error && (
-          <button aria-label={t('connect.chrome.reconnect')} disabled={!ready} onClick={reconnect}>
-            <ReloadOutlined />
+        <Tooltip title={tip(t(native ? 'connect.graphical.fitWindow' : 'connect.graphical.nativeScale'))}>
+          <button
+            aria-label={t(native ? 'connect.graphical.fitWindow' : 'connect.graphical.nativeScale')}
+            aria-pressed={native}
+            onClick={() => setNative(!native)}
+          >
+            <ExpandAltOutlined />
           </button>
+        </Tooltip>
+        <FullscreenButton hint={tip} />
+        <Tooltip title={tip(t('connect.graphical.pin'))}>
+          <button aria-label={t('connect.graphical.pin')} aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
+            <PushpinOutlined />
+          </button>
+        </Tooltip>
+        {!observe && !error && (
+          <Tooltip title={tip(t('connect.chrome.reconnect'))}>
+            <button className="jg-key-action" aria-label={t('connect.chrome.reconnect')} disabled={!ready} onClick={reconnect}>
+              <ReloadOutlined />
+            </button>
+          </Tooltip>
         )}
-        <button aria-label={t('connect.chrome.disconnect')} onClick={() => void disconnect()}>
-          <PoweroffOutlined className="jg-term-danger" />
-        </button>
+        <Tooltip title={tip(t('connect.chrome.disconnect'))}>
+          <button className="jg-key-action" aria-label={t('connect.chrome.disconnect')} onClick={() => void disconnect()}>
+            <PoweroffOutlined className="jg-term-danger" />
+          </button>
+        </Tooltip>
       </div>
+      <WatermarkOverlay sessionId={s.id} />
+      {blocked && <CloseFallbackPanel sessionId={s.id} />}
+      {observe && (
+        <div className="jg-shade jg-center">
+          <section className="jg-center-panel jg-stack-md" role="status" data-testid="graphical-observe-fallback">
+            {t('connect.fallback.rdpObserveFallback')}
+            <Link to={'/sessions/' + encodeURIComponent(s.id)}>{t('sessions.detail.title')}</Link>
+            <Link to="/workspace/assets">{t('nav.menu.assets')}</Link>
+          </section>
+        </div>
+      )}
       {(error || terminated) && (
         <div className="jg-shade jg-center">
           <section className="jg-center-panel jg-stack-md" role="alert">
@@ -273,7 +303,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
               {expired && <Renewal session={s} expired />}
               <Link to={'/sessions/' + s.id}>{t('sessions.detail.title')}</Link>
             </div>}
-            {!terminated && t(observe ? 'connect.graphical.unavailable' : terminated ? 'connect.state.terminatedByAdmin' : 'connect.chrome.unavailable')}
+            {!terminated && t('connect.chrome.unavailable')}
             {error?.requestId && <RequestId value={error.requestId} />}
             {!observe && !terminated && <Button onClick={reconnect}>{t('connect.chrome.reconnect')}</Button>}
             <Link to="/workspace/assets">{t('nav.menu.assets')}</Link>
@@ -286,11 +316,12 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         open={clip}
         onClose={() => setClip(false)}
         footer={
-          <Button type="primary" onClick={sendClipboard}>
+          <Button type="primary" disabled={noPaste} onClick={sendClipboard}>
             {t('connect.graphical.sendClipboard')}
           </Button>
         }
       >
+        {(noCopy || noPaste) && <p role="note">{t(noPaste ? 'connect.fallback.clipboardCopyOnly' : 'connect.fallback.clipboardPasteOnly')}</p>}
         <Input.TextArea rows={12} maxLength={65536} value={text} onChange={(e) => setText(e.target.value)} />
       </Drawer>
     </main>

@@ -11,6 +11,7 @@ import {
   ReloadOutlined,
   PoweroffOutlined,
   FontSizeOutlined,
+  ShareAltOutlined,
   ArrowUpOutlined,
   ArrowDownOutlined,
   CloseOutlined
@@ -29,14 +30,24 @@ import { JANUS_TERMINAL_THEME as theme } from './terminalTheme';
 import { clock, type ConnectionProps } from './transport';
 import { terminalOptions } from './terminalOptions';
 import { useTerminalSocket } from './useTerminalSocket';
+import { WatermarkOverlay } from './WatermarkOverlay';
+import { CloseFallbackPanel, useCloseTab } from './CloseFallbackPanel';
+import { FullscreenButton } from './FullscreenButton';
+import { SharePopoverModal } from './SharePopoverModal';
+import { CollaboratorsBadge } from './CollaboratorsBadge';
 
 const risky = /\brm\s+-\w*[rf]\w*\s|\b(mkfs|shutdown|reboot)\b|dd\s+if=|:\(\)\s*\{|curl.*\|\s*(?:ba)?sh/i;
 const sizeKey = 'jg.terminal.fontSize';
 
 export default function TerminalPage({ session: s, observe }: ConnectionProps) {
   const { t } = useI18n();
-  const { api } = useAuth();
+  const { api, user } = useAuth();
   const { confirm } = useConfirm();
+  const { blocked, closeTab } = useCloseTab();
+  const [sharing, setSharing] = useState(false);
+  const clipboard = s.clipboard_policy ?? 'bidirectional';
+  const canPaste = clipboard === 'bidirectional' || clipboard === 'paste_only';
+  const canCopy = clipboard === 'bidirectional' || clipboard === 'copy_only';
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -68,13 +79,19 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
     finder.onDidChangeResults((e) => setCount(e.resultIndex + 1 + ' / ' + e.resultCount));
     const guard = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData('text/plain') ?? '';
-      if (observe || /[\r\n]/.test(text) || risky.test(text)) {
+      if (observe || !canPaste || /[\r\n]/.test(text) || risky.test(text)) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!observe) setPaste(text);
+        if (!observe && canPaste) setPaste(text);
       }
     };
+    const copyGuard = (event: ClipboardEvent) => {
+      if (canCopy) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
     el.addEventListener('paste', guard, true);
+    el.addEventListener('copy', copyGuard, true);
     x.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown' || !e.shiftKey) return true;
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
@@ -93,13 +110,14 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
     return () => {
       clearInterval(tick);
       el.removeEventListener('paste', guard, true);
+      el.removeEventListener('copy', copyGuard, true);
       fit.current = null;
       search.current = null;
       term.current = null;
       fitted.dispose();
     };
-  }, [observe]);
-  const { state, mode, sim, forced, reason, expiry, deadline, sendKeepalive, rtt, attempt, seconds, retry, stop, requestId } = useTerminalSocket(
+  }, [observe, canPaste, canCopy]);
+  const { people, hostKeyMismatch, state, mode, sim, forced, reason, expiry, deadline, sendKeepalive, rtt, attempt, seconds, retry, stop, requestId } = useTerminalSocket(
     encodeURIComponent(s.id),
     observe,
     term, s.idle_timeout_seconds
@@ -161,12 +179,12 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       onConfirm: async ({ reason }) => {
         if (!observe) await api.post('/api/v1/sessions/' + s.id + '/close', reason ? { reason } : {});
         stop();
-        window.close();
+        closeTab();
       }
     });
-  const tools = (label: string, icon: React.ReactNode, onClick: () => void, disabled = false) => (
+  const tools = (label: string, icon: React.ReactNode, onClick: () => void, disabled = false, className?: string) => (
     <Tooltip title={label}>
-      <button aria-label={label} onClick={onClick} disabled={disabled}>
+      <button className={className} aria-label={label} onClick={onClick} disabled={disabled}>
         {icon}
       </button>
     </Tooltip>
@@ -184,7 +202,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
             : state === 'missing'
               ? t('connect.state.channelMissing')
               : state === 'unauthorized'
-                ? t('connect.state.unauthorized')
+                ? t(hostKeyMismatch ? 'connect.fallback.hostKeyMismatch' : 'connect.state.unauthorized')
                 : t('workspace.sessions.disconnected');
   return (
     <main data-theme="dark" className="jg-stage">
@@ -231,6 +249,14 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
             <button data-testid="terminal-sftp-btn" aria-label={t('connect.sftp.title')} disabled={observe || ended || state !== 'connected'}
               onClick={() => setFiles(true)}><FolderOpenOutlined /></button>
           </Tooltip>}
+          {!observe && s.subject_id === String(user?.id) && (
+            <button data-testid="terminal-share-btn" aria-label={t('connect.share.createTitle')}
+              title={t('connect.share.createTitle')} disabled={ended || state !== 'connected'} onClick={() => setSharing(true)}>
+              <ShareAltOutlined />
+            </button>
+          )}
+          <CollaboratorsBadge people={people} />
+          <FullscreenButton />
           {tools(t('connect.chrome.search'), <SearchOutlined />, () => setShow(true))}
           {tools(t('connect.chrome.clear'), <ClearOutlined />, () => term.current?.clear())}
           <Popover
@@ -256,9 +282,10 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
             t('connect.chrome.reconnect'),
             <ReloadOutlined />,
             retry,
-            ['connecting', 'connected', 'terminated'].includes(state)
+            ['connecting', 'connected', 'terminated'].includes(state),
+            'jg-key-action'
           )}
-          {tools(t('connect.chrome.disconnect'), <PoweroffOutlined className="jg-term-danger" />, () => void disconnect())}
+          {tools(t('connect.chrome.disconnect'), <PoweroffOutlined className="jg-term-danger" />, () => void disconnect(), false, 'jg-key-action')}
         </div>
       </header>
       <span role="status" aria-live="polite" className="jg-visually-hidden">
@@ -284,10 +311,14 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
           {expired ? t('connect.countdown.grantExpired') : reason === 'IDLE_TIMEOUT' ? t('connect.idle.idleDisconnected') : status}
           {expired && <Renewal session={s} expired />} {requestId && <RequestId value={requestId} />}{' '}
           <Link to={'/sessions/' + encodeURIComponent(s.id)}>{t('sessions.detail.title')}</Link>{' '}
-          <button onClick={() => window.close()}>{t('connect.chrome.closeTab')}</button>
+          <button onClick={closeTab}>{t('connect.chrome.closeTab')}</button>
         </div>
       )}
       <div className="jg-terminal" ref={host} onClick={() => term.current?.focus()} />
+      <WatermarkOverlay sessionId={s.id} />
+      {blocked && <CloseFallbackPanel sessionId={s.id} />}
+      <SharePopoverModal sessionId={s.id} open={sharing} onClose={() => { setSharing(false); focus(); }}
+        interactive={terminalMode === 'raw_pty'} />
       {show && (
         <section
           className="jg-term-search"

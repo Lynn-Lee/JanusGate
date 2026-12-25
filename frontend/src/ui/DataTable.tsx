@@ -1,13 +1,22 @@
 import { ColumnHeightOutlined, MoreOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Dropdown, Input, Table, Tooltip } from 'antd';
 import { useI18n } from '../i18n';
-import { usePreferences } from '../theme/Preferences';
+import { useMedia, usePreferences } from '../theme/Preferences';
+import { BREAKPOINTS } from '../theme/tokens';
 import { DataState } from './DataState';
-import type { TableProps } from 'antd';
+import type { TableColumnType, TableColumnsType, TableProps } from 'antd';
 import type { ReactNode } from 'react';
 
+export type JanusColumnType<T> = TableColumnType<T> & {
+  /** <1280px 隐藏 optional，<1024px 再隐藏 secondary（默认）。整表无 essential 时不裁剪。 */
+  priority?: 'essential' | 'secondary' | 'optional';
+};
+
 export interface DataTableProps<T extends object>
-  extends Omit<TableProps<T>, 'title' | 'loading'> {
+  extends Omit<TableProps<T>, 'title' | 'loading' | 'columns'> {
+  columns?: JanusColumnType<T>[];
+  /** <=767px 的卡片内容；缺省按列生成「标题: 值」卡片 */
+  mobileCardRender?: (record: T, index: number) => ReactNode;
   loading?: boolean;
   error?: string | null;
   errorRequestId?: string;
@@ -61,13 +70,41 @@ export function RowActions({ actions, visible = 2 }: { actions: {
   );
 }
 
+function fallbackCard<T extends object>(columns: JanusColumnType<T>[], record: T, index: number) {
+  return columns.map((column, i) => {
+    const path = column.dataIndex as string | number | (string | number)[] | undefined;
+    const value = path === undefined ? undefined : ([] as (string | number)[]).concat(path)
+      .reduce<unknown>((item, key) => (item as Record<string, unknown> | undefined)?.[key], record);
+    const content = column.render ? column.render(value, record, index) : value;
+    return <div className="jg-mobile-card-field" key={column.key ?? i}>
+      {typeof column.title !== 'function' && <span>{column.title}</span>}
+      <div>{content as ReactNode}</div>
+    </div>;
+  });
+}
+
 export function DataTable<T extends object>({
+  columns, mobileCardRender,
   loading, error, errorRequestId, onRefresh, onRetry, search, filters, toolbarExtra, empty,
   showDensityToggle = true, pagination, scroll, locale, ...props
 }: DataTableProps<T>) {
   const { t } = useI18n();
   const refresh = onRefresh ?? onRetry;
   const noRows = !props.dataSource?.length;
+  const mobile = useMedia(`(max-width: ${BREAKPOINTS.mobile}px)`);
+  const tablet = useMedia(`(max-width: ${BREAKPOINTS.tablet}px)`);
+  const narrow = useMedia(`(max-width: ${BREAKPOINTS.desktop}px)`);
+  const shown = columns?.filter(column => !column.hidden);
+  const prioritized = shown?.some(column => column.priority === 'essential');
+  const visible = !prioritized || !narrow ? shown : shown?.filter(({ priority = 'secondary' }) =>
+    priority === 'essential' || (priority === 'secondary' && !tablet));
+  // 卡片模式仍复用 Table（单列、无表头），分页/选择/展开/空态行为与桌面一致
+  const cards: TableColumnsType<T> | undefined = mobile && shown ? [{
+    key: 'card',
+    render: (_, record, index) => <div className="jg-mobile-card" data-testid="datatable-mobile-card">
+      {mobileCardRender ? mobileCardRender(record, index) : fallbackCard(shown, record, index)}
+    </div>
+  }] : undefined;
   return (
     <div className="jg-table">
       {(search || filters || refresh || showDensityToggle || toolbarExtra) && (
@@ -85,10 +122,15 @@ export function DataTable<T extends object>({
       )}
       {error ? <DataState variant="error" message={error} requestId={errorRequestId} onRetry={onRetry ?? onRefresh} />
         : loading && noRows ? <DataState variant="loading" layout="table" />
-        : <Table<T> sticky={{ offsetHeader: 56 }} {...props} loading={loading} scroll={{ x: 'max-content', ...scroll }}
+        : <Table<T> {...props} loading={loading}
+            columns={cards ?? visible}
+            {...(cards ? {
+              className: [props.className, 'jg-card-list'].filter(Boolean).join(' '), showHeader: false,
+              tableLayout: 'fixed' as const, sticky: false, scroll: undefined, 'data-testid': 'mobile-card-list'
+            } : { sticky: props.sticky ?? { offsetHeader: 56 }, scroll: { x: 'max-content', ...scroll } })}
             locale={{ emptyText: <DataState variant="empty" title={t('common.state.empty')} {...empty} />, ...locale }}
             pagination={pagination === false ? false : {
-              defaultPageSize: 20, pageSizeOptions: [20, 50, 100], showSizeChanger: true,
+              defaultPageSize: 20, pageSizeOptions: [20, 50, 100], showSizeChanger: true, simple: mobile,
               showTotal: total => t('common.pagination.total', { total }), ...pagination
             }} />}
     </div>

@@ -16300,6 +16300,26 @@
             }
           },
           {
+            "name": "reason",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 6000
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Percent-encoded UTF-8 reason required when PATCH includes any of: clipboard_policy, rdp_cert_fingerprint, rdp_tls_mode",
+              "title": "Reason"
+            },
+            "description": "Percent-encoded UTF-8 reason required when PATCH includes any of: clipboard_policy, rdp_cert_fingerprint, rdp_tls_mode"
+          },
+          {
             "name": "X-API-Key",
             "in": "header",
             "required": false,
@@ -17737,6 +17757,515 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConnectableAccounts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{asset_id}/fingerprint": {
+      "get": {
+        "tags": [
+          "资产连接安全"
+        ],
+        "summary": "Get Fingerprint",
+        "operationId": "get_fingerprint_api_v1_assets__asset_id__fingerprint_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Asset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostKeyState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "资产连接安全"
+        ],
+        "summary": "Pin Fingerprint",
+        "description": "只固定目标当前实际出示、且与操作者核对过的指纹一致的公钥。",
+        "operationId": "pin_fingerprint_api_v1_assets__asset_id__fingerprint_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Asset Id"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 6000,
+              "description": "Percent-encoded UTF-8 operator reason",
+              "title": "Reason"
+            },
+            "description": "Percent-encoded UTF-8 operator reason"
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostKeyPin"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostKeyState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "资产连接安全"
+        ],
+        "summary": "Reset Fingerprint",
+        "operationId": "reset_fingerprint_api_v1_assets__asset_id__fingerprint_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Asset Id"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 6000,
+              "description": "Percent-encoded UTF-8 operator reason",
+              "title": "Reason"
+            },
+            "description": "Percent-encoded UTF-8 operator reason"
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostKeyState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{asset_id}/probe-fingerprint": {
+      "post": {
+        "tags": [
+          "资产连接安全"
+        ],
+        "summary": "Probe Fingerprint",
+        "operationId": "probe_fingerprint_api_v1_assets__asset_id__probe_fingerprint_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Asset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostKeyState"
                 }
               }
             }
@@ -32935,6 +33464,125 @@
         }
       }
     },
+    "/api/v1/session-sharing/sessions/{session_id}/capability": {
+      "get": {
+        "tags": [
+          "会话共享"
+        ],
+        "summary": "Session Share Capability",
+        "operationId": "session_share_capability_api_v1_session_sharing_sessions__session_id__capability_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionShareCapability"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或业务状态不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证或认证失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/session-sharing/shares/{share_id}/revoke": {
       "post": {
         "tags": [
@@ -43457,6 +44105,18 @@
             "title": "Protocol",
             "default": "ssh"
           },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
           "organization_id": {
             "anyOf": [
               {
@@ -43700,6 +44360,17 @@
           "protocol": {
             "type": "string",
             "title": "Protocol"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
           },
           "secret_id": {
             "type": "string",
@@ -44139,6 +44810,18 @@
               }
             ],
             "title": "Username"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
           }
         },
         "type": "object",
@@ -44318,6 +45001,32 @@
             "type": "boolean",
             "title": "Has Server Ca",
             "default": false
+          },
+          "clipboard_policy": {
+            "type": "string",
+            "enum": [
+              "bidirectional",
+              "copy_only",
+              "paste_only",
+              "disabled"
+            ],
+            "title": "Clipboard Policy",
+            "default": "bidirectional"
+          },
+          "rdp_tls_mode": {
+            "type": "string",
+            "enum": [
+              "strict",
+              "pinned",
+              "insecure"
+            ],
+            "title": "Rdp Tls Mode",
+            "default": "strict"
+          },
+          "rdp_cert_fingerprint": {
+            "type": "string",
+            "title": "Rdp Cert Fingerprint",
+            "default": ""
           },
           "connect_protocols": {
             "items": {
@@ -45233,6 +45942,32 @@
             "title": "Has Server Ca",
             "default": false
           },
+          "clipboard_policy": {
+            "type": "string",
+            "enum": [
+              "bidirectional",
+              "copy_only",
+              "paste_only",
+              "disabled"
+            ],
+            "title": "Clipboard Policy",
+            "default": "bidirectional"
+          },
+          "rdp_tls_mode": {
+            "type": "string",
+            "enum": [
+              "strict",
+              "pinned",
+              "insecure"
+            ],
+            "title": "Rdp Tls Mode",
+            "default": "strict"
+          },
+          "rdp_cert_fingerprint": {
+            "type": "string",
+            "title": "Rdp Cert Fingerprint",
+            "default": ""
+          },
           "connect_protocols": {
             "items": {
               "type": "string"
@@ -45331,6 +46066,51 @@
       },
       "AssetUpdate": {
         "properties": {
+          "clipboard_policy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "bidirectional",
+                  "copy_only",
+                  "paste_only",
+                  "disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clipboard Policy"
+          },
+          "rdp_tls_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "strict",
+                  "pinned",
+                  "insecure"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rdp Tls Mode"
+          },
+          "rdp_cert_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^$|^SHA256:([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rdp Cert Fingerprint"
+          },
           "name": {
             "anyOf": [
               {
@@ -48196,6 +48976,11 @@
             "type": "string",
             "title": "K8S Stream Mode",
             "default": ""
+          },
+          "clipboard_policy": {
+            "type": "string",
+            "title": "Clipboard Policy",
+            "default": "bidirectional"
           }
         },
         "type": "object",
@@ -49124,6 +49909,60 @@
           "asset_id"
         ],
         "title": "HangAsset"
+      },
+      "HostKeyPin": {
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^SHA256:[A-Za-z0-9+/]{20,64}=?$",
+            "title": "Fingerprint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fingerprint"
+        ],
+        "title": "HostKeyPin"
+      },
+      "HostKeyState": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pinned",
+              "unpinned",
+              "changed"
+            ],
+            "title": "Status"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "presented_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presented Fingerprint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "HostKeyState"
       },
       "InAppMessageListResponse": {
         "properties": {
@@ -55026,6 +55865,25 @@
           "ws_ticket": {
             "type": "string",
             "title": "Ws Ticket"
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "readonly",
+              "interactive"
+            ],
+            "title": "Permission",
+            "default": "readonly"
+          },
+          "owner_username": {
+            "type": "string",
+            "title": "Owner Username",
+            "default": ""
+          },
+          "protocol": {
+            "type": "string",
+            "title": "Protocol",
+            "default": ""
           }
         },
         "type": "object",
@@ -55382,6 +56240,41 @@
         ],
         "title": "SessionResponse"
       },
+      "SessionShareCapability": {
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "title": "Protocol"
+          },
+          "live_observation": {
+            "type": "boolean",
+            "title": "Live Observation"
+          },
+          "interactive": {
+            "type": "boolean",
+            "title": "Interactive"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback"
+          }
+        },
+        "type": "object",
+        "required": [
+          "protocol",
+          "live_observation",
+          "interactive"
+        ],
+        "title": "SessionShareCapability",
+        "description": "图形会话不支持实时扇出时返回降级原因，供界面展示说明。"
+      },
       "SessionShareCreate": {
         "properties": {
           "participant_user_id": {
@@ -55395,6 +56288,15 @@
             "minimum": 60.0,
             "title": "Expires In Seconds",
             "default": 300
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "readonly",
+              "interactive"
+            ],
+            "title": "Permission",
+            "default": "readonly"
           }
         },
         "type": "object",
@@ -55478,6 +56380,20 @@
               }
             ],
             "title": "Share Token"
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "readonly",
+              "interactive"
+            ],
+            "title": "Permission",
+            "default": "readonly"
+          },
+          "participant_username": {
+            "type": "string",
+            "title": "Participant Username",
+            "default": ""
           }
         },
         "type": "object",
@@ -57496,6 +58412,11 @@
             "type": "string",
             "title": "Auth Type",
             "default": "local"
+          },
+          "watermark_enabled": {
+            "type": "boolean",
+            "title": "Watermark Enabled",
+            "default": true
           },
           "active_organization_id": {
             "anyOf": [

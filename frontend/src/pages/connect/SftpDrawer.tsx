@@ -123,7 +123,7 @@ export function SftpDrawer({ open, connected, sessionId, onClose }: Props) {
     <Drawer open={open} onClose={onClose} width={mobile ? '100%' : 560} title={t('connect.sftp.title')} getContainer={false}>
       <section data-testid="sftp-drawer" data-theme="dark" className="jg-stack-md">
         {offline && <Alert type="warning" message={t('connect.sftp.disconnected')} />}
-        {data?.readonly && <Alert type="info" message={t('connect.sftp.readonly')} />}
+        {data?.readonly && <Alert type="info" showIcon message={t('connect.sftp.readonly')} />}
         <div className="jg-sftp-toolbar">
           <Button icon={<ArrowUpOutlined />} aria-label={t('connect.sftp.parent')} disabled={offline || !parts.length}
             onClick={() => go('/' + parts.slice(0,-1).join('/'))} />
@@ -135,7 +135,7 @@ export function SftpDrawer({ open, connected, sessionId, onClose }: Props) {
         <Input key={path} aria-label={t('connect.sftp.path')} defaultValue={path} disabled={offline}
           onPressEnter={e => go('/' + e.currentTarget.value.trim().split('/').filter(v => v && v !== '.').join('/'))} />
         <div className="jg-sftp-toolbar">
-          <Input.Search value={q} allowClear aria-label={t('common.actions.search')} onChange={e => search(e.target.value)} />
+          <Input.Search value={q} allowClear aria-label={t('common.actions.search')} placeholder={t('common.actions.search')} onChange={e => search(e.target.value)} />
           <Select aria-label={t('connect.sftp.name')} value={sort} onChange={setSort}
             options={(['name','size','mtime'] as const).map(value => ({ value, label: t(`connect.sftp.${value}`) }))} />
           <input type="file" multiple hidden disabled={readonly} data-testid="sftp-upload-input" ref={input}

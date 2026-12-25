@@ -9,9 +9,12 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
+from app.api.audits.service import audit_service
 from app.api.sessions.service import ConnectorDispatchRequest
 from app.connectors.host_key_trust import (
     SSH_CONNECT_PROTOCOLS,
+    HostKeyClassification,
     HostKeyScanner,
     HostKeyTrustStore,
     classify_presented_key,
@@ -39,12 +42,17 @@ from app.connectors.session_runtime import ConnectorSessionMode, SessionConnecti
 from app.connectors.sqlserver_proxy import SqlServerCredential, SqlServerTarget
 from app.connectors.ssh_channel import SshChannelError, SshCredential, SshTarget
 from app.connectors.ssh_hostkey import HostKeyScan
-from app.graphical.security import apply_graphical_connect_parameters
+from app.graphical.security import (
+    apply_graphical_connect_parameters,
+    clipboard_parameters,
+    rdp_tls_parameters,
+)
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.host_key import HostKeyPresentation
 from app.models.zone import Zone, ZoneGateway
 from app.protocols.catalog import PROTOCOL_CATALOG
+from app.services.windows_account import WindowsAccountError, split_windows_account
 
 K8S_CONNECT_PROTOCOLS = frozenset({"k8s", "kubernetes"})
 DB_CONNECT_PROTOCOLS = frozenset({"postgresql", "mysql", "mariadb", "sqlserver", "oracle"})
@@ -203,15 +211,24 @@ class AssetVaultSessionConnectionResolver:
                 "CONNECTOR_TARGET_UNRESOLVED",
                 f"no connection spec for asset={request.asset_id} account={request.account_id}",
             )
-        return apply_graphical_connect_parameters(
-            protocol,
-            {
-                "hostname": asset.address,
-                "port": str(asset.port),
-                "username": account.username,
-                "password": password,
-            },
-        )
+        parameters = {
+            "hostname": asset.address,
+            "port": str(asset.port),
+            "username": account.username,
+            "password": password,
+            **clipboard_parameters(asset.clipboard_policy),
+        }
+        if protocol == "rdp":
+            try:
+                parameters["username"], domain = split_windows_account(
+                    account.username, account.domain
+                )
+            except WindowsAccountError as exc:
+                raise SshChannelError("CONNECTOR_TARGET_UNRESOLVED", exc.code) from exc
+            if domain:
+                parameters["domain"] = domain
+            parameters.update(rdp_tls_parameters(asset.rdp_tls_mode, asset.rdp_cert_fingerprint))
+        return apply_graphical_connect_parameters(protocol, parameters)
 
     async def list_k8s_pods(self, request: ConnectorDispatchRequest) -> tuple[str, list[K8sPodInfo]]:
         """列出资产单一 namespace 内可 exec 的 Pod；越权/缺 HTTPS+CA/缺 ns 在打开弹层前失败。"""
@@ -376,6 +393,9 @@ class AssetVaultSessionConnectionResolver:
             classification = classify_presented_key(
                 approved_public_key=approved_key, presented=presented
             )
+            if classification.state is HostKeyPresentation.CHANGED:
+                await self._record_mismatch(request, asset, classification)
+                raise PermissionError("HOST_KEY_CHANGED")
             if classification.state is not HostKeyPresentation.APPROVED:
                 raise PermissionError("HOST_KEY_UNAPPROVED")
 
@@ -392,6 +412,46 @@ class AssetVaultSessionConnectionResolver:
             jump_target=jump_target,
             jump_credential=jump_credential,
         )
+
+    async def _record_mismatch(
+        self,
+        request: ConnectorDispatchRequest,
+        asset: Asset,
+        classification: HostKeyClassification,
+    ) -> None:
+        """指纹与固定值不符（疑似中间人）：记为待处置并写高危审计，连接保持拒绝。"""
+
+        async with self._session_factory() as session:
+            row = await self._host_keys.get(
+                tenant_id=request.tenant_id, asset_id=str(asset.id), db=session
+            )
+            previous = row.approved_fingerprint if row else ""
+            await self._host_keys.record_pending(
+                tenant_id=request.tenant_id,
+                asset_id=str(asset.id),
+                host=asset.address,
+                port=asset.port,
+                classification=classification,
+                db=session,
+            )
+            await audit_service.stage_event(
+                session,
+                AuditEventCreate(
+                    event_type="asset.host_key.mismatch",
+                    category=AuditCategory.policy,
+                    action="reject",
+                    resource_type="asset",
+                    resource_id=str(asset.id),
+                    session_id=request.session_id,
+                    severity=AuditSeverity.high,
+                    metadata={
+                        "previous_fingerprint": previous,
+                        "presented_fingerprint": classification.fingerprint,
+                    },
+                ),
+                {"id": request.subject_id, "tenant_id": request.tenant_id},
+            )
+            await session.commit()
 
     async def _resolve_zone_jump(
         self,

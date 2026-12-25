@@ -64,7 +64,7 @@
 .jg-w2b-warning {
   color: var(--jg-warning-fg);
 }
-@media (max-width: 1100px) {
+@media (max-width: 1023px) {
   .jg-w2b-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -172,7 +172,4 @@ html[data-theme] .ant-dropdown .ant-dropdown-menu li.ant-dropdown-menu-item.ant-
 .jg-workflow-actions { display: flex; flex-wrap: wrap; }
 .jg-workflow-actions .ant-btn { padding-inline: 4px; color: var(--jg-brand-text); }
 .jg-workflow-actions .ant-btn-dangerous { color: var(--jg-danger-fg); }
-@media (max-width: 767px) {
-  .jg-workflow-actions .ant-btn { min-width: 44px; min-height: 44px; }
-}
 

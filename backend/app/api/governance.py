@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.reason import audit_reason
+from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.governance_schemas import (
     LabelBinding,
@@ -377,6 +378,22 @@ async def put_settings(
         raise HTTPException(
             status_code=400, detail=logged_client_error(logger, "governance value rejected", exc)
         ) from exc
+    changed = sorted(updates)
+    if changed:
+        await audit_service.create_event(
+            AuditEventCreate(
+                event_type="governance.setting.updated",
+                category=AuditCategory.operate,
+                action="update",
+                resource_type="governance_setting",
+                resource_id=",".join(changed)[:120],
+                severity=AuditSeverity.high
+                if "terminal_watermark_enabled" in changed
+                else AuditSeverity.medium,
+                metadata={"changes": {key: values[key] for key in changed}},
+            ),
+            user,
+        )
     return SettingListResponse(items=[SettingItem(**item) for item in setting_items(values)])
 
 

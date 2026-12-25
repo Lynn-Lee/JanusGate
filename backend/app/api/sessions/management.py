@@ -62,6 +62,7 @@ class Detail(Summary):
     pod: str = ""
     container: str = ""
     k8s_stream_mode: str = ""
+    clipboard_policy: str = "bidirectional"
 
 
 class Page(BaseModel):
@@ -119,7 +120,7 @@ async def session_detail(
     )
     asset = (
         await db.execute(
-            select(Asset.name, Asset.address).where(
+            select(Asset.name, Asset.address, Asset.clipboard_policy).where(
                 Asset.tenant_id == s.tenant_id, cast(Asset.id, String) == s.asset_id
             )
         )
@@ -165,6 +166,7 @@ async def session_detail(
         pod=ctx.get("pod", ""),
         container=ctx.get("container", ""),
         k8s_stream_mode=ctx.get("k8s_stream_mode", ""),
+        clipboard_policy=asset[2] if asset else "bidirectional",
     )
 
 

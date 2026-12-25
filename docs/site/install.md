@@ -470,7 +470,11 @@ Helm：密钥材料只进 Secret（`secret.fieldEncryptionKeys` / `secret.fieldE
 解密失败一律 fail-closed：抛 `FieldDecryptionError`（消息只有稳定码），不再把密文当
 明文返回。各调用点的对外口径见[管理员手册](admin.md)「字段加密密钥与 fail-closed（C-4）」。
 
-## Wave 4 升级（Batch 2B 共 56 versions，唯一 head `w4d1a2b3c4d5`）
+## Wave 5 Batch 3 升级（共 57 versions，唯一 head `w5a1a2b3c4d5`）
+
+迁移 `w5a1a2b3c4d5` 为会话分享增加权限、账号增加 Windows 域、资产增加 RDP 证书模式与剪贴板策略；均带默认值，可直接 `alembic upgrade head`。回退执行 `alembic downgrade w4d1a2b3c4d5`，会丢弃这些字段。
+
+## Wave 4 升级（Batch 2B）
 
 维护窗口内先备份数据库，停止旧后端写入，再执行 `alembic upgrade head`。迁移 `w4a1a2b3c4d5` 增加租户 IdP Entity ID。使用 SAML 的管理员须先保留本地登录入口，升级后按[管理员手册](admin.md)补填实体 ID。迁移 `w4b1a2b3c4d5` 保留存量授权的次数和限制，新签发的会话授权默认可重连。回退前先关闭在途连接并导出策略和 IdP 配置，降级会移除新增配置列。
 

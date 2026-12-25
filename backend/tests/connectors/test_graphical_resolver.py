@@ -106,6 +106,8 @@ async def test_resolver_builds_rdp_parameters_from_asset_account_and_vault(sessi
         "port": "3389",
         "username": "Administrator",
         "password": "rdp-secret",
+        "disable-copy": "false",
+        "disable-paste": "false",
         "security": "nla",
         "ignore-cert": "false",
         "disable-auth": "false",

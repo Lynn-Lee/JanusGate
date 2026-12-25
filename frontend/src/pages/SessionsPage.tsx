@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 import { Button, Select, Switch, Tabs } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n';
-import { useMedia } from '../theme/Preferences';
 import { PageHeader, EntityRef, DataTable, RowActions, StatusBadge, TimeText } from '../ui';
 import { tableState, useAccess, useResource } from './queries';
 import { active, clock, launch, webProtocols } from './connect/transport';
@@ -18,7 +17,6 @@ export function SessionsPage() {
     navigate = useNavigate(),
     { can, menu } = useAccess();
   const monitor = useLocation().pathname === '/console/sessions';
-  const mobile = useMedia('(max-width: 767px)');
   const [auto, setAuto] = useState(false);
   const { params: filters, q, update, filter, pagination, page } = useUrlFilters({
     tab: monitor ? ['online', 'history'] : [], status: ['active', 'connecting', 'closed', 'failed', 'expired']
@@ -71,7 +69,7 @@ export function SessionsPage() {
             .toLowerCase()
             .includes(q.toLowerCase()))
     );
-  function actions(s: SessionRecord) {
+  function actions(s: SessionRecord, omit: string[] = []) {
     const detail = '/sessions/' + encodeURIComponent(s.id) + '?space=' + (monitor ? 'console' : 'workspace');
     const rid = playback.data?.items[s.id] || s.recording_ids?.[0] || s.graphical_recording_id;
     const list = [{ label: t('common.actions.details'), onClick: () => navigate(detail) }];
@@ -92,7 +90,31 @@ export function SessionsPage() {
       });
     if (menu('audits'))
       list.push({ label: t('workspace.sessions.audit'), onClick: () => navigate('/console/audits?session_id=' + s.id) });
-    return <RowActions actions={list} />;
+    return <RowActions actions={list.filter(item => !omit.includes(item.label))} />;
+  }
+  const duration = (s: SessionRecord) =>
+    clock((s.closed_at ? Date.parse(s.closed_at) : Date.now()) - Date.parse(s.created_at), true);
+  function sessionCard(s: SessionRecord) {
+    const live = active(s);
+    return <>
+      <div className="jg-row">
+        <EntityRef kind="session" id={s.id} to={'/sessions/' + s.id + '?space=' + (monitor ? 'console' : 'workspace')} />
+        <StatusBadge domain="session" status={s.status} pulse={s.status === 'active'} />
+      </div>
+      <div className="jg-row">
+        {monitor && <span>{s.subject_username || s.subject_id} ·</span>}
+        <EntityRef kind="asset" id={s.asset_id} name={s.asset_name} copyable={false} />
+        <span>· {s.protocol.toUpperCase()} · <span className="jg-mono">{duration(s)}</span></span>
+      </div>
+      <div className="jg-mobile-card-actions">
+        {live && monitor && canStop && <Button danger data-testid={'mobile-session-terminate-' + s.id}
+          onClick={stop(s, true).onClick}>{stop(s, true).label}</Button>}
+        {live && !monitor && webProtocols.includes(s.protocol) &&
+          <Button type="primary" onClick={() => launch(s)}>{t('sessions.actions.openTerminal')}</Button>}
+        {actions(s, live && monitor && canStop ? [stop(s, true).label]
+          : live && !monitor && webProtocols.includes(s.protocol) ? [t('sessions.actions.openTerminal')] : [])}
+      </div>
+    </>;
   }
   return (
     <div className="jg-page jg-w2b jg-sessions">
@@ -126,7 +148,8 @@ export function SessionsPage() {
         {...tableState(source)}
         dataSource={filtered}
         rowKey="id"
-        scroll={{ x: mobile ? 'max-content' : monitor ? 1280 : 1152 }}
+        tableLayout="fixed" scroll={{ x: '100%' }}
+        mobileCardRender={sessionCard}
         search={{
           value: q,
           onChange: (v) => {
@@ -174,6 +197,7 @@ export function SessionsPage() {
         columns={[
           {
             title: t('console.audit.session'),
+            priority: 'essential',
             width: 134,
             render: (_, s) => (
               <EntityRef
@@ -185,12 +209,13 @@ export function SessionsPage() {
           },
           {
             title: t('common.table.user'),
-            hidden: !monitor || mobile,
+            hidden: !monitor,
             width: 130,
             render: (_, s) => <EntityRef kind="user" id={s.subject_id} name={s.subject_username} />
           },
           {
             title: t('common.table.asset'),
+            priority: 'essential',
             width: 210,
             render: (_, s) => (
               <>
@@ -199,37 +224,37 @@ export function SessionsPage() {
               </>
             )
           },
-          { title: t('common.table.account'), hidden: mobile, ellipsis: true, width: 90, dataIndex: 'account_id' },
+          { title: t('common.table.account'), priority: 'optional', ellipsis: true, width: 90, dataIndex: 'account_id' },
           { title: t('common.table.protocol'), width: 105, render: (_, s) => s.protocol.toUpperCase() },
           {
             title: t('common.table.status'),
+            priority: 'essential',
             width: 95,
             render: (_, s) => <StatusBadge domain="session" status={s.status} pulse={s.status === 'active'} />
           },
-          { title: t('console.audit.ip'), hidden: !monitor || mobile, width: 135, dataIndex: 'client_ip' },
+          { title: t('console.audit.ip'), hidden: !monitor, priority: 'optional', width: 135, dataIndex: 'client_ip' },
           {
             title: t('common.table.startedAt'),
-            hidden: mobile,
             width: 156,
             render: (_, s) => (
               <>
                 <TimeText value={s.created_at} />
-                <div className="jg-mono">
-                  {clock((s.closed_at ? Date.parse(s.closed_at) : Date.now()) - Date.parse(s.created_at), true)}
-                </div>
+                <div className="jg-mono">{duration(s)}</div>
               </>
             )
           },
           {
             title: t('workspace.sessions.closedAt'),
-            hidden: monitor || mobile,
+            hidden: monitor,
+            priority: 'optional',
             width: 156,
             render: (_, s) => <TimeText value={s.closed_at} />
           },
           {
             title: t('common.table.action'),
             className: 'jg-session-actions',
-            fixed: mobile ? false : 'right',
+            fixed: 'right',
+            priority: 'essential',
             width: monitor ? 225 : 206,
             render: (_, s) => actions(s)
           }

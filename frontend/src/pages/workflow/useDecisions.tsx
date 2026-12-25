@@ -52,7 +52,11 @@ export function useDecisions(refresh: () => void) {
       ),
       impacts: [
         request.id,
-        [request.requester_username || request.requester_id, request.asset_id, request.account_id].join(' · '),
+        [
+          request.requester_username || request.requester_id,
+          request.asset_name || request.asset_id,
+          request.target_account_name || request.account_id
+        ].join(' · '),
         ...((changed || first) && hostKey?.fingerprint ? [hostKey.fingerprint] : [])
       ],
       reasonMode: 'required',

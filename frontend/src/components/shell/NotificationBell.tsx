@@ -24,10 +24,10 @@ export function NotificationBell() {
   }, [open]);
 
   const panel = <section data-testid="notification-popover" role="dialog" aria-label={title} className="jg-notif-panel">
-    <div className="jg-row"><strong>{title}</strong>
-      <label><Switch size="small" checked={only} onChange={setOnly} /> {t('nav.notifications.unreadOnly')}</label>
+    <div className="jg-notif-header"><strong>{title}</strong>
+      <div className="jg-notif-actions"><label><Switch size="small" checked={only} onChange={setOnly} /> {t('nav.notifications.unreadOnly')}</label>
       <Button type="link" disabled={!count} loading={busy} data-testid="notification-read-all" onClick={() => void mark()}>
-        {t('nav.notifications.markAllRead')}</Button></div>
+        {t('nav.notifications.markAllRead')}</Button></div></div>
     {loading ? <DataState variant="loading" rows={3} /> : error ?
       <DataState variant="error" message={t('nav.notifications.loadFailed')} requestId={error.requestId} onRetry={reload} />
       : !items.length ? <DataState variant="empty" compact title={t('nav.notifications.empty')} />

@@ -49,6 +49,15 @@ class Asset(Base):
     description: Mapped[str] = mapped_column(String(500), default="")
     namespace: Mapped[str] = mapped_column(String(253), default="")
     server_ca: Mapped[str] = mapped_column(Text, default="")
+    rdp_tls_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="strict", server_default="strict"
+    )
+    rdp_cert_fingerprint: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="", server_default=""
+    )
+    clipboard_policy: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="bidirectional", server_default="bidirectional"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -14,7 +14,8 @@ from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from redis.exceptions import RedisError
-from sqlalchemy import select, update
+from sqlalchemy import String, select, update
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.requests import HTTPConnection
@@ -48,11 +49,19 @@ from app.graphical.lease import GraphicalSessionLeaseService
 from app.models.graphical import GraphicalSessionLease as Lease
 from app.models.session import SessionModel as Session
 from app.models.session_recording import SessionCommandEvent, SessionRecording
+from app.models.user import User
 from app.models.workflow import JitGrantModel
 from app.policy.schemas import TerminalMode
 from app.rbac.permissions import require_permission_or_403
 from app.services.gateway_coordination import AttachmentConflictError
 from app.services.gateway_terminal import close_owned_terminal, open_terminal
+from app.services.pty_fanout import (
+    PtyFanout,
+    announce,
+    control_channel,
+    forward,
+    output_channel,
+)
 from app.services.session_lease import LeaseToken
 from app.services.session_observation import SessionObservationBroker, session_observation_broker
 from app.services.terminal_recording import TerminalRecording, command_bytes
@@ -296,19 +305,22 @@ def observation_broker(ws: WebSocket) -> SessionObservationBroker:
     return getattr(ws.app.state, "observation_broker", session_observation_broker)
 
 
-async def observe(ws: WebSocket, sid: str) -> None:
-    sub = await observation_broker(ws).subscribe(sid)
+async def observe(ws: WebSocket, sid: str, subject_id: str, username: str) -> None:
+    broker = observation_broker(ws)
+    pid = "admin-" + uuid4().hex
+    sub = await broker.subscribe(output_channel(sid))
+    heartbeat = asyncio.create_task(announce(
+        broker, sid, {"pid": pid, "user_id": subject_id, "username": username, "role": "supervisor"}
+    ))
     try:
-        while True:
-            try:
-                event = await sub.receive(timeout=60)
-            except TimeoutError:
-                continue
-            await ws.send_json(
-                {"type": "output", "data": f"$ {event['command']}\r\n{event['output_excerpt']}\r\n"}
-            )
+        await forward(ws, sub, pid)
     finally:
-        await sub.aclose()
+        heartbeat.cancel()
+        with CancelScope(shield=True):
+            await asyncio.gather(heartbeat, return_exceptions=True)
+            with suppress(RedisError):
+                await broker.publish(control_channel(sid), {"type": "bye", "pid": pid})
+            await sub.aclose()
 
 
 class EchoAudit:
@@ -369,11 +381,19 @@ async def _stream(
     cast: TerminalRecording, audit: EchoAudit, clock: SessionClock,
 ) -> bool:
     await ws.send_json(clock.ready("raw_pty"))
+    fanout: PtyFanout = ws.state.fanout
     read = asyncio.create_task(channel.read_output())
     receive = asyncio.create_task(ws.receive())
+    remote = asyncio.create_task(fanout.inputs.get())
     try:
         while True:
-            done, _ = await asyncio.wait({read, receive}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({read, receive, remote}, return_when=asyncio.FIRST_COMPLETED)
+            if remote in done:
+                # 协同输入与发起人输入走同一串行路径，命令索引与录像保持一致。
+                clock.touch()
+                await channel.write_stdin(remote.result())
+                await audit.input(remote.result())
+                remote = asyncio.create_task(fanout.inputs.get())
             if read in done:
                 chunk = read.result()
                 if not chunk:
@@ -381,6 +401,7 @@ async def _stream(
                 await cast.output(chunk)
                 audit.output(chunk)
                 await ws.send_bytes(chunk)
+                await fanout.output(chunk)
                 read = asyncio.create_task(channel.read_output())
             if receive not in done:
                 continue
@@ -398,6 +419,7 @@ async def _stream(
                 if kind == "resize":
                     cols, rows = _size(frame)
                     await cast.frame("r", f"{cols}x{rows}")
+                    fanout.resize(cols, rows)
                     await channel.resize(cols, rows)
                 elif kind == "keepalive":
                     clock.touch()
@@ -418,7 +440,8 @@ async def _stream(
     finally:
         read.cancel()
         receive.cancel()
-        await asyncio.gather(read, receive, return_exceptions=True)
+        remote.cancel()
+        await asyncio.gather(read, receive, remote, return_exceptions=True)
 
 
 async def _raw(
@@ -645,6 +668,8 @@ async def exchange(
                             raise ValueError
                         line += char
                         output += char
+                if not observer and output:
+                    await ws.state.fanout.output(output.encode())
                 if msg.get("bytes") is not None:
                     await ws.send_bytes(output.encode())
                 else:
@@ -707,8 +732,15 @@ async def terminal(
                     ws.app.state.gateway.attach(session_id, factory)
                 )
                 tasks.add(renewal)
+                ws.state.fanout = PtyFanout(observation_broker(ws), session_id)
+                tasks.add(asyncio.create_task(ws.state.fanout.run(ws)))
             else:
-                tasks.add(asyncio.create_task(observe(ws, session_id)))
+                username = await monitor.scalar(
+                    select(User.username).where(sql_cast(User.id, String) == token.subject_id)
+                )
+                tasks.add(asyncio.create_task(
+                    observe(ws, session_id, token.subject_id, username or token.subject_id)
+                ))
             clock = await session_clock(monitor, s.tenant_id, s.jit_grant_id)
             await monitor.commit()
             tasks.add(asyncio.create_task(interact(ws, s, token, db, service, lease, clock)))
@@ -730,8 +762,9 @@ async def terminal(
         await ws.close(1013)
     except AttachmentConflictError:
         await ws.close(4409)
-    except PermissionError:
-        await ws.close(4403)
+    except PermissionError as exc:
+        mismatch = str(exc) == "HOST_KEY_CHANGED"
+        await ws.close(4403, reason="SSH_HOST_KEY_MISMATCH" if mismatch else None)
     except WebSocketDisconnect:
         return
     except ValueError:

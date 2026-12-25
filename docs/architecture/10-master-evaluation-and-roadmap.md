@@ -42,6 +42,8 @@
 
 ## 2. 阶段状态
 
+Wave 5 Batch 3 对齐 `dev` `ecac3aaa6`，主题、响应式、协作、水印与 Windows 安全项已在工作区实现，未提交。现场验收仍待完成，功能域保持部分实现。
+
 Wave 5 Batch 1 对齐 `origin/dev` `866a1d2ae`，网关 P2、审计理由、资产分页、票据和 KMS 加固、多租户登录已在工作区实现，未提交。现场环境和全量门禁仍待确认，功能域保持部分实现。
 
 Wave 4 Batch 2B 对齐 `origin/dev` `2c678d621`，在 Batch 2A 的双终端模式和录像基础上落地 D3=C 独立连接网关。双控制面、双网关、本机 Redis 7 和 PostgreSQL 16 下，使用 AsyncSSH PTY 回显服务的 ASGI 随机路由测试成功 100/100。新变更未提交、未合入、未部署。首轮 PoC 范围仍按 D5=B。
@@ -293,6 +295,26 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 
 本地回归记录（非 CI 结论）：SQLite 并发追加审计 ID 修复后连续 100 次完整保留。前端 Vitest 392 项、Chromium 86 项通过，预览端口 8417。后端覆盖率运行达到 81.23%，管理端分组达标。沙箱禁止本地端口绑定，122 项网络测试无法完成，完整门禁仍需在允许回环监听的环境复核。
 
+### 3.16 Wave 5 Batch 3 Phase A（2026-12-24）
+
+对齐 `dev` `ecac3aaa6`。以下改动在分支 `feat/wave5-batch3-theme-collab-windows` 工作区，未提交、未合入。
+
+| 任务 | 状态 | 代码和测试 | 未验收项 |
+| --- | --- | --- | --- |
+| W5-07 主题单一来源 | 工作区已实现 | `tokens.ts` 生成 `variables.css` 与 `terminal.css` 变量，`theme:check`、护栏 W5-G10 和 `tokens.parity.test.ts` | 设计走查 |
+| W5-06 Connect 收口 | 工作区已实现 | 图形工具栏提示与按下态、加载态名称、移动端触控区、舞台字号下限 | 真实 RDP/VNC 目标上的工具栏 |
+| W5-08 响应式列表 | 工作区已实现 | `DataTable` 列优先级与移动卡片，统一三档断点，护栏 W5-G11、W5-G12 | 真机触控 |
+
+### 3.17 Wave 5 Batch 3 Phase B（2026-12-24）
+
+对齐 `dev` `ecac3aaa6`。分支 `feat/wave5-batch3-theme-collab-windows` 工作区，未提交、未合入。迁移 `w5a1a2b3c4d5`，57 versions。
+
+| 任务 | 状态 | 代码和测试 | 未验收项与偏差 |
+| --- | --- | --- | --- |
+| W5-10 终端协作 | 工作区已实现 | `services/pty_fanout.py`、`session_sharing.py`、`SharedTerminalPage.tsx`；`test_w5b3_collab_windows.py`、`wave5-batch3.spec.ts` | 观察者经 `/session-sharing/joins/{id}/ws` 接入，未改用 `terminal/ws`。跨副本扇出未在真实 Redis 验收；Redis Cluster 客户端无 pub/sub 时旁观停用 |
+| W5-13 水印、全屏、关闭兜底 | 工作区已实现 | `terminal_watermark_enabled`、`WatermarkOverlay.tsx`、`CloseFallbackPanel.tsx` | 水印为前端追溯手段 |
+| W5-15 Windows 与 SSH 安全 | 工作区已实现 | `windows_account.py`、`asset_security.py`、资产 RDP 证书模式与剪贴板策略 | 真实 Windows 域、guacd `cert-fingerprints` 与剪贴板参数未验收。无 RDP 证书探测；WinRM 无连接器；剪贴板策略在资产级，未加到平台或 ACL |
+
 ## 4. 还没做的工作
 
 Batch 2A 仍需在目标 Kubernetes、外部 Vault 与真实 S3 环境验证。OpenSSH、Keycloak 和 PostgreSQL 的本机容器结果不代替客户现场验收。
@@ -432,6 +454,8 @@ Batch 2A 仍需在目标 Kubernetes、外部 Vault 与真实 S3 环境验证。O
 ## 5. 功能等价
 
 Wave 5 Batch 1 增加操作理由留存、资产服务端搜索、单次票据、KMS 护栏和登录租户选择。真实环境与性能目标仍需验证。
+
+Wave 5 Batch 3 增加实时协作、终端水印、Windows 域账号、主机指纹管理和剪贴板策略（第 3.17 节），现场未验收。
 
 0 个功能域等价，19 个部分实现，0 个未开始。
 

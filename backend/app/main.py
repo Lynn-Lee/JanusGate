@@ -20,6 +20,7 @@ from app.api import (
     acl,
     admin_assets,
     admin_users,
+    asset_security,
     asset_tree,
     assets,
     auth,
@@ -168,6 +169,7 @@ def create_app(settings: Settings = settings) -> FastAPI:
         app.include_router(zones.router, prefix="/api/v1")
         app.include_router(automation.router, prefix="/api/v1")
         app.include_router(assets.router, prefix="/api/v1")
+        app.include_router(asset_security.router, prefix="/api/v1")
         app.include_router(protocols.router, prefix="/api/v1")
         app.include_router(asset_tree.router, prefix="/api/v1")
         app.include_router(rbac.router, prefix="/api/v1")

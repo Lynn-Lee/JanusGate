@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "check:ui-guardrails": "node scripts/check-nginx-template.mjs && node --test scripts/nginx-template.selftest.mjs && node scripts/check-ui-guardrails.mjs",
+    "theme:sync": "node scripts/sync-theme-tokens.mjs",
+    "theme:check": "node scripts/sync-theme-tokens.mjs --check",
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
     "preview": "vite preview",

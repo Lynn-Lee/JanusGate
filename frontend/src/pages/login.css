@@ -41,7 +41,7 @@
   .jg-login-brand { display: none; }
   .jg-login-controls .jg-brand { display: inline-flex; }
 }
-@media (max-width: 420px) {
+@media (max-width: 767px) {
   .jg-login-card { padding: 24px; }
   .jg-login-controls { left: 16px; right: 16px; }
 }

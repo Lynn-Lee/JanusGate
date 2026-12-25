@@ -4,6 +4,7 @@ import type { ApiError } from '../../api/client';
 import type { TerminalMode } from '../types';
 import { useAuth } from '../../auth/AuthContext';
 import { socketUrl, type WsTicket } from './transport';
+import type { Participant } from './share';
 
 type SocketState = 'connecting' | 'connected' | 'retry' | 'offline' | 'terminated' | 'missing' | 'unauthorized';
 
@@ -21,6 +22,8 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
   const [expiry, setExpiry] = useState<string | null>();
   const [deadline, setDeadline] = useState<number>();
   const [reason, setReason] = useState<string>();
+  const [people, setPeople] = useState<Participant[]>([]);
+  const [hostKeyMismatch, setHostKeyMismatch] = useState(false);
   const keepalive = useRef(() => {});
   const stop = useRef(() => {});
   useEffect(() => {
@@ -60,10 +63,12 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
       }
     });
     const subscription = term.current?.onResize(resize);
-    const lost = (code: number) => {
+    const lost = (code: number, why?: string) => {
       window.clearInterval(pingTimer);
       setRtt(undefined);
       if (disposed) return;
+      setPeople([]);
+      setHostKeyMismatch(why === 'SSH_HOST_KEY_MISMATCH');
       if ([4401, 4403, 401, 403].includes(code)) {
         setState('unauthorized');
         return;
@@ -144,6 +149,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
                 if (frame.request_id) setRequestId(frame.request_id);
               }
               if (frame.type === 'output') term.current?.write(frame.data);
+              if (frame.type === 'participants') setPeople(frame.items);
               if (frame.type === 'pong') {
                 setRtt(Math.max(0, Date.now() - frame.ts));
                 pending = false;
@@ -162,7 +168,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
             }
           };
         };
-        ws.onclose = (e) => lost(e.code);
+        ws.onclose = (e) => lost(e.code, e.reason);
       } catch (e) {
         if (!disposed) {
           setRequestId((e as ApiError).requestId);
@@ -190,6 +196,8 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
     state,
     mode,
     rtt,
+    people,
+    hostKeyMismatch,
     sim,
     forced, reason, deadline, expiry, sendKeepalive: () => keepalive.current(),
     attempt,

@@ -71,7 +71,7 @@ time.jg-tabular { white-space: nowrap; color: var(--jg-text-secondary); }
 .jg-entity > button:not(.ant-btn) { border: 0; background: none; font: inherit; padding: 0; cursor: pointer; }
 .jg-entity > a, .jg-entity > button:not(.ant-btn) { color: var(--jg-brand-text); }
 .jg-entity > a:hover { text-decoration: underline; }
-.jg-entity code { font: 11.5px var(--jg-font-mono); background: var(--jg-bg-subtle); border-radius: 4px; padding: 1px 4px; }
+.jg-entity code { font: 12px var(--jg-font-mono); background: var(--jg-bg-subtle); border-radius: 4px; padding: 1px 4px; }
 @media (hover: hover) {
   .jg-entity:not(:hover):not(:focus-within) .jg-copy { opacity: 0; }
 }
@@ -115,3 +115,32 @@ time.jg-tabular { white-space: nowrap; color: var(--jg-text-secondary); }
   .jg-table .ant-table-cell-fix-right { max-width: 46vw; }
   .jg-table .ant-table-cell-fix-right .jg-row { flex-wrap: wrap; }
 }
+/* <=767px 卡片列表：className 会被卡片模式覆盖，页面级表格样式不会渗入 */
+.jg-card-list .ant-table { background: transparent; }
+.jg-card-list .ant-table-tbody > tr.ant-table-row > td { padding: 0 0 8px; border: none; background: transparent; }
+.jg-card-list .ant-table-tbody > tr.ant-table-row { height: auto; }
+.jg-mobile-card {
+  display: grid; gap: 8px; min-width: 0; padding: 14px; overflow-wrap: anywhere;
+  background: var(--jg-bg-surface); border: 1px solid var(--jg-border-default); border-radius: var(--jg-radius-md);
+}
+.jg-row-active .jg-mobile-card, .jg-table tr.jg-row-active > td { background: var(--jg-brand-soft-bg); }
+.jg-mobile-card-field { display: grid; gap: 2px; min-width: 0; }
+.jg-mobile-card-field > span { font-size: 12px; color: var(--jg-text-secondary); }
+.jg-mobile-card .jg-entity { white-space: normal; flex-wrap: wrap; }
+.jg-mobile-card-actions .ant-btn, .jg-mobile-card-field .jg-row .ant-btn { min-width: 44px; min-height: 44px; }
+.jg-mobile-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.jg-mobile-card-actions > * { flex: 1 1 0; }
+.jg-mobile-card-actions > .jg-row { flex: 1 1 100%; }
+.jg-table .jg-mobile-card-actions > .jg-row.jg-row { flex-wrap: wrap; }
+.jg-table .jg-card-list .ant-table-tbody > tr.ant-table-row > td.ant-table-cell { white-space: normal; }
+
+.jg-fingerprint {
+  display: block;
+  padding: 8px;
+  overflow-wrap: anywhere;
+  background: var(--jg-bg-subtle);
+  border: 1px solid var(--jg-border-default);
+  border-radius: var(--jg-radius-sm);
+  color: var(--jg-text-primary);
+}
+.jg-wrap-segmented .ant-segmented-group { flex-wrap: wrap; }

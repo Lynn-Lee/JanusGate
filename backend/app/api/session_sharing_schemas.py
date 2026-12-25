@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+SharePermission = Literal["readonly", "interactive"]
 
 
 class SessionShareCreate(BaseModel):
@@ -12,6 +15,7 @@ class SessionShareCreate(BaseModel):
 
     participant_user_id: int = Field(gt=0)
     expires_in_seconds: int = Field(default=300, ge=60, le=3600)
+    permission: SharePermission = "readonly"
 
 
 class SessionShareResponse(BaseModel):
@@ -22,6 +26,8 @@ class SessionShareResponse(BaseModel):
     expires_at: datetime
     created_at: datetime
     share_token: str | None = None
+    permission: SharePermission = "readonly"
+    participant_username: str = ""
 
 
 class SessionShareListResponse(BaseModel):
@@ -45,6 +51,18 @@ class SessionJoinResponse(BaseModel):
 
 class SessionJoinIssued(SessionJoinResponse):
     ws_ticket: str
+    permission: SharePermission = "readonly"
+    owner_username: str = ""
+    protocol: str = ""
+
+
+class SessionShareCapability(BaseModel):
+    """图形会话不支持实时扇出时返回降级原因，供界面展示说明。"""
+
+    protocol: str
+    live_observation: bool
+    interactive: bool
+    fallback: str | None = None
 
 
 class SessionJoinListResponse(BaseModel):

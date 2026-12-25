@@ -7,14 +7,18 @@ gateway adapter 复用 join 记录接入。
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+import json
 import secrets
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
+from anyio import CancelScope
 from fastapi import (
     APIRouter,
     Depends,
@@ -24,6 +28,7 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
+from redis.exceptions import RedisError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,10 +39,12 @@ from app.api.session_sharing_schemas import (
     SessionJoinIssued,
     SessionJoinListResponse,
     SessionJoinResponse,
+    SessionShareCapability,
     SessionShareCreate,
     SessionShareJoinRequest,
     SessionShareListResponse,
     SessionShareResponse,
+    SharePermission,
 )
 from app.api.sessions.access import visible
 from app.core.database import get_db, get_read_db
@@ -46,6 +53,7 @@ from app.models.session import SessionModel
 from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.user import User
 from app.rbac.permissions import has_permission
+from app.services.pty_fanout import announce, control_channel, encode, forward, output_channel
 from app.services.session_observation import session_observation_broker
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
@@ -147,6 +155,14 @@ async def create_session_share(
         raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
     if session.status != "active":
         raise HTTPException(status_code=409, detail="SESSION_NOT_ACTIVE")
+    if session.protocol in ("rdp", "vnc"):
+        raise HTTPException(status_code=409, detail="GRAPHICAL_OBSERVATION_UNAVAILABLE")
+    if data.permission == "interactive":
+        # 协同控制等于借出发起人的凭据会话，只允许发起人本人授予。
+        if session.subject_id != _actor_id(user):
+            raise HTTPException(status_code=403, detail="SESSION_SHARE_INTERACTIVE_OWNER_ONLY")
+        if session.terminal_mode != "raw_pty":
+            raise HTTPException(status_code=409, detail="SESSION_SHARE_INTERACTIVE_UNAVAILABLE")
     if str(data.participant_user_id) == session.subject_id:
         raise HTTPException(status_code=400, detail="SESSION_SHARE_PARTICIPANT_INVALID")
 
@@ -169,6 +185,7 @@ async def create_session_share(
         owner_subject_id=session.subject_id,
         participant_subject_id=str(participant.id),
         token_digest=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+        permission=data.permission,
         status="active",
         expires_at=now + timedelta(seconds=data.expires_in_seconds),
     )
@@ -181,9 +198,32 @@ async def create_session_share(
         action="share",
         resource_id=share.id,
         session_id=session.id,
-        metadata={"participant_user_id": share.participant_subject_id},
+        metadata={
+            "participant_user_id": share.participant_subject_id,
+            "permission": share.permission,
+        },
     )
-    return _share_response(share, share_token=raw_token)
+    return _share_response(share, share_token=raw_token, username=participant.username)
+
+
+@router.get("/sessions/{session_id}/capability", response_model=SessionShareCapability)
+async def session_share_capability(
+    session_id: str,
+    db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(current_user),
+) -> SessionShareCapability:
+    session = await _load_session(db, session_id=session_id, tenant_id=_tenant_id(user), user=user)
+    if not _can_manage_session(user, session):
+        raise HTTPException(status_code=403, detail="SESSION_SHARE_FORBIDDEN")
+    graphical = session.protocol in ("rdp", "vnc")
+    return SessionShareCapability(
+        protocol=session.protocol,
+        live_observation=not graphical,
+        interactive=not graphical
+        and session.terminal_mode == "raw_pty"
+        and session.subject_id == _actor_id(user),
+        fallback="GRAPHICAL_OBSERVATION_UNAVAILABLE" if graphical else None,
+    )
 
 
 @router.get(
@@ -206,7 +246,12 @@ async def list_session_shares(
         .where(SessionShare.session_id == session_id)
         .order_by(SessionShare.created_at.desc())
     )
-    items = [_share_response(share) for share in result.scalars().all()]
+    shares = list(result.scalars().all())
+    names = await _usernames(db, [share.participant_subject_id for share in shares])
+    items = [
+        _share_response(share, username=names.get(share.participant_subject_id, ""))
+        for share in shares
+    ]
     return SessionShareListResponse(items=items, total=len(items))
 
 
@@ -309,7 +354,14 @@ async def join_shared_session(
         session_id=join.session_id,
         metadata={"share_id": join.share_id},
     )
-    return SessionJoinIssued(**_join_response(join).model_dump(), ws_ticket=ticket)
+    names = await _usernames(db, [share.owner_subject_id])
+    return SessionJoinIssued(
+        **_join_response(join).model_dump(),
+        ws_ticket=ticket,
+        permission=cast(SharePermission, share.permission),
+        owner_username=names.get(share.owner_subject_id, ""),
+        protocol=session.protocol,
+    )
 
 
 def _observation_digest(join_id: str, ticket: str) -> str:
@@ -397,7 +449,7 @@ async def observe_shared_session(
     ticket: str = Depends(websocket_ticket),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """通过单次观察票据 订阅已授权 join 的脱敏命令事件。"""
+    """单次观察票据接入：实时 PTY 输出、在线名单、脱敏命令事件；按分享权限接收输入。"""
 
     result = await db.execute(
         select(SessionJoinRecord)
@@ -445,42 +497,135 @@ async def observe_shared_session(
             SessionJoinRecord.status == "active",
         )
     )
+    identity = {
+        "pid": join.id,
+        "user_id": join.participant_subject_id,
+        "username": (await _usernames(db, [join.participant_subject_id])).get(
+            join.participant_subject_id, join.participant_subject_id
+        ),
+        "role": share.permission,
+        "share_id": share.id,
+    }
+    actor = {"id": join.participant_subject_id, "tenant_id": join.tenant_id}
+    bind = db.bind
     await db.close()
+
+    async def state() -> Any:
+        async with AsyncSession(bind=bind) as monitor:
+            return (await monitor.execute(check)).one_or_none()
+
+    async def denial() -> int | None:
+        # 这些任务随连接关闭被 task.cancel()；asyncio.shield 让在途查询自行收尾，
+        # 否则未归还的事务会持续持锁。
+        row = await asyncio.shield(state())
+        if (
+            not row
+            or row.status != "active"
+            or row.closed_at
+            or _utc(row.expires_at) <= datetime.now(UTC)
+        ):
+            return 4410 if row and row.failure_reason == "ADMIN_TERMINATED" else 4409
+        return None
+
     broker = getattr(websocket.app.state, "observation_broker", session_observation_broker)
-    subscription = await broker.subscribe(join.session_id)
-    try:
-        await websocket.send_json(
-            {"type": "session.observation.ready", "session_id": join.session_id, "join_id": join.id}
-        )
+    events = await broker.subscribe(join.session_id)
+    output = await broker.subscribe(output_channel(join.session_id))
+    tasks: set[asyncio.Task[None]] = set()
+
+    async def relay_events() -> None:
         heartbeat = monotonic() + 30
         while True:
             try:
-                event = await subscription.receive(timeout=1.0)
+                event = await events.receive(timeout=1.0)
             except TimeoutError:
                 event = None
-            async with AsyncSession(bind=db.bind) as monitor:
-                row = (await monitor.execute(check)).one_or_none()
-            if (
-                not row
-                or row.status != "active"
-                or row.closed_at
-                or _utc(row.expires_at) <= datetime.now(UTC)
-            ):
-                forced = row and row.failure_reason == "ADMIN_TERMINATED"
-                await websocket.close(code=4410 if forced else 4409)
+            if code := await denial():
+                await websocket.close(code=code)
                 return
             if event is None and monotonic() < heartbeat:
                 continue
             await websocket.send_json(event or {"type": "session.observation.keepalive"})
             heartbeat = monotonic() + 30
-    except WebSocketDisconnect:
+
+    async def relay_input() -> None:
+        audited: set[str] = set()
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+            data = message.get("bytes")
+            if data is None:
+                frame = json.loads(message.get("text") or "{}")
+                if not isinstance(frame, dict) or frame.get("type") != "input":
+                    continue
+                data = str(frame.get("data", "")).encode()
+            if not data or len(data) > 65536:
+                continue
+            if code := await denial():
+                await websocket.close(code=code)
+                return
+            allowed = identity["role"] == "interactive"
+            event_type = "session.share.input" if allowed else "session.share.input_rejected"
+            if event_type not in audited:
+                audited.add(event_type)
+                await asyncio.shield(_emit_audit(
+                    user=actor,
+                    event_type=event_type,
+                    action="share_input" if allowed else "reject",
+                    resource_id=join.id,
+                    session_id=join.session_id,
+                    metadata={"share_id": share.id},
+                ))
+            if allowed:
+                await broker.publish(
+                    control_channel(join.session_id),
+                    {"type": "input", "pid": join.id, "data": encode(data)},
+                )
+            else:
+                await websocket.send_json({"type": "input_rejected"})
+
+    try:
+        await websocket.send_json(
+            {"type": "session.observation.ready", "session_id": join.session_id, "join_id": join.id}
+        )
+        tasks = {
+            asyncio.create_task(relay_events()),
+            asyncio.create_task(relay_input()),
+            asyncio.create_task(forward(websocket, output, join.id)),
+            asyncio.create_task(announce(broker, join.session_id, identity)),
+        }
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except (WebSocketDisconnect, ValueError):
         return
     finally:
-        await subscription.aclose()
+        with CancelScope(shield=True):
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            with suppress(RedisError):
+                await broker.publish(
+                    control_channel(join.session_id), {"type": "bye", "pid": join.id}
+                )
+            await events.aclose()
+            await output.aclose()
 
 
-def _share_response(share: SessionShare, *, share_token: str | None = None) -> SessionShareResponse:
+async def _usernames(db: AsyncSession, subject_ids: list[str]) -> dict[str, str]:
+    ids = [int(item) for item in subject_ids if item.isdigit()]
+    if not ids:
+        return {}
+    rows = await db.execute(select(User.id, User.username).where(User.id.in_(ids)))
+    return {str(row.id): row.username for row in rows}
+
+
+def _share_response(
+    share: SessionShare, *, share_token: str | None = None, username: str = ""
+) -> SessionShareResponse:
     return SessionShareResponse(
+        permission=cast(SharePermission, share.permission),
+        participant_username=username,
         share_id=share.id,
         session_id=share.session_id,
         participant_user_id=share.participant_subject_id,

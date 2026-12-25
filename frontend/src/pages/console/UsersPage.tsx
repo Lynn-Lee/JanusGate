@@ -113,20 +113,20 @@ function Users() {
       </>}
       pagination={{ current: page, pageSize: limit, total: users.data?.total, onChange: (p, l) => { setPage(p); setLimit(l); } }}
       empty={{ title: t('console.users.noMatches'), action: create }} columns={[
-        { title: t('common.table.username'), render: (_, u) => <EntityRef kind="user" id={u.id} name={u.username}
+        { priority: 'essential', title: t('common.table.username'), render: (_, u) => <EntityRef kind="user" id={u.id} name={u.username}
           meta={u.id === user?.id ? t('console.users.self') : ''} /> },
         { title: t('console.users.display'), dataIndex: 'display_name' },
-        { title: t('console.users.mail'), dataIndex: 'email' },
-        { title: t('console.users.source'), render: (_, u) => sourceLabel(u.auth_type, t) },
-        { title: t('common.table.status'), render: (_, u) => <StatusBadge status={u.is_active ? 'in_use' : 'disabled'} /> },
+        { priority: 'optional', title: t('console.users.mail'), dataIndex: 'email' },
+        { priority: 'optional', title: t('console.users.source'), render: (_, u) => sourceLabel(u.auth_type, t) },
+        { priority: 'essential', title: t('common.table.status'), render: (_, u) => <StatusBadge status={u.is_active ? 'in_use' : 'disabled'} /> },
         { title: t('console.users.role'), render: (_, u) => {
           const assigned = rbac.bindings.data?.items.filter(b => b.subject_type === 'user' && b.subject_id === String(u.id)) ?? [];
           const names = assigned.map(b => rbac.roles.data?.items.find(r => r.id === b.role_id)?.display_name ?? b.role_id);
           return <>{assigned.slice(0, 2).map((b, i) => <Tag key={b.id}><EntityRef kind="role" id={b.role_id} name={names[i]} /></Tag>)}
             {names.length > 2 && <Tooltip title={names.slice(2).join(', ')}>+{names.length - 2}</Tooltip>}</>;
         } },
-        { title: t('console.audit.secondFactor'), render: (_, u) => mfaLabel(u, t) },
-        { title: t('common.table.action'), fixed: 'right', render: (_, u) => <RowActions actions={actions(u)} /> }
+        { priority: 'optional', title: t('console.audit.secondFactor'), render: (_, u) => mfaLabel(u, t) },
+        { priority: 'essential', title: t('common.table.action'), fixed: 'right', render: (_, u) => <RowActions actions={actions(u)} /> }
       ]} />
     <Overlay value={detail}>{detail => <Profile row={detail} rbac={rbac} close={() => setDetail(undefined)} />}</Overlay>
     <Overlay value={edit}>{edit => <Editor<Partial<AdminUser> & { password?: string }>
