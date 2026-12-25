@@ -89,6 +89,8 @@ class UserMeResponse(BaseModel):
     timezone: str = "Asia/Singapore"
     # 用户来源：local / ldap（#t76-A 首登自动开户为 ldap）。
     auth_type: str = "local"
+    # 终端与回放水印的租户级有效值（D8=A 默认开启）。
+    watermark_enabled: bool = True
     # E-5d：当前有效激活组织（null 表示无激活组织）与可访问组织列表（稳定排序）。
     active_organization_id: str | None = None
     organizations: list[UserMeOrganization] = Field(default_factory=list)

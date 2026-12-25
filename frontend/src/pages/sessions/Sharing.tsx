@@ -1,5 +1,5 @@
 import { ShareModal } from '../../ui/Overlay';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button, Input, Alert, Form } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { UserSelect } from '../../components/UserSelect';
@@ -8,13 +8,13 @@ import { useI18n } from '../../i18n';
 import { CopyId } from '../../ui/CopyId';
 import { DataTable, StatusBadge, TimeText } from '../../ui';
 import { useConfirm } from '../../hooks/useConfirm';
-import { socketUrl } from '../connect/transport';
+import { ShareLink, ShareOptions } from '../connect/ShareFields';
+import { joins, type Join } from '../connect/invitation';
 import { useApiMessage } from '../pageUtils';
 import { tableState, useResource } from '../queries';
-import type { ListResponse, SessionJoinRecord, SessionObservationEvent, SessionShare } from '../types';
+import type { ListResponse, SessionJoinRecord, SessionShare } from '../types';
 
 const base = '/api/v1/session-sharing/';
-let invitation: { join: SessionJoinRecord; token: string } | undefined;
 export function ShareDialog({ sessionId, close }: { sessionId?: string; close: () => void }) {
   const { t } = useI18n(),
     { api } = useAuth(),
@@ -22,6 +22,11 @@ export function ShareDialog({ sessionId, close }: { sessionId?: string; close: (
   const navigate = useNavigate();
   const [person, setPerson] = useState<string>();
   const [share, setShare] = useState<SessionShare>();
+  const [duration, setDuration] = useState(900);
+  const [permission, setPermission] = useState<'readonly' | 'interactive'>('readonly');
+  const capability = useResource<{ live_observation: boolean; interactive: boolean }>(
+    !!sessionId && base + 'sessions/' + sessionId + '/capability');
+  const graphical = capability.data?.live_observation === false;
   const [id, setId] = useState(''),
     [token, setToken] = useState(''),
     [busy, setBusy] = useState(false);
@@ -32,16 +37,18 @@ export function ShareDialog({ sessionId, close }: { sessionId?: string; close: (
         setShare(
           await api.post<SessionShare>(base + 'sessions/' + sessionId + '/shares', {
             participant_user_id: Number(person),
-            expires_in_seconds: 300
+            expires_in_seconds: duration,
+            permission
           })
         );
         msg.success(t('workspace.sessions.shareCreated'));
       } else {
-        const join = await api.post<SessionJoinRecord & { ws_ticket: string }>(base + 'shares/' + encodeURIComponent(id.trim()) + '/join', {
+        const shareId = id.trim();
+        const join = await api.post<Join>(base + 'shares/' + encodeURIComponent(shareId) + '/join', {
           share_token: token.trim()
         });
-        invitation = { join, token: join.ws_ticket };
-        navigate('/sessions/' + join.session_id + '?space=workspace&joinId=' + join.join_id);
+        joins.set(shareId, Promise.resolve(join));
+        navigate('/connect/' + encodeURIComponent(join.session_id) + '?mode=share&shareId=' + encodeURIComponent(shareId));
       }
     } catch (e) {
       msg.error(e);
@@ -55,7 +62,7 @@ export function ShareDialog({ sessionId, close }: { sessionId?: string; close: (
       onCancel={close}
       confirmLoading={busy}
       okText={t(share ? 'common.actions.dismiss' : sessionId ? 'workspace.sessions.share' : 'workspace.sessions.join')}
-      okButtonProps={{ disabled: sessionId ? !person : !id.trim() || !token.trim() }}
+      okButtonProps={{ disabled: sessionId ? !person || graphical : !id.trim() || !token.trim() }}
       onOk={share ? close : submit}
     >
       <Form layout="vertical">
@@ -67,11 +74,17 @@ export function ShareDialog({ sessionId, close }: { sessionId?: string; close: (
               <CopyId id={share.share_id} />
             </p>
             <code>{share.share_token}</code>
+            <ShareLink share={share} />
           </>
         ) : sessionId ? (
-          <Form.Item label={t('common.table.user')} extra={t('workspace.sessions.shareHint')}>
-            <UserSelect onChange={(v) => setPerson(String(v))} />
-          </Form.Item>
+          <>
+            {graphical && <Alert type="info" message={t('connect.fallback.rdpObserveFallback')} />}
+            <Form.Item label={t('common.table.user')} extra={t('workspace.sessions.shareHint')}>
+              <UserSelect onChange={(v) => setPerson(String(v))} />
+            </Form.Item>
+            <ShareOptions duration={duration} onDuration={setDuration} permission={permission}
+              onPermission={setPermission} interactive={!!capability.data?.interactive} />
+          </>
         ) : (
           <>
             <Input placeholder={t('workspace.sessions.shareId')} value={id} onChange={(e) => setId(e.target.value)} />
@@ -84,61 +97,6 @@ export function ShareDialog({ sessionId, close }: { sessionId?: string; close: (
         )}
       </Form>
     </ShareModal>
-  );
-}
-
-export function Observation({ joinId, sid }: { joinId: string; sid: string }) {
-  const { t } = useI18n(),
-    { api } = useAuth(),
-    navigate = useNavigate(),
-    msg = useApiMessage();
-  const [events, setEvents] = useState<SessionObservationEvent[]>([]);
-  const [status, setStatus] = useState('');
-  const [token, setToken] = useState(() =>
-    invitation?.join.join_id === joinId && invitation.join.session_id === sid ? invitation.token : ''
-  );
-  const path = base + 'joins/' + encodeURIComponent(joinId);
-  useEffect(() => {
-    invitation = undefined;
-    if (!token) return;
-    setStatus('connecting');
-    const socket = new WebSocket(socketUrl(path + '/ws'));
-    socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', ticket: token }));
-    socket.onclose = (e) => {
-      setStatus([4409, 4410].includes(e.code) ? 'closed' : 'failed');
-      setToken('');
-    };
-    socket.onmessage = (e) => {
-      try {
-        const event = JSON.parse(e.data);
-        if (event.type === 'session.observation.ready') setStatus('active');
-        if (event.type === 'session.command') setEvents((items) => [...items.slice(-49), event]);
-      } catch {
-        setStatus('failed');
-      }
-    };
-    return () => {
-      socket.onopen = socket.onmessage = socket.onclose = null;
-      socket.close();
-    };
-  }, [path, token]);
-  return (
-    <div className="jg-page">
-      {token && <Alert type="info" message={t('workspace.sessions.waiting')} />}
-      {status && <StatusBadge domain="session" status={status} />}
-      {!token && status !== 'closed' && <Alert type="info" message={t('workspace.sessions.newInvitation')} />}
-      <pre className="jg-preview">{events.map((e) => e.command + '\n' + e.output_excerpt).join('\n')}</pre>
-      <Button
-        onClick={() =>
-          void api
-            .post(path + '/leave')
-            .then(() => navigate('/workspace/sessions'))
-            .catch(msg.error)
-        }
-      >
-        {t('workspace.sessions.leave')}
-      </Button>
-    </div>
   );
 }
 

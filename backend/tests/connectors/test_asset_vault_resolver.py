@@ -258,7 +258,7 @@ async def test_changed_key_with_stale_approval_cannot_connect(
     scanner = FakeScanner(public_key="ssh-ed25519 AAAANEW")
     resolver, _ = _resolver(session_factory, scanner)
     resolver._host_keys = store
-    with pytest.raises(PermissionError, match="HOST_KEY_UNAPPROVED"):
+    with pytest.raises(PermissionError, match="HOST_KEY_CHANGED"):
         await resolver.resolve(_dispatch(asset.id))
 
 

@@ -258,9 +258,9 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
         empty={{ title: t(all ? 'console.audit.empty' : 'console.audit.noLogs') }}
         columns={[
           ...(columns ?? [
-            { title: t('console.audit.time'), dataIndex: 'created_at', render: (v: string) => <TimeText value={v} /> },
-            { title: t('console.audit.actor'), dataIndex: 'actor_username' },
-            { title: t('console.audit.type'), dataIndex: 'event_type' },
+            { priority: 'essential' as const, title: t('console.audit.time'), dataIndex: 'created_at', render: (v: string) => <TimeText value={v} /> },
+            { priority: 'essential' as const, title: t('console.audit.actor'), dataIndex: 'actor_username' },
+            { title: t('console.audit.type'), dataIndex: 'event_type', priority: 'secondary' as const },
             {
               title: t('console.audit.resource'),
               render: (_: unknown, r: AuditEvent) => [r.resource_type, r.resource_id].filter(Boolean).join(':') || '—'
@@ -270,6 +270,7 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
               render: (_: unknown, r: AuditEvent) => <StatusBadge domain="audit_severity" status={r.severity} />
             },
             {
+              priority: 'essential' as const,
               title: t('console.audit.result'),
               render: (_: unknown, r: AuditEvent) => (resultCode(r) ? resultLabel(r) : r.message || '—')
             }
@@ -278,6 +279,7 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
             ? [
                 {
                   title: t('common.table.action'),
+                  priority: 'essential' as const,
                   fixed: mobile ? (false as const) : ('right' as const),
                   render: (_: unknown, r: AuditEvent) => (
                     <Button type="link" size="small" onClick={() => setSelected(r)}>
@@ -355,6 +357,7 @@ function LoginSessions() {
         columns={[
           {
             title: t('common.table.user'),
+            priority: 'essential',
             render: (_value: unknown, record: LoginSession) => (
               <Space>
                 <span>{record.username}</span>
@@ -367,12 +370,13 @@ function LoginSessions() {
             dataIndex: 'method',
             render: (value: string) => loginSessionMethod(value, t)
           },
-          { title: 'IP', dataIndex: 'ip', render: (value: string) => value || '—' },
+          { title: 'IP', priority: 'optional', dataIndex: 'ip', render: (value: string) => value || '—' },
           { title: t('console.audit.loginTime'), dataIndex: 'issued_at', render: (value) => <TimeText value={value} /> },
           ...(canRevokeLoginSession
             ? [
                 {
                   title: t('common.table.action'),
+                  priority: 'essential' as const,
                   render: (_value: unknown, record: LoginSession) => (
                     <Button danger size="small" onClick={() => confirmRevokeLoginSession(record)}>
                       {t('console.audit.offline')}

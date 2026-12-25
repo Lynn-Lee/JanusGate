@@ -727,8 +727,9 @@ def test_slice_does_not_touch_auth_or_add_migrations() -> None:
     # E-6b 下线商业授权删 license_configurations 增加 e6b1a2b3c4d5，接在 e5d1 之后，为 51。
     # Wave 3 作业输出迁移 w3a1a2b3c4d5 接在 e6b1 后，为 52。
     # Wave 4 Batch 1 增加 IdP Entity ID 和授权次数两版迁移。
-    assert len(versions) == 56
+    assert len(versions) == 57
     assert any("w4d1a2b3c4d5" in path.name for path in versions)
+    assert any("w5a1a2b3c4d5" in path.name for path in versions)
     assert any("w4c1a2b3c4d5" in path.name for path in versions)
     assert any("w4a1a2b3c4d5" in path.name for path in versions)
     assert any("w4b1a2b3c4d5" in path.name for path in versions)

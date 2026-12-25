@@ -243,8 +243,10 @@ test('asset tables expose metadata without overlapping actions at desktop and ta
   await page.setViewportSize({ width: 390, height: 844 });
   const row = page.getByRole('row', { name: /k8s-payments/ });
   await expect(row.getByRole('button', { name: 'Asset Details' })).toHaveCount(0);
-  expect(await row.locator('td:last-child').evaluate(el => el.clientWidth)).toBeLessThan(120);
-  await expect(row.getByRole('button', { name: 'Edit' })).toBeVisible();
+  await expect(row.getByTestId('datatable-mobile-card')).toBeVisible();
+  const edit = row.getByRole('button', { name: 'Edit' });
+  expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ animations: 'disabled', path: info.outputPath('mobile-assets.png') });
   await row.getByRole('button', { name: item.name }).click();
   await expect(dialog(page).getByText('Host', { exact: true })).toBeVisible();

@@ -14,9 +14,18 @@ from typing import Any, Protocol
 
 from app.core.config import Settings, settings
 
+# 每订阅者的积压上限：慢消费者超限即断开，发布方永不阻塞、内存有界。
+SUBSCRIBER_QUEUE_SIZE = 1024
+
+
+class SubscriptionOverflowError(Exception):
+    """订阅者积压超限，已被移出广播列表。"""
+
 
 class SessionObservationSubscription(Protocol):
     async def receive(self, *, timeout: float) -> dict[str, Any]: ...
+
+    async def wait_overflow(self) -> None: ...
 
     async def aclose(self) -> None: ...
 
@@ -31,43 +40,62 @@ class InMemorySessionObservationBroker:
     """单进程 broker；适用于开发和测试，不宣称跨副本可靠。"""
 
     def __init__(self) -> None:
-        self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = defaultdict(set)
+        self._subscribers: dict[str, set[_QueueSubscription]] = defaultdict(set)
 
     async def publish(self, session_id: str, event: Mapping[str, Any]) -> None:
         payload = dict(event)
-        for queue in tuple(self._subscribers.get(session_id, ())):
-            await queue.put(payload)
+        for subscription in tuple(self._subscribers.get(session_id, ())):
+            subscription.offer(payload)
 
     async def subscribe(self, session_id: str) -> SessionObservationSubscription:
-        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-        self._subscribers[session_id].add(queue)
-
-        def remove() -> None:
+        def remove(subscription: _QueueSubscription) -> None:
             subscribers = self._subscribers.get(session_id)
             if subscribers is None:
                 return
-            subscribers.discard(queue)
+            subscribers.discard(subscription)
             if not subscribers:
                 self._subscribers.pop(session_id, None)
 
-        return _QueueSubscription(queue, remove)
+        subscription = _QueueSubscription(remove)
+        self._subscribers[session_id].add(subscription)
+        return subscription
 
 
 class _QueueSubscription:
-    def __init__(self, queue: asyncio.Queue[dict[str, Any]], remove: Callable[[], None]) -> None:
-        self._queue = queue
+    def __init__(self, remove: Callable[[_QueueSubscription], None]) -> None:
+        # None 是溢出哨兵，用于唤醒正在等待的消费者。
+        self._queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(SUBSCRIBER_QUEUE_SIZE)
+        self._overflow = asyncio.Event()
         self._remove = remove
         self._closed = False
+
+    def offer(self, payload: dict[str, Any]) -> None:
+        try:
+            self._queue.put_nowait(payload)
+        except asyncio.QueueFull:
+            self._remove(self)
+            while not self._queue.empty():
+                self._queue.get_nowait()
+            self._queue.put_nowait(None)
+            self._overflow.set()
 
     async def receive(self, *, timeout: float) -> dict[str, Any]:
         if self._closed:
             raise RuntimeError("SESSION_OBSERVATION_SUBSCRIPTION_CLOSED")
-        return await asyncio.wait_for(self._queue.get(), timeout=timeout)
+        if self._overflow.is_set():
+            raise SubscriptionOverflowError
+        item = await asyncio.wait_for(self._queue.get(), timeout=timeout)
+        if item is None:
+            raise SubscriptionOverflowError
+        return item
+
+    async def wait_overflow(self) -> None:
+        await self._overflow.wait()
 
     async def aclose(self) -> None:
         if not self._closed:
             self._closed = True
-            self._remove()
+            self._remove(self)
 
 
 class RedisSessionObservationBroker:
@@ -132,6 +160,10 @@ class _RedisSubscription:
                 return parsed
 
         return await asyncio.wait_for(next_message(), timeout=timeout)
+
+    async def wait_overflow(self) -> None:
+        # Redis 侧积压由服务端 pubsub 输出缓冲上限约束，本进程不排队。
+        await asyncio.Event().wait()
 
     async def aclose(self) -> None:
         if self._closed:

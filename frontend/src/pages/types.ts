@@ -13,6 +13,9 @@ export type Asset = {
   created_at: string;
   namespace?: string;
   has_server_ca?: boolean;
+  clipboard_policy?: ClipboardPolicy;
+  rdp_tls_mode?: 'strict' | 'pinned' | 'insecure';
+  rdp_cert_fingerprint?: string;
   connect_protocols?: string[];
   zone_id?: number | null;
   is_favorite?: boolean;
@@ -139,7 +142,10 @@ export type ListResponse<T> = { items: T[]; total: number };
 
 export type TerminalMode = 'raw_pty' | 'line_buffered';
 
+export type ClipboardPolicy = 'bidirectional' | 'copy_only' | 'paste_only' | 'disabled';
+
 export type SessionRecord = {
+  clipboard_policy?: ClipboardPolicy;
   grant_expires_at?: string | null;
   idle_timeout_seconds?: number | null;
   close_reason?: string | null;
@@ -178,6 +184,8 @@ export type SessionShare = {
   expires_at: string;
   created_at: string;
   share_token?: string | null;
+  permission?: 'readonly' | 'interactive';
+  participant_username?: string;
 };
 
 export type SessionJoinRecord = {
@@ -188,17 +196,6 @@ export type SessionJoinRecord = {
   status: string;
   joined_at: string;
   left_at: string | null;
-};
-
-export type SessionObservationEvent = {
-  type: string;
-  session_id: string;
-  join_id?: string;
-  sequence?: number;
-  command?: string;
-  output_excerpt?: string;
-  exit_code?: number | null;
-  occurred_at?: string | null;
 };
 
 export type ConnectorSummary = {
@@ -390,6 +387,7 @@ export type Account = {
   asset_id: number;
   username: string;
   protocol: string;
+  domain?: string | null;
   secret_id: string;
   organization_id: string | null;
   team_id: string | null;

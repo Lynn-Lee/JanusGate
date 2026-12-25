@@ -25,6 +25,30 @@ class GraphicalSecurityError(ValueError):
         super().__init__(code)
 
 
+# 仅由服务端资产配置写入；guacd 只接收其声明的参数名，不会看到它。
+_TLS_OPT_OUT = "x-janusgate-tls-opt-out"
+
+
+def clipboard_parameters(policy: str) -> dict[str, str]:
+    """``copy`` 指远端到本地，``paste`` 指本地到远端。"""
+
+    return {
+        "disable-copy": "true" if policy in {"paste_only", "disabled"} else "false",
+        "disable-paste": "true" if policy in {"copy_only", "disabled"} else "false",
+    }
+
+
+def rdp_tls_parameters(mode: str, fingerprint: str) -> dict[str, str]:
+    if mode == "insecure":
+        return {"ignore-cert": "true", _TLS_OPT_OUT: "true"}
+    if mode == "pinned":
+        digest = fingerprint.removeprefix("SHA256:").replace(":", "").lower()
+        if len(digest) != 64:
+            raise GraphicalSecurityError("GRAPHICAL_RDP_INSECURE_TLS")
+        return {"cert-fingerprints": ":".join(digest[i : i + 2] for i in range(0, 64, 2))}
+    return {}
+
+
 def apply_graphical_connect_parameters(
     protocol: str, parameters: Mapping[str, str]
 ) -> dict[str, str]:
@@ -37,9 +61,12 @@ def apply_graphical_connect_parameters(
         if requested in _RDP_FORBIDDEN_SECURITY:
             raise GraphicalSecurityError("GRAPHICAL_RDP_INSECURE_SECURITY")
         ignore_cert = merged.get("ignore-cert", "false").strip().lower()
-        if ignore_cert in {"true", "1", "yes"}:
+        opted_out = merged.get(_TLS_OPT_OUT) == "true"
+        if ignore_cert in {"true", "1", "yes"} and not opted_out:
             raise GraphicalSecurityError("GRAPHICAL_RDP_INSECURE_TLS")
         merged.update(_RDP_FORCED)
+        if opted_out:
+            merged["ignore-cert"] = "true"
     return merged
 
 

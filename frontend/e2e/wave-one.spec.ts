@@ -74,14 +74,11 @@ for (const [locale, theme] of [['en-US', 'dark'], ['zh-CN', 'light']]) {
     }
     await page.screenshot({ path: testInfo.outputPath('desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(actions).not.toHaveCSS('position', 'sticky');
-    await actions.scrollIntoViewIfNeeded();
-    await expect(actions).toHaveCSS('white-space', 'nowrap');
-    expect(await actions.getByRole('button').evaluateAll(buttons =>
-      new Set(buttons.map(button => button.getBoundingClientRect().top)).size)).toBe(1);
-    const output = page.getByRole('columnheader', { name: en ? 'Status' : '状态' });
-    await output.scrollIntoViewIfNeeded();
-    expect(await output.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const card = page.getByTestId('datatable-mobile-card').first();
+    await expect(card.getByRole('button', { name: en ? 'Create Share' : '创建共享' })).toBeVisible();
+    await expect(page.getByRole('columnheader')).toHaveCount(0);
+    expect(await card.locator('.jg-mobile-card-actions button').evaluateAll(buttons =>
+      buttons.every(button => button.getBoundingClientRect().height >= 44))).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: testInfo.outputPath('mobile.png'), fullPage: true });

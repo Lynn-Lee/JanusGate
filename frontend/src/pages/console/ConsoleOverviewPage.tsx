@@ -109,7 +109,7 @@ export default function ConsoleOverviewPage() {
           <EntityRef kind="user" id={r.requester_id} name={r.requester_username} />
           <EntityRef kind="asset" id={r.asset_id} name={r.asset_name || names.get(r.asset_id)}
             meta={r.protocol.toUpperCase() + ' · ' + t('console.overview.minutes', { count: r.requested_ttl_seconds / 60 })} />
-          <Tooltip title={r.reason}><span className="jg-ellipsis">{r.reason}</span></Tooltip>
+          <Tooltip title={r.reason}><span className="jg-ellipsis jg-ellipsis-sm">{r.reason}</span></Tooltip>
           <StatusBadge domain="workflow" status={r.status} /><TimeText mode="relative" value={r.created_at} />
           <Link to={approvals + '?requestId=' + encodeURIComponent(r.id)}>{t('console.overview.review')}</Link>
         </div>) : empty(approvals)}</QueryBlock>

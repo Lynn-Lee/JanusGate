@@ -289,6 +289,7 @@ async def test_account_api_creates_and_lists_accounts_with_tenant_scope(
         "asset_id": 1,
         "username": "deploy",
         "protocol": "ssh",
+        "domain": None,
         "secret_id": "sec_tenant_a_deploy",
         "organization_id": "org-a",
         "team_id": "team-a",

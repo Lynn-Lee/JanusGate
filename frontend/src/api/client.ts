@@ -287,9 +287,9 @@ export class ApiClient {
     });
   }
 
-  put<T>(path: string, body?: unknown): Promise<T> {
+  put<T>(path: string, body?: unknown, reason?: string): Promise<T> {
     return this.request<T>(path, {
-      method: 'PUT',
+      method: 'PUT', headers: reasonHeaders(reason),
       body: body === undefined ? undefined : JSON.stringify(body)
     });
   }
