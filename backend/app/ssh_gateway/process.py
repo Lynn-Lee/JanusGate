@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import shlex
 from contextlib import suppress
 from typing import Any
 
@@ -16,20 +17,73 @@ from app.ssh_gateway.session import LiveSession, SessionRefusedError, uncancella
 
 _CHUNK = 32768
 _EXCERPT = 16384
-# 只认 OpenSSH ``scp -O`` 在远端执行的形式。带 shell 元字符的一律按普通 exec 处理。
-_SCP = re.compile(
-    r"scp(?: -[rpdvq]+)* -(?P<mode>[tf])(?: -[rpdvq]+)*(?: --)? "
-    r"(?P<path>[A-Za-z0-9_./~+:,%=@-]+|'[^'\n]*')\Z"
-)
+_SCP_FLAGS = frozenset("rpdvqtf")
+
+
+def _is_scp(word: str) -> bool:
+    # 首词在 shell 里到元字符或展开处就结束了：``scp;id``、``scp${IFS}-t`` 仍是 scp。
+    return re.split(r"[;&|<>()$`]", word, maxsplit=1)[0].rsplit("/", 1)[-1] == "scp"
+
+
+def _has_shell_syntax(command: str) -> bool:
+    """是否含有让目标机 shell 做 argv 切分以外事情的语法（分隔、重定向、展开、注释）。"""
+
+    if "\n" in command or "\r" in command:
+        return True
+    quote, escaped, word_start = "", False, True
+    for char in command:
+        at_start, word_start = word_start, False
+        if escaped:
+            escaped = False
+        elif quote == "'":
+            quote = "" if char == "'" else quote
+        elif char == "\\":
+            escaped = True
+        elif char in "$`":
+            return True
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in ";&|<>()" or (char == "#" and at_start):
+            return True
+        else:
+            word_start = char in " \t"
+    return False
 
 
 def scp_transfer(command: str) -> tuple[str, str] | None:
-    """返回 ``(upload|download, 远端路径)``。"""
+    """返回 ``(upload|download, 远端路径)``；非 scp 命令返回 ``None``。
 
-    match = _SCP.match(command)
-    if not match:
+    ``scp`` 开头但认不出是单一传输的命令一律拒绝，绝不降级为普通 exec，
+    否则会绕过 sftp 权限、大小上限和文件审计。
+    """
+
+    refused = SessionRefusedError(
+        "Unsupported scp command; only a single -t or -f transfer is allowed."
+    )
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        words = command.split(maxsplit=1)
+        if words and _is_scp(re.sub(r"[\"'\\]", "", words[0])):
+            raise refused from None
         return None
-    return ("upload" if match["mode"] == "t" else "download"), match["path"].strip("'")
+    if not argv or not _is_scp(argv[0]):
+        return None
+    modes, index = "", 1
+    while index < len(argv) and argv[index].startswith("-"):
+        option = argv[index]
+        index += 1
+        if option == "--":
+            break
+        if len(option) < 2 or not _SCP_FLAGS.issuperset(option[1:]):
+            raise refused
+        modes += "".join(char for char in option if char in "tf")
+    paths = argv[index:]
+    if _has_shell_syntax(command) or modes not in ("t", "f") or len(paths) != 1 or not paths[0]:
+        raise refused
+    return ("upload" if modes == "t" else "download"), paths[0]
 
 
 class ProcessPump:

@@ -7,9 +7,10 @@ import inspect
 import json
 import os
 import shutil
+import socket
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import asyncssh
@@ -45,14 +46,17 @@ from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.models.user import User
 from app.models.workflow import JitGrantModel
 from app.rbac.repository import ensure_builtin_roles
+from app.services import login_rate_limit
 from app.services.gateway_coordination import GatewayRuntime
 from app.services.session_observation import session_observation_broker
 from app.services.terminal_recording import verified_cast
-from app.ssh_gateway.server import SshGateway, load_host_key
-from app.ssh_gateway.sftp import GovernedSFTPServer
+from app.ssh_gateway.process import scp_transfer
+from app.ssh_gateway.server import SshGateway, _Connection, load_host_key
+from app.ssh_gateway.session import SessionRefusedError
+from app.ssh_gateway.sftp import GovernedSFTPServer, _Handle
 from app.ssh_gateway.target import LoginTarget, TargetSyntaxError, parse_login
 from tests.memory_redis import MemoryRedis
-from tests.ssh_client_support import OpenSsh, Terminal
+from tests.ssh_client_support import SSH, OpenSsh, Terminal
 from tests.test_compliance_config_guardrails import _production
 
 PASSWORD = "Gateway-Passw0rd!"
@@ -764,6 +768,7 @@ async def test_scp_round_trip_is_audited(env, legacy):
     events = [e.event_metadata for e in await env.events("session.file_transfer")]
     done = {e["direction"]: e for e in events if e["status"] == "success"}
     assert set(done) == {"upload", "download"}
+    assert {e["protocol"] for e in done.values()} == {"scp" if legacy else "sftp"}
     if not legacy:
         import hashlib
 
@@ -829,6 +834,253 @@ def test_sftp_proxy_never_touches_the_gateway_filesystem():
         and name not in {"format_longname", "convert_attrs"}
     }
     assert inherited == set()
+
+
+# ── scp 命令分类 ──
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("scp -t /tmp/x", ("upload", "/tmp/x")),
+        ('scp -t "/tmp/x"', ("upload", "/tmp/x")),
+        ("scp -t '/tmp/a b;c'", ("upload", "/tmp/a b;c")),
+        ("scp  -t   /tmp/x", ("upload", "/tmp/x")),
+        ("scp -rt /tmp/x", ("upload", "/tmp/x")),
+        ("scp -tp /tmp/x", ("upload", "/tmp/x")),
+        ("scp -pf /tmp/x", ("download", "/tmp/x")),
+        ("scp -fp /tmp/x", ("download", "/tmp/x")),
+        ("scp -t /tmp/x  ", ("upload", "/tmp/x")),
+        ("scp -t /tmp/x#comment", ("upload", "/tmp/x#comment")),
+        ("/usr/bin/scp -t /tmp/x", ("upload", "/tmp/x")),
+        ("./scp -f /tmp/x", ("download", "/tmp/x")),
+        ("scp -v -r -p -d -t -- -x", ("upload", "-x")),
+        ("scp -f /var/log/*.log", ("download", "/var/log/*.log")),
+        ("uname -a", None),
+        ("cat 'unterminated", None),
+        ("echo scp -t /tmp/x", None),
+        ("scpx -t /tmp/x", None),
+    ],
+)
+def test_scp_command_classification(command, expected):
+    assert scp_transfer(command) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "scp", "scp /etc/passwd host:/tmp", "scp -t", "scp -t ''", "scp -r /tmp/x",
+        "scp -t -f /tmp/x", "scp -tf /tmp/x", "scp -tt /tmp/x", "scp -S sh -t /tmp/x",
+        "scp -t /tmp/x /tmp/y", "scp -t /tmp/x #comment", "scp -t #x",
+        "scp -t /tmp/x;id", "scp -t /tmp/x && id", "scp -t /tmp/x | sh", "scp -t /tmp/x >/tmp/y",
+        "scp -t $(id)", 'scp -t "`id`"', "scp -t /tmp/x\nid", "scp;id", "scp${IFS}-t /tmp/x",
+        'scp -t "/tmp/x', '"scp" -t \'/tmp/x', "/usr/bin/scp -t /tmp/x\\",
+    ],
+)
+def test_nonstandard_scp_is_refused_not_downgraded(command):
+    with pytest.raises(SessionRefusedError, match="Unsupported scp"):
+        scp_transfer(command)
+
+
+async def allow_scp_commands(env):
+    await env.add(
+        CommandGroupModel(id="s", tenant_id="default", name="scp", patterns_json='["scp"]'),
+        CommandFilterAclModel(
+            id="allow-scp", tenant_id="default", name="allow scp", action="accept",
+            command_group_ids_json='["s"]',
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "scp -t /tmp/x", 'scp -t "/tmp/x"', "scp  -t /tmp/x", "scp -rt /tmp/x",
+        "scp -pf /tmp/x", "scp -t /tmp/x  ", "scp -t /tmp/x#comment", "/usr/bin/scp -t /tmp/x",
+        'scp -t "/tmp/x', "scp -t /tmp/x;id", "scp /etc/passwd /tmp/x",
+    ],
+)
+async def test_scp_variants_cannot_bypass_sftp_permission(env, command):
+    await env.permit(1, 1)
+    await allow_scp_commands(env)  # 命令策略放行时，仍然要过 sftp 权限
+    code, _, err = await env.ssh("alice@web", command, input=b"C0644 1 x\nx\0")
+    assert code == 255, err
+    assert "sftp:read" in err or "Unsupported scp" in err
+    assert not env.target.commands and not await env.rows(SessionModel)
+
+
+@pytest.mark.parametrize("command", ['scp -t "/tmp/x', "scp -t /tmp/x;id", "scp -r /tmp/x"])
+async def test_nonstandard_scp_is_refused_even_with_sftp_permission(env, command):
+    await env.role(1)
+    await env.permit(1, 1)
+    await allow_scp_commands(env)
+    code, _, err = await env.ssh("alice@web", command)
+    assert code == 255 and "Unsupported scp" in err
+    assert not env.target.commands and not await env.rows(SessionModel)
+
+
+# ── 端口转发 ──
+
+
+async def test_tcp_and_unix_forwarding_are_refused(env):
+    await env.permit(1, 1)
+    reached = []
+    probe = await asyncio.start_server(lambda r, w: reached.append(w), "127.0.0.1", 0)
+    port = probe.sockets[0].getsockname()[1]
+    try:
+        async with await asyncssh.connect(
+            "127.0.0.1", env.gateway.port, username="alice@web", password=PASSWORD,
+            known_hosts=None, client_keys=None, agent_path=None, config=None,
+        ) as conn:
+            with pytest.raises(asyncssh.ChannelOpenError):
+                await conn.open_connection("127.0.0.1", port)
+            with pytest.raises(asyncssh.ChannelListenError):
+                await conn.forward_remote_port("127.0.0.1", 0, "127.0.0.1", port)
+            with pytest.raises(asyncssh.ChannelOpenError):
+                await conn.open_unix_connection("/tmp/jg-none.sock")
+            with pytest.raises(asyncssh.ChannelListenError):
+                await conn.forward_remote_path("/tmp/jg-none.sock", "/tmp/jg-none2.sock")
+    finally:
+        probe.close()
+    assert not reached
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+async def test_openssh_local_and_remote_forwarding_are_refused(env):
+    await env.permit(1, 1)
+    reached = []
+    probe = await asyncio.start_server(lambda r, w: reached.append(w), "127.0.0.1", 0)
+    destination = f"127.0.0.1:{probe.sockets[0].getsockname()[1]}"
+    try:
+        remote = free_port()
+        code, _, err = await env.ssh(
+            "alice@web",
+            flags=("-N", "-o", "ExitOnForwardFailure=yes", "-R", f"{remote}:{destination}"),
+        )
+        assert code == 255 and "remote port forwarding failed" in err
+        with pytest.raises(OSError):
+            await asyncio.open_connection("127.0.0.1", remote)
+
+        local = free_port()
+        argv, environment = env.options()
+        client = await asyncio.create_subprocess_exec(
+            SSH, *argv, "-N", "-L", f"{local}:{destination}", "-p", str(env.port),
+            "-l", "alice@web", "127.0.0.1", env=environment, start_new_session=True,
+            stdin=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            async with asyncio.timeout(10):
+                while True:
+                    try:
+                        reader, writer = await asyncio.open_connection("127.0.0.1", local)
+                        break
+                    except OSError:
+                        await asyncio.sleep(0.05)
+                assert await reader.read() == b""  # 网关拒开通道，客户端立即断开
+                writer.close()
+        finally:
+            client.kill()
+            _, stderr = await client.communicate()
+        assert b"open failed" in stderr
+    finally:
+        probe.close()
+    assert not reached
+
+
+# ── keyboard-interactive 应答个数 ──
+
+
+@pytest.mark.parametrize("responses", [[], ["a", "b"]], ids=["none", "two"])
+async def test_abnormal_kbdint_response_counts_as_a_failure(env, monkeypatch, responses):
+    monkeypatch.setattr(login_rate_limit, "_now", lambda: 1_000_000.0)
+    conn = Mock()
+    conn.get_extra_info.side_effect = lambda name, default=None: (
+        ("127.0.0.1", 1234) if name == "peername" else "SSH-2.0-test"
+    )
+    server = _Connection(env.gateway)
+    server.conn = conn
+    server.begin_auth("alice@web")
+
+    for attempt in range(1, 4):
+        assert await server.validate_kbdint_response("alice@web", responses) is False
+        assert server.failures == attempt
+    await asyncio.sleep(0)
+    conn.disconnect.assert_called_once()
+    assert await env.redis.get(login_rate_limit.username_rate_key("alice")) == "3"
+    assert await env.redis.get(login_rate_limit.ip_rate_key("127.0.0.1")) == "3"
+    assert len(await env.events("auth.login.failed")) == 3
+    await env.chain_ok()
+
+
+async def test_abnormal_kbdint_response_over_the_wire(env):
+    class Client(asyncssh.SSHClient):
+        def kbdint_auth_requested(self):
+            return ""
+
+        def kbdint_challenge_received(self, name, instructions, lang, prompts):
+            return []
+
+    with pytest.raises(asyncssh.PermissionDenied):
+        await asyncssh.connect(
+            "127.0.0.1", env.gateway.port, username="alice@web", client_factory=Client,
+            preferred_auth="keyboard-interactive", known_hosts=None, client_keys=None,
+            agent_path=None, config=None,
+        )
+    # 客户端每次被拒后重试，计满上限即被断开。
+    assert len(await env.events("auth.login.failed")) == 3
+
+
+# ── SFTP 属性与读取 ──
+
+
+async def test_sftp_fsetstat_is_audited(env):
+    await env.role(1)
+    await env.permit(1, 1)
+    async with await asyncssh.connect(
+        "127.0.0.1", env.gateway.port, username="alice@web", password=PASSWORD,
+        known_hosts=None, client_keys=None, agent_path=None, config=None,
+    ) as conn, conn.start_sftp_client() as client, client.open("/f", "w") as handle:
+        await handle.write("hello")
+        await handle.chmod(0o600)
+    await env.settled()
+    (event,) = [
+        e.event_metadata
+        for e in await env.events("session.file_transfer")
+        if e.event_metadata["direction"] == "fsetstat"
+    ]
+    assert (event["remote_path"], event["attrs"]) == ("/f", "permissions=0o600")
+    commands = [c.command for c in await env.rows(SessionCommandEvent)]
+    assert "sftp fsetstat /f permissions=0o600" in commands
+
+
+async def test_sftp_read_is_capped_to_one_chunk(monkeypatch):
+    monkeypatch.setattr(settings, "SFTP_TRANSFER_CHUNK_BYTES", 1024)
+    server = GovernedSFTPServer(
+        Mock(), {"permissions": ["sftp:read"]}, Mock(ended=False), Mock()
+    )
+    upstream = Mock(read=AsyncMock(return_value=b"x" * 1024))
+    handle = _Handle("/f", upstream, writing=False)
+    server._handles[id(handle)] = handle
+    assert await server.read(handle, 0, 2**32 - 1) == b"x" * 1024
+    upstream.read.assert_awaited_once_with(1024, 0)
+
+
+async def test_downloads_survive_short_reads(env, monkeypatch):
+    await env.role(1)
+    await env.permit(1, 1)
+    monkeypatch.setattr(settings, "SFTP_TRANSFER_CHUNK_BYTES", 1000)
+    payload = os.urandom(100_000)
+    (env.target.root / "data").write_bytes(payload)
+    fetched = env.tmp / "fetched"
+    code, _, err = await env.scp("alice@web", ":/data", str(fetched))
+    assert code == 0, err
+    assert fetched.read_bytes() == payload
+    await env.settled()
 
 
 # ── 配置与装配 ──

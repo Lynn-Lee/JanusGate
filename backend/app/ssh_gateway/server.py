@@ -108,6 +108,20 @@ class _Connection(asyncssh.SSHServer):
     def kbdint_auth_supported(self) -> bool:
         return self.login is not None
 
+    def connection_requested(
+        self, dest_host: str, dest_port: int, orig_host: str, orig_port: int
+    ) -> bool:
+        return False  # ssh -L / -W / -D
+
+    def server_requested(self, listen_host: str, listen_port: int) -> bool:
+        return False  # ssh -R
+
+    def unix_connection_requested(self, dest_path: str) -> bool:
+        return False
+
+    def unix_server_requested(self, listen_path: str) -> bool:
+        return False
+
     def get_kbdint_challenge(self, username: str, lang: str, submethods: str) -> Any:
         self._pending_totp = None
         return "", "", "", [("Password: ", False)]
@@ -142,10 +156,12 @@ class _Connection(asyncssh.SSHServer):
         return True
 
     async def validate_kbdint_response(self, username: str, responses: Any) -> Any:
-        assert self.login and self.auth  # nosec B101
-        if len(responses) != 1:
-            return False
+        if not (self.login and self.auth):
+            return self._reject(AuthRejectedError())
         try:
+            if len(responses) != 1:
+                self._pending_totp = None
+                await self.auth.malformed(self.login)
             if self._pending_totp is None:
                 user, needs_totp = await self.auth.password(self.login, responses[0])
                 if needs_totp:

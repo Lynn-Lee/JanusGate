@@ -138,6 +138,21 @@ class Authenticator:
         await self._failed(login)
         raise AuthRejectedError()
 
+    async def malformed(self, login: LoginTarget) -> None:
+        """应答个数不对：与凭据错误一样限流、记失败、写审计，然后拒绝。"""
+
+        try:
+            await consume_login_attempt(
+                self.redis, self.request, method=METHOD, username=login.username
+            )
+            try:
+                await note_username_failure(self.redis, login.username)
+            finally:
+                await self._failed(login)
+        except LoginRateLimitError:
+            raise AuthRejectedError("Too many login attempts or rate limiter unavailable.") from None
+        raise AuthRejectedError()
+
     async def principal(self, user_id: int) -> dict[str, Any]:
         """认证完成：解析权限快照并记登录成功审计。"""
 

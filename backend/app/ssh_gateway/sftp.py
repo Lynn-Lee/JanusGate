@@ -51,6 +51,16 @@ def _text(path: bytes) -> str:
     return path.decode("utf-8", errors="replace")
 
 
+def _attrs_summary(attrs: asyncssh.SFTPAttrs) -> str:
+    names = ("size", "uid", "gid", "owner", "group", "permissions", "atime", "mtime")
+    values = {name: getattr(attrs, name, None) for name in names}
+    return " ".join(
+        f"{name}={oct(value) if name == 'permissions' else value}"
+        for name, value in values.items()
+        if value is not None
+    )
+
+
 class GovernedSFTPServer(asyncssh.SFTPServer):
     def __init__(
         self,
@@ -92,12 +102,17 @@ class GovernedSFTPServer(asyncssh.SFTPServer):
         live.clock.touch()
         return live, upstream
 
-    async def _mutate(self, operation: str, path: str) -> asyncssh.SFTPClient:
+    async def _mutate(
+        self, operation: str, path: str, attrs: str = ""
+    ) -> asyncssh.SFTPClient:
         """先落录像再执行，录像写不进去就不改目标机。"""
 
         live, upstream = self._remote(write=True)
-        await live.note(f"sftp {operation} {path}")
-        await live.file_event(self.user, operation, path, protocol="sftp", status="requested")
+        await live.note(f"sftp {operation} {path} {attrs}".rstrip())
+        extra = {"attrs": attrs} if attrs else {}
+        await live.file_event(
+            self.user, operation, path, protocol="sftp", status="requested", **extra
+        )
         return upstream
 
     async def open(self, path: bytes, pflags: int, attrs: asyncssh.SFTPAttrs) -> object:
@@ -118,7 +133,8 @@ class GovernedSFTPServer(asyncssh.SFTPServer):
     async def read(self, file_obj: object, offset: int, size: int) -> bytes:
         handle = self._handle(file_obj)
         self._remote(write=False)
-        data = await handle.file.read(size, offset)
+        # 客户端给的长度不可信；超出一块按短读返回，客户端会接着读。
+        data = await handle.file.read(min(size, settings.SFTP_TRANSFER_CHUNK_BYTES), offset)
         assert isinstance(data, bytes)  # nosec B101
         if offset + len(data) > settings.SFTP_MAX_TRANSFER_BYTES:
             handle.failed = True
@@ -223,6 +239,7 @@ class GovernedSFTPServer(asyncssh.SFTPServer):
         except asyncssh.SFTPFailure:
             handle.failed = True
             raise
+        await self._mutate("fsetstat", handle.path, _attrs_summary(attrs))
         if attrs.size is not None and attrs.size != handle.size:
             handle.contiguous = False  # 摘要不再代表整个文件
         await handle.file.setstat(attrs)
