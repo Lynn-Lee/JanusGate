@@ -882,6 +882,49 @@ def test_nonstandard_scp_is_refused_not_downgraded(command):
         scp_transfer(command)
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        # 赋值前缀
+        "FOO=1 scp -t /tmp/x", "FOO=1 BAR=2 scp -t /tmp/x", "A=1 exec scp -t /tmp/x",
+        # 包装命令
+        "exec scp -t /tmp/x", "exec -a foo scp -t /tmp/x", "command scp -t /tmp/x",
+        "command -p scp -t /tmp/x", "env scp -t /tmp/x", "env -i scp -t /tmp/x",
+        "/usr/bin/env scp -t /tmp/x", "env -S 'scp -t /tmp/x'", "nice scp -t /tmp/x",
+        "nohup scp -t /tmp/x", "timeout 5 scp -t /tmp/x", "setsid scp -t /tmp/x",
+        "stdbuf -o0 scp -t /tmp/x", "busybox scp -t /tmp/x", "echo x | xargs scp -t",
+        "find /tmp -exec scp -t {} +", ">/tmp/o scp -t /tmp/x", "! scp -t /tmp/x",
+        "if true; then scp -t /tmp/x; fi", "f(){ scp -t /tmp/x; }; f",
+        # 展开与分组
+        "/usr/bin/sc? -t /tmp/x", "/usr/bin/sc* -t /tmp/x", "{scp,-t,/tmp/x}",
+        "sc{p,} -t /tmp/x", "env /usr/bin/sc? -t /tmp/x", "$'scp' -t /tmp/x",
+        "$'\\x73cp' -t /tmp/x", "(scp -t /tmp/x)", "{ scp -t /tmp/x; }", "echo $(scp -f /etc/hosts)",
+        "x=scp; $x -t /tmp/x", "$(which scp) -t /tmp/x",
+        # 解释器
+        "sh -c 'scp -t /tmp/x'", 'bash -c "scp -t /tmp/x"', "bash -lc 'true;scp -t /tmp/x'",
+        "eval scp -t /tmp/x", "eval 'scp -t /tmp/x'", """sh -c "sh -c 'scp -t /tmp/x'" """,
+        "echo 'scp -t /tmp/x' | sh", "python3 -c 'import os; os.system(\"scp -t /tmp/x\")'",
+        # 解析失败
+        "(scp -t /tmp/x", "/usr/bin/sc? -t '/tmp/x",
+    ],
+)
+def test_indirect_scp_is_refused_not_downgraded(command):
+    with pytest.raises(SessionRefusedError, match="Unsupported scp"):
+        scp_transfer(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "which scp", "grep scp /etc/services", "ls /usr/bin/sc*", "env FOO=1 uname -a",
+        "nohup ls * &", "timeout 5 tar cf a.tar src/{a,b}", "sh -c 'echo scp'",
+        "find /tmp -name scp", "[ -f /tmp/x ]", '"$EDITOR" notes.txt',
+    ],
+)
+def test_commands_that_do_not_run_scp_stay_plain_exec(command):
+    assert scp_transfer(command) is None
+
+
 async def allow_scp_commands(env):
     await env.add(
         CommandGroupModel(id="s", tenant_id="default", name="scp", patterns_json='["scp"]'),
@@ -915,6 +958,18 @@ async def test_nonstandard_scp_is_refused_even_with_sftp_permission(env, command
     await env.permit(1, 1)
     await allow_scp_commands(env)
     code, _, err = await env.ssh("alice@web", command)
+    assert code == 255 and "Unsupported scp" in err
+    assert not env.target.commands and not await env.rows(SessionModel)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["FOO=1 scp -t /tmp/x", "env scp -t /tmp/x", "sh -c 'scp -t /tmp/x'", "(scp -t /tmp/x)"],
+)
+async def test_wrapped_scp_never_reaches_target(env, command):
+    await env.permit(1, 1)
+    await allow_scp_commands(env)
+    code, _, err = await env.ssh("alice@web", command, input=b"C0644 1 x\nx\0")
     assert code == 255 and "Unsupported scp" in err
     assert not env.target.commands and not await env.rows(SessionModel)
 

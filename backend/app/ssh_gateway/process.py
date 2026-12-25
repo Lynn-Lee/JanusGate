@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import hashlib
 import re
 import shlex
@@ -13,11 +14,34 @@ import asyncssh
 from asyncssh.misc import SoftEOFReceived
 
 from app.core.config import settings
+from app.policy.command_normalization import (
+    _INTERPRETERS,
+    _SHELLS,
+    _WRAPPERS,
+    _decode_ansi_c_quotes,
+    analyze_command,
+)
 from app.ssh_gateway.session import LiveSession, SessionRefusedError, uncancellable
 
 _CHUNK = 32768
 _EXCERPT = 16384
 _SCP_FLAGS = frozenset("rpdvqtf")
+# 后续参数里可能出现真正被执行的命令：策略的包装命令、shell 关键字和其他代执行工具。
+_LAUNCHERS = (
+    _WRAPPERS
+    | _SHELLS
+    | frozenset(
+        {"!", "if", "then", "elif", "else", "while", "until", "do", "case", "function", "coproc", "eval", "trap"}
+    )
+    | frozenset(
+        {"flock", "watch", "chrt", "taskset", "unshare", "strace", "ltrace", "parallel"}
+    )
+)
+_ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*(\[[^\]]*\])?\+?=")
+_REDIRECT = re.compile(r"^(\d*|&|\{\w+\})[<>]")
+_BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+_MAX_EXPANSIONS = 64
+_MAX_DEPTH = 8
 
 
 def _is_scp(word: str) -> bool:
@@ -52,10 +76,105 @@ def _has_shell_syntax(command: str) -> bool:
     return False
 
 
+def _expand_braces(word: str) -> list[str] | None:
+    """花括号展开；超过上限返回 ``None``，由调用方按可能是 scp 处理。"""
+
+    words = [re.sub(r"\{[^{},]*\.\.[^{},]*\}", "*", word)]
+    done: list[str] = []
+    while words:
+        current = words.pop()
+        match = _BRACES.search(current)
+        if match is None:
+            done.append(current)
+            continue
+        head, tail = current[: match.start()], current[match.end() :]
+        words.extend(head + option + tail for option in match[1].split(","))
+        if len(words) + len(done) > _MAX_EXPANSIONS:
+            return None
+    return done
+
+
+def _may_name_scp(word: str) -> bool:
+    """参数经 shell 展开后是否可能指向 scp。纯通配符（``*``）不算。"""
+
+    expanded = _expand_braces(word)
+    if expanded is None:
+        return True
+    for item in expanded:
+        base = item.rsplit("/", 1)[-1]
+        if _is_scp(item) or (
+            any(c in base for c in "*?[")
+            and any(c.isalnum() for c in base)
+            and fnmatch.fnmatchcase("scp", base)
+        ):
+            return True
+    return False
+
+
+def _segment_runs_scp(tokens: list[str], *, mentioned: bool, depth: int) -> bool:
+    while tokens and _ASSIGNMENT.match(tokens[0]):
+        tokens = tokens[1:]
+    if not tokens:
+        return False
+    first, args = tokens[0], tokens[1:]
+    name = first.rsplit("/", 1)[-1]
+    # 命令位置上的花括号展开、通配符和变量无法静态确定实际执行的程序。
+    if _BRACES.search(first) or re.search(r"\{[^{}]*\.\.[^{}]*\}", first):
+        return True
+    if _is_scp(first) or fnmatch.fnmatchcase("scp", name):
+        return True
+    if mentioned and ("$" in first or "__CMD_SUBST__" in first):
+        return True
+    if name in _SHELLS and mentioned and all(arg.startswith("-") for arg in args):
+        return True  # 从 stdin 读脚本：``echo scp -t x | sh``
+    if name in _INTERPRETERS - _SHELLS:
+        return any(re.search(r"\bscp\b", arg) for arg in args)
+    if name == "find":
+        flags = ("-exec", "-execdir", "-ok", "-okdir")
+        start = next((i for i, arg in enumerate(args) if arg in flags), len(args))
+        args = args[start + 1 :]
+    elif not (
+        name in _LAUNCHERS
+        or _REDIRECT.match(first)
+        or "()" in first
+        or args[:1] == ["()"]
+    ):
+        return False
+    if name == "eval" and _script_runs_scp(" ".join(args), depth=depth + 1):
+        return True
+    for arg in args:
+        if _may_name_scp(arg):
+            return True
+        value = arg.partition("=")[2] if arg.startswith("-") or _ASSIGNMENT.match(arg) else ""
+        for script in (arg, value):
+            if re.search(r"[\s;&|()<>$`]", script) and _script_runs_scp(script, depth=depth + 1):
+                return True
+    return False
+
+
+def _script_runs_scp(command: str, *, depth: int = 0) -> bool:
+    """命令（含解释器载荷）的任一段是否可能执行 scp；判断不了时按会处理。"""
+
+    if depth > _MAX_DEPTH:
+        return True
+    unquoted = re.sub(r"[\"'\\]", "", command)
+    mentioned = re.search(r"\bscp\b", unquoted) is not None
+    analysis = analyze_command(command)
+    if analysis.failure_reason:
+        return "scp" in unquoted or "$'" in command or any(c in command for c in "*?[{")
+    return any(
+        _segment_runs_scp(
+            shlex.split(_decode_ansi_c_quotes(segment.raw)), mentioned=mentioned, depth=depth
+        )
+        for segment in analysis.segments
+    )
+
+
 def scp_transfer(command: str) -> tuple[str, str] | None:
     """返回 ``(upload|download, 远端路径)``；非 scp 命令返回 ``None``。
 
-    ``scp`` 开头但认不出是单一传输的命令一律拒绝，绝不降级为普通 exec，
+    只有直接的单一 ``scp -t/-f`` 才算传输。其他会执行到 scp 的形式（赋值前缀、
+    包装命令、展开、分组、解释器载荷）一律拒绝，绝不降级为普通 exec，
     否则会绕过 sftp 权限、大小上限和文件审计。
     """
 
@@ -68,8 +187,10 @@ def scp_transfer(command: str) -> tuple[str, str] | None:
         words = command.split(maxsplit=1)
         if words and _is_scp(re.sub(r"[\"'\\]", "", words[0])):
             raise refused from None
-        return None
+        argv = []
     if not argv or not _is_scp(argv[0]):
+        if _script_runs_scp(command):
+            raise refused
         return None
     modes, index = "", 1
     while index < len(argv) and argv[index].startswith("-"):
