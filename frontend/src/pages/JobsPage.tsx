@@ -1,3 +1,4 @@
+import { SectionTitle } from '../ui';
 import { AssetSelect } from './assets/AssetSelect';
 import { useAssetsById } from './assets/assetQueries';
 import { MoreOutlined, PlusOutlined } from '@ant-design/icons';
@@ -133,7 +134,7 @@ export function JobsPage() {
         <Descriptions.Item label={t('console.jobs.interval')}>{period(job.interval_seconds)}</Descriptions.Item>
         <Descriptions.Item label={t('console.jobs.nextRun')}><TimeText value={job.next_run_at} /></Descriptions.Item>
       </Descriptions>
-      <h3>{t('console.jobs.executions')}</h3>
+      <SectionTitle>{t('console.jobs.executions')}</SectionTitle>
       <ExecutionList jobs={list} items={logs.filter(row => row.job_id === job.id).slice(0, 10)} query={executions} />
     </DetailDrawer>}</Overlay>
     <Overlay value={editing}>{job => <Editor<Draft> title={t(job ? 'common.actions.edit' : 'console.jobs.newJob')}

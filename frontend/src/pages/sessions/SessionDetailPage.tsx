@@ -1,3 +1,4 @@
+import { SectionTitle } from '../../ui';
 import { Overlay } from '../../ui/Overlay';
 import { Button, Card, Descriptions, Select, Tabs } from 'antd';
 import { useState } from 'react';
@@ -136,7 +137,7 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
                 <Sharing sid={sid} />
               ) : (
                 <div className="jg-stack-md">
-                  {tab === 'commands' && <h3>{t('sessions.detail.commands')}</h3>}
+                  {tab === 'commands' && <SectionTitle>{t('sessions.detail.commands')}</SectionTitle>}
                   {tab === 'commands' && (
                     <DataTable
                       rowKey="id"
@@ -160,7 +161,7 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
                                 '/replay/' +
                                 rid +
                                 '?t=' +
-                                Math.max(0, Date.parse(e.occurred_at || start) - Date.parse(start))
+                                Math.max(0, Date.parse(e.occurred_at || start) - Date.parse(start)) / 1000
                               }
                             >
                               {e.command}
@@ -172,7 +173,7 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
                       ]}
                     />
                   )}
-                  {tab === 'commands' && can('audit:read') && <h3>{t('sessions.detail.events')}</h3>}
+                  {tab === 'commands' && can('audit:read') && <SectionTitle>{t('sessions.detail.events')}</SectionTitle>}
                   {can('audit:read') && (
                     <DataTable
                       rowKey="id"

@@ -370,7 +370,7 @@ test('G-09 mode, bundled fonts and 44px chrome', async ({ page }, info) => {
   await expect(page.locator('.jg-controlled-notice')).toBeVisible();
   expect(await page.evaluate(async () => Promise.all([400, 600].map(async weight =>
     (await document.fonts.load(weight + ' 14px "JetBrains Mono"', 'A─')).length > 0)))).toEqual([true, true]);
-  expect(fonts.filter(url => !url.startsWith('http://127.0.0.1:8417/'))).toEqual([]);
+  expect(fonts.filter(url => !url.startsWith(new URL(page.url()).origin + '/'))).toEqual([]);
   const expectBarFits = async (label: string) => {
     await expect(page.locator('.jg-term-bar')).toHaveCSS('height', '44px');
     expect(await page.locator('.jg-term-bar').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

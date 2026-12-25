@@ -6,20 +6,20 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 48px clamp(40px, 5vw, 72px);
+  padding: calc(var(--jg-space-8) * 1.5) clamp(32px, 5vw, 72px);
   border-right: 1px solid var(--jg-border-default);
   background: var(--jg-bg-brand-panel);
 }
 .jg-login-brand > svg { position: absolute; width: 120%; right: -50%; bottom: -15%; color: var(--jg-brand-text); opacity: 0.06; z-index: -1; }
-.jg-login-brand h2, .jg-login-card h1 { margin: 0; font: 600 24px/32px var(--jg-font-sans); letter-spacing: -0.02em; }
+.jg-login-brand h2, .jg-login-card h1 { margin: 0; font: 600 28px/36px var(--jg-font-sans); letter-spacing: -0.02em; }
 .jg-login-page p { margin: 8px 0 24px; color: var(--jg-text-secondary); }
-.jg-login-brand p { margin-top: 16px; font-size: 15px; line-height: 24px; }
-.jg-login-brand ul { display: grid; gap: 20px; padding: 0; margin: 40px 0; }
+.jg-login-brand p { margin-top: 16px; font-size: 14px; line-height: 24px; }
+.jg-login-brand ul { display: grid; gap: 16px; padding: 0; margin: 32px 0; }
 .jg-login-brand li { display: flex; align-items: center; gap: 12px; font-weight: 500; }
-.jg-login-brand .anticon { color: var(--jg-brand-text); font-size: 18px; }
+.jg-login-brand .anticon { color: var(--jg-brand-text); font-size: 16px; }
 .jg-login-page small { color: var(--jg-text-tertiary); font-size: 12px; }
 .jg-login-brand small { color: var(--jg-text-secondary); }
-.jg-login-panel { position: relative; display: grid; place-items: center; padding: 88px 16px; }
+.jg-login-panel { position: relative; display: grid; place-items: center; padding: calc(var(--jg-space-8) * 2 + var(--jg-space-6)) 16px; }
 .jg-login-controls { position: absolute; top: 24px; right: 24px; left: 24px; justify-content: flex-end; }
 .jg-login-controls .jg-brand { display: none; margin-right: auto; }
 .jg-login-card {
@@ -33,7 +33,7 @@
 .jg-login-card .ant-btn, .jg-login-card .ant-input-affix-wrapper { min-height: 40px; border-radius: 6px; font-size: 14px; }
 .jg-login-card .ant-input-prefix { margin-right: 8px; color: var(--jg-text-tertiary); }
 .jg-login-card .ant-form-item-label > label { font-size: 14px; }
-.jg-sso { display: grid; gap: 10px; }
+.jg-sso { display: grid; gap: 8px; }
 .jg-sso .ant-btn { white-space: normal; height: auto; overflow-wrap: anywhere; }
 .jg-login-card form + .jg-sso:not(:empty) { margin-top: 16px; }
 @media (max-width: 1023px) {

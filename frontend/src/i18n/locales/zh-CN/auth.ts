@@ -7,6 +7,7 @@ export default {
   'auth.login.title': "登录 JanusGate",
   'auth.login.subtitle': "使用企业账号登录以访问受控资源。",
   'auth.login.tenant': '租户 ID（可选）',
+  'auth.login.tenantAutoHint': "已自动识别租户：{{tenant}}",
   'auth.login.username': "用户名 / 邮箱",
   'auth.login.password': "密码",
   'auth.login.enterUsername': "请输入用户名或邮箱",

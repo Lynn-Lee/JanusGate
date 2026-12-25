@@ -1,4 +1,5 @@
 export * from './PageHeader';
+export * from './SectionTitle';
 export * from './BrandLogo';
 export * from './DataState';
 export * from './StatusBadge';

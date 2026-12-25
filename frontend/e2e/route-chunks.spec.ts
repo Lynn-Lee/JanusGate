@@ -44,7 +44,7 @@ test.describe('E-3a 路由按需加载', () => {
     const unique = new Map(jsResponses.map(({ url, status }) => [url, status]));
     expect(unique.size).toBeGreaterThan(loadedAfterAssets);
     for (const [url, status] of unique) {
-      expect(new URL(url).origin).toBe('http://127.0.0.1:8417');
+      expect(new URL(url).origin).toBe(new URL(page.url()).origin);
       expect(status).toBe(200);
     }
     expect(consoleErrors.filter((text) => text.includes('Content Security Policy'))).toEqual([]);

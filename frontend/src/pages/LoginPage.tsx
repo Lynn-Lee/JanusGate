@@ -1,4 +1,4 @@
-import { AuditOutlined, KeyOutlined, LockOutlined, SafetyCertificateOutlined, SafetyOutlined, UsbOutlined, UserOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, AuditOutlined, KeyOutlined, LockOutlined, SafetyCertificateOutlined, SafetyOutlined, UsbOutlined, UserOutlined } from '@ant-design/icons';
 import { Alert, Button, Divider, Form, Input } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
@@ -71,7 +71,8 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
   } = useAuth();
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
-  const [tenantInput, setTenant] = useState(() => initialTenant(params));
+  const [detectedTenant] = useState(() => initialTenant(params));
+  const [tenantInput, setTenant] = useState(detectedTenant);
   const tenant = tenantInput.trim();
   const tenantParam = tenant ? 'tenant_id=' + encodeURIComponent(tenant) : '';
   const [options, setOptions] = useState<LoginOption[]>([]);
@@ -263,8 +264,10 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
           ) : (
             <>
               <Form key="login" form={form} clearOnDestroy layout="vertical" size="large" disabled={busy} onFinish={signIn}>
-                <Form.Item label={t('auth.login.tenant')} htmlFor="tenant">
-                  <Input id="tenant" autoComplete="off" maxLength={64} value={tenantInput} disabled={busy}
+                <Form.Item label={t('auth.login.tenant')} htmlFor="tenant"
+                  extra={detectedTenant && tenant === detectedTenant
+                    ? t('auth.login.tenantAutoHint', { tenant: detectedTenant }) : undefined}>
+                  <Input id="tenant" prefix={<ApartmentOutlined aria-hidden />} autoComplete="off" maxLength={64} value={tenantInput} disabled={busy}
                     onChange={event => setTenant(event.target.value)} />
                 </Form.Item>
                 <Form.Item label={t('auth.login.username')} name="username" rules={[{ required: true, message: t('auth.login.enterUsername') }]}>

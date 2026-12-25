@@ -19,7 +19,7 @@
 .jg-logo, .jg-topbar {
   flex: none;
   height: var(--jg-topbar-height);
-  padding: 0 20px;
+  padding: 0 16px;
   display: flex;
   align-items: center;
   background: var(--jg-bg-surface);
@@ -43,19 +43,21 @@
 .jg-topbar .ant-breadcrumb ol { flex-wrap: nowrap; }
 .jg-topbar .ant-breadcrumb li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .jg-top-controls, .jg-login-controls { display: flex; align-items: center; gap: 8px; }
-.jg-top-controls > button.ant-btn { padding-inline: 6px; border-color: transparent; box-shadow: none; }
+.jg-top-controls > button.ant-btn { padding-inline: 8px; border-color: transparent; box-shadow: none; }
 .jg-org.ant-select { width: clamp(140px, 14vw, 200px); }
 .jg-top-controls .jg-user { height: 40px; }
 .jg-user .ant-avatar { background: var(--jg-brand-soft-bg); color: var(--jg-brand-text); font-weight: 600; }
 .jg-user-name { max-width: 140px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .jg-user-info { color: var(--jg-text-secondary); max-width: 260px; overflow-wrap: anywhere; }
 .jg-user-info .ant-tag { margin-top: 4px; }
-.jg-content { padding: var(--jg-content-padding); max-width: var(--jg-content-max-width-wide); }
+.jg-content { padding: var(--jg-content-padding); width: 100%; max-width: var(--jg-content-max-width-wide); margin-inline: auto; }
+.jg-form-page { width: 100%; max-width: var(--jg-content-max-width-form); margin-inline: auto; }
+.jg-form-page-inner { max-width: 720px; }
 .ant-drawer .jg-sidebar { width: 100%; border: none; }
 .ant-drawer .jg-sidebar > span { margin: 12px 12px 0; flex-wrap: wrap; }
 .ant-drawer .jg-org.ant-select { width: 100%; }
 @media (max-width: 1279px) {
-  .jg-content { padding: 20px; }
+  .jg-content { padding: 16px; }
   .jg-topbar .jg-user-name { display: none; }
 }
 @media (max-width: 767px) {

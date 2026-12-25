@@ -4,6 +4,9 @@ import { useI18n } from '../../i18n';
 import { usePreferences } from '../../theme/Preferences';
 
 const themeIcons = { light: SunOutlined, dark: MoonOutlined, system: DesktopOutlined };
+const themeLabels = {
+  light: 'nav.preferences.themeLight', dark: 'nav.preferences.themeDark', system: 'nav.preferences.themeSystem'
+} as const;
 
 export function PreferenceControls() {
   const { t, locale, setLocale } = useI18n();
@@ -13,7 +16,7 @@ export function PreferenceControls() {
     <>
       <Dropdown trigger={['click']} menu={{ items: (['light', 'dark', 'system'] as const).map(key => {
         const ThemeIcon = themeIcons[key];
-        return { key, icon: <ThemeIcon />, label: t(`nav.preferences.${key}`),
+        return { key, icon: <ThemeIcon />, label: t(themeLabels[key]),
           extra: theme === key ? <CheckOutlined /> : null, onClick: () => setTheme(key) };
       }) }}>
         <Button type="text" icon={<Icon />} aria-label={t('nav.preferences.theme')} />

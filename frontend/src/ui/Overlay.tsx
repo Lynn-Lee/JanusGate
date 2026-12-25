@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Drawer, Modal, type DrawerProps, type ModalProps } from 'antd';
 import { useMedia } from '../theme/Preferences';
+import { LAYOUT_WIDTHS } from '../theme/tokens';
 
 const Visibility = createContext<{ open: boolean; afterOpenChange?: (open: boolean) => void }>({ open: true });
 
@@ -21,7 +22,7 @@ export function Overlay<T>({ value, children }: {
   </Visibility.Provider>;
 }
 
-export function DetailDrawer({ width = 560, ...props }: DrawerProps) {
+export function DetailDrawer({ width = LAYOUT_WIDTHS.drawerWide, ...props }: DrawerProps) {
   const visibility = useContext(Visibility);
   const mobile = useMedia('(max-width: 767px)');
   return <Drawer {...props} open={props.open ?? visibility.open} width={mobile ? '100%' : width}

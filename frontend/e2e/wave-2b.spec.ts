@@ -84,7 +84,7 @@ test('replay follows a command and switches to a bottom timeline', async ({ page
     r.fulfill({ contentType: 'application/x-asciicast', body: '{"version":2}\n[3,"o","whoami"]\n[8,"o","ops"]\n' })
   );
   await page.goto('/replay/1');
-  await page.getByRole('button', { name: /whoami/ }).click();
+  await page.getByRole('button', { name: '00:03 whoami', exact: true }).click();
   await expect(page.locator('.xterm-rows')).toContainText('whoami');
   expect(errors).toEqual([]);
   await expect(page.locator('.jg-term-name')).toHaveText('prod-01 · ops');
@@ -231,7 +231,7 @@ test('audit log loads only the selected tab and opens real report metrics', asyn
     if (req.url().includes('/api/v1/audits/')) hits.push(new URL(req.url()).pathname);
   });
   await page.goto('/console/audits');
-  await expect(page.getByText('No matching audit events')).toBeVisible();
+  await expect(page.getByText('No audit records yet')).toBeVisible();
   expect(hits).toEqual(['/api/v1/audits/events']);
   await enableDarkTheme(page);
   await page.getByRole('button', { name: 'Compliance Reports' }).click();
@@ -384,7 +384,7 @@ test('casts resize the recorded grid and replay alternate screens on seek', asyn
     [2, 'o', '\x1b[?1049l'], [3, 'o', 'end']
   ].map(x => JSON.stringify(x)).join('\n'), contentType: 'application/x-asciicast' }));
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/replay/2?t=1200');
+  await page.goto('/replay/2?t=1.2');
   const rows = page.locator('.xterm-rows');
   await expect(rows.locator('> div')).toHaveCount(37);
   await expect(rows).toContainText('editor');

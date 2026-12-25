@@ -77,14 +77,17 @@ test.describe('unauthenticated invitee', () => {
     const link = '/connect/s1?mode=share&shareId=sh1#token=tok1';
     await page.goto(link);
     await expect(page).toHaveURL(/\/login\?next=/);
-    expect(new URL(page.url()).search).toContain('%23token%3Dtok1');
-    expect(new URL(page.url()).searchParams.get('next')).toBe(link);
+    // 令牌不进 URL，只暂存在 sessionStorage，取回即删。
+    expect(page.url()).not.toContain('tok1');
+    expect(new URL(page.url()).searchParams.get('next')).toBe(link.split('#')[0]);
+    expect(await page.evaluate(() => sessionStorage.getItem('jg.share.pendingToken'))).toContain('tok1');
     await loginThroughUi(page);
     await expect(page.getByTestId('share-observe-banner')).toContainText('lee');
     await expect(page.locator('.jg-terminal .xterm')).toBeVisible();
     await expect(page.locator('.jg-terminal .xterm-accessibility')).toContainText('live-output');
     const url = new URL(page.url());
     expect(url.pathname + url.search + url.hash).toBe('/connect/s1?mode=share&shareId=sh1');
+    expect(await page.evaluate(() => sessionStorage.getItem('jg.share.pendingToken'))).toBeNull();
   });
 });
 

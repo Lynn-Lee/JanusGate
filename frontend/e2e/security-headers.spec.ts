@@ -71,7 +71,7 @@ test.describe('C-7 安全头/CSP 下的静态资源加载', () => {
     );
     expect(scripts.length).toBeGreaterThan(0);
     for (const src of scripts) {
-      expect(new URL(src).origin).toBe('http://127.0.0.1:8417');
+      expect(new URL(src).origin).toBe(new URL(page.url()).origin);
     }
   });
 });
