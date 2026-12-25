@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { ADMIN_USER, ASSET_FIXTURES, installApiFixtures } from './fixtures';
+import { ADMIN_USER, ASSET_FIXTURES, installApiFixtures, loginThroughUi } from './fixtures';
 
 test.use({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
 
@@ -38,6 +38,56 @@ async function terminal(page: Page) {
   return { send: (frame: object) => send(frame) };
 }
 
+async function shareGateway(page: Page) {
+  await page.route('**/shares/sh1/join', r => {
+    expect(r.request().postDataJSON()).toEqual({ share_token: 'tok1' });
+    return r.fulfill({ status: 201, json: { join_id: 'j1', share_id: 'sh1', session_id: 's1', participant_user_id: '1',
+      status: 'active', joined_at: new Date().toISOString(), ws_ticket: 'once', permission: 'readonly',
+      owner_username: 'lee' } });
+  });
+  await page.routeWebSocket(/joins\/j1\/ws/, socket => {
+    socket.onMessage(() => {
+      socket.send(JSON.stringify({ type: 'session.observation.ready' }));
+      socket.send(Buffer.from('live-output'));
+    });
+  });
+}
+
+/** 每个返回链接中心点的最上层元素必须是链接本身，即未被任何遮罩覆盖。 */
+async function expectReachableExits(page: Page) {
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const links = page.getByTestId('session-close-fallback').getByRole('link');
+  await expect(links).toHaveCount(4);
+  for (const link of await links.all()) {
+    await expect(link).toBeVisible();
+    expect(await link.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })).toBe(true);
+  }
+}
+
+test.describe('unauthenticated invitee', () => {
+  test.use({ locale: 'zh-CN' });
+
+  test('keeps the token fragment through sign-in and joins the shared terminal', async ({ page }) => {
+    await installApiFixtures(page, { ...ADMIN_USER, ...{ watermark_enabled: true } });
+    await page.route('**/api/v1/sessions/s1', r => r.fulfill({ json: session }));
+    await shareGateway(page);
+    const link = '/connect/s1?mode=share&shareId=sh1#token=tok1';
+    await page.goto(link);
+    await expect(page).toHaveURL(/\/login\?next=/);
+    expect(new URL(page.url()).search).toContain('%23token%3Dtok1');
+    expect(new URL(page.url()).searchParams.get('next')).toBe(link);
+    await loginThroughUi(page);
+    await expect(page.getByTestId('share-observe-banner')).toContainText('lee');
+    await expect(page.locator('.jg-terminal .xterm')).toBeVisible();
+    await expect(page.locator('.jg-terminal .xterm-accessibility')).toContainText('live-output');
+    const url = new URL(page.url());
+    expect(url.pathname + url.search + url.hash).toBe('/connect/s1?mode=share&shareId=sh1');
+  });
+});
+
 for (const mode of ['light', 'dark'] as const) {
   test.describe(mode, () => {
     test.beforeEach(async ({ page }) => {
@@ -74,24 +124,14 @@ for (const mode of ['light', 'dark'] as const) {
         joined_at: new Date().toISOString() })) });
       const badge = page.getByTestId('terminal-collaborators-badge');
       await expect(badge).toHaveText('2');
+      await expect(badge).toHaveCSS('display', 'flex');
       await badge.click();
       await expect(page.getByText('kim')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Revoke' }).first()).toBeVisible();
     });
 
     test('invitee erases the token and watches a live terminal', async ({ page }) => {
-      await page.route('**/shares/sh1/join', r => {
-        expect(r.request().postDataJSON()).toEqual({ share_token: 'tok1' });
-        return r.fulfill({ status: 201, json: { join_id: 'j1', share_id: 'sh1', session_id: 's1', participant_user_id: '1',
-          status: 'active', joined_at: new Date().toISOString(), ws_ticket: 'once', permission: 'readonly',
-          owner_username: 'lee' } });
-      });
-      await page.routeWebSocket(/joins\/j1\/ws/, socket => {
-        socket.onMessage(() => {
-          socket.send(JSON.stringify({ type: 'session.observation.ready' }));
-          socket.send(Buffer.from('live-output'));
-        });
-      });
+      await shareGateway(page);
       await page.goto('/connect/s1?mode=share&shareId=sh1#token=tok1');
       await expect(page.getByTestId('share-observe-banner')).toContainText('lee');
       expect(await page.evaluate(() => location.hash)).toBe('');
@@ -125,6 +165,9 @@ for (const mode of ['light', 'dark'] as const) {
       const fallback = page.getByTestId('session-close-fallback');
       await expect(fallback.getByRole('link', { name: 'Back to Workspace' })).toBeVisible();
       await expect(fallback.getByRole('link')).toHaveCount(4);
+      await expectReachableExits(page);
+      await fallback.getByRole('link', { name: 'Back to Workspace' }).click();
+      await expect(page).toHaveURL(/\/workspace\/home$/);
     });
 
     test('graphical observe fallback and disabled clipboard', async ({ page }) => {
@@ -141,6 +184,21 @@ for (const mode of ['light', 'dark'] as const) {
       await page.reload();
       await page.getByTestId('graphical-clipboard-btn').click();
       await expect(page.getByRole('button', { name: /Send to/i })).toBeDisabled();
+    });
+
+    test('graphical disconnect leaves every fallback exit clickable', async ({ page }) => {
+      await page.route('**/api/v1/sessions/s1', r => r.fulfill({ json: { ...session, protocol: 'rdp' } }));
+      await page.route('**/sessions/s1/ws-ticket', r => r.fulfill({ json: { ws_ticket: 't', lease_id: 'l1' } }));
+      await page.routeWebSocket(/graphical\/l1\/ws/, () => {});
+      await page.goto('/connect/s1?mode=observe');
+      await expect(page.getByTestId('graphical-observe-fallback')).toBeVisible();
+      await page.evaluate(() => { window.close = () => {}; });
+      // 旁观遮罩覆盖工具栏中心区域，键盘激活即可触达断开按钮。
+      await page.getByRole('button', { name: 'Disconnect' }).press('Enter');
+      await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
+      await expectReachableExits(page);
+      await page.getByTestId('session-close-fallback').getByRole('link', { name: 'Back to Workspace' }).click();
+      await expect(page).toHaveURL(/\/workspace\/home$/);
     });
 
     test('windows domain account is validated and submitted', async ({ page }) => {

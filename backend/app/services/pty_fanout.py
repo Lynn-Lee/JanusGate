@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+from collections.abc import Awaitable
 from contextlib import suppress
 from datetime import UTC, datetime
 from time import monotonic
@@ -18,13 +19,31 @@ from typing import Any
 from fastapi import WebSocket, WebSocketDisconnect
 from redis.exceptions import RedisError
 
-from app.services.session_observation import SessionObservationBroker
+from app.services.session_observation import SessionObservationBroker, SubscriptionOverflowError
 
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 3.0
 STALE_SECONDS = 12.0
 SNAPSHOT_BYTES = 32768
+SEND_TIMEOUT_SECONDS = 10.0
+SLOW_OBSERVER_CLOSE_CODE = 1013
+
+
+class SlowObserverError(Exception):
+    """观察者在发送超时内没有读走数据。"""
+
+
+async def send_bounded(send: Awaitable[None]) -> None:
+    try:
+        await asyncio.wait_for(send, SEND_TIMEOUT_SECONDS)
+    except TimeoutError as exc:
+        raise SlowObserverError from exc
+
+
+async def close_bounded(websocket: WebSocket, code: int) -> None:
+    with suppress(TimeoutError, RuntimeError, WebSocketDisconnect):
+        await asyncio.wait_for(websocket.close(code=code), SEND_TIMEOUT_SECONDS)
 
 
 def output_channel(session_id: str) -> str:
@@ -76,6 +95,12 @@ class PtyFanout:
                     message = await subscription.receive(timeout=1.0)
                 except TimeoutError:
                     message = None
+                except SubscriptionOverflowError:
+                    # 控制通道积压只丢弃协作消息：重新订阅，名单由心跳恢复。
+                    logger.warning("session control channel overflow")
+                    await subscription.aclose()
+                    subscription = await self.broker.subscribe(control_channel(self.session_id))
+                    continue
                 changed = await self._handle(message) if message else False
                 expired = [
                     key for key, (_, seen) in self._people.items()
@@ -149,6 +174,6 @@ async def forward(websocket: WebSocket, subscription: Any, participant_id: str) 
         if frame.get("to") not in (None, participant_id):
             continue
         if frame["type"] == "pty.output":
-            await websocket.send_bytes(base64.b64decode(frame["data"]))
+            await send_bounded(websocket.send_bytes(base64.b64decode(frame["data"])))
         else:
-            await websocket.send_json({k: v for k, v in frame.items() if k != "to"})
+            await send_bounded(websocket.send_json({k: v for k, v in frame.items() if k != "to"}))

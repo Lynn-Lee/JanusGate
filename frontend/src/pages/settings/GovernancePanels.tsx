@@ -255,6 +255,7 @@ export function GovernanceSettingCard() {
   const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
+  const { confirmAudited } = useConfirm();
   const settings = useApiData(() => api.get<SettingList>('/api/v1/governance/settings'), []);
   const [saving, setSaving] = useState(false);
   const items = settings.data?.items ?? [];
@@ -265,8 +266,7 @@ export function GovernanceSettingCard() {
     weak_password_check_enabled: boolean;
     terminal_watermark_enabled: boolean;
   }) => {
-    setSaving(true);
-    try {
+    const submit = async (reason?: string) => {
       await api.put('/api/v1/governance/settings', {
         items: [
           { key: 'session_idle_timeout_minutes', value: values.session_idle_timeout_minutes },
@@ -274,9 +274,21 @@ export function GovernanceSettingCard() {
           { key: 'weak_password_check_enabled', value: values.weak_password_check_enabled },
           { key: 'terminal_watermark_enabled', value: values.terminal_watermark_enabled },
         ]
-      });
+      }, reason);
       messages.success(t('console.governance.saved'));
       settings.reload();
+    };
+    if (values.terminal_watermark_enabled !== (settingValue(items, 'terminal_watermark_enabled') ?? true)) {
+      await confirmAudited({
+        title: t('console.governance.save'),
+        description: t('console.governance.watermarkEnabled'),
+        onConfirm: ({ reason }) => submit(reason)
+      });
+      return;
+    }
+    setSaving(true);
+    try {
+      await submit();
     } catch (error) {
       messages.error(error);
     } finally {

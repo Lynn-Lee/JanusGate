@@ -53,8 +53,18 @@ from app.models.session import SessionModel
 from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.user import User
 from app.rbac.permissions import has_permission
-from app.services.pty_fanout import announce, control_channel, encode, forward, output_channel
-from app.services.session_observation import session_observation_broker
+from app.services.pty_fanout import (
+    SLOW_OBSERVER_CLOSE_CODE,
+    SlowObserverError,
+    announce,
+    close_bounded,
+    control_channel,
+    encode,
+    forward,
+    output_channel,
+    send_bounded,
+)
+from app.services.session_observation import SubscriptionOverflowError, session_observation_broker
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/session-sharing", tags=["会话共享"])
@@ -530,29 +540,46 @@ async def observe_shared_session(
     broker = getattr(websocket.app.state, "observation_broker", session_observation_broker)
     events = await broker.subscribe(join.session_id)
     output = await broker.subscribe(output_channel(join.session_id))
-    tasks: set[asyncio.Task[None]] = set()
+    tasks: set[asyncio.Task[int | None]] = set()
+    close_code: int | None = None
 
-    async def relay_events() -> None:
+    async def watchdog() -> int:
+        # 独立于任何发送：卡死的观察者也按时执行撤销/到期与积压断开。
+        overflows = {
+            asyncio.create_task(events.wait_overflow()),
+            asyncio.create_task(output.wait_overflow()),
+        }
+        try:
+            while True:
+                done, _ = await asyncio.wait(overflows, timeout=1.0, return_when=asyncio.FIRST_COMPLETED)
+                if done:
+                    return SLOW_OBSERVER_CLOSE_CODE
+                if code := await denial():
+                    return code
+        finally:
+            for waiter in overflows:
+                waiter.cancel()
+
+    async def relay_events() -> int:
         heartbeat = monotonic() + 30
         while True:
             try:
                 event = await events.receive(timeout=1.0)
             except TimeoutError:
                 event = None
-            if code := await denial():
-                await websocket.close(code=code)
-                return
             if event is None and monotonic() < heartbeat:
                 continue
-            await websocket.send_json(event or {"type": "session.observation.keepalive"})
+            if code := await denial():
+                return code
+            await send_bounded(websocket.send_json(event or {"type": "session.observation.keepalive"}))
             heartbeat = monotonic() + 30
 
-    async def relay_input() -> None:
+    async def relay_input() -> int | None:
         audited: set[str] = set()
         while True:
             message = await websocket.receive()
             if message["type"] == "websocket.disconnect":
-                return
+                return None
             data = message.get("bytes")
             if data is None:
                 frame = json.loads(message.get("text") or "{}")
@@ -562,8 +589,7 @@ async def observe_shared_session(
             if not data or len(data) > 65536:
                 continue
             if code := await denial():
-                await websocket.close(code=code)
-                return
+                return code
             allowed = identity["role"] == "interactive"
             event_type = "session.share.input" if allowed else "session.share.input_rejected"
             if event_type not in audited:
@@ -582,21 +608,30 @@ async def observe_shared_session(
                     {"type": "input", "pid": join.id, "data": encode(data)},
                 )
             else:
-                await websocket.send_json({"type": "input_rejected"})
+                await send_bounded(websocket.send_json({"type": "input_rejected"}))
+
+    async def relay_output() -> None:
+        await forward(websocket, output, join.id)
+
+    async def heartbeat_presence() -> None:
+        await announce(broker, join.session_id, identity)
 
     try:
-        await websocket.send_json(
+        await send_bounded(websocket.send_json(
             {"type": "session.observation.ready", "session_id": join.session_id, "join_id": join.id}
-        )
+        ))
         tasks = {
+            asyncio.create_task(watchdog()),
             asyncio.create_task(relay_events()),
             asyncio.create_task(relay_input()),
-            asyncio.create_task(forward(websocket, output, join.id)),
-            asyncio.create_task(announce(broker, join.session_id, identity)),
+            asyncio.create_task(relay_output()),
+            asyncio.create_task(heartbeat_presence()),
         }
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
-            task.result()
+            close_code = task.result() or close_code
+    except (SlowObserverError, SubscriptionOverflowError):
+        close_code = SLOW_OBSERVER_CLOSE_CODE
     except (WebSocketDisconnect, ValueError):
         return
     finally:
@@ -610,6 +645,9 @@ async def observe_shared_session(
                 )
             await events.aclose()
             await output.aclose()
+            # 发送任务已全部结束，此时关闭不会与卡住的发送并发。
+            if close_code:
+                await close_bounded(websocket, close_code)
 
 
 async def _usernames(db: AsyncSession, subject_ids: list[str]) -> dict[str, str]:

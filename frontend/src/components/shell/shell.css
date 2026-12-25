@@ -67,11 +67,12 @@
   .jg-page .ant-form-inline > .ant-form-item { max-width: 100%; }
   .jg-page .ant-card-extra { max-width: 100%; }
 }
-.jg-notif-panel { width: min(380px, calc(100vw - 48px)); }
+.jg-notif-panel { width: min(420px, calc(100vw - 48px)); }
 .jg-notif-header {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px;
   padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--jg-border-default);
 }
+.jg-notif-header > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jg-notif-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; white-space: nowrap; }
 .jg-notif-list { max-height: min(400px, 65vh); overflow: auto; }
 .jg-notif-item {

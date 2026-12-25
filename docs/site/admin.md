@@ -19,11 +19,11 @@
 
 ## 会话协作
 
-会话发起人可在终端顶栏「协作分享」中指定同租户用户、有效时长（5/15/30/60 分钟）和权限。链接中的令牌位于 `#token=`，只能兑换一次。只读为默认权限；协同控制只能由发起人本人在原始终端（PTY）会话中授予，协作者的输入进入同一录像和命令索引，首次输入与被拒输入分别记审计 `session.share.input`、`session.share.input_rejected`。撤销后对方连接断开。RDP/VNC 不支持实时旁观。多副本部署须设置 `SESSION_OBSERVATION_BROKER=redis`。
+会话发起人可在终端顶栏「协作分享」中指定同租户用户、有效时长（5/15/30/60 分钟）和权限。链接中的令牌位于 `#token=`，只能兑换一次。只读为默认权限；协同控制只能由发起人本人在原始终端（PTY）会话中授予，协作者的输入进入同一录像和命令索引，首次输入与被拒输入分别记审计 `session.share.input`、`session.share.input_rejected`。撤销后对方连接断开。观察者积压过多或 10 秒内读不走数据时单独断开（关闭码 1013），不影响发起人会话。RDP/VNC 不支持实时旁观。多副本部署须设置 `SESSION_OBSERVATION_BROKER=redis`。
 
 ## 终端水印
 
-SSH、K8s、RDP、VNC 和回放页面默认显示用户名、会话号和时间水印。具备 `governance:manage` 的管理员可在「系统设置」关闭（`terminal_watermark_enabled`），变更记审计 `governance.setting.updated`，新开或刷新页面后生效。水印用于追溯，不能阻止截屏，也不能防住有意修改浏览器的用户。
+SSH、K8s、RDP、VNC 和回放页面默认显示用户名、会话号和时间水印。具备 `governance:manage` 的管理员可在「系统设置」关闭（`terminal_watermark_enabled`），变更须填写理由（API 用 `reason` 请求头），记审计 `governance.setting.updated`，新开或刷新页面后生效。水印用于追溯，不能阻止截屏，也不能防住有意修改浏览器的用户。
 
 ## Windows 账号与连接安全
 

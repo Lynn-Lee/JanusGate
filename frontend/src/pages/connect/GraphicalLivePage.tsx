@@ -285,8 +285,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         </Tooltip>
       </div>
       <WatermarkOverlay sessionId={s.id} />
-      {blocked && <CloseFallbackPanel sessionId={s.id} />}
-      {observe && (
+      {!blocked && observe && (
         <div className="jg-shade jg-center">
           <section className="jg-center-panel jg-stack-md" role="status" data-testid="graphical-observe-fallback">
             {t('connect.fallback.rdpObserveFallback')}
@@ -295,7 +294,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
           </section>
         </div>
       )}
-      {(error || terminated) && (
+      {!blocked && (error || terminated) && (
         <div className="jg-shade jg-center">
           <section className="jg-center-panel jg-stack-md" role="alert">
             {terminated && <div data-testid="terminal-terminated-banner">
@@ -310,6 +309,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
           </section>
         </div>
       )}
+      {blocked && <CloseFallbackPanel sessionId={s.id} />}
       <Drawer
         title={t('connect.graphical.clipboard')}
         width={mobile ? '100%' : 360}

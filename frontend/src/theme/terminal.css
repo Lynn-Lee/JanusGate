@@ -487,7 +487,11 @@
   color: var(--jg-term-blue);
 }
 .jg-term-tools > button.jg-collaborators {
+  display: inline-flex;
+  gap: 4px;
+  width: auto;
   padding: 0 8px;
+  white-space: nowrap;
 }
 .jg-share-link {
   overflow-wrap: anywhere;

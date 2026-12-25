@@ -107,7 +107,7 @@ export default function SharedTerminalPage({ sessionId, shareId }: { sessionId: 
       <span role="status" className="jg-visually-hidden">{rejected ? t('connect.share.inputRejected') : ''}</span>
       <div className="jg-terminal" ref={host} />
       <WatermarkOverlay sessionId={sessionId} />
-      {done && (
+      {!blocked && done && (
         <div className="jg-shade jg-center">
           <section className="jg-center-panel jg-stack-md" role="alert">
             {t(state === 'ended' ? 'connect.share.ended' : 'connect.share.failed')}

@@ -316,7 +316,6 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       )}
       <div className="jg-terminal" ref={host} onClick={() => term.current?.focus()} />
       <WatermarkOverlay sessionId={s.id} />
-      {blocked && <CloseFallbackPanel sessionId={s.id} />}
       <SharePopoverModal sessionId={s.id} open={sharing} onClose={() => { setSharing(false); focus(); }}
         interactive={terminalMode === 'raw_pty'} />
       {show && (
@@ -347,7 +346,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
           {tools(t('common.actions.dismiss'), <CloseOutlined />, hide)}
         </section>
       )}
-      {['offline', 'retry', 'missing', 'unauthorized'].includes(state) && (
+      {!blocked && ['offline', 'retry', 'missing', 'unauthorized'].includes(state) && (
         <div className="jg-shade jg-center">
           <div className="jg-center-panel jg-stack-md">
             {status}
@@ -365,6 +364,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
           </div>
         </div>
       )}
+      {blocked && <CloseFallbackPanel sessionId={s.id} />}
       <Modal
         open={!!paste}
         width={520}

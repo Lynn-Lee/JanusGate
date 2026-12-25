@@ -220,7 +220,7 @@ async def test_watermark_defaults_on_and_admin_toggle_is_audited(client, audit_d
     body = {"items": [{"key": "terminal_watermark_enabled", "value": False}]}
     assert c.put(path, json=body).status_code == 403
     who["permissions"] = ["governance:manage"]
-    assert c.put(path, json=body).status_code == 200
+    assert c.put(path, json=body, headers={"reason": quote("approved")}).status_code == 200
     assert c.get(BASE + "/auth/me").json()["watermark_enabled"] is False
     assert "governance.setting.updated" in await audit_types(audit_db)
 

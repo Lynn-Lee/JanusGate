@@ -247,7 +247,10 @@ async def update_asset(
     payload = data.model_dump(exclude_unset=True)
     if "rdp_tls_mode" in payload or "rdp_cert_fingerprint" in payload:
         current = await AssetService.get_asset(db, asset_id)
-        if current and (payload.get("rdp_tls_mode") or current.rdp_tls_mode) == "pinned" and not (
+        # 跨租户与不存在须同样 404，前置校验不能泄露资产是否存在。
+        if not current or current.tenant_id != actor_scope_from_user(user).tenant_id:
+            raise HTTPException(404, "资产不存在")
+        if (payload.get("rdp_tls_mode") or current.rdp_tls_mode) == "pinned" and not (
             payload.get("rdp_cert_fingerprint", current.rdp_cert_fingerprint)
         ):
             raise HTTPException(422, "RDP_CERT_FINGERPRINT_REQUIRED")

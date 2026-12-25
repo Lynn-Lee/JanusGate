@@ -56,14 +56,21 @@ from app.rbac.permissions import require_permission_or_403
 from app.services.gateway_coordination import AttachmentConflictError
 from app.services.gateway_terminal import close_owned_terminal, open_terminal
 from app.services.pty_fanout import (
+    SLOW_OBSERVER_CLOSE_CODE,
     PtyFanout,
+    SlowObserverError,
     announce,
+    close_bounded,
     control_channel,
     forward,
     output_channel,
 )
 from app.services.session_lease import LeaseToken
-from app.services.session_observation import SessionObservationBroker, session_observation_broker
+from app.services.session_observation import (
+    SessionObservationBroker,
+    SubscriptionOverflowError,
+    session_observation_broker,
+)
 from app.services.terminal_recording import TerminalRecording, command_bytes
 
 logger = logging.getLogger(__name__)
@@ -760,6 +767,8 @@ async def terminal(
                         await db.rollback()
     except (RedisError, IntegrityError):
         await ws.close(1013)
+    except (SlowObserverError, SubscriptionOverflowError):
+        await close_bounded(ws, SLOW_OBSERVER_CLOSE_CODE)
     except AttachmentConflictError:
         await ws.close(4409)
     except PermissionError as exc:

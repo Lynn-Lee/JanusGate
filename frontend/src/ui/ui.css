@@ -68,6 +68,7 @@ time.jg-tabular { white-space: nowrap; color: var(--jg-text-secondary); }
 .jg-request-id { text-align: right; overflow-wrap: anywhere; }
 .jg-entity { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; white-space: nowrap; }
 .jg-entity > :nth-child(2) { text-overflow: ellipsis; overflow: hidden; }
+.jg-entity small { font-size: 12px; }
 .jg-entity > button:not(.ant-btn) { border: 0; background: none; font: inherit; padding: 0; cursor: pointer; }
 .jg-entity > a, .jg-entity > button:not(.ant-btn) { color: var(--jg-brand-text); }
 .jg-entity > a:hover { text-decoration: underline; }

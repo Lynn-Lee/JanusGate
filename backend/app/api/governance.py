@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.audits.reason import audit_reason
+from app.api.audits.reason import audit_reason, header_reason
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.governance_schemas import (
@@ -55,7 +57,11 @@ from app.models.governance import (
     TenantSettingRevision,
 )
 from app.models.session import SessionModel
-from app.rbac.permissions import require_any_permission_or_403, require_permission_or_403
+from app.rbac.permissions import (
+    has_permission,
+    require_any_permission_or_403,
+    require_permission_or_403,
+)
 from app.services.http_public_error import logged_client_error
 from app.services.leak_passwords import (
     BUILTIN_LEAK_SHA256,
@@ -358,7 +364,44 @@ async def get_settings(
     return SettingListResponse(items=[SettingItem(**item) for item in setting_items(values)])
 
 
-@router.put("/settings", response_model=SettingListResponse)
+async def audit_watermark_change(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_user),
+    reason: str | None = Header(
+        None,
+        min_length=1,
+        max_length=6000,
+        description="Percent-encoded UTF-8 reason required when terminal_watermark_enabled changes",
+    ),
+) -> AsyncIterator[None]:
+    """水印开关是高危配置：值发生变化时必须带理由；其它配置保存不受影响。"""
+
+    if reason is not None:
+        async with header_reason(request, user, reason):
+            yield
+        return
+    try:
+        data = SettingUpdateRequest.model_validate(await request.json())
+    except ValueError:
+        data = None  # 缺失或非法请求体交给 FastAPI 常规校验。
+    updates = {item.key: item.value for item in data.items} if data else {}
+    key = "terminal_watermark_enabled"
+    # 无权限的请求留给处理函数返回 403。
+    if key in updates and has_permission(user.get("permissions", []), "governance:manage"):
+        current = await load_setting_map(db, actor_scope_from_user(user).tenant_id)
+        if updates[key] != current[key]:
+            raise RequestValidationError([
+                {"loc": ("header", "reason"), "type": "missing", "msg": "Field required"}
+            ])
+    yield
+
+
+@router.put(
+    "/settings",
+    response_model=SettingListResponse,
+    dependencies=[Depends(audit_watermark_change, scope="function")],
+)
 async def put_settings(
     data: SettingUpdateRequest,
     db: AsyncSession = Depends(get_db),

@@ -25707,6 +25707,26 @@
         ],
         "parameters": [
           {
+            "name": "reason",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 6000
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Percent-encoded UTF-8 reason required when terminal_watermark_enabled changes",
+              "title": "Reason"
+            },
+            "description": "Percent-encoded UTF-8 reason required when terminal_watermark_enabled changes"
+          },
+          {
             "name": "X-API-Key",
             "in": "header",
             "required": false,

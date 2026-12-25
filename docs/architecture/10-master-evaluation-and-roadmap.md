@@ -311,8 +311,8 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 
 | 任务 | 状态 | 代码和测试 | 未验收项与偏差 |
 | --- | --- | --- | --- |
-| W5-10 终端协作 | 工作区已实现 | `services/pty_fanout.py`、`session_sharing.py`、`SharedTerminalPage.tsx`；`test_w5b3_collab_windows.py`、`wave5-batch3.spec.ts` | 观察者经 `/session-sharing/joins/{id}/ws` 接入，未改用 `terminal/ws`。跨副本扇出未在真实 Redis 验收；Redis Cluster 客户端无 pub/sub 时旁观停用 |
-| W5-13 水印、全屏、关闭兜底 | 工作区已实现 | `terminal_watermark_enabled`、`WatermarkOverlay.tsx`、`CloseFallbackPanel.tsx` | 水印为前端追溯手段 |
+| W5-10 终端协作 | 工作区已实现 | `services/pty_fanout.py`、`session_sharing.py`、`SharedTerminalPage.tsx`；`test_w5b3_collab_windows.py`、`test_pr91_review_fixes.py`、`wave5-batch3.spec.ts`；慢观察者有界队列与发送超时；未登录受邀者登录后保留令牌 | 观察者经 `/session-sharing/joins/{id}/ws` 接入，未改用 `terminal/ws`。跨副本扇出未在真实 Redis 验收；Redis Cluster 客户端无 pub/sub 时旁观停用 |
+| W5-13 水印、全屏、关闭兜底 | 工作区已实现 | `terminal_watermark_enabled`、`WatermarkOverlay.tsx`、`CloseFallbackPanel.tsx`；水印开关变更须填理由 | 水印为前端追溯手段 |
 | W5-15 Windows 与 SSH 安全 | 工作区已实现 | `windows_account.py`、`asset_security.py`、资产 RDP 证书模式与剪贴板策略 | 真实 Windows 域、guacd `cert-fingerprints` 与剪贴板参数未验收。无 RDP 证书探测；WinRM 无连接器；剪贴板策略在资产级，未加到平台或 ACL |
 
 ## 4. 还没做的工作
