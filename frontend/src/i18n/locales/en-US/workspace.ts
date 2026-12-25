@@ -1,4 +1,10 @@
 export default {
+  'workspace.connect.permanentBadge': "Permanent",
+  'workspace.connect.permanentHint': "Direct access is allowed without approval.",
+  'workspace.connect.directConnect': "Direct connect",
+  'workspace.connect.directFailedFallback': "Direct connection failed. Request temporary access or review.",
+  'workspace.connect.jitBadge': "Temporary access (JIT)",
+  'workspace.connect.directSettings': "Connection settings",
   'workspace.connect.usesUnlimited': "Unlimited within window",
   'workspace.connect.usesRemaining': "{{remaining}} / {{max}} uses left",
   'workspace.connect.usesLastOne': "Last 1 / {{max}} use left",

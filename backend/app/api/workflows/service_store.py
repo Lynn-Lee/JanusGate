@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from app.api.workflows.notifications import can_decide
 from app.api.workflows.service_models import JitGrantRecord, JitGrantStatus, WorkflowRequestRecord
 from app.policy.decision import PolicyDecisionService
 from app.policy.schemas import PolicyDecisionRequest, PolicyRule, ResourceRef, SubjectRef
@@ -52,18 +53,22 @@ class InMemoryWorkflowStore:
         return self._requests.get(request_id)
 
     async def list_requests(
-        self, *, tenant_id: str, requester_id: str | None
+        self, *, tenant_id: str, requester_id: str | None, include_assigned: bool = False
     ) -> list[WorkflowRequestRecord]:
         return [
             request
             for request in self._requests.values()
             if request.tenant_id == tenant_id
-            and (requester_id is None or request.requester_id == requester_id)
+            and (requester_id is None or request.requester_id == requester_id
+                 or include_assigned and can_decide(request, {"id":requester_id}))
         ]
 
     async def save_grant(self, grant: JitGrantRecord) -> JitGrantRecord:
         self._grants[grant.id] = grant
         return grant
+
+    async def notify(self, event: str, request: WorkflowRequestRecord) -> None:
+        return None
 
     async def get_grant(self, grant_id: str) -> JitGrantRecord | None:
         return self._grants.get(grant_id)

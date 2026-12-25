@@ -1,3 +1,4 @@
+import { useUrlFilters } from '../hooks/useUrlFilters';
 import { useAssetsById } from './assets/assetQueries';
 import { Overlay } from '../ui/Overlay';
 import { useEffect, useState } from 'react';
@@ -18,13 +19,12 @@ export function SessionsPage() {
     { can, menu } = useAccess();
   const monitor = useLocation().pathname === '/console/sessions';
   const mobile = useMedia('(max-width: 767px)');
-  const [tab, setTab] = useState('online'),
-    [auto, setAuto] = useState(false);
-  const [q, setQ] = useState(''),
-    [status, setStatus] = useState(''),
-    [proto, setProto] = useState('');
-  const [page, setPage] = useState(1),
-    [size, setSize] = useState(20);
+  const [auto, setAuto] = useState(false);
+  const { params: filters, q, update, filter, pagination, page } = useUrlFilters({
+    tab: monitor ? ['online', 'history'] : [], status: ['active', 'connecting', 'closed', 'failed', 'expired']
+  });
+  const tab = filters.get('tab') || 'online', status = filters.get('status') || '', proto = filters.get('protocol') || '';
+  const size = pagination.pageSize;
   const [sharing, setSharing] = useState<string>();
   const history = monitor && tab === 'history';
   const params = new URLSearchParams({
@@ -115,9 +115,7 @@ export function SessionsPage() {
             <Tabs
               activeKey={tab}
               onChange={(key) => {
-                setTab(key);
-                setPage(1);
-                setStatus('');
+                update({ tab: key, page: 1, status: '' });
               }}
               items={(['online', 'history'] as const).map((key) => ({ key, label: t(`sessions.tabs.${key}`) }))}
             />
@@ -132,23 +130,10 @@ export function SessionsPage() {
         search={{
           value: q,
           onChange: (v) => {
-            setPage(1);
-            setQ(v);
+            filter('q')(v);
           }
         }}
-        pagination={
-          paged
-            ? {
-                current: page,
-                total: source.data?.total,
-                pageSize: size,
-                onChange: (n, k) => {
-                  setPage(n);
-                  setSize(k);
-                }
-              }
-            : undefined
-        }
+        pagination={paged ? { ...pagination, total: source.data?.total } : pagination}
         empty={{
           title: t(monitor ? 'console.audit.none' : 'workspace.sessions.empty'),
           description: !monitor ? t('workspace.sessions.hint') : undefined
@@ -159,8 +144,7 @@ export function SessionsPage() {
               aria-label={t('common.table.status')}
               value={status}
               onChange={(v) => {
-                setPage(1);
-                setStatus(v);
+                filter('status')(v);
               }}
               options={[
                 '',
@@ -178,8 +162,7 @@ export function SessionsPage() {
               aria-label={t('common.table.protocol')}
               value={proto}
               onChange={(v) => {
-                setPage(1);
-                setProto(v);
+                filter('protocol')(v);
               }}
               options={['', 'ssh', 'k8s', 'rdp', 'vnc'].map((value) => ({
                 value,

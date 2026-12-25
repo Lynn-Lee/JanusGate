@@ -1,3 +1,4 @@
+import { useUrlFilters } from '../hooks/useUrlFilters';
 import { useAssetsById } from './assets/assetQueries';
 import { Overlay } from '../ui/Overlay';
 import { useState } from 'react';
@@ -22,12 +23,12 @@ export function AccountsPage() {
     { confirm } = useConfirm(),
     msg = useApiMessage();
   const mobile = useMedia('(max-width: 767px)');
-  const [q, setQ] = useState(''),
-    [protocol, setProtocol] = useState<string>(),
-    [status, setStatus] = useState<string>(),
-    [verify, setVerify] = useState<string>();
-  const [detail, setDetail] = useState<number>(),
-    [edit, setEdit] = useState<Account | null>(),
+  const { params, q, filter, update, pagination } = useUrlFilters({ status: ['active', 'inactive'], verify: ['success','failed','unverified','verifying'] });
+  const status = params.get('status') || undefined, verify = params.get('verify') || undefined;
+  const protocol = params.get('protocol') || undefined;
+  const detail = Number(params.get('accountId')) || undefined;
+  const setDetail = (accountId?: number) => update({ accountId });
+  const [edit, setEdit] = useState<Account | null>(),
     [revision, refresh] = useState(0);
   const [tasks, setTasks] = useState<Record<number, string[]>>({});
   const source = useResource<ListResponse<Account>>('/api/v1/accounts/', revision);
@@ -145,14 +146,15 @@ export function AccountsPage() {
         {...tableState(source)}
         dataSource={rows}
         scroll={{ x: 1120 }}
-        search={{ value: q, onChange: setQ }}
+        pagination={pagination}
+        search={{ value: q, onChange: filter('q') }}
         filters={
           <>
-            <Select placeholder={t('common.table.protocol')} allowClear onChange={setProtocol} options={protocols} />
+            <Select placeholder={t('common.table.protocol')} allowClear value={protocol} onChange={filter('protocol')} options={protocols} />
             <Select
               placeholder={t('common.table.status')}
               allowClear
-              onChange={setStatus}
+              value={status} onChange={filter('status')}
               options={['active', 'inactive'].map((value) => ({
                 value,
                 label: <StatusBadge domain="account" status={value} />
@@ -161,7 +163,7 @@ export function AccountsPage() {
             <Select
               placeholder={t('console.accounts.verifyStatus')}
               allowClear
-              onChange={setVerify}
+              value={verify} onChange={filter('verify')}
               options={['success', 'failed', 'unverified', 'verifying'].map((value) => ({
                 value,
                 label: <StatusBadge domain="verify" status={value} />

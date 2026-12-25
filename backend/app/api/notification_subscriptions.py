@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.reason import audit_reason
@@ -22,6 +22,7 @@ from app.api.webhook_schemas import (
     SystemMessageSubscriptionCreate,
     SystemMessageSubscriptionListResponse,
     SystemMessageSubscriptionResponse,
+    UnreadCount,
 )
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_login_user, current_user
@@ -123,26 +124,65 @@ async def fanout_notification_event(
     )
 
 
-@router.get("/in-app-messages/", response_model=InAppMessageListResponse)
+def _recipient(user: dict[str, Any]) -> tuple[Any, Any]:
+    return (
+        InAppMessage.tenant_id == str(user.get("tenant_id") or "default"),
+        InAppMessage.recipient_user_id == str(user["id"]),
+    )
+
+
+async def _unread(db: AsyncSession, user: dict[str, Any]) -> int:
+    return await db.scalar(select(func.count()).select_from(InAppMessage).where(
+        *_recipient(user), InAppMessage.read_at.is_(None)
+    )) or 0
+
+
+@router.get("/in-app-messages/")
 async def list_in_app_messages(
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(current_user),
+    unread_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
 ) -> InAppMessageListResponse:
-    """只返回当前用户在当前租户的站内信，不要求通知管理权限。"""
-
-    tenant_id = str(user.get("tenant_id") or "default")
-    recipient = str(user.get("id") or "")
-    result = await db.execute(
-        select(InAppMessage)
-        .where(
-            InAppMessage.tenant_id == tenant_id,
-            InAppMessage.recipient_user_id == recipient,
-        )
-        .order_by(InAppMessage.id.desc())
+    count = await _unread(db, user)
+    query = select(InAppMessage).where(*_recipient(user))
+    if unread_only:
+        query = query.where(InAppMessage.read_at.is_(None))
+    rows = await db.scalars(query.order_by(InAppMessage.id.desc()).limit(limit))
+    total = count if unread_only else await db.scalar(
+        select(func.count()).select_from(InAppMessage).where(*_recipient(user))
     )
-    messages = result.scalars().all()
-    items = [_in_app_message_response(item) for item in messages]
-    return InAppMessageListResponse(items=items, total=len(items))
+    return InAppMessageListResponse(items=[_in_app_message_response(row) for row in rows],
+                                    unread_count=count, total=total or 0)
+
+
+@router.post("/in-app-messages/read-all")
+async def read_all_messages(
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_login_user),
+) -> UnreadCount:
+    await db.execute(update(InAppMessage).where(
+        *_recipient(user), InAppMessage.read_at.is_(None)
+    ).values(read_at=datetime.now(UTC)))
+    await db.commit()
+    return UnreadCount(unread_count=await _unread(db, user))
+
+
+@router.post("/in-app-messages/{message_id}/read")
+async def read_message(
+    message_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(current_login_user),
+) -> UnreadCount:
+    row = await db.scalar(select(InAppMessage).where(
+        *_recipient(user), InAppMessage.id == message_id
+    ).with_for_update())
+    if row is None:
+        raise HTTPException(404, "MESSAGE_NOT_FOUND")
+    if row.read_at is None:
+        row.read_at = datetime.now(UTC)
+        await db.commit()
+    return UnreadCount(unread_count=await _unread(db, user))
 
 
 def _require_notification_permission(user: dict[str, Any], permission: str) -> None:
@@ -188,6 +228,10 @@ def _in_app_message_response(message: InAppMessage) -> InAppMessageResponse:
     body = parsed if isinstance(parsed, dict) else {}
     return InAppMessageResponse(
         id=message.id,
+        is_read=message.read_at is not None,
+        deep_link=body.get("deep_link") if isinstance(body.get("deep_link"), str) else None,
+        resource_type=body.get("resource_type") if isinstance(body.get("resource_type"), str) else None,
+        resource_id=body.get("resource_id") if isinstance(body.get("resource_id"), str) else None,
         tenant_id=message.tenant_id,
         recipient_user_id=message.recipient_user_id,
         event_type=message.event_type,

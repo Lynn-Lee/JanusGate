@@ -110,10 +110,17 @@ async def _asset_page(
         query = query.where(starred)
     total = await db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
     rows = (await db.execute(query.add_columns(starred).offset(offset).limit(limit))).all()
-    protocols = await _connect_protocols_by_asset(db, user, [row[0] for row in rows])
+    summaries: dict[int, ConnectableAccounts] = {}
+    protocols = await _connect_protocols_by_asset(db, user, [row[0] for row in rows], summaries=summaries)
+    items = []
+    for asset, is_favorite in rows:
+        item = _asset_response(asset, connect_protocols=protocols.get(asset.id, []), is_favorite=is_favorite)
+        if summary := summaries.get(asset.id):
+            item.access_mode = summary.access_mode
+            item.default_account_id = summary.default_account_id
+        items.append(item)
     return AssetPage(
-        items=[_asset_response(asset, connect_protocols=protocols.get(asset.id, []),
-                               is_favorite=is_favorite) for asset, is_favorite in rows],
+        items=items,
         total=total or 0, limit=limit, offset=offset,
     )
 
@@ -554,42 +561,10 @@ async def connectable_accounts(
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(require_permission("assets:read")),
 ) -> ConnectableAccounts:
-    from app.policy.repository import build_tenant_policy_service
-
     asset = await _require_visible_asset(db, user, asset_id)
-    platform = await db.get(Platform, asset.platform_id)
-    if not asset.is_active or not platform or not platform.is_active:
-        return ConnectableAccounts(items=[])
-    scope = actor_scope_from_user(user)
-    policy = await build_tenant_policy_service(db, scope, asset_node_ids={str(asset.id): asset.node_id})
-    accounts = await db.scalars(
-        scoped_select(Account, scope)
-        .where(
-            Account.asset_id == asset.id,
-            Account.status == "active",
-            Account.protocol.in_(_platform_protocols(platform)),
-        )
-        .order_by(Account.id)
-    )
-    items = []
-    for account in accounts:
-        # Numeric selectors resolve to primary keys, never to numeric usernames.
-        selectors = [str(account.id)]
-        if not account.username.isdigit():
-            selectors.append(account.username)
-        for selector in selectors:
-            decision = policy.evaluate(_connect_request(user, asset, selector, account.protocol))
-            if decision.decision == PolicyDecision.ALLOW:
-                items.append(
-                    ConnectableAccount(
-                        account_id=selector,
-                        username=account.username,
-                        protocol=account.protocol,
-                        verify_status=account.verify_status,
-                    )
-                )
-                break
-    return ConnectableAccounts(items=items)
+    summaries: dict[int, ConnectableAccounts] = {}
+    await _connect_protocols_by_asset(db, user, [asset], summaries=summaries)
+    return summaries.get(asset.id, ConnectableAccounts(items=[]))
 
 
 @router.get("/{asset_id}", response_model=AssetResponse)
@@ -645,20 +620,30 @@ def _connect_request(
 
 
 async def _connect_protocols_by_asset(
-    db: AsyncSession, user: dict[str, Any], assets: list[Asset], *, account_id: str | None = None
+    db: AsyncSession, user: dict[str, Any], assets: list[Asset], *, account_id: str | None = None,
+    summaries: dict[int, ConnectableAccounts] | None = None,
 ) -> dict[int, list[str]]:
     if not assets:
         return {}
     try:
         result = await db.execute(select(Platform).where(Platform.id.in_({a.platform_id for a in assets})))
         platforms = {item.id: item for item in result.scalars().all()}
-        from app.policy.repository import build_tenant_policy_service
+        from app.policy.repository import build_tenant_policy_service, permits_direct
+        from app.workflows.repository import SQLAlchemyWorkflowRepository
 
-        policy = await build_tenant_policy_service(db, actor_scope_from_user(user),
+        scope = actor_scope_from_user(user)
+        policies = await SQLAlchemyWorkflowRepository(db).list_approval_policies(tenant_id=scope.tenant_id)
+        policy = await build_tenant_policy_service(db, scope, approval_policies=policies,
             asset_node_ids={str(a.id): a.node_id for a in assets})
     except Exception:
         return {}
 
+    accounts: dict[int, list[Account]] = {}
+    if summaries is not None:
+        for row in await db.scalars(scoped_select(Account, scope).where(
+            Account.status == "active", Account.asset_id.in_([asset.id for asset in assets])
+        ).order_by(Account.id)):
+            accounts.setdefault(row.asset_id, []).append(row)
     mapped: dict[int, list[str]] = {}
     for asset in assets:
         allowed: list[str] = []
@@ -671,5 +656,30 @@ async def _connect_protocols_by_asset(
             )
             if decision.decision == PolicyDecision.ALLOW:
                 allowed.append(protocol)
+        if summaries is not None and asset.is_active and platform:
+            summary = ConnectableAccounts(items=[])
+            for account in accounts.get(asset.id, []):
+                if account.protocol not in _platform_protocols(platform):
+                    continue
+                selectors = [str(account.id)]
+                if not account.username.isdigit():
+                    selectors.append(account.username)
+                for selector in selectors:
+                    request = _connect_request(user, asset, selector, account.protocol)
+                    decision = policy.evaluate(request)
+                    if decision.decision != PolicyDecision.ALLOW and decision.reason_code != "LOGIN_ASSET_ACL_REVIEW_REQUIRED":
+                        continue
+                    permanent = decision.obligations.get("permanent") and permits_direct(policy, request, account)
+                    summary.items.append(ConnectableAccount(
+                        account_id=selector, username=account.username, protocol=account.protocol,
+                        verify_status=account.verify_status, access_mode="permanent" if permanent else "jit_required",
+                    ))
+                    if account.protocol not in allowed:
+                        allowed.append(account.protocol)
+                    break
+            if len(summary.items) == 1:
+                summary.access_mode = summary.items[0].access_mode
+                summary.default_account_id = summary.items[0].account_id
+            summaries[asset.id] = summary
         mapped[asset.id] = allowed
     return mapped

@@ -167,3 +167,12 @@ html[data-theme] .ant-dropdown .ant-dropdown-menu li.ant-dropdown-menu-item.ant-
 .jg-drawer code {
   overflow-wrap: anywhere;
 }
+.jg-w2b .jg-workflows .ant-table-cell { white-space: normal; overflow-wrap: anywhere; overflow: hidden; }
+.jg-workflows .jg-entity, .jg-workflows .ant-btn { max-width: 100%; }
+.jg-workflow-actions { display: flex; flex-wrap: wrap; }
+.jg-workflow-actions .ant-btn { padding-inline: 4px; color: var(--jg-brand-text); }
+.jg-workflow-actions .ant-btn-dangerous { color: var(--jg-danger-fg); }
+@media (max-width: 767px) {
+  .jg-workflow-actions .ant-btn { min-width: 44px; min-height: 44px; }
+}
+

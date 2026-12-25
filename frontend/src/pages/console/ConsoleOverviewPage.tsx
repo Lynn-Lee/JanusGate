@@ -38,7 +38,7 @@ export default function ConsoleOverviewPage() {
   const read = can('assets:read');
   const write = menu('assets') && can('assets:write');
   const sessions = useResource<ListResponse<OnlineSession>>(audit && '/api/v1/audits/online-sessions', time);
-  const requests = useResource<ListResponse<WorkflowRequest>>(flows && '/api/v1/workflows/requests', time);
+  const requests = useResource<ListResponse<WorkflowRequest> & { pending_mine_count?: number }>(flows && '/api/v1/workflows/requests', time);
   const summary = useResource<AuditReportSummary>(audit && '/api/v1/audits/reports/summary', time);
   const login = useResource<{ total: number }>(audit && read && '/api/v1/audits/login-sessions?limit=1&offset=0', time);
   const assets = useResource<ListResponse<TreeAsset>>(read && '/api/v1/asset-nodes/ungrouped-assets', time);
@@ -48,7 +48,7 @@ export default function ConsoleOverviewPage() {
   const alerts = [...high.data?.items ?? [], ...critical.data?.items ?? []].sort(newest).slice(0, 5);
   const failedFeeds = [high, critical].filter(feed => feed.error);
   const [firstId, secondId] = [...new Set(failedFeeds.map(feed => feed.requestId).filter(Boolean))];
-  const pending = requests.data?.items.filter(r => r.status === 'pending').sort(newest) ?? [];
+  const pending = requests.data?.items.filter(r => r.status === 'pending' && r.can_decide !== false).sort(newest) ?? [];
   const names = new Map(assets.data?.items.map(a => [String(a.id), a.name]));
   const siem = summary.data?.by_siem_delivery_status;
   const logs = menu('audits') ? '/console/audits' : undefined;
@@ -73,7 +73,7 @@ export default function ConsoleOverviewPage() {
     <div className="jg-kpis">
       {audit && <Metric query={sessions} label={t('console.overview.kpiOnlineSessions')} value={sessions.data?.total}
         icon={<DesktopOutlined />} tone="success" to={monitor} />}
-      {flows && <Metric query={requests} label={t('console.overview.kpiPendingApprovals')} value={pending.length}
+      {flows && <Metric query={requests} label={t('console.overview.kpiPendingApprovals')} value={requests.data?.pending_mine_count ?? pending.length}
         icon={<FileProtectOutlined />} tone={pending.length ? 'warning' : 'neutral'} to={approvals} />}
       {audit && <Metric query={summary} label={t('console.overview.kpiHighAlerts')} value={summary.data?.high_or_critical_total}
         icon={<AlertOutlined />} tone={summary.data?.high_or_critical_total ? 'danger' : 'neutral'} to={logs}>
@@ -107,11 +107,11 @@ export default function ConsoleOverviewPage() {
       {flows && <Card title={t('console.overview.kpiPendingApprovals')} extra={more(approvals)}>
         <QueryBlock query={requests}>{pending.length ? pending.slice(0, 5).map(r => <div className="jg-brief" key={r.id}>
           <EntityRef kind="user" id={r.requester_id} name={r.requester_username} />
-          <EntityRef kind="asset" id={r.asset_id} name={names.get(r.asset_id)}
+          <EntityRef kind="asset" id={r.asset_id} name={r.asset_name || names.get(r.asset_id)}
             meta={r.protocol.toUpperCase() + ' · ' + t('console.overview.minutes', { count: r.requested_ttl_seconds / 60 })} />
           <Tooltip title={r.reason}><span className="jg-ellipsis">{r.reason}</span></Tooltip>
           <StatusBadge domain="workflow" status={r.status} /><TimeText mode="relative" value={r.created_at} />
-          <Link to={approvals}>{t('console.overview.review')}</Link>
+          <Link to={approvals + '?requestId=' + encodeURIComponent(r.id)}>{t('console.overview.review')}</Link>
         </div>) : empty(approvals)}</QueryBlock>
       </Card>}
     </div>

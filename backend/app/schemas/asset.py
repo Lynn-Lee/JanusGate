@@ -65,6 +65,8 @@ class AssetUpdate(BaseModel):
 
 
 class AssetResponse(BaseModel):
+    access_mode: Literal["permanent", "jit_required"] = "jit_required"
+    default_account_id: str | None = None
     id: int
     name: str
     address: str
@@ -113,6 +115,7 @@ class AdminAssets(BaseModel):
 
 
 class ConnectableAccount(BaseModel):
+    access_mode: Literal["permanent", "jit_required"] = "jit_required"
     account_id: str
     username: str
     protocol: str
@@ -120,6 +123,8 @@ class ConnectableAccount(BaseModel):
 
 
 class ConnectableAccounts(BaseModel):
+    access_mode: Literal["permanent", "jit_required"] = "jit_required"
+    default_account_id: str | None = None
     items: list[ConnectableAccount]
 
 

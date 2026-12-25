@@ -80,7 +80,7 @@ class Shell:
         try:
             assert (await asyncio.wait_for(self.outgoing.get(), 5))["type"] == "websocket.accept"
             ready = await asyncio.wait_for(self.outgoing.get(), 5)
-            assert json.loads(ready["text"]) == {"type": "ready", "terminal_mode": "raw_pty"}
+            assert json.loads(ready["text"]) == {"type": "ready", "terminal_mode": "raw_pty", "grant_expires_at": (await flow.client.get(path)).json()["grant_expires_at"], "idle_timeout_seconds": 1800}
             yield self
         finally:
             await self.send({"type": "close"})

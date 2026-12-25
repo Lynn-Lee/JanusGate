@@ -109,6 +109,7 @@ class WorkflowRevokeRequest(BaseModel):
 
 
 class TicketStepResponse(BaseModel):
+    approver_usernames: list[str] = Field(default_factory=list)
     id: str = ""
     level: int
     status: str
@@ -124,6 +125,13 @@ class TicketStepResponse(BaseModel):
 
 
 class WorkflowRequestResponse(BaseModel):
+    can_decide: bool | None = None
+    asset_name: str = ""
+    asset_address: str = ""
+    requester_name: str = ""
+    target_account_name: str = ""
+    approver_name: str = ""
+    approver_names: list[str] = Field(default_factory=list)
     id: str
     tenant_id: str
     requester_id: str
@@ -208,6 +216,7 @@ class TicketFlowListResponse(BaseModel):
 
 
 class WorkflowRequestListResponse(BaseModel):
+    pending_mine_count: int = 0
     items: list[WorkflowRequestResponse]
     total: int
 

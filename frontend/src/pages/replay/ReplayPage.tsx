@@ -8,7 +8,7 @@ import {
   PlayCircleOutlined,
   PauseCircleOutlined
 } from '@ant-design/icons';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMedia } from '../../theme/Preferences';
 import { cinemaTheme } from '../../theme/antdTheme';
 import { useAuth } from '../../auth/AuthContext';
@@ -165,9 +165,9 @@ function Player({ media, id }: { media: Playback; id: string }) {
   return (
     <>
       <header className="jg-term-bar jg-term-replay-bar">
-        <a aria-label={t('sessions.actions.back')} href={'/sessions/' + encodeURIComponent(record.session_id)}>
+        <Link aria-label={t('sessions.actions.back')} to={'/sessions/' + encodeURIComponent(record.session_id)}>
           <ArrowLeftOutlined />
-        </a>
+        </Link>
         <strong className="jg-term-name">
           {assetName || record.asset_id} · {record.account_id}
         </strong>

@@ -1,6 +1,6 @@
 import { Overlay, DetailDrawer } from '../../ui';
 import { Button, Descriptions, Select, Tabs, Tag } from 'antd';
-import { useState } from 'react';
+import { useUrlFilters } from '../../hooks/useUrlFilters';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { useConfirm } from '../../hooks/useConfirm';
@@ -77,11 +77,9 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
   const compact = useMedia('(max-width: 1279px)');
   const stackAddress = useMedia('(max-width: 1399px)');
   const message = useApiMessage();
-  const [term, setTerm] = useState('');
-  const [zone, setZone] = useState<number>();
-  const [grouped, setGrouped] = useState<string>();
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  const { params: filters, filter, update, pagination, q: term, page } = useUrlFilters({ grouped: ['true', 'false'] });
+  const zone = Number(filters.get('zone')) || undefined, grouped = filters.get('grouped') || undefined;
+  const limit = pagination.pageSize;
   const params = new URLSearchParams({ limit: String(limit), offset: String((page - 1) * limit), q: term });
   if (zone) params.set('zone_id', String(zone));
   if (grouped) params.set('grouped', grouped);
@@ -115,13 +113,13 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
   return <>
     <DataTable rowKey="id" {...tableState(query)} dataSource={query.data?.items}
       className="jg-asset-table" tableLayout="fixed" scroll={{ x: mobile ? '100%' : compact ? 570 : 650 }}
-      pagination={{ current: page, pageSize: limit, total: query.data?.total, onChange: (p, l) => { setPage(p); setLimit(l); } }}
-      search={{ value: term, onChange: v => { setTerm(v); setPage(1); } }}
+      pagination={{ ...pagination, total: query.data?.total }}
+      search={{ value: term, onChange: filter('q') }}
       filters={<>
-        <Select allowClear placeholder={t('console.assets.fieldZone')} value={zone} onChange={v => { setZone(v); setPage(1); }}
+        <Select allowClear placeholder={t('console.assets.fieldZone')} value={zone} onChange={filter('zone')}
           options={zones.data?.items.map(z => ({ value: z.id, label: z.name }))} />
         {!node || node.is_root ? <Select allowClear placeholder={t('console.assets.grouping')} value={grouped}
-          onChange={v => { setGrouped(v); setPage(1); }} options={[{ value: 'true', label: t('console.assets.grouped') },
+          onChange={filter('grouped')} options={[{ value: 'true', label: t('console.assets.grouped') },
             { value: 'false', label: t('workspace.assets.ungrouped') }]} /> : null}
       </>} empty={{ title: t('common.state.empty'), action: <Button onClick={() => change('create')}>{t('console.assets.create')}</Button> }}
       columns={[
@@ -148,7 +146,7 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
             title: t('console.assets.deleteTitle'), description: a.name, requireMatchText: a.name,
             impacts: [t('console.assets.deleteImpact'), t('console.assets.grantImpact')], onConfirm: async ({ reason }) => {
               await api.delete('/api/v1/assets/' + a.id, reason);
-              if (page > 1 && query.data?.items.length === 1) setPage(page - 1);
+              if (page > 1 && query.data?.items.length === 1) update({ page: page - 1 });
               reload();
             } }) }
         ]} /> }

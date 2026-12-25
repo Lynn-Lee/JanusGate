@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../../i18n';
 import { BrandLogo } from '../../ui/BrandLogo';
 import { OrganizationSwitcher } from '../OrganizationSwitcher';
+import { switchRoute } from './spaceMemory';
 import type { Navigation, SpaceName } from './navConfig';
 
 type Props = {
@@ -17,14 +18,15 @@ type Props = {
 function SpaceSwitcher({ nav, space, collapsed, onSelect }: Props) {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   if (!nav.consoleHome) return null;
   const change = (target: SpaceName) => {
-    navigate(target === 'console' ? nav.consoleHome : nav.workspaceHome);
+    navigate(switchRoute(nav, target, pathname));
     onSelect?.();
   };
   const label = t(space === 'console' ? 'nav.space.toWorkspace' : 'nav.space.toConsole');
   return (
-    <div className="jg-space">
+    <div className="jg-space" data-testid="space-switcher">
       {collapsed ? <Tooltip title={label} placement="right">
         <Button aria-label={label} icon={<SwapOutlined />} onClick={() => change(space === 'console' ? 'workspace' : 'console')} />
       </Tooltip> : <Segmented<SpaceName> aria-label={t('nav.space.switch')} name="jg-space" block value={space} onChange={change}

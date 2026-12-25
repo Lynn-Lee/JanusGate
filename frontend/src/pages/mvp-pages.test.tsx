@@ -323,7 +323,7 @@ describe('Wave 1 English business pages', () => {
     { path: '/console/assets', labels: ['Create Node', 'Asset Tree',
       'The root node only organizes the tree. Add assets and grant access on child nodes.'], headers: [] },
     { path: '/workspace/requests', labels: ['New Access Request', 'Active Grants', 'Temporary Access'],
-      headers: ['Request ID', 'Approval Progress', 'Host Key'] },
+      headers: ['Ticket / type', 'Approval Progress', 'Reason / command & risk'] },
     { path: '/console/jobs?tab=executions', labels: ['Playbooks', 'Variables', 'No executions'],
       headers: ['Job ID', 'Error Code'] },
     { path: '/console/accounts', labels: ['Create Account', 'deploy', 'passwd-user'],
@@ -1174,7 +1174,7 @@ describe('#t69 host key overlay and connect list', () => {
     const warning = await screen.findByText('警告：主机密钥已变更');
     expect(warning).toBeInTheDocument();
     expect(screen.queryByText('首次连接：请确认主机指纹')).not.toBeInTheDocument();
-    expect(warning.closest('.jg-hostkey-changed')).not.toBeNull();
+    expect(warning.closest('[data-tone="danger"]')).not.toBeNull();
   });
 
 
@@ -1239,7 +1239,7 @@ describe('#t69 host key overlay and connect list', () => {
     history.pushState(null, '', '/workflow');
     render(<App />);
     expect(await screen.findByRole('heading', { name: '我的申请' })).toBeInTheDocument();
-    expect(await screen.findByRole('columnheader', { name: '命令' })).toBeInTheDocument();
+    expect(await screen.findByRole('columnheader', { name: '事由 / 命令与风险' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '申请人' })).toBeInTheDocument();
     expect(await screen.findByText(/rm -rf \/very\/long\/path/)).toBeInTheDocument();
   });
@@ -1301,11 +1301,12 @@ describe('#t69 host key overlay and connect list', () => {
     history.pushState(null, '', '/console/approvals');
     render(<App />);
     expect(await screen.findByText('当前：第 1 级 / 共 2 级')).toBeInTheDocument();
-    expect(screen.getByText('审批中')).toBeInTheDocument();
-    expect(screen.getByText('未开始')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '审批通过' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button',{name:'查看详情'}));
-    expect(await screen.findByRole('button',{name:'拒绝'})).toBeVisible();
+    expect(screen.getByRole('button', { name: '审批通过' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '拒绝' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(flowRequest.id) }));
+    const details = within(await screen.findByRole('dialog'));
+    expect(details.getByText('审批中')).toBeVisible();
+    expect(details.getByText('未开始')).toBeVisible();
   });
 });
 
@@ -1345,10 +1346,7 @@ describe('Wave 1 route compatibility and high-risk decisions', () => {
     history.pushState(null, '', '/console/approvals');
     render(<App />);
     const label = action === 'approve' ? '审批通过' : '拒绝';
-    if(action==='reject'){
-      await userEvent.click(await screen.findByRole('button',{name:'更多操作'}));
-      await userEvent.click(await screen.findByRole('menuitem',{name:label}));
-    }else await userEvent.click(await screen.findByRole('button',{name:label}));
+    await userEvent.click(await screen.findByTestId('workflow-row-' + action + '-req-1'));
     const dialog=await screen.findByRole('dialog');
     const submit = within(dialog).getByRole('button', { name: label });
     expect(submit).toBeDisabled();

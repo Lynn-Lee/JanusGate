@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.audits.reason import audit_body_reason, audit_reason
 from app.api.audits.service import audit_service
 from app.api.sessions.routes import get_session_revoker
+from app.api.workflows.notifications import can_decide
 from app.api.workflows.schemas import (
     ApprovalPolicyCreate,
     ApprovalPolicyListResponse,
@@ -29,7 +30,11 @@ from app.api.workflows.schemas import (
     WorkflowRequestResponse,
     WorkflowRevokeRequest,
 )
-from app.api.workflows.service import SQLAlchemyWorkflowStore, WorkflowService
+from app.api.workflows.service import (
+    SQLAlchemyWorkflowStore,
+    WorkflowRequestRecord,
+    WorkflowService,
+)
 from app.connectors.host_key_trust import HostKeyTrustService
 from app.core.database import AsyncSessionLocal, get_db, get_read_db
 from app.core.deps import current_login_user, current_user
@@ -298,6 +303,14 @@ async def simulate_approval_policy(
     return PolicyDecisionService(rules=[], approval_policies=policies).evaluate(request)
 
 
+async def _response(service: WorkflowService, record: WorkflowRequestRecord, user: dict[str, Any]) -> WorkflowRequestResponse:
+    if isinstance(service.store, SQLAlchemyWorkflowStore):
+        await service.store.describe([record])
+    item = WorkflowRequestResponse.from_record(record)
+    item.can_decide = can_decide(record, user)
+    return item
+
+
 @router.post(
     "/requests",
     response_model=WorkflowRequestResponse,
@@ -326,7 +339,7 @@ async def create_workflow_request(
         requested_ttl_seconds=data.requested_ttl_seconds,
         metadata=metadata,
     )
-    return WorkflowRequestResponse.from_record(request)
+    return await _response(service, request, user)
 
 
 @router.get("/requests", response_model=WorkflowRequestListResponse)
@@ -335,8 +348,13 @@ async def list_workflow_requests(
     service: WorkflowService = Depends(get_read_workflow_service),
 ) -> WorkflowRequestListResponse:
     records = await service.list_requests(actor=user)
+
+    if isinstance(service.store, SQLAlchemyWorkflowStore):
+        await service.store.describe(records)
     items = [WorkflowRequestResponse.from_record(record) for record in records]
-    return WorkflowRequestListResponse(items=items, total=len(items))
+    for item, row in zip(items, records, strict=True):
+        item.can_decide = can_decide(row, user)
+    return WorkflowRequestListResponse(items=items, total=len(items), pending_mine_count=sum(bool(item.can_decide) for item in items))
 
 
 @router.get("/requests/{request_id}", response_model=WorkflowRequestResponse)
@@ -353,7 +371,7 @@ async def get_workflow_request(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="WORKFLOW_REQUEST_NOT_FOUND"
         )
-    return WorkflowRequestResponse.from_record(record)
+    return await _response(service, record, user)
 
 
 @router.post("/requests/{request_id}/submit", response_model=WorkflowRequestResponse)
@@ -376,7 +394,7 @@ async def submit_workflow_request(
         ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
-    return WorkflowRequestResponse.from_record(record)
+    return await _response(service, record, user)
 
 
 @router.post("/requests/{request_id}/approve", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
@@ -410,7 +428,7 @@ async def approve_workflow_request(
         ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
-    return WorkflowRequestResponse.from_record(record)
+    return await _response(service, record, user)
 
 
 @router.post("/requests/{request_id}/reject", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
@@ -442,7 +460,7 @@ async def reject_workflow_request(
         ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
-    return WorkflowRequestResponse.from_record(record)
+    return await _response(service, record, user)
 
 
 @router.post("/requests/{request_id}/revoke", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
@@ -461,7 +479,7 @@ async def revoke_workflow_request(
         ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
-    return WorkflowRequestResponse.from_record(record)
+    return await _response(service, record, user)
 
 
 @router.get("/grants/active", response_model=JitGrantListResponse)
@@ -571,4 +589,4 @@ async def create_asset_login_review(
         reviewer_subject_ids=reviewers,
         matched_acl_id=matched_acl_id,
     )
-    return WorkflowRequestResponse.from_record(request)
+    return await _response(service, request, user)

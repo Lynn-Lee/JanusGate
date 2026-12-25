@@ -337,7 +337,7 @@ class SessionGatewayServiceCore:
             raise ValueError("CONNECTION_TOKEN_ACCOUNT_MISMATCH")
         if token.protocol and token.protocol != session.protocol:
             raise ValueError("CONNECTION_TOKEN_PROTOCOL_MISMATCH")
-        if token.jit_grant_id and token.jit_grant_id != session.jit_grant_id:
+        if (token.permanent or token.jit_grant_id) and token.jit_grant_id != session.jit_grant_id:
             raise ValueError("CONNECTION_TOKEN_JIT_GRANT_MISMATCH")
         if token.action and token.action != "session.connect":
             raise ValueError("CONNECTION_TOKEN_ACTION_MISMATCH")

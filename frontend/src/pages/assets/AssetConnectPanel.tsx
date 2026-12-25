@@ -2,14 +2,14 @@ import { DetailDrawer, Overlay } from '../../ui/Overlay';
 import { AppstoreOutlined, ApartmentOutlined, ReloadOutlined, TableOutlined } from '@ant-design/icons';
 import { Button, Card, Input, Pagination, Segmented, Select, Switch, Tag, Tooltip } from 'antd';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useUrlFilters } from '../../hooks/useUrlFilters';
 import { useI18n } from '../../i18n';
 import { useMedia } from '../../theme/Preferences';
 import { DataState, DataTable, EntityRef, RowActions, StatusBadge } from '../../ui';
 import { assetPage } from './assetQueries';
 import { QueryBlock } from '../QueryBlock';
 import { useAccess, useResource } from '../queries';
-import type { Asset, AssetNode, ListResponse, Platform } from '../types';
+import type { Asset, AssetNode, JitGrant, ListResponse, Platform } from '../types';
 import { useAssetActions } from './assetActions';
 import { AssetCard, Labels, Star, type Label } from './AssetCard';
 import { AssetTree } from './AssetTree';
@@ -19,13 +19,9 @@ import { connectProtocolsForAsset, connectProtocolsForPlatform } from './connect
 export function AssetConnectPanel() {
   const { t } = useI18n();
   const { menu, can } = useAccess();
-  const [params, setParams] = useSearchParams();
+  const { params, update, page: current } = useUrlFilters({ favorite: ['1', 'true'], view: ['card', 'table', 'list'] });
   const set = (key: string, value?: string) => {
-    const next = new URLSearchParams(params);
-    if (key !== 'page' && key !== 'view') next.delete('page');
-    if (value) next.set(key, value);
-    else next.delete(key);
-    setParams(next, { replace: true });
+    update({ ...(key === 'page' || key === 'view' ? {} : { page: 1 }), [key]: value });
   };
   const mobile = useMedia('(max-width: 767px)');
   const stackAddress = useMedia('(max-width: 1399px)');
@@ -36,7 +32,7 @@ export function AssetConnectPanel() {
     localStorage.setItem('jg.workspace.assetTreeCollapsed', String(value));
   };
   const cards = (params.get('view') ?? localStorage.getItem('jg.workspace.assetsView')) === 'card';
-  const favorites = params.get('favorite') === '1';
+  const favorites = params.has('favorite');
   const term = params.get('q') ?? '';
   const node = params.get('node') ?? '';
   const protocol = params.get('protocol') || undefined;
@@ -47,13 +43,13 @@ export function AssetConnectPanel() {
   const labels = useResource<ListResponse<Label>>('/api/v1/governance/labels/', version);
   const nodes = useResource<ListResponse<AssetNode>>('/api/v1/asset-nodes/', version);
   const counts = useResource<Record<string, number>>('/api/v1/assets/node-counts', version);
+  const grants = useResource<ListResponse<JitGrant>>(cards && menu('workflows') && '/api/v1/workflows/grants/active', version);
   const actions = useAssetActions(reload);
   const platform = new Map(platforms.data?.map(p => [p.id, p]));
   const folders = nodes.data?.items ?? [];
   const isRoot = folders.some(n => n.id === node && n.is_root);
   const tags = (a: Asset) => (labels.data?.items ?? []).filter(l => l.asset_ids.includes(a.id));
   const protocols = (a: Asset) => connectProtocolsForAsset(a, platform.get(a.platform_id));
-  const current = Math.max(1, Math.floor(Number(params.get('page')) || 1));
   const pageSize = 25;
   const filtersQuery = new URLSearchParams();
   if (favorites) filtersQuery.set('favorite', 'true');
@@ -94,7 +90,7 @@ export function AssetConnectPanel() {
   const noAccess = !total && (unfiltered || (counts.data && !Object.values(counts.data).some(n => n > 0)));
   const empty = noAccess ? { title: t('workspace.assets.none'), description: t('workspace.assets.contact') }
     : { ...(favorites && !total ? { title: t('workspace.assets.noFavorites'), description: t('workspace.assets.star') }
-      : { title: t('workspace.assets.noMatch') }), action: <Button onClick={() => setParams({})}>{t('common.actions.reset')}</Button> };
+      : { title: t('workspace.assets.noMatch') }), action: <Button onClick={() => update({ q: '', node: '', label: '', protocol: '', favorite: '', page: 1 })}>{t('common.actions.reset')}</Button> };
   return <div className="jg-connect-layout">
     <DetailDrawer open={mobile && drawer} onClose={() => setDrawer(false)} placement="left" title={t('workspace.assets.toggleTree')}
       width={280}>{tree}</DetailDrawer>
@@ -105,7 +101,7 @@ export function AssetConnectPanel() {
       {cards ? <>
         <div className="jg-row jg-table-tools">{filters}<Button aria-label={t('common.actions.refresh')} icon={<ReloadOutlined />} onClick={reload} />{views}</div>
         <QueryBlock query={query} layout="card">{rows.length ? <div className="jg-asset-grid">
-          {rows.map(a => <AssetCard key={a.id} asset={a} platform={platform.get(a.platform_id)} actions={actions} labels={tags(a)} />)}
+          {rows.map(a => <AssetCard activeGrants={grants.data?.items} key={a.id} asset={a} platform={platform.get(a.platform_id)} actions={actions} labels={tags(a)} />)}
         </div> : <DataState variant="empty" {...empty} />}</QueryBlock>
         <Pagination {...pagination} />
       </> : <DataTable rowKey="id" dataSource={rows} filters={filters} toolbarExtra={views} empty={empty}
@@ -132,6 +128,6 @@ export function AssetConnectPanel() {
               onClick: () => actions.open(a, platform.get(a.platform_id)) }]} /> : t('workspace.assets.permission') }
         ]} />}
     </Card>
-    <Overlay value={actions.selection}>{selection => <ConnectDrawer {...selection} onClose={actions.close} />}</Overlay>
+    <Overlay value={actions.selection}>{selection => <ConnectDrawer key={selection.asset.id + ':' + (selection.initialReady?.id || selection.initialError?.code || 'manual')} {...selection} onClose={actions.close} />}</Overlay>
   </div>;
 }

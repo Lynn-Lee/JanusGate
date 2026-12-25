@@ -123,3 +123,12 @@
 .jg-w2-allowed time.jg-tabular { color: inherit; }
 .jg-credential-source .ant-segmented-item-label { height: auto; white-space: normal; line-height: 18px; padding-block: 5px; }
 .jg-managed-secret { margin: 8px 0; }
+.jg-permanent {
+  padding: 12px; border-radius: var(--jg-radius-md); color: var(--jg-brand-text);
+  border: 1px solid var(--jg-brand-soft-border); background: var(--jg-brand-soft-bg);
+}
+.jg-direct-settings.ant-btn { width: 28px; height: 28px; }
+@media (max-width: 767px) {
+  .jg-direct-settings.ant-btn { width: 44px; height: 44px; }
+}
+

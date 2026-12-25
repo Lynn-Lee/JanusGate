@@ -37,6 +37,7 @@ async def enqueue_notification_event(
     event_type: str,
     payload: dict[str, Any],
     recipient_user_id: str | None = None,
+    commit: bool = True,
 ) -> list[NotificationDelivery]:
     """按当前租户 active 规则与订阅扇出。payload 入库前脱敏。
 
@@ -74,6 +75,9 @@ async def enqueue_notification_event(
         )
         db.add(delivery)
         deliveries.append(delivery)
+    if not commit:
+        await db.flush()
+        return deliveries
     await db.commit()
     for delivery in deliveries:
         await db.refresh(delivery)

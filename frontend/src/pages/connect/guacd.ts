@@ -1,7 +1,7 @@
 import Guacamole from 'guacamole-common-js';
 
 // The gateway speaks binary guacd instructions, not the text-only Guacamole servlet tunnel.
-export function gatewayTunnel(url: string, ticket: string, protocol: string, stage: HTMLElement, ready: () => void, fail: (code?: number) => void) {
+export function gatewayTunnel(url: string, ticket: string, protocol: string, stage: HTMLElement, ready: () => void, fail: (code?: number) => void, control?: (frame: { type: string; remaining_seconds: number; reason: string }) => void) {
   const tunnel = new Guacamole.WebSocketTunnel(url);
   const parser = new Guacamole.Parser();
   const encoder = new TextEncoder(),
@@ -19,6 +19,7 @@ export function gatewayTunnel(url: string, ticket: string, protocol: string, sta
       )
     );
   };
+  const keepalive = () => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'keepalive' })); };
   tunnel.sendMessage = send;
   tunnel.disconnect = () => {
     closed = true;
@@ -38,7 +39,11 @@ export function gatewayTunnel(url: string, ticket: string, protocol: string, sta
     socket.onmessage = (e) => {
       if (closed) return;
       if (!(e.data instanceof ArrayBuffer)) {
-        fail();
+        try {
+          const frame = JSON.parse(e.data);
+          if (!control || !['terminated','idle_warning'].includes(frame.type)) return fail();
+          control(frame);
+        } catch { fail(); }
         return;
       }
       try {
@@ -62,7 +67,7 @@ export function gatewayTunnel(url: string, ticket: string, protocol: string, sta
       ready();
     } else tunnel.oninstruction?.(opcode, args);
   };
-  return tunnel;
+  return Object.assign(tunnel, { keepalive });
 }
 
 export function fitDisplay(display: Guacamole.Display, host: HTMLElement, native = false) {

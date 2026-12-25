@@ -43,6 +43,7 @@ class NotificationDeliveryLoop:
         batch_size: int = 20,
         timeout_seconds: float = 5.0,
     ) -> None:
+        self._factory = session_factory
         self._redis = redis
         self._consumer_name = consumer_name
         self._interval_seconds = interval_seconds
@@ -73,6 +74,10 @@ class NotificationDeliveryLoop:
             )
             if not held:
                 return None
+            from app.api.workflows.notifications import notify_expiring
+
+            async with self._factory.begin() as db:
+                await notify_expiring(db)
             return await self._worker.run_due_once()
         except Exception as exc:
             logger.error(

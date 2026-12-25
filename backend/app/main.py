@@ -61,6 +61,7 @@ from app.api.sessions.service import (
     SessionGatewayService,
     SqlAlchemySessionStore,
 )
+from app.api.sessions.sftp import router as sftp_router
 from app.api.sessions.terminal import router as terminal_router
 from app.api.sessions.terminal import ws_router as terminal_ws_router
 from app.api.tenancy.routes import router as tenancy_router
@@ -186,6 +187,7 @@ def create_app(settings: Settings = settings) -> FastAPI:
         app.include_router(ssh_certificates.router, prefix="/api/v1")
         app.include_router(webhook_endpoints.router, prefix="/api/v1")
         app.include_router(sessions.router, prefix="/api/v1")
+        app.include_router(sftp_router, prefix="/api/v1")
         app.include_router(management_router, prefix="/api/v1")
         app.include_router(terminal_router, prefix="/api/v1")
         app.include_router(workflows_router, prefix="/api/v1")

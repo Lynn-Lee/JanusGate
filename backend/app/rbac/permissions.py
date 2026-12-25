@@ -47,6 +47,8 @@ SYSTEM_ADMIN_PERMISSIONS: Final[frozenset[str]] = frozenset(
         "session-recordings:read",
         "session-recordings:write",
         "sessions:connect",
+        "sftp:read",
+        "sftp:write",
         "sessions:share",
         "sessions:manage",
         "sessions:revoke",

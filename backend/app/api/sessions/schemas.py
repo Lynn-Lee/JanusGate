@@ -13,14 +13,14 @@ class SessionCreateRequest(BaseModel):
     account_id: str = Field(min_length=1)
     protocol: str = Field(min_length=1, max_length=32)
     connection_token: str = Field(min_length=1)
-    jit_grant_id: str = Field(default="", max_length=64)
+    jit_grant_id: str | None = Field(default=None, max_length=64)
     pod: str = Field(default="", max_length=253)
     container: str = Field(default="", max_length=253)
     k8s_stream_mode: str = Field(default="pty", max_length=32)
 
 
 class SessionConnectionTokenRequest(BaseModel):
-    jit_grant_id: str = Field(min_length=1, max_length=64)
+    jit_grant_id: str | None = Field(default=None, min_length=1, max_length=64)
     asset_id: str = Field(min_length=1)
     account_id: str = Field(min_length=1)
     protocol: str = Field(min_length=1, max_length=32)
@@ -28,7 +28,7 @@ class SessionConnectionTokenRequest(BaseModel):
 
 
 class GraphicalSessionTokenRequest(BaseModel):
-    jit_grant_id: str = Field(min_length=1, max_length=64)
+    jit_grant_id: str | None = Field(default=None, min_length=1, max_length=64)
     asset_id: str = Field(min_length=1)
     account_id: str = Field(min_length=1)
     protocol: str = Field(min_length=1, max_length=8)
@@ -75,6 +75,8 @@ class SessionCloseRequest(BaseModel):
 
 
 class SessionResponse(BaseModel):
+    grant_expires_at: str | None = None
+    idle_timeout_seconds: int | None = None
     terminal_mode: TerminalMode = "raw_pty"
     id: str
     asset_id: str

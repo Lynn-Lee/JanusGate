@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { GrantCountdownPill, Renewal, useRemaining } from './GrantCountdownPill';
+import { IdleTimeoutAlert } from './IdleTimeoutAlert';
+import { Link, useNavigate } from 'react-router-dom';
 import Guacamole from 'guacamole-common-js';
 import { Button, Drawer, Dropdown, Input } from 'antd';
 import {
@@ -40,7 +42,12 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
     [ready, setReady] = useState(false);
   const navigate = useNavigate();
   const [attempt, setAttempt] = useState(0);
-  const terminated = error?.status === 4410;
+  const [reason, setReason] = useState('');
+  const [deadline, setDeadline] = useState<number>();
+  const keepalive = useRef(() => {});
+  const remaining = useRemaining(s.grant_expires_at);
+  const expired = reason === 'GRANT_EXPIRED' || remaining === 0;
+  const terminated = expired || !!reason || error?.status === 4410;
   const reconnect = () => {
     setClip(false);
     setText('');
@@ -96,11 +103,11 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       try {
         ticket = await api.post<WsTicket>('/api/v1/sessions/' + encodeURIComponent(s.id) + '/ws-ticket');
       } catch (e) {
-        if (disposed || !attempt || (e as ApiError).status !== 409 || !s.jit_grant_id) throw e;
+        if (disposed || !attempt || (e as ApiError).status !== 409) throw e;
         // A consumed graphical lease cannot be reissued. Reauthorize a new session on manual retry.
         const { asset_id, account_id, protocol, jit_grant_id } = s;
         const next = await api.post<{ session_id: string }>('/api/v1/sessions/graphical-token', {
-          asset_id, account_id, protocol, jit_grant_id
+          asset_id, account_id, protocol, ...(jit_grant_id ? { jit_grant_id } : {})
         });
         if (!disposed) navigate('/connect/' + encodeURIComponent(next.session_id), { replace: true });
         return;
@@ -109,7 +116,11 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
       const url = socketUrl('/api/v1/sessions/graphical/' + encodeURIComponent(ticket.lease_id!) + '/ws');
       const tunnel = gatewayTunnel(url, ticket.ws_ticket, s.protocol, host, () => {
         if (!disposed) setReady(true);
-      }, fail);
+      }, fail, frame => {
+        if (frame.type === 'terminated') setReason(frame.reason);
+        if (frame.type === 'idle_warning') setDeadline(Date.now() + 1000 * frame.remaining_seconds);
+      });
+      keepalive.current = () => { tunnel.keepalive(); setDeadline(undefined); };
       const remote = new Guacamole.Client(tunnel);
       client.current = remote;
       remote.onerror = tunnel.onerror = () => fail();
@@ -132,12 +143,14 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         el.tabIndex = 0;
         keyboard = new Guacamole.Keyboard(el);
         keyboard.onkeydown = (key) => {
+          setDeadline(undefined);
           remote.sendKeyEvent(1, key);
           return false;
         };
         keyboard.onkeyup = (key) => remote.sendKeyEvent(0, key);
         const mouse = new Guacamole.Mouse(el);
         mouse.onEach(['mousedown', 'mousemove', 'mouseup'], (e) => {
+          setDeadline(undefined);
           el.focus();
           remote.sendMouseState((e as Guacamole.Mouse.Event).state, true);
         });
@@ -200,6 +213,10 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
   return (
     <main data-theme="dark" className="jg-stage">
       {observe && <div className="jg-observe">{t('connect.graphical.readonlyBanner')}</div>}
+      {ready && !terminated && <div className="jg-graph-alert">
+        <Renewal session={s} remaining={remaining} />
+        <IdleTimeoutAlert deadline={deadline} keepAlive={() => keepalive.current()} />
+      </div>}
       <div className="jg-graphical" data-native={native} ref={stage} />
       <div
         className="jg-pill jg-term-tools"
@@ -210,6 +227,7 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
         <strong className="jg-term-name">
           {s.asset_name || s.asset_id} · {s.protocol.toUpperCase()}
         </strong>
+        {ready && <GrantCountdownPill compact expiry={s.grant_expires_at} remaining={remaining} />}
         {ready && <span className="jg-rec" title={t('connect.chrome.recordingTip')}>{t('connect.chrome.recording')}</span>}
         {!observe && (
           <>
@@ -247,13 +265,18 @@ export default function GraphicalLivePage({ session: s, observe }: ConnectionPro
           <PoweroffOutlined className="jg-term-danger" />
         </button>
       </div>
-      {error && (
+      {(error || terminated) && (
         <div className="jg-shade jg-center">
           <section className="jg-center-panel jg-stack-md" role="alert">
-            {t(observe ? 'connect.graphical.unavailable' : terminated ? 'connect.state.terminatedByAdmin' : 'connect.chrome.unavailable')}
-            {error.requestId && <RequestId value={error.requestId} />}
+            {terminated && <div data-testid="terminal-terminated-banner">
+              {expired ? t('connect.countdown.grantExpired') : reason === 'IDLE_TIMEOUT' ? t('connect.idle.idleDisconnected') : t('connect.state.terminatedByAdmin')}
+              {expired && <Renewal session={s} expired />}
+              <Link to={'/sessions/' + s.id}>{t('sessions.detail.title')}</Link>
+            </div>}
+            {!terminated && t(observe ? 'connect.graphical.unavailable' : terminated ? 'connect.state.terminatedByAdmin' : 'connect.chrome.unavailable')}
+            {error?.requestId && <RequestId value={error.requestId} />}
             {!observe && !terminated && <Button onClick={reconnect}>{t('connect.chrome.reconnect')}</Button>}
-            <Button href="/workspace/assets">{t('nav.menu.assets')}</Button>
+            <Link to="/workspace/assets">{t('nav.menu.assets')}</Link>
           </section>
         </div>
       )}

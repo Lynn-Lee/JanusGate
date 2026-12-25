@@ -15,7 +15,7 @@ export type SessionConnectionTokenResponse = SessionConnectionTokenRequest & {
   workflow_request_id: string;
 };
 
-export type ConnectionTokenGrantInput = Pick<JitGrant, 'id' | 'asset_id' | 'account_id' | 'protocol' | 'action'>;
+export type ConnectionTokenGrantInput = Pick<JitGrant, 'asset_id' | 'account_id' | 'protocol' | 'action'> & { id?: string };
 
 export type SessionCreateExtras = {
   pod?: string;
@@ -28,7 +28,7 @@ export async function issueConnectionToken(
   grant: ConnectionTokenGrantInput
 ): Promise<SessionConnectionTokenResponse> {
   return api.post<SessionConnectionTokenResponse>('/api/v1/sessions/connection-token', {
-    jit_grant_id: grant.id,
+    ...(grant.id ? { jit_grant_id: grant.id } : {}),
     asset_id: grant.asset_id,
     account_id: grant.account_id,
     protocol: grant.protocol,
@@ -47,7 +47,7 @@ export async function createSessionWithConnectionToken(
     account_id: grant.account_id,
     protocol: grant.protocol,
     connection_token: issue.connection_token,
-    jit_grant_id: grant.id
+    ...(grant.id ? { jit_grant_id: grant.id } : {})
   };
   if (extras.pod) {
     body.pod = extras.pod;

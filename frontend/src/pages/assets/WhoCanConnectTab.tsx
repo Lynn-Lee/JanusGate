@@ -1,3 +1,4 @@
+import { useUrlFilters } from '../../hooks/useUrlFilters';
 import { DataState } from '../../ui';
 import { useI18n } from '../../i18n';
 import { useMedia } from '../../theme/Preferences';
@@ -28,6 +29,7 @@ export function WhoCanConnectTab({
   requestId?: string;
   onReload: () => void;
 }) {
+  const { q, filter, pagination } = useUrlFilters();
   const mobile = useMedia('(max-width: 767px)');
   const { confirmAudited } = useConfirm();
   const { t } = useI18n();
@@ -96,7 +98,8 @@ export function WhoCanConnectTab({
       {!loading && !error && items.length > 0 ? (
         <DataTable
           rowKey="id"
-          dataSource={items}
+          search={{ value: q, onChange: filter('q') }} pagination={pagination}
+          dataSource={items.filter(g => [g.account_id, g.protocol, g.subject_id].join(' ').toLowerCase().includes(q.toLowerCase()))}
           onRefresh={onReload}
           columns={[
             {

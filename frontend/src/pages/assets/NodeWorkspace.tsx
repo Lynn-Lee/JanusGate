@@ -17,7 +17,6 @@ export function NodeWorkspace({
   rightTab,
   focusAssetId,
   onTab,
-  onFocusAsset,
   onTreeChanged
 }: {
   node: AssetNode;
@@ -25,8 +24,7 @@ export function NodeWorkspace({
   nodes: AssetNode[];
   rightTab: string;
   focusAssetId: number | null;
-  onTab: (tab: string) => void;
-  onFocusAsset: (id: number | null) => void;
+  onTab: (tab: string, grantAsset?: number) => void;
   onTreeChanged: () => void;
 }) {
   const { confirm, confirmAudited } = useConfirm();
@@ -111,12 +109,7 @@ export function NodeWorkspace({
       </Space>
       <Tabs
         activeKey={inventory.action || inventory.assetId ? 'assets' : rightTab}
-        onChange={(key) => {
-          if (key === 'assets') {
-            onFocusAsset(null);
-          }
-          onTab(key);
-        }}
+        onChange={key => onTab(key)}
         items={[
           {
             key: 'assets',
@@ -125,10 +118,7 @@ export function NodeWorkspace({
               <DirectAssetsTab
                 node={node}
                 inventory={inventory}
-                onWhoCanConnect={(assetId) => {
-                  onFocusAsset(assetId);
-                  onTab('grants');
-                }}
+                onWhoCanConnect={assetId => onTab('grants', assetId)}
               />
             )
           },

@@ -1,6 +1,6 @@
 import { PlusOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { PageHeader } from '../ui';
@@ -20,10 +20,11 @@ export function AssetsPage({ manage = false }: { manage?: boolean }) {
   const { t } = useI18n();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const grants = useLocation().pathname === '/console/grants';
   const [params, setParams] = useSearchParams();
   return (
     <section className="jg-page">
-      <PageHeader title={t(manage ? 'nav.menu.manage' : 'nav.menu.assets')}
+      <PageHeader title={t(grants ? 'nav.menu.grants' : manage ? 'nav.menu.manage' : 'nav.menu.assets')}
         subtitle={t(manage ? 'console.assets.subtitle' : 'workspace.assets.subtitle')}
         actions={manage ? <Button type="primary" icon={<PlusOutlined />} onClick={() => {
           const next = new URLSearchParams(params);

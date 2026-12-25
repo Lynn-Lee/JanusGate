@@ -67,3 +67,17 @@
   .jg-page .ant-form-inline > .ant-form-item { max-width: 100%; }
   .jg-page .ant-card-extra { max-width: 100%; }
 }
+.jg-notif-panel { width: min(380px, calc(100vw - 48px)); }
+.jg-notif-list { max-height: min(400px, 65vh); overflow: auto; }
+.jg-notif-item {
+  width: 100%; text-align: start; display: grid; gap: 4px; cursor: pointer;
+  padding: 12px; border: none; border-inline-start: 3px solid transparent;
+  background: transparent; color: var(--jg-text-secondary); font: inherit;
+}
+.jg-notif-item strong { color: var(--jg-text-primary); overflow-wrap: anywhere; }
+.jg-notif-item[data-read=false] { background: var(--jg-brand-soft-bg); border-inline-start-color: var(--jg-brand-primary); }
+.jg-notif-item:hover, a.jg-brief:hover { background: var(--jg-bg-hover); }
+.jg-notif-item:focus-visible, a.jg-brief:focus-visible { outline: 2px solid var(--jg-focus-outline); outline-offset: -2px; }
+.jg-top-controls .ant-badge-count { background: var(--jg-brand-primary); color: var(--jg-text-inverse); }
+.jg-top-controls .ant-badge { color: var(--jg-text-primary); }
+

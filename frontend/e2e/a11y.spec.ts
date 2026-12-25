@@ -169,7 +169,8 @@ test('响应式导航、主题、密度及语言偏好', async ({ page }, testIn
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('radiogroup', { name: 'Switch space' }).getByText('Console', { exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await expect(page).toHaveURL(/\/console\/assets/);
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('link', { name: 'Audit Logs' }).click();

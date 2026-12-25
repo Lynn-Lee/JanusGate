@@ -1,4 +1,10 @@
 export default {
+  'workspace.connect.permanentBadge': "常驻授权",
+  'workspace.connect.permanentHint': "策略允许直连，无需工单审批",
+  'workspace.connect.directConnect': "直连",
+  'workspace.connect.directFailedFallback': "直连失败，请申请临时授权或复核。",
+  'workspace.connect.jitBadge': "JIT 临时授权",
+  'workspace.connect.directSettings': "连接设置",
   'workspace.connect.usesUnlimited': "有效期内不限次数",
   'workspace.connect.usesRemaining': "剩余 {{remaining}} / {{max}} 次",
   'workspace.connect.usesLastOne': "仅剩最后 1 / {{max}} 次",
