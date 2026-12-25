@@ -7,6 +7,7 @@ import { useI18n } from '../i18n';
 import { tokenPermissions } from '../pages/settings/permissions';
 import { useMedia } from '../theme/Preferences';
 import { legacyRoutes, navigation } from './shell/navConfig';
+import { rememberRoute } from './shell/spaceMemory';
 import { Sidebar } from './shell/Sidebar';
 import { Topbar } from './shell/Topbar';
 
@@ -53,9 +54,10 @@ function Shell({ user }: { user: UserMe }) {
   useEffect(() => {
     setDrawer(false);
     if (activePath && nav.consoleHome) {
+      if (pathname === activePath) rememberRoute(space, pathname + search);
       localStorage.setItem('jg.lastSpace', space);
     }
-  }, [pathname, space, nav.consoleHome, activePath]);
+  }, [pathname, search, space, nav.consoleHome, activePath]);
 
   if (pathname !== destination) {
     return <Navigate to={{ pathname: destination, search, hash }} state={state} replace />;

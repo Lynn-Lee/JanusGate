@@ -241,6 +241,37 @@ export class ApiClient {
     return fetch(`${this.baseUrl}${path}`, { ...init, headers });
   }
 
+  // XMLHttpRequest exposes upload progress as well as download progress.
+  async transfer(path: string, file: File | undefined, signal: AbortSignal, progress: (fraction: number) => void) {
+    const send = (token?: string | null) => new Promise<Blob>((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason);
+      const xhr = new XMLHttpRequest();
+      xhr.open(file ? 'POST' : 'GET', this.baseUrl + path);
+      if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+      xhr.responseType = 'blob';
+      const cancel = () => xhr.abort();
+      signal.addEventListener('abort', cancel, { once: true });
+      xhr.onloadend = () => signal.removeEventListener('abort', cancel);
+      xhr.onerror = () => reject(new Error('TRANSFER_FAILED'));
+      xhr.onabort = () => reject(signal.reason);
+      (file ? xhr.upload : xhr).onprogress = event => {
+        if (event.lengthComputable && event.total) progress(event.loaded / event.total);
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response);
+        else void parseApiError(new Response(xhr.response, { status: xhr.status })).then(reject);
+      };
+      const form = new FormData();
+      if (file) form.append('file', file);
+      xhr.send(file ? form : null);
+    });
+    try { return await send(this.getToken?.()); }
+    catch (e) {
+      if ((e as ApiError).status !== 401 || !this.getToken?.()) throw e;
+      return send(await this.refreshOnce());
+    }
+  }
+
   get<T>(path: string): Promise<T> {
     return this.request<T>(path);
   }

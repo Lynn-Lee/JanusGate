@@ -46,6 +46,7 @@ WORKFLOW_TRANSITIONS: dict[WorkflowRequestStatus, set[WorkflowRequestStatus]] = 
 
 
 class TicketStepRecord(BaseModel):
+    approver_usernames: list[str] = Field(default_factory=list)
     id: str = ""
     level: int
     status: str = "not_started"
@@ -57,6 +58,12 @@ class TicketStepRecord(BaseModel):
 
 
 class WorkflowRequestRecord(BaseModel):
+    asset_name: str = ""
+    asset_address: str = ""
+    requester_name: str = ""
+    target_account_name: str = ""
+    approver_name: str = ""
+    approver_names: list[str] = Field(default_factory=list)
     id: str
     tenant_id: str
     requester_id: str

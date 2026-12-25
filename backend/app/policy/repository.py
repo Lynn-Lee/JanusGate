@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.account import Account
 from app.models.acl import (
     CommandFilterAclModel,
     CommandGroupModel,
@@ -22,12 +23,12 @@ from app.models.acl import (
     LoginAclModel,
     LoginAssetAclModel,
 )
+from app.models.tenancy import DEFAULT_TENANT_TIMEZONE, Tenant
 from app.models.workflow import ApprovalPolicyModel
 from app.policy.asset_tree_repository import AssetTreeRepository
 from app.policy.decision import PolicyDecisionService
-from app.policy.schemas import PolicyRule
+from app.policy.schemas import PolicyDecisionRequest, PolicyRule
 from app.tenancy.scope import ActorScope, scoped_select
-from app.tenancy.tenant import ensure_tenant
 
 
 class AclRepository:
@@ -96,6 +97,20 @@ class AclRepository:
         return list(result.scalars().all())
 
 
+def permits_direct(policy: PolicyDecisionService, request: PolicyDecisionRequest, account: Account) -> bool:
+    # Both selectors resolve to the same account. Neither may bypass its approval policy.
+    checked = request.model_copy(deep=True)
+    checked.resource.organization_id = account.organization_id or ""
+    checked.resource.team_id = account.team_id or ""
+    checked.resource.project_id = account.project_id or ""
+    checked.context["username"] = account.username
+    for selector in (str(account.id), account.username):
+        checked.context["account_id"] = selector
+        if policy.requires_approval(checked):
+            return False
+    return True
+
+
 async def build_tenant_policy_service(
     session: AsyncSession,
     actor_scope: ActorScope,
@@ -112,7 +127,7 @@ async def build_tenant_policy_service(
     ``evaluate`` / ``evaluate_command`` / ``mask`` 的服务实例。
     """
 
-    tenant = await ensure_tenant(session, actor_scope.tenant_id)
+    tenant = await session.get(Tenant, actor_scope.tenant_id)
     repository = AclRepository(session)
     tree = AssetTreeRepository(session)
     return PolicyDecisionService(
@@ -127,5 +142,5 @@ async def build_tenant_policy_service(
         login_acls=await repository.list_login_acls(actor_scope),
         login_asset_acls=await repository.list_login_asset_acls(actor_scope),
         connect_method_acls=await repository.list_connect_method_acls(actor_scope),
-        tenant_timezone=tenant.timezone,
+        tenant_timezone=tenant.timezone if tenant else DEFAULT_TENANT_TIMEZONE,
     )

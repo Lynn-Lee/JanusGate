@@ -44,6 +44,7 @@ export function navigation(user: UserMe, permissions: string[]) {
     ...inventory(has, admin || permissions.includes('assets:write')),
     ['inventory', 'accounts', '/console/accounts', KeyOutlined, has('accounts')],
     ['inventory', 'ca', '/console/ssh-ca', SafetyCertificateOutlined, has('settings')],
+    ['governance', 'grants', '/console/grants', SafetyCertificateOutlined, has('assets') && (admin || permissions.includes('assets:write'))],
     ['governance', 'approvals', '/console/approvals', CheckCircleOutlined, has('workflows')],
     ['governance', 'monitor', '/console/sessions', FundProjectionScreenOutlined,
       has('sessions') && (admin || has('audits') || permissions.includes('audit:read'))],

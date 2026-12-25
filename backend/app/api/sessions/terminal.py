@@ -35,6 +35,7 @@ from app.api.sessions.service import (
     _session_utc,
 )
 from app.api.sessions.service_models import EMPTY_ID
+from app.api.sessions.timing import SessionClock, session_clock
 from app.connectors.k8s_exec import K8sChannelError
 from app.connectors.k8s_interactive import K8sStreamingSession
 from app.connectors.session_runtime import ConnectorRuntimeScheduler
@@ -222,7 +223,7 @@ async def observe_ticket(
     return await issue(db, user, await load_session(db, user, session_id), store, True)
 
 
-async def valid(db: AsyncSession, token: ConnectionToken) -> Session | None:
+async def valid(db: AsyncSession, token: ConnectionToken, clock: SessionClock | None = None) -> Session | None:
     user = {
         "id": token.subject_id,
         "tenant_id": token.tenant_id,
@@ -252,6 +253,8 @@ async def valid(db: AsyncSession, token: ConnectionToken) -> Session | None:
             )
             .execution_options(populate_existing=True)
         )
+        if clock and grant:
+            clock.grant_expires_at = _session_utc(grant.expires_at).isoformat()
         if (
             not grant
             or grant.status not in ("active", "used")
@@ -262,22 +265,31 @@ async def valid(db: AsyncSession, token: ConnectionToken) -> Session | None:
     return s
 
 
-async def watch(ws: WebSocket, token: ConnectionToken, db: AsyncSession) -> None:
+async def watch(ws: WebSocket, token: ConnectionToken, db: AsyncSession, clock: SessionClock,
+                lease: LeaseToken | None, service: SessionGatewayService) -> None:
     while True:
         await asyncio.sleep(1)
-        row = await valid(db, token)
+        previous = clock.grant_expires_at
+        row = await valid(db, token, clock)
         await db.commit()
-        if not row or row.closed_at or row.status not in ("issued", "active"):
-            forced = row and row.failure_reason == "ADMIN_TERMINATED"
-            await ws.send_json(
-                {
-                    "type": "terminated",
-                    "reason": "ADMIN_TERMINATED" if forced else "SESSION_CLOSED",
-                    "request_id": uuid4().hex,
-                }
-            )
-            await ws.close(code=4410 if forced else 4409)
-            return
+        event = clock.tick() if lease else None
+        if row and not row.closed_at and row.status in ("issued", "active"):
+            if previous != clock.grant_expires_at:
+                await ws.send_json({"type":"grant_extended","grant_expires_at":clock.grant_expires_at})
+            if not event:
+                continue
+            if event["type"] == "idle_warning":
+                await ws.send_json(event)
+                continue
+        reason = "ADMIN_TERMINATED" if row and row.failure_reason == "ADMIN_TERMINATED" else "SESSION_CLOSED"
+        if lease and event and event["type"] == "terminated" and (not row or not row.closed_at):
+            reason = str(event["reason"])
+            await close_owned_terminal(db, token.session_id, lease, reason)
+            if not token.connector_id.startswith("gateway-"):
+                await service.connector_scheduler.release(token.connector_id)
+        await ws.send_json({"type":"terminated", "reason":reason,"request_id":uuid4().hex})
+        await ws.close(code=4410 if reason == "ADMIN_TERMINATED" else 4409)
+        return
 
 
 def observation_broker(ws: WebSocket) -> SessionObservationBroker:
@@ -354,9 +366,9 @@ def _size(frame: dict[str, Any]) -> tuple[int, int]:
 
 async def _stream(
     ws: WebSocket, channel: SshInteractiveSession | K8sStreamingSession,
-    cast: TerminalRecording, audit: EchoAudit,
+    cast: TerminalRecording, audit: EchoAudit, clock: SessionClock,
 ) -> bool:
-    await ws.send_json({"type": "ready", "terminal_mode": "raw_pty"})
+    await ws.send_json(clock.ready("raw_pty"))
     read = asyncio.create_task(channel.read_output())
     receive = asyncio.create_task(ws.receive())
     try:
@@ -387,6 +399,8 @@ async def _stream(
                     cols, rows = _size(frame)
                     await cast.frame("r", f"{cols}x{rows}")
                     await channel.resize(cols, rows)
+                elif kind == "keepalive":
+                    clock.touch()
                 elif kind == "ping" and type(frame.get("ts")) is int:
                     await ws.send_json({"type": "pong", "ts": frame["ts"]})
                 elif kind == "input" and isinstance(frame.get("data"), str):
@@ -396,6 +410,8 @@ async def _stream(
             if data is not None:
                 if len(data) > 65536:
                     raise ValueError
+                if data:
+                    clock.touch()
                 await channel.write_stdin(data)
                 await audit.input(data)
             receive = asyncio.create_task(ws.receive())
@@ -408,7 +424,7 @@ async def _stream(
 async def _raw(
     ws: WebSocket, s: Session, token: ConnectionToken, db: AsyncSession,
     service: SessionGatewayService, channel: SshInteractiveSession | K8sStreamingSession,
-    rec: SessionRecording, lease: LeaseToken,
+    rec: SessionRecording, lease: LeaseToken, clock: SessionClock,
 ) -> None:
     sid, connector = s.id, s.connector_session_id
     deferred = s.gateway_context is not None
@@ -419,7 +435,7 @@ async def _raw(
         await cast.begin()
         audit = EchoAudit(cast, observation_broker(ws))
         try:
-            eof = await _stream(ws, channel, cast, audit)
+            eof = await _stream(ws, channel, cast, audit, clock)
         except (WebSocketDisconnect, ValueError, asyncio.CancelledError, OSError, SshChannelError, K8sChannelError) as exc:
             # A normal client disconnect, invalid frame or policy revocation still
             # seals everything already delivered to the browser.
@@ -480,7 +496,7 @@ async def interact(
     token: ConnectionToken,
     db: AsyncSession,
     service: SessionGatewayService,
-    lease: LeaseToken | None,
+    lease: LeaseToken | None, clock: SessionClock,
 ) -> None:
     scheduler = service.connector_scheduler
     if lease and s.gateway_context is not None:
@@ -488,7 +504,7 @@ async def interact(
             await ws.close(1011)
             return
         async with open_terminal(db, s, lease, scheduler) as channel:
-            await exchange(ws, s, token, db, service, channel, lease)
+            await exchange(ws, s, token, db, service, channel, lease, clock)
         return
     if lease and ws.app.state.gateway.redis is not None:
         # A pre-upgrade in-process channel cannot be resumed by a standalone gateway.
@@ -498,13 +514,13 @@ async def interact(
         if lease and isinstance(scheduler, ConnectorRuntimeScheduler)
         else None
     )
-    await exchange(ws, s, token, db, service, local, lease)
+    await exchange(ws, s, token, db, service, local, lease, clock)
 
 
 async def exchange(
     ws: WebSocket, s: Session, token: ConnectionToken, db: AsyncSession,
     service: SessionGatewayService, channel: SshInteractiveSession | K8sStreamingSession | None,
-    lease: LeaseToken | None,
+    lease: LeaseToken | None, clock: SessionClock,
 ) -> None:
     observer = token.action == "observe"
     if not channel and not simulated(s) and not observer:
@@ -522,9 +538,9 @@ async def exchange(
     )
     if channel and lease:
         if s.terminal_mode == "raw_pty":
-            await _raw(ws, s, token, db, service, channel, rec, lease)
+            await _raw(ws, s, token, db, service, channel, rec, lease, clock)
             return
-        await ws.send_json({"type": "ready", "terminal_mode": "line_buffered"})
+        await ws.send_json(clock.ready("line_buffered"))
     if not observer:
         db.add(rec)
         await db.commit()
@@ -553,6 +569,8 @@ async def exchange(
                 if kind != "resize":
                     await ws.close(4403)
                     break
+            elif kind == "keepalive":
+                clock.touch()
             elif kind == "resize":
                 cols, rows = _size(frame)
                 if channel:
@@ -563,6 +581,8 @@ async def exchange(
                 and len(frame["data"]) <= 65536
             ):
                 data = frame["data"]
+                if data:
+                    clock.touch()
                 output = ""
                 for char in data.replace("\r\n", "\r"):
                     if char in "\b\x7f":
@@ -689,8 +709,10 @@ async def terminal(
                 tasks.add(renewal)
             else:
                 tasks.add(asyncio.create_task(observe(ws, session_id)))
-            tasks.add(asyncio.create_task(interact(ws, s, token, db, service, lease)))
-            tasks.add(asyncio.create_task(watch(ws, token, monitor)))
+            clock = await session_clock(monitor, s.tenant_id, s.jit_grant_id)
+            await monitor.commit()
+            tasks.add(asyncio.create_task(interact(ws, s, token, db, service, lease, clock)))
+            tasks.add(asyncio.create_task(watch(ws, token, monitor, clock, lease, service)))
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:

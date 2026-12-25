@@ -1,4 +1,8 @@
 export default {
+  'workflow.columns.ticket': "Ticket / type",
+  'workflow.columns.target': "Target",
+  'workflow.columns.reasonAndRisk': "Reason / command & risk",
+  'workflow.columns.statusAndSla': "Status / SLA",
   'console.accounts.sourceExternal': "Write to external Vault",
   'console.accounts.secretSource': "Credential source",
   'console.accounts.sourceInline': "Enter directly (Built-in Vault)",

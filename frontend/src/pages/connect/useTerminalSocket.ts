@@ -7,7 +7,7 @@ import { socketUrl, type WsTicket } from './transport';
 
 type SocketState = 'connecting' | 'connected' | 'retry' | 'offline' | 'terminated' | 'missing' | 'unauthorized';
 
-export function useTerminalSocket(id: string, observe: boolean, term: React.RefObject<Terminal | null>) {
+export function useTerminalSocket(id: string, observe: boolean, term: React.RefObject<Terminal | null>, idleSeconds?: number | null) {
   const { api } = useAuth();
   const [state, setState] = useState<SocketState>('connecting');
   const [rtt, setRtt] = useState<number>();
@@ -18,6 +18,10 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
   const [requestId, setRequestId] = useState<string>();
   const [forced, setForced] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [expiry, setExpiry] = useState<string | null>();
+  const [deadline, setDeadline] = useState<number>();
+  const [reason, setReason] = useState<string>();
+  const keepalive = useRef(() => {});
   const stop = useRef(() => {});
   useEffect(() => {
     let socket: WebSocket | undefined,
@@ -27,10 +31,22 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
     const send = (data: object) => {
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
     };
+    let timeout = idleSeconds, warning = false;
+    const activity = () => {
+      warning = false;
+      setDeadline(timeout && timeout > 120 ? Date.now() + timeout * 1000 : undefined);
+    };
+    keepalive.current = () => {
+      if (observe) return;
+      send({ type: 'keepalive' });
+      activity();
+    };
     const resize = () => send({ type: 'resize', cols: term.current?.cols, rows: term.current?.rows });
     let raw = false;
     const input = term.current?.onData((data) => {
       if (observe) return;
+      if (warning) keepalive.current();
+      else activity();
       if (!raw) return send({ type: 'input', data });
       const bytes = new TextEncoder().encode(data);
       for (let i = 0; i < bytes.length && socket?.readyState === WebSocket.OPEN; i += 32768) {
@@ -39,6 +55,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
     });
     const binary = term.current?.onBinary?.((data) => {
       if (!observe && raw && socket?.readyState === WebSocket.OPEN) {
+        activity();
         socket.send(Uint8Array.from(data, c => c.charCodeAt(0)));
       }
     });
@@ -93,6 +110,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
           if (disposed) return;
           ws.send(JSON.stringify({ type: 'auth', ticket: ticket.ws_ticket }));
           setState('connected');
+          if (!observe) activity();
           resize();
           term.current?.focus();
           let pending = false;
@@ -111,6 +129,15 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
             }
             try {
               const frame = JSON.parse(e.data);
+              if (['ready', 'grant_extended'].includes(frame.type) && 'grant_expires_at' in frame) setExpiry(frame.grant_expires_at);
+              if (frame.type === 'ready' && !observe) {
+                if ('idle_timeout_seconds' in frame) timeout = frame.idle_timeout_seconds;
+                activity();
+              }
+              if (frame.type === 'idle_warning' && !observe) {
+                warning = true;
+                setDeadline(Date.now() + 1000 * frame.remaining_seconds);
+              }
               if (frame.type === 'ready' && ['raw_pty', 'line_buffered'].includes(frame.terminal_mode)) {
                 raw = frame.terminal_mode === 'raw_pty';
                 setMode(frame.terminal_mode);
@@ -126,6 +153,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
                 ws.onclose = null;
                 window.clearInterval(pingTimer);
                 setRequestId(frame.request_id);
+                setReason(frame.reason);
                 setForced(frame.reason === 'ADMIN_TERMINATED');
                 setState('terminated');
               }
@@ -157,13 +185,13 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
       setState('offline');
     };
     return dispose;
-  }, [id, api, observe, revision, term]);
+  }, [id, api, observe, revision, term, idleSeconds]);
   return {
     state,
     mode,
     rtt,
     sim,
-    forced,
+    forced, reason, deadline, expiry, sendKeepalive: () => keepalive.current(),
     attempt,
     seconds,
     requestId,

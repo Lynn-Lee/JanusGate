@@ -431,8 +431,8 @@ async def test_inbox_worker_writes_current_user_message_only(
     assert mine.json()["total"] == 1
     assert mine.json()["items"][0]["event_type"] == "audit.event.created"
     assert mine.json()["items"][0]["body"]["audit_event_id"] == "evt-1"
-    assert other.json() == {"items": [], "total": 0}
-    assert cross.json() == {"items": [], "total": 0}
+    assert other.json() == {"items": [], "total": 0, "unread_count": 0}
+    assert cross.json() == {"items": [], "total": 0, "unread_count": 0}
 
     async with session_factory() as session:
         stored = await session.get(NotificationDelivery, delivery_id)

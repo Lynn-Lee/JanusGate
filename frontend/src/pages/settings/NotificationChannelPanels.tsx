@@ -43,12 +43,7 @@ type SystemMessageSubscription = {
   status: string;
 };
 
-type InAppMessage = {
-  id: number;
-  event_type: string;
-  title: string;
-  created_at: string | null;
-};
+import { events, type InAppMessage } from '../../components/shell/useNotifications';
 
 const CREDENTIAL_CHANNELS = new Set<ChannelType>([
   'dingtalk',
@@ -404,7 +399,18 @@ export function InAppMessagePanel() {
   const inbox = useApiData(() => api.get<ListResponse<InAppMessage>>('/api/v1/in-app-messages/'), []);
   const items = inbox.data?.items ?? [];
   const columns: ColumnsType<InAppMessage> = [
-    { title: t('console.channels.subject'), dataIndex: 'title' },
+    { title: t('console.channels.subject'), render: (_, item) => {
+      const label = events[item.event_type as keyof typeof events];
+      return label ? t(label) : item.title;
+    } },
+    { title: t('common.table.status'), render: (_, item) => item.is_read || item.read_at ? t('nav.notifications.read') :
+      <Button type="link" onClick={async () => {
+        try {
+          await api.post('/api/v1/in-app-messages/' + item.id + '/read');
+          window.dispatchEvent(new Event('jg-inbox'));
+          inbox.reload();
+        } catch { inbox.reload(); }
+      }}>{t('nav.notifications.markRead')}</Button> },
     { title: t('console.audit.event'), dataIndex: 'event_type' },
     { title: t('console.audit.time'), dataIndex: 'created_at', render: value => <TimeText value={value} /> }
   ];

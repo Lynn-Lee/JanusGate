@@ -1,18 +1,19 @@
+import { useUrlFilters } from '../hooks/useUrlFilters';
 import { useAssetsById } from './assets/assetQueries';
 import { Overlay } from '../ui/Overlay';
 import { useState } from 'react';
-import { Button, Alert, Badge, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { Button, Alert, Badge, Select, Switch, Tabs, Typography } from 'antd';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { useMedia } from '../theme/Preferences';
-import { DataTable, PageHeader, RowActions, EntityRef, StatusBadge, TimeText } from '../ui';
+import { DataState, DataTable, PageHeader, RowActions, EntityRef, StatusBadge, TimeText } from '../ui';
 import { useApiMessage } from './pageUtils';
 import { tableState, useAccess, useResource } from './queries';
 import { CreateRequestDrawer } from './workflow/CreateRequestDrawer';
 import { RequestDetailDrawer } from './workflow/RequestDetailDrawer';
 import { ConnectDrawer } from './assets/ConnectDrawer';
-import type { JitGrant, ListResponse, TicketStep, WorkflowRequest } from './types';
+import type { JitGrant, ListResponse, WorkflowRequest } from './types';
 import { useDecisions } from './workflow/useDecisions';
 import {
   hasTicketFlow,
@@ -46,16 +47,10 @@ function FlowProgress({ request }: { request: WorkflowRequest }) {
       <Typography.Text>{t('workspace.requests.level', { current, total })}</Typography.Text>
       <Typography.Text type="secondary">
         {t('workspace.requests.approvers', {
-          names: (currentStep?.approver_user_ids ?? []).join(t('common.table.separator')) || '-'
+          names: (currentStep?.approver_usernames?.length ? currentStep.approver_usernames : currentStep?.approver_user_ids ?? []).join(t('common.table.separator')) || '-'
         })}
       </Typography.Text>
-      <Space size={[4, 4]} wrap>
-        {steps.map((step: TicketStep) => (
-          <span key={step.level}>
-            {t('workspace.requests.step', { level: step.level })} · <StatusBadge domain="ticket_step" status={step.status} />
-          </span>
-        ))}
-      </Space>
+
     </div>
   );
 }
@@ -68,14 +63,23 @@ export function WorkflowPage() {
     location = useLocation();
   const approvals = location.pathname === '/console/approvals',
     mobile = useMedia('(max-width: 767px)');
-  const [tab, setTab] = useState('first'),
-    [creating, setCreating] = useState(!!location.state?.assetId);
-  const [q, setQ] = useState(''),
-    [status, setStatus] = useState<string>(),
-    [kind, setKind] = useState<string>(),
-    [warning, setWarning] = useState(false);
-  const [detail, setDetail] = useState<WorkflowRequest>(),
-    [connect, setConnect] = useState<JitGrant>();
+  const { params, update, q, filter, pagination } = useUrlFilters({
+    tab: ['first', 'second'], status: ['pending','approved','rejected','revoked','expired']
+  });
+  const tab = params.get('tab') || 'first', status = params.get('status') || undefined;
+  const kind = params.get('kind') || undefined, warning = params.get('warning') === '1';
+  const requestId = params.get('requestId');
+  const setDetail = (row?: WorkflowRequest) => update({ requestId: row?.id });
+  const [creating, setCreating] = useState(!!location.state?.assetId);
+  const [connect, setConnect] = useState<JitGrant>();
+  const seed = params.has('create') ? {
+    assetId: params.get('assetId') ?? undefined, accountId: params.get('accountId') ?? undefined,
+    protocol: params.get('protocol') ?? undefined
+  } : location.state;
+  const closeCreate = () => {
+    setCreating(false);
+    update({ create: null, assetId: null, accountId: null, protocol: null });
+  };
   const requests = useResource<ListResponse<WorkflowRequest>>('/api/v1/workflows/requests');
   const grants = useResource<ListResponse<JitGrant>>(!approvals && '/api/v1/workflows/grants/active');
   const assets = useAssetsById(approvals ? [] :
@@ -83,6 +87,7 @@ export function WorkflowPage() {
   const inventory = assets.data ?? [];
   const mine = String(user?.id);
   const authorized = (r: WorkflowRequest) => {
+    if (r.can_decide != null) return r.can_decide;
     if (r.requester_id === mine || r.status !== 'pending') return false;
     if (hasTicketFlow(r))
       return !!r.steps
@@ -96,6 +101,10 @@ export function WorkflowPage() {
     return can('workflow:admin') || can('workflow:approve');
   };
   const all = requests.data?.items ?? [];
+  const matched = all.find(r => r.id === requestId);
+  const single = useResource<WorkflowRequest>(!!requestId && !requests.loading && !matched &&
+    '/api/v1/workflows/requests/' + encodeURIComponent(requestId!));
+  const detail = matched ?? (single.data?.id === requestId ? single.data : undefined);
   const pending = all.filter(authorized);
   const rows = approvals
     ? tab === 'first'
@@ -107,12 +116,12 @@ export function WorkflowPage() {
       (!status || r.status === status) &&
       (!kind || r.action === kind) &&
       (!warning || ['unknown', 'changed'].includes(hostKeyMeta(r)?.state || '')) &&
-      [r.id, r.asset_id, r.account_id, r.reason, r.requester_username].join(' ').toLowerCase().includes(q.toLowerCase())
+      [r.id, r.asset_id, r.account_id, r.reason, r.requester_username, r.requester_name, r.asset_name, r.target_account_name].join(' ').toLowerCase().includes(q.toLowerCase())
   );
   const refresh = () => {
     requests.reload();
     grants.reload();
-    setDetail(undefined);
+    if (requestId) setDetail(undefined);
   };
   const { decide, revoke } = useDecisions(refresh);
   const grantsList = (grants.data?.items ?? []).filter((g) => g.subject_id === mine && g.status === 'active');
@@ -158,7 +167,7 @@ export function WorkflowPage() {
         footer={
           <Tabs
             activeKey={tab}
-            onChange={setTab}
+            onChange={tab => update({ tab, status: '', page: 1 })}
             items={[
               {
                 key: 'first',
@@ -175,10 +184,14 @@ export function WorkflowPage() {
           />
         }
       />
+      {requestId && !matched && single.error && <Alert type="error" closable onClose={() => setDetail()}
+        message={<DataState variant="error" message={single.error} requestId={single.requestId} onRetry={single.reload} />} />}
       {!approvals && tab === 'second' ? (
         <DataTable
           {...tableState(grants)}
-          dataSource={grantsList}
+          pagination={pagination}
+          search={{ value: q, onChange: filter('q') }}
+          dataSource={grantsList.filter(g => [g.account_id, g.asset_id, g.protocol, assetFor(g.asset_id)?.name].join(' ').toLowerCase().includes(q.toLowerCase()))}
           rowKey="id"
           empty={{ title: t('workspace.requests.noGrants'), description: t('workspace.requests.grantHint') }}
           columns={[
@@ -203,30 +216,32 @@ export function WorkflowPage() {
       ) : (
         <DataTable<WorkflowRequest>
           {...tableState(requests)}
+          className="jg-workflows" tableLayout="fixed" scroll={{ x: '100%' }}
+          pagination={pagination}
           dataSource={visible}
           rowKey="id"
-          search={{ value: q, onChange: setQ }}
+          search={{ value: q, onChange: filter('q') }}
           filters={
             <>
               <Select
                 allowClear
                 placeholder={t('common.table.type')}
                 value={kind}
-                onChange={setKind}
+                onChange={filter('kind')}
                 options={[
                   ...new Map(rows.map((r) => [r.action, { value: r.action, label: ticketTypeLabel(r, t) }])).values()
                 ]}
               />
               {approvals ? (
                 <label>
-                  <Switch checked={warning} onChange={setWarning} /> {t('workflow.drawer.host')}
+                  <Switch checked={warning} onChange={value => filter('warning')(value ? '1' : '')} /> {t('workflow.drawer.host')}
                 </label>
               ) : (
                 <Select
                   allowClear
                   placeholder={t('common.table.status')}
                   value={status}
-                  onChange={setStatus}
+                  onChange={filter('status')}
                   options={['pending', 'approved', 'rejected', 'revoked', 'expired'].map((value) => ({
                     value,
                     label: <StatusBadge domain="workflow" status={value} />
@@ -238,69 +253,43 @@ export function WorkflowPage() {
           empty={{ title: t('workspace.requests.empty') }}
           columns={[
             {
-              title: t('workspace.requests.id'),
-              render: (_, r) => <EntityRef kind="request" id={r.id} onClick={() => setDetail(r)} />
+              title: t('workflow.columns.ticket'), width: mobile ? '50%' : '14%',
+              render: (_, r) => <>
+                <EntityRef kind="request" id={r.id} copyable={false} onClick={() => setDetail(r)} />
+                <div>{ticketTypeLabel(r, t)}</div>
+                {mobile && <><div>{r.requester_name || r.requester_username}</div>
+                  <EntityRef kind="asset" id={r.asset_id} name={r.asset_name} copyable={false} />
+                  <div className="jg-ellipsis">{commandText(r) || r.reason}</div>
+                  <StatusBadge domain="workflow" status={r.status} /></>}
+              </>
             },
-            { title: t('common.table.type'), render: (_, r) => ticketTypeLabel(r, t) },
+            { title: t('workspace.requests.requester'), width: '11%', hidden: mobile,
+              render: (_, r) => <EntityRef kind="user" id={r.requester_id} name={r.requester_name || r.requester_username} copyable={false} /> },
+            { title: t('workflow.columns.target'), width: '19%', hidden: mobile,
+              render: (_, r) => <>
+                <EntityRef kind="asset" id={r.asset_id} name={r.asset_name || assetFor(r.asset_id)?.name}
+                  meta={r.asset_address || assetFor(r.asset_id)?.address} copyable={false} />
+                <div className="jg-ellipsis">{r.target_account_name || r.account_id} · {r.protocol.toUpperCase()}</div>
+              </> },
+            { title: t('workflow.columns.reasonAndRisk'), hidden: mobile,
+              render: (_, r) => {
+                const command = commandText(r), risk = hostKeyMeta(r)?.state;
+                return <><div className="jg-ellipsis" title={command || r.reason}>{command ? truncateCommand(command, 60) : r.reason}</div>
+                  {(risk === 'changed' || risk === 'unknown') && <Button type="link" size="small" onClick={() => setDetail(r)}>
+                    <StatusBadge domain="host_key" status={risk} tone={risk === 'changed' ? 'danger' : 'warning'}
+                      label={t(risk === 'changed' ? 'workspace.assets.hostChanged' : 'workspace.assets.hostUnknown')} />
+                  </Button>}</>;
+              } },
+            { title: t('workspace.requests.progress'), width: '13%', hidden: mobile,
+              render: (_, r) => hasTicketFlow(r) ? <FlowProgress request={r} /> : r.approver_name || r.approver_username || '—' },
             {
-              title: t('common.table.asset'),
-              render: (_, r) => <EntityRef kind="asset" id={r.asset_id} name={assetFor(r.asset_id)?.name} />
-            },
-            {
-              title: t('common.table.command'),
-              render: (_: unknown, record: WorkflowRequest) => {
-                const command = commandText(record);
-                if (!command) return '-';
-                return (
-                  <Button type="link" size="small" className="jg-command" title={command} onClick={() => setDetail(record)}>
-                    {truncateCommand(command, 80)}
-                  </Button>
-                );
-              }
-            },
-            {
-              title: t('workspace.requests.requester'),
-              render: (_, r) => <EntityRef kind="user" id={r.requester_id} name={r.requester_username} />
-            },
-            { title: t('common.table.account'), dataIndex: 'account_id' },
-            { title: t('workspace.requests.reason'), dataIndex: 'reason', ellipsis: true },
-            {
-              title: t('workspace.requests.progress'),
-              render: (_: unknown, record: WorkflowRequest) =>
-                hasTicketFlow(record) ? <FlowProgress request={record} /> : '-'
-            },
-            {
-              title: t('workspace.requests.hostKey'),
-              render: (_: unknown, record: WorkflowRequest) => {
-                const hostKey = hostKeyMeta(record);
-                if (!hostKey?.state || hostKey.state === 'approved') {
-                  return '-';
-                }
-                if (hostKey.state === 'changed') {
-                  return (
-                    <div className="jg-hostkey-changed">
-                      <Alert type="error" showIcon message={t('workspace.assets.hostChanged')} />
-                    </div>
-                  );
-                }
-                return <div className="jg-hostkey-unknown">{t('workspace.assets.hostUnknown')}</div>;
-              }
-            },
-
-            { title: t('common.table.protocol'), dataIndex: 'protocol' },
-            {
-              title: t('workflow.drawer.duration'),
-              render: (_, r) => t('workflow.drawer.minutes', { count: r.requested_ttl_seconds / 60 })
-            },
-            { title: t('common.table.status'), render: (_, r) => <StatusBadge domain="workflow" status={r.status} /> },
-            {
-              title: t('workflow.drawer.submitted'),
+              title: t('workflow.columns.statusAndSla'), width: '14%', hidden: mobile,
               render: (_, r) => {
                 const since = r.submitted_at || r.created_at;
                 const elapsed = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60000));
                 return (
                   <>
-                    <TimeText value={since} />
+                    <StatusBadge domain="workflow" status={r.status} /><div><TimeText value={since} mode="relative" /></div>
                     {approvals && r.status === 'pending' && (
                       <div className={elapsed > 1440 ? 'jg-w2b-danger' : elapsed > 120 ? 'jg-w2b-warning' : ''}>
                         {t('workflow.sla.waiting', { duration: t('workflow.drawer.minutes', { count: elapsed }) })}
@@ -313,20 +302,22 @@ export function WorkflowPage() {
             {
               title: t('common.table.action'),
               fixed: mobile ? false : 'right',
-              render: (_, r) => (
-                <RowActions actions={[{ label: t('common.actions.details'), onClick: () => setDetail(r) }, ...actions(r)]} />
-              )
+              width: mobile ? '50%' : 148,
+              render: (_, r) => approvals && authorized(r) ? <div className="jg-workflow-actions">
+                {actions(r).map(a => <Button key={a.label} type="link" size="small" danger={a.danger}
+                  data-testid={'workflow-row-' + (a.danger ? 'reject-' : 'approve-') + r.id} onClick={a.onClick}>{a.label}</Button>)}
+              </div> : <RowActions actions={actions(r)} />
             }
           ]}
         />
       )}
       <Overlay value={detail}>{detail => <RequestDetailDrawer request={detail} close={() => setDetail(undefined)} actions={actions(detail)} />}</Overlay>
-      <Overlay value={creating && !approvals ? true : undefined}>{() => (
+      <Overlay value={(creating || params.get('create') === '1') && !approvals ? true : undefined}>{() => (
         <CreateRequestDrawer
-          seed={location.state}
-          close={() => setCreating(false)}
+          seed={seed}
+          close={closeCreate}
           done={() => {
-            setCreating(false);
+            closeCreate();
             msg.success(t('workspace.requests.submitted'));
             refresh();
           }}

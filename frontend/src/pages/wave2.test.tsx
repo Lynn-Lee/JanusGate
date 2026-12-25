@@ -40,6 +40,7 @@ beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('jg.locale', 'en-US');
   vi.restoreAllMocks();
+  vi.spyOn(window, 'open').mockReturnValue(null);
 });
 
 it('keeps only a tenant-specific asset visit and retries submission without duplicating drafts', async () => {
@@ -107,8 +108,8 @@ it('does not query audit, account or inventory data for an approvals-only overvi
       reason: 'Verify backup', requester_username: 'Pat' }) });
   expect(await screen.findByText('Verify backup')).toBeVisible();
   expect(screen.getByText('SSH · 120 min')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/console/approvals');
-  expect(calls.map(c => c.path)).toEqual(['/auth/token/refresh', '/auth/me', '/workflows/requests']);
+  expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/console/approvals?requestId=r');
+  expect(calls.map(c => c.path)).toEqual(['/auth/token/refresh', '/auth/me', '/in-app-messages/', '/workflows/requests']);
   expect(screen.queryByText('Active PAM Sessions')).toBeNull();
 });
 
@@ -260,3 +261,41 @@ it('searches the server from the JIT drawer and hydrates the selected asset', as
   await userEvent.click(await screen.findByText(/Server 501/, { selector: '.ant-select-item-option-content' }));
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('ids=501'))).toBe(true));
 });
+
+it('opens a ready panel when a permanent session popup is blocked and never submits a ticket', async () => {
+  const popup = vi.spyOn(window, 'open').mockReturnValue(null);
+  const calls = mount('/workspace/assets?view=card', {
+    '/assets/': [{ ...asset, connect_protocols: ['ssh'], access_mode: 'permanent', default_account_id: '27' }],
+    '/sessions/connection-token': { connection_token: 'temporary' },
+    'POST /sessions/': { id: 'direct', connection_url: 'ssh://example.test' }
+  });
+  await userEvent.click(await screen.findByTestId('asset-card-direct-connect-1'));
+  expect(await screen.findByRole('button', { name: 'Open Web Terminal' })).toBeEnabled();
+  expect(popup).toHaveBeenCalledWith('about:blank', '_blank');
+  expect(calls.filter(c => c.method === 'POST').map(c => c.path)).toEqual(['/auth/token/refresh', '/sessions/connection-token', '/sessions/']);
+  expect(calls.find(c => c.path === '/sessions/connection-token')?.body).toEqual(target);
+});
+
+it('keeps a matching JIT grant on the single-account shortcut', async () => {
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const calls = mount('/workspace/assets?view=card', {
+    '/assets/': [{ ...asset, connect_protocols: ['ssh'], access_mode: 'jit_required', default_account_id: '27' }],
+    '/workflows/grants/active': list({ ...grant, subject_id: '5', id: 'wrong' }, grant),
+    '/sessions/connection-token': { connection_token: 'temporary' }, 'POST /sessions/': { id: 'jit' }
+  });
+  await userEvent.click(await screen.findByTestId('asset-card-direct-connect-1'));
+  await screen.findByRole('button', { name: 'Open Web Terminal' });
+  expect(calls.find(c => c.path === '/sessions/connection-token')?.body?.jit_grant_id).toBe('g-1');
+});
+
+it('fetches an off-list request by id and closes without losing the search', async () => {
+  mount('/workspace/requests?q=ops&tab=invalid&status=invalid&requestId=outside', {
+    '/workflows/requests/outside': { ...target, id: 'outside', status: 'pending', requester_id: '21',
+      requested_ttl_seconds: 1800, reason: 'Off-list approval', asset_name: 'Ops server' }
+  });
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText('Off-list approval')).toBeVisible();
+  await userEvent.click(dialog.getByRole('button', { name: /close/i }));
+  await waitFor(() => expect(location.search).toBe('?q=ops'));
+});
+

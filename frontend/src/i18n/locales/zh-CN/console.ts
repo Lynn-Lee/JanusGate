@@ -1,4 +1,8 @@
 export default {
+  'workflow.columns.ticket': "工单与类型",
+  'workflow.columns.target': "访问目标",
+  'workflow.columns.reasonAndRisk': "事由 / 命令与风险",
+  'workflow.columns.statusAndSla': "状态与 SLA",
   'console.accounts.sourceExternal': "写入外部 Vault",
   'console.accounts.secretSource': "凭据来源",
   'console.accounts.sourceInline': "直接录入（内置 Vault）",

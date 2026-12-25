@@ -116,6 +116,7 @@ function Application() {
                 <Route path="/workspace/requests" element={<LazyRoute><WorkflowPage /></LazyRoute>} />
                 <Route path="/workspace/sessions" element={<LazyRoute><SessionsPage /></LazyRoute>} />
                 <Route path="/workspace/profile" element={<LazyRoute><ProfilePage /></LazyRoute>} />
+                <Route path="/console/grants" element={<LazyRoute><AssetsPage manage /></LazyRoute>} />
                 <Route path="/console/assets" element={<LazyRoute><AssetsPage manage /></LazyRoute>} />
                 <Route path="/console/approvals" element={<LazyRoute><WorkflowPage /></LazyRoute>} />
                 <Route path="/console/sessions" element={<LazyRoute><SessionsPage /></LazyRoute>} />

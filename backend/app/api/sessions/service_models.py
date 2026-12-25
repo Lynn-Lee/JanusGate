@@ -52,6 +52,7 @@ ALLOWED_TRANSITIONS: dict[SessionStatus, set[SessionStatus]] = {
 
 
 class ConnectionToken(BaseModel):
+    permanent: bool = False
     session_id: str = ""
     organization_id: str = ""
     token_id: str

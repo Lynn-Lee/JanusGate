@@ -1,7 +1,7 @@
 import { Overlay } from '../../ui/Overlay';
 import { Button, Card, Descriptions, Select, Tabs } from 'antd';
 import { useState } from 'react';
-import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
 import { DataTable, EntityRef, PageHeader, TimeText, StatusBadge } from '../../ui';
@@ -81,7 +81,7 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
                     </Button>
                   )}
                   {menu('audits') && (
-                    <Button href={'/console/audits?session_id=' + sid}>{t('workspace.sessions.audit')}</Button>
+                    <Link to={'/console/audits?session_id=' + sid}>{t('workspace.sessions.audit')}</Link>
                   )}
                   {own && active(s) && <Button onClick={() => setShare(true)}>{t('workspace.sessions.share')}</Button>}
                   {active(s) && (own || canStop) && (
@@ -158,8 +158,8 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
                         {
                           title: t('common.table.command'),
                           render: (_, e) => (
-                            <a
-                              href={
+                            <Link
+                              to={
                                 '/replay/' +
                                 rid +
                                 '?t=' +
@@ -167,7 +167,7 @@ function Detail({ sid, monitor }: { sid: string; monitor: boolean }) {
                               }
                             >
                               {e.command}
-                            </a>
+                            </Link>
                           )
                         },
                         { title: t('workspace.sessions.output'), dataIndex: 'output_excerpt', ellipsis: true },

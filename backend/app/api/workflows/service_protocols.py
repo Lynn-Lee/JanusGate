@@ -38,7 +38,7 @@ class WorkflowStore(Protocol):
         """Return a workflow request by id."""
 
     async def list_requests(
-        self, *, tenant_id: str, requester_id: str | None
+        self, *, tenant_id: str, requester_id: str | None, include_assigned: bool = False
     ) -> list[WorkflowRequestRecord]:
         """List workflow requests in scope."""
 
@@ -74,6 +74,9 @@ class WorkflowStore(Protocol):
         asset_login_grant_id: str = "",
     ) -> JitGrantRecord:
         """Atomically reserve/consume a JIT grant for one session."""
+
+    async def notify(self, event: str, request: WorkflowRequestRecord) -> None:
+        ...
 
     async def commit(self) -> None:
         """Commit any pending persistence changes."""

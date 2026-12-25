@@ -119,6 +119,30 @@ async def test_cast_integrity_and_chain(pty, audit_db, tmp_path, tamper):
     assert c.get(url).status_code == 409
 
 
+async def test_idle_keepalive_and_timeout(pty, audit_db, monkeypatch):
+    from app.api.sessions import timing
+    c, url, scheduler = pty
+    now = [100.0]
+    monkeypatch.setattr(timing, "monotonic", lambda: now[0])
+    with c.websocket_connect(SESSION + "/terminal/ws") as ws:
+        ws.send_json({"type":"auth", "ticket":url})
+        assert ws.receive_json()["idle_timeout_seconds"] == 1800
+        now[0] += 1710
+        ws.send_json({"type":"ping","ts":1})
+        assert ws.receive_json()["type"] == "pong"
+        assert ws.receive_json() == {"type":"idle_warning","remaining_seconds":90}
+        ws.send_json({"type":"keepalive"})
+        ws.send_json({"type":"ping","ts":2})
+        assert ws.receive_json()["ts"] == 2
+        now[0] += 1710
+        assert ws.receive_json()["type"] == "idle_warning"
+        now[0] += 91
+        assert ws.receive_json()["reason"] == "IDLE_TIMEOUT"
+        scheduler.terminal_channel.return_value.write_stdin.assert_not_awaited()
+    async with audit_db() as db:
+        assert (await db.get(SessionModel, "s1")).close_reason == "IDLE_TIMEOUT"
+
+
 async def test_controlled_terminal_checks_complete_lines_before_forwarding(pty, audit_db):
     c, _, scheduler = pty
     async with audit_db.begin() as db:
@@ -129,7 +153,7 @@ async def test_controlled_terminal_checks_complete_lines_before_forwarding(pty, 
     channel.run_command.side_effect = SshChannelError("SSH_COMMAND_DENIED", "blocked")
     with c.websocket_connect(SESSION + "/terminal/ws") as ws:
         ws.send_json({"type": "auth", "ticket": ticket["ws_ticket"]})
-        assert ws.receive_json() == {"type": "ready", "terminal_mode": "line_buffered"}
+        assert ws.receive_json() == {"type": "ready", "terminal_mode": "line_buffered", "grant_expires_at": None, "idle_timeout_seconds": 1800}
         ws.send_bytes(b"blocked")
         assert ws.receive_bytes() == b"blocked"
         channel.run_command.assert_not_awaited()
@@ -142,3 +166,26 @@ async def test_controlled_terminal_checks_complete_lines_before_forwarding(pty, 
             ws.receive_json()
     async with audit_db() as db:
         assert (await db.scalar(select(SessionCommandEvent))).command == "[denied]"
+
+async def test_grant_expired_termination(pty, audit_db):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.workflow import JitGrantModel
+
+    c, _, _ = pty
+    async with audit_db.begin() as db:
+        (await db.get(SessionModel, "s1")).jit_grant_id = "grant"
+        db.add(JitGrantModel(id="grant", tenant_id="t", subject_id="1",
+            workflow_request_id="req", asset_id="11", account_id="dev", protocol="ssh",
+            action="session.connect", max_session_ttl_seconds=900,
+            expires_at=datetime.now(UTC) + timedelta(minutes=10)))
+    ticket = c.post(SESSION + "/ws-ticket").json()
+    with c.websocket_connect(SESSION + "/terminal/ws") as ws:
+        ws.send_json({"type": "auth", "ticket": ticket["ws_ticket"]})
+        assert ws.receive_json()["grant_expires_at"] != ticket["expires_at"]
+        async with audit_db.begin() as db:
+            (await db.get(JitGrantModel, "grant")).expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        assert ws.receive_json()["reason"] == "GRANT_EXPIRED"
+    async with audit_db() as db:
+        assert (await db.get(SessionModel, "s1")).close_reason == "GRANT_EXPIRED"
+

@@ -563,6 +563,14 @@ class PolicyDecisionService:
             return value[:keep_prefix] + "*" * middle + suffix
         return rule.placeholder
 
+    def requires_approval(self, request: PolicyDecisionRequest) -> bool:
+        return any(
+            self._approval_policy_matches(policy, request)
+            and self._approval_policy_dsl_includes(policy, request)
+            and self._approval_policy_rollout_includes(policy, request)
+            for policy in self._approval_policies
+        )
+
     def session_constraints(self, request: PolicyDecisionRequest) -> tuple[int | None, str]:
         """签发时取所有命中策略中最严格的次数限制，与 MFA 判定分开。"""
         rules = [rule for rule in self._rules if rule.matches(request)]
@@ -1115,6 +1123,7 @@ class PolicyDecisionService:
             trace=trace,
             obligations={
                 "permission_id": permission.id,
+                "permanent": permission.expires_at is None,
                 "inheritance": path,
             },
             ttl_seconds=0,

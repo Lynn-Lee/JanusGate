@@ -13,6 +13,7 @@ from app.api.audits.service import audit_service
 from app.api.sessions.access import ISSUES, OPEN, READ, TERMINATE, load_session, visible
 from app.api.sessions.routes import app_service
 from app.api.sessions.service import SessionGatewayService, _session_to_record
+from app.api.sessions.timing import expiries, idle_seconds, session_clock
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_login_user, current_user
 from app.models.asset import Asset
@@ -29,6 +30,8 @@ MAX_OFFSET = 1_000_000
 
 
 class Summary(BaseModel):
+    idle_timeout_seconds: int | None = None
+    grant_expires_at: str | None = None
     terminal_mode: TerminalMode = "raw_pty"
     id: str
     subject_id: str
@@ -101,7 +104,7 @@ async def recordings(db: AsyncSession, tenant: str, rows: list[Summary]) -> None
                 lookup[sid].recording_ids.append(rid)
 
 
-@router.get("/sessions/{session_id}", response_model_exclude_none=True)
+@router.get("/sessions/{session_id}", response_model_exclude_unset=True)
 async def session_detail(
     session_id: str,
     db: AsyncSession = Depends(get_read_db),
@@ -146,9 +149,14 @@ async def session_detail(
         if own and s.protocol in ("rdp", "vnc")
         else None
     )
+    timing = await session_clock(db, s.tenant_id, s.jit_grant_id)
+    item.idle_timeout_seconds = timing.idle_timeout_seconds
+    item.grant_expires_at = timing.grant_expires_at
+    fields = item.model_dump()
+    if own:
+        fields["connection_url"] = s.connection_url
     return Detail(
-        **item.model_dump(),
-        connection_url=s.connection_url if own else None,
+        **fields,
         connector_id=s.connector_id,
         workflow_request_id=s.workflow_request_id,
         jit_grant_id=s.jit_grant_id,
@@ -227,7 +235,13 @@ async def admin_sessions(
     result = await db.execute(
         stmt.order_by(Session.created_at.desc(), Session.id.desc()).limit(limit).offset(offset)
     )
-    items = [summary(*row) for row in result]
+    rows = result.all()
+    items = [summary(*row) for row in rows]
+    expiry = await expiries(db, str(user["tenant_id"]), {row[0].jit_grant_id for row in rows})
+    idle = await idle_seconds(db, str(user["tenant_id"]))
+    for item, row in zip(items, rows, strict=True):
+        item.grant_expires_at = expiry.get(row[0].jit_grant_id)
+        item.idle_timeout_seconds = idle
     await recordings(db, str(user["tenant_id"]), items)
     return Page(items=items, total=total or 0, limit=limit, offset=offset)
 

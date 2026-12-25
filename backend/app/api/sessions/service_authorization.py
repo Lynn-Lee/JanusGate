@@ -20,6 +20,18 @@ from app.api.sessions.service_models import (
 
 
 class SessionAuthorizationMixin(SessionGatewayServiceCore):
+    async def _authorize_direct(self, *, tenant_id: str, subject_id: str, subject_group_ids: tuple[str, ...],
+                                asset_id: str, account_id: str, protocol: str) -> None:
+        decision = await self.policy_client.evaluate({
+            "subject": {"id": subject_id, "type": "user", "tenant_id": tenant_id},
+            "action": "session.connect",
+            "resource": {"id": asset_id, "type": "asset", "tenant_id": tenant_id},
+            "context": {"account_id": account_id, "protocol": protocol, "group_ids": list(subject_group_ids)},
+            "connector_trusted": True,
+        })
+        if decision.get("decision") != "allow":
+            raise PolicyDeniedError(decision.get("reason_code", "APPROVAL_REQUIRED"), decision.get("obligations"))
+
     async def issue_connection_token(
         self,
         *,
@@ -28,26 +40,35 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
         asset_id: str,
         account_id: str,
         protocol: str,
-        jit_grant_id: str,
+        jit_grant_id: str = "",
+        subject_group_ids: tuple[str, ...] = (),
         action: str = "session.connect",
     ) -> ConnectionTokenIssue:
         now = self.now()
-        grant = await self.jit_grant_client.get_grant(jit_grant_id, tenant_id=tenant_id)
-        if grant is None:
-            raise PermissionError("JIT_GRANT_NOT_FOUND")
-        grant_expires_at = _comparable_datetime(grant.expires_at, now)
-        if grant_expires_at <= now and _enum_value(grant.status) == "active":
-            await self.jit_grant_client.expire_grant(jit_grant_id, tenant_id=tenant_id, now=now)
-            raise PermissionError("JIT_GRANT_EXPIRED")
-        self._validate_grant_snapshot_for_token(
-            grant,
-            subject_id=subject_id,
-            asset_id=asset_id,
-            account_id=account_id,
-            protocol=protocol,
-            action=action,
-        )
-        token_expires_at = min(now + _connection_token_ttl(), grant_expires_at)
+        grant = None
+        token_expires_at = now + _connection_token_ttl()
+        if not jit_grant_id:
+            if action != "session.connect":
+                raise PermissionError("APPROVAL_REQUIRED")
+            await self._authorize_direct(tenant_id=tenant_id, subject_id=subject_id, subject_group_ids=subject_group_ids,
+                                         asset_id=asset_id, account_id=account_id, protocol=protocol)
+        else:
+            grant = await self.jit_grant_client.get_grant(jit_grant_id, tenant_id=tenant_id)
+            if grant is None:
+                raise PermissionError("JIT_GRANT_NOT_FOUND")
+            grant_expires_at = _comparable_datetime(grant.expires_at, now)
+            if grant_expires_at <= now and _enum_value(grant.status) == "active":
+                await self.jit_grant_client.expire_grant(jit_grant_id, tenant_id=tenant_id, now=now)
+                raise PermissionError("JIT_GRANT_EXPIRED")
+            self._validate_grant_snapshot_for_token(
+                grant,
+                subject_id=subject_id,
+                asset_id=asset_id,
+                account_id=account_id,
+                protocol=protocol,
+                action=action,
+            )
+            token_expires_at = min(now + _connection_token_ttl(), grant_expires_at)
         connector_id = str(getattr(grant, "connector_id", "default-connector"))
         if self.endpoint_router is not None:
             try:
@@ -65,6 +86,7 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
         issue = await self.token_store.issue(
             ConnectionToken(
                 token_id=EMPTY_ID,
+                permanent=not jit_grant_id,
                 subject_id=subject_id,
                 tenant_id=tenant_id,
                 asset_id=asset_id,
@@ -89,11 +111,14 @@ class SessionAuthorizationMixin(SessionGatewayServiceCore):
         asset_id: str,
         account_id: str,
         protocol: str,
-        jit_grant_id: str,
+        jit_grant_id: str = "",
         client_ip: str = "",
         client_ip_source: str = "direct",
-    ) -> JitGrantSessionBinding:
-        """复用 JIT + PolicyDecisionService 授权图形会话，不消费普通 token。"""
+    ) -> JitGrantSessionBinding | None:
+        if not jit_grant_id:
+            await self._authorize_direct(tenant_id=tenant_id, subject_id=subject_id, subject_group_ids=subject_group_ids,
+                                         asset_id=asset_id, account_id=account_id, protocol=protocol)
+            return None
 
         now = self.now()
         binding = await self.jit_grant_client.validate_for_session(

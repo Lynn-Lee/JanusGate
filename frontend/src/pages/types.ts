@@ -1,4 +1,6 @@
 export type Asset = {
+  access_mode?: 'permanent' | 'jit_required';
+  default_account_id?: string | null;
   asset_type?: string;
   id: number;
   name: string;
@@ -58,6 +60,7 @@ export type Platform = {
 };
 
 export type TicketStep = {
+  approver_usernames?: string[];
   id?: string;
   level: number;
   status: string;
@@ -69,6 +72,13 @@ export type TicketStep = {
 };
 
 export type WorkflowRequest = {
+  requester_name?: string;
+  approver_name?: string;
+  approver_names?: string[];
+  target_account_name?: string;
+  asset_name?: string;
+  asset_address?: string;
+  can_decide?: boolean;
   id: string;
   tenant_id: string;
   requester_id: string;
@@ -130,6 +140,9 @@ export type ListResponse<T> = { items: T[]; total: number };
 export type TerminalMode = 'raw_pty' | 'line_buffered';
 
 export type SessionRecord = {
+  grant_expires_at?: string | null;
+  idle_timeout_seconds?: number | null;
+  close_reason?: string | null;
   terminal_mode?: TerminalMode;
   lease_id?:string;
   subject_id?:string;

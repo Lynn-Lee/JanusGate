@@ -1,3 +1,4 @@
+import { NotificationBell } from './NotificationBell';
 import { MenuOutlined } from '@ant-design/icons';
 import { Breadcrumb, Button } from 'antd';
 import type { UserMe } from '../../auth/AuthContext';
@@ -22,6 +23,7 @@ export function Topbar({ user, space, current, onOpen }: {
       ]} />}
       <div className="jg-top-controls">
         {!onOpen && <OrganizationSwitcher />}
+        <NotificationBell key={user.tenant_id + ':' + user.id} />
         <PreferenceControls />
         <UserMenu user={user} />
       </div>

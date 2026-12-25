@@ -97,7 +97,7 @@ test('home and filtered assets open the connection drawer without storing a tick
   await expect(page.locator('main h1')).toContainText('Operator');
   await page.getByRole('article').getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(dialog(page).getByText('2 / 3 uses left')).toBeVisible();
-  await dialog(page).getByLabel('Session Note').fill('local only');
+  await expect(dialog(page).locator('#session-note')).toHaveCount(0);
   const selected = dialog(page).locator('.ant-radio-button-wrapper-checked').getByText('SSH');
   await expect.poll(() => contrast(selected)).toBeGreaterThanOrEqual(4.5);
   const checked = await contrast(selected);
@@ -209,14 +209,14 @@ test('visible session status, activity and localized review links', async ({ pag
     requested_ttl_seconds: 7200, requester_id: '1', requester_username: 'operator', created_at: now, reason: '维护' }]) }));
   await page.goto('/console/overview');
   await expect(page.getByText('SSH · 120 分钟')).toBeVisible();
-  await expect(page.getByRole('link', { name: '去审批' })).toHaveAttribute('href', '/console/approvals');
+  await expect(page.getByRole('link', { name: '去审批' })).toHaveAttribute('href', '/console/approvals?requestId=' + grant.id);
   const table = page.locator('.jg-overview-columns .jg-table');
   await expect(table.getByText('进行中')).toBeVisible();
   await expectTableFits(table);
   await expect(table.locator('tbody time')).toBeVisible();
   await page.screenshot({ animations: 'disabled', path: info.outputPath('overview.png') });
   await page.goto('/workspace/home');
-  await expect(page.locator('.jg-brief').getByRole('link', { name: '查看', exact: true })).toHaveAttribute('href', '/workspace/requests');
+  await expect(page.locator('.jg-brief').getByRole('link', { name: '查看', exact: true })).toHaveAttribute('href', '/workspace/requests?requestId=' + grant.id);
 });
 
 test('asset tables expose metadata without overlapping actions at desktop and tablet sizes', async ({ page }, info) => {

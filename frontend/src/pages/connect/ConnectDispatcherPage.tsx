@@ -1,7 +1,7 @@
 import { lazy } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { cinemaTheme } from '../../theme/antdTheme';
-import { Button, ConfigProvider, Spin } from 'antd';
+import { ConfigProvider, Spin } from 'antd';
 import { useResource } from '../queries';
 import { useI18n } from '../../i18n';
 import { BrandLogo, DataState, TimeText, StatusBadge } from '../../ui';
@@ -58,12 +58,16 @@ function Connection() {
           s && (
             <>
               <StatusBadge domain="session" status={s.status} />
+              {(s.close_reason === 'GRANT_EXPIRED' || s.close_reason === 'IDLE_TIMEOUT') &&
+                <div data-testid="terminal-terminated-banner" className="jg-terminated">
+                  {t(s.close_reason === 'GRANT_EXPIRED' ? 'connect.countdown.grantExpired' : 'connect.idle.idleDisconnected')}
+                </div>}
               <TimeText value={s.closed_at} />
               {active(s) && t('connect.state.cli')}
               {s.recording_ids?.length ? (
-                <Button type="primary" href={'/replay/' + s.recording_ids[0]}>
+                <Link to={'/replay/' + s.recording_ids[0]}>
                   {t('workspace.sessions.replay')}
-                </Button>
+                </Link>
               ) : null}
             </>
           )

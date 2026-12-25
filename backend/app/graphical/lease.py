@@ -212,10 +212,10 @@ class GraphicalSessionLeaseService:
                     SessionModel.closed_at.is_(None),
                 ).with_for_update()
             )
-            if not grant_id:
+            if grant_id is None:
                 raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID")
             try:
-                grant = await SQLAlchemyWorkflowStore(session).reserve_grant_for_session(
+                grant = None if not grant_id else await SQLAlchemyWorkflowStore(session).reserve_grant_for_session(
                     jit_grant_id=grant_id, subject_id=lease.subject_id, tenant_id=tenant_id,
                     asset_id=lease.asset_id, account_id=lease.account_id, protocol=lease.protocol,
                     action="session.connect", now=self._now(),
@@ -225,7 +225,8 @@ class GraphicalSessionLeaseService:
                 raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID") from exc
             lease.gateway_session_id = gateway_session_id
             lease.status = GraphicalLeaseStatus.ACTIVE.value
-        await record_grant_use_after_commit(grant, lease.session_id)
+        if grant is not None:
+            await record_grant_use_after_commit(grant, lease.session_id)
         return lease
 
     async def close(self, lease_id: str, *, tenant_id: str) -> GraphicalSessionLease:

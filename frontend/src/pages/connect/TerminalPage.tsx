@@ -1,6 +1,11 @@
+import { Link } from 'react-router-dom';
+import { GrantCountdownPill, Renewal, useRemaining } from './GrantCountdownPill';
+import { IdleTimeoutAlert } from './IdleTimeoutAlert';
+import { SftpDrawer } from './SftpDrawer';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Modal, Popover, Tooltip } from 'antd';
 import {
+  FolderOpenOutlined,
   SearchOutlined,
   ClearOutlined,
   ReloadOutlined,
@@ -94,11 +99,16 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       fitted.dispose();
     };
   }, [observe]);
-  const { state, mode, sim, forced, rtt, attempt, seconds, retry, stop, requestId } = useTerminalSocket(
+  const { state, mode, sim, forced, reason, expiry, deadline, sendKeepalive, rtt, attempt, seconds, retry, stop, requestId } = useTerminalSocket(
     encodeURIComponent(s.id),
     observe,
-    term
+    term, s.idle_timeout_seconds
   );
+  const [files, setFiles] = useState(false);
+  const until = expiry === undefined ? s.grant_expires_at : expiry;
+  const remaining = useRemaining(until);
+  const expired = reason === 'GRANT_EXPIRED' || (remaining === 0 && !reason && !forced);
+  const ended = expired || state === 'terminated';
   const terminalMode = sim || observe ? undefined : mode ?? s.terminal_mode;
   const controlled = terminalMode === 'line_buffered';
   const [dismissed, setDismissed] = useState(false);
@@ -214,8 +224,13 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
         >
           {rtt === undefined ? '—' : Number.isFinite(rtt) ? rtt + 'ms' : '×'}
         </span>
+        {!ended && <GrantCountdownPill remaining={remaining} expiry={until} />}
         <span className="jg-term-duration jg-mono">{clock(time - Date.parse(s.created_at), true)}</span>
         <div className="jg-term-tools">
+          {s.protocol === 'ssh' && <Tooltip title={t(observe ? 'connect.sftp.readonlyDisabled' : 'connect.sftp.title')}>
+            <button data-testid="terminal-sftp-btn" aria-label={t('connect.sftp.title')} disabled={observe || ended || state !== 'connected'}
+              onClick={() => setFiles(true)}><FolderOpenOutlined /></button>
+          </Tooltip>}
           {tools(t('connect.chrome.search'), <SearchOutlined />, () => setShow(true))}
           {tools(t('connect.chrome.clear'), <ClearOutlined />, () => term.current?.clear())}
           <Popover
@@ -258,10 +273,17 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       {(observe || sim) && (
         <div className="jg-observe">{t(observe ? 'connect.graphical.readonlyBanner' : 'connect.state.simulation')}</div>
       )}
-      {state === 'terminated' && (
-        <div className="jg-terminated">
-          {status} {requestId && <RequestId value={requestId} />}{' '}
-          <a href={'/sessions/' + s.id}>{t('sessions.detail.title')}</a>{' '}
+      <SftpDrawer key={s.id} sessionId={s.id} open={files} onClose={() => setFiles(false)}
+        connected={!observe && !ended && state === 'connected'} />
+      {!ended && state === 'connected' && <>
+        <Renewal key={until} session={s} remaining={remaining} />
+        <IdleTimeoutAlert deadline={deadline} keepAlive={sendKeepalive} />
+      </>}
+      {ended && (
+        <div className="jg-terminated" data-testid="terminal-terminated-banner">
+          {expired ? t('connect.countdown.grantExpired') : reason === 'IDLE_TIMEOUT' ? t('connect.idle.idleDisconnected') : status}
+          {expired && <Renewal session={s} expired />} {requestId && <RequestId value={requestId} />}{' '}
+          <Link to={'/sessions/' + encodeURIComponent(s.id)}>{t('sessions.detail.title')}</Link>{' '}
           <button onClick={() => window.close()}>{t('connect.chrome.closeTab')}</button>
         </div>
       )}

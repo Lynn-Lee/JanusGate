@@ -232,6 +232,10 @@ class NotificationEventFanoutResponse(BaseModel):
 
 
 class InAppMessageResponse(BaseModel):
+    is_read: bool
+    deep_link: str | None = None
+    resource_type: str | None = None
+    resource_id: str | None = None
     id: int
     tenant_id: str
     recipient_user_id: str
@@ -242,7 +246,11 @@ class InAppMessageResponse(BaseModel):
     created_at: datetime | None
 
 
-class InAppMessageListResponse(BaseModel):
+class UnreadCount(BaseModel):
+    unread_count: int
+
+
+class InAppMessageListResponse(UnreadCount):
     items: list[InAppMessageResponse]
     total: int
 

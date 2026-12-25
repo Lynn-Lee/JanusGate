@@ -10,6 +10,8 @@ from typing import Any
 from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.workflows.notifications import can_decide, notify_request
+from app.api.workflows.presentation import describe
 from app.api.workflows.service_models import (
     JitGrantRecord,
     JitGrantStatus,
@@ -53,6 +55,9 @@ class SQLAlchemyWorkflowStore:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def notify(self, event: str, request: WorkflowRequestRecord) -> None:
+        await notify_request(self._session, event, request)
 
     async def session_constraints(self, request: WorkflowRequestRecord) -> tuple[int | None, str]:
         policies = await SQLAlchemyWorkflowRepository(self._session).list_approval_policies(
@@ -109,13 +114,17 @@ class SQLAlchemyWorkflowStore:
         return await self._request_record(model)
 
     async def list_requests(
-        self, *, tenant_id: str, requester_id: str | None
+        self, *, tenant_id: str, requester_id: str | None, include_assigned: bool = False
     ) -> list[WorkflowRequestRecord]:
         stmt = select(WorkflowRequestModel).where(WorkflowRequestModel.tenant_id == tenant_id)
         if requester_id is not None:
-            stmt = stmt.where(WorkflowRequestModel.requester_id == requester_id)
+            own = WorkflowRequestModel.requester_id == requester_id
+            stmt = stmt.where(or_(own, WorkflowRequestModel.status == "pending") if include_assigned else own)
         result = await self._session.execute(stmt)
-        return [await self._request_record(model) for model in result.scalars().all()]
+        records = await self._records(list(result.scalars()))
+        if include_assigned and requester_id is not None:
+            return [r for r in records if r.requester_id == requester_id or can_decide(r, {"id":requester_id})]
+        return records
 
     async def save_grant(self, grant: JitGrantRecord) -> JitGrantRecord:
         model = await self._grant_model(grant.id)
@@ -302,14 +311,29 @@ class SQLAlchemyWorkflowStore:
         return result.scalar_one_or_none()
 
     async def _request_record(self, model: WorkflowRequestModel) -> WorkflowRequestRecord:
-        grant_id = ""
-        grant_result = await self._session.execute(
-            select(JitGrantModel.id).where(JitGrantModel.workflow_request_id == model.id)
-        )
-        persisted_grant_id = grant_result.scalars().first()
-        if persisted_grant_id:
-            grant_id = str(persisted_grant_id)
-        steps = await self._load_steps(model.id, model.tenant_id)
+        return (await self._records([model]))[0]
+
+    async def _records(self, models: list[WorkflowRequestModel]) -> list[WorkflowRequestRecord]:
+        if not models:
+            return []
+        tenant = models[0].tenant_id
+        ids = [m.id for m in models]
+        grants = dict((await self._session.execute(
+            select(JitGrantModel.workflow_request_id, JitGrantModel.id).where(
+                JitGrantModel.tenant_id == tenant, JitGrantModel.workflow_request_id.in_(ids)
+            ))).tuples().all())
+        steps: dict[str, list[TicketStepRecord]] = {}
+        for step in await self._session.scalars(select(TicketStepModel).where(
+            TicketStepModel.tenant_id == tenant, TicketStepModel.workflow_request_id.in_(ids)
+        ).order_by(TicketStepModel.level)):
+            steps.setdefault(step.workflow_request_id, []).append(TicketStepRecord(**step_to_dict(step)))
+        return [self._record(m, grants.get(m.id,""), steps.get(m.id, [])) for m in models]
+
+    async def describe(self, records: list[WorkflowRequestRecord]) -> None:
+        await describe(self._session, records)
+
+    @staticmethod
+    def _record(model: WorkflowRequestModel, grant_id: str, steps: list[TicketStepRecord]) -> WorkflowRequestRecord:
         return WorkflowRequestRecord(
             id=model.id,
             tenant_id=model.tenant_id,
@@ -406,21 +430,6 @@ class SQLAlchemyWorkflowStore:
         if grant.action != "session.connect":
             model.used_count = count
         model.constraints_json = json.dumps(constraints, sort_keys=True)
-
-    async def _load_steps(self, request_id: str, tenant_id: str) -> list[TicketStepRecord]:
-        result = await self._session.execute(
-            select(TicketStepModel)
-            .where(
-                TicketStepModel.workflow_request_id == request_id,
-                TicketStepModel.tenant_id == tenant_id,
-            )
-            .order_by(TicketStepModel.level.asc())
-        )
-        steps: list[TicketStepRecord] = []
-        for model in result.scalars().all():
-            payload = step_to_dict(model)
-            steps.append(TicketStepRecord(**payload))
-        return steps
 
     async def _sync_steps(self, request: WorkflowRequestRecord) -> None:
         if not request.steps and not request.ticket_flow_id:

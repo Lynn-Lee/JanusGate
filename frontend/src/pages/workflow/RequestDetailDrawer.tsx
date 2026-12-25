@@ -3,7 +3,6 @@ import { Alert, Button, Descriptions, Timeline, Typography } from 'antd';
 import { useI18n } from '../../i18n';
 import { useMedia } from '../../theme/Preferences';
 import { StatusBadge, EntityRef, TimeText } from '../../ui';
-import { useResource } from '../queries';
 import type { WorkflowRequest } from '../types';
 
 export function RequestDetailDrawer({
@@ -18,15 +17,12 @@ export function RequestDetailDrawer({
   const { t } = useI18n(),
     mobile = useMedia('(max-width: 767px)');
   const host = r.metadata?.host_key as { state?: string; previous_fingerprint?: string; fingerprint?: string } | undefined;
-  const members = useResource<{ items: { id: number; username: string }[] }>(
-    !!r.steps?.length && '/api/v1/users/?limit=200&offset=0'
-  );
   const nodes = [
     {
       color: 'blue',
       children: (
         <>
-          {t('workflow.drawer.submitted')} · {r.requester_username} <TimeText value={r.submitted_at || r.created_at} />
+          {t('workflow.drawer.submitted')} · {r.requester_name || r.requester_username} <TimeText value={r.submitted_at || r.created_at} />
           <p>{r.reason}</p>
         </>
       )
@@ -49,12 +45,12 @@ export function RequestDetailDrawer({
             <StatusBadge domain="ticket_step" status={step.status} pulse={step.status === 'pending'} />
           </div>
           <div className="jg-row">
-            {step.approver_user_ids.map((id) => (
+            {step.approver_user_ids.map((id, index) => (
               <EntityRef
                 key={id}
                 kind="user"
                 id={id}
-                name={members.data?.items.find((u) => String(u.id) === String(id))?.username}
+                name={step.approver_usernames?.[index]}
               />
             ))}
           </div>
@@ -71,7 +67,7 @@ export function RequestDetailDrawer({
       color: 'gray',
       children: (
         <>
-          <StatusBadge domain="workflow" status={r.status} /> {r.approver_username} <TimeText value={r.decided_at} />
+          <StatusBadge domain="workflow" status={r.status} /> {r.approver_name || r.approver_username} <TimeText value={r.decided_at} />
           <p>{r.decision_reason}</p>
         </>
       )
@@ -133,13 +129,13 @@ export function RequestDetailDrawer({
         )}
         <Descriptions column={mobile ? 1 : 2}>
           <Descriptions.Item label={t('workspace.requests.requester')}>
-            <EntityRef kind="user" id={r.requester_id} name={r.requester_username} />
+            <EntityRef kind="user" id={r.requester_id} name={r.requester_name || r.requester_username} />
           </Descriptions.Item>
           <Descriptions.Item label={t('common.table.asset')}>
-            <EntityRef kind="asset" id={r.asset_id} />
+            <EntityRef kind="asset" id={r.asset_id} name={r.asset_name} meta={r.asset_address} />
           </Descriptions.Item>
           <Descriptions.Item label={t('common.table.account')}>
-            {r.account_id} · {r.protocol}
+            {r.target_account_name || r.account_id} · {r.protocol}
           </Descriptions.Item>
           <Descriptions.Item label={t('workflow.drawer.duration')}>
             {t('workflow.drawer.minutes', { count: r.requested_ttl_seconds / 60 })}

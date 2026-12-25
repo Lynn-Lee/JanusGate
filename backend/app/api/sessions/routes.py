@@ -45,6 +45,7 @@ from app.api.sessions.service import (
     SessionGatewayService,
     SqlAlchemySessionStore,
 )
+from app.api.sessions.timing import TimedGraphicalSocket, expiries, idle_seconds, session_clock
 from app.connectors.asset_vault_resolver import AssetVaultSessionConnectionResolver
 from app.connectors.session_runtime import build_production_session_resolver
 from app.connectors.ssh_channel import SshChannelError
@@ -163,6 +164,8 @@ logger = logging.getLogger(__name__)
 def _raise_connect_denied(exc: BaseException) -> NoReturn:
     log_redacted_exception(logger, "session connect denied", exc, allowlist=SESSION_LOG_ALLOWLIST)
     reason = getattr(exc, "code", None) or str(exc)
+    if reason == "APPROVAL_REQUIRED":
+        raise HTTPException(403, detail={"code": reason}) from exc
     if reason in _ASSET_CONNECT_DENY_REASONS:
         raise HTTPException(status_code=404, detail="资产不存在") from exc
     if reason in _K8S_HTTPS_CA_DENY_REASONS:
@@ -198,12 +201,15 @@ async def _tenant_policy_client(
 
     from app.policy.repository import build_tenant_policy_service
     from app.tenancy.scope import actor_scope_from_user
+    from app.workflows.repository import SQLAlchemyWorkflowRepository
 
+    scope = actor_scope_from_user(user)
     try:
-        service = await build_tenant_policy_service(db, actor_scope_from_user(user))
+        policies = await SQLAlchemyWorkflowRepository(db).list_approval_policies(tenant_id=scope.tenant_id)
+        service = await build_tenant_policy_service(db, scope, approval_policies=policies)
     except Exception:
         service = PolicyDecisionService(asset_permissions=[])
-    return PolicyDecisionServiceClient(service)
+    return PolicyDecisionServiceClient(service, db, scope)
 
 
 def _production_connector_scheduler() -> ConnectorRuntimeScheduler:
@@ -339,6 +345,7 @@ def get_request_client_ip(request: Request) -> tuple[str, str]:
     return request.client.host, "request.client"
 
 
+@router.post("/connection-tokens", status_code=201)
 @router.post(
     "/connection-token",
     response_model=SessionConnectionTokenResponse,
@@ -358,7 +365,8 @@ async def issue_connection_token(
             account_id=data.account_id,
             protocol=data.protocol,
             action=data.action,
-            jit_grant_id=data.jit_grant_id,
+            subject_group_ids=tuple(map(str, user.get("group_ids", ()))),
+            jit_grant_id=data.jit_grant_id or "",
         )
     except PermissionError as exc:
         _raise_connect_denied(exc)
@@ -391,7 +399,7 @@ async def issue_graphical_token(
             asset_id=data.asset_id,
             account_id=data.account_id,
             protocol=protocol,
-            jit_grant_id=data.jit_grant_id,
+            jit_grant_id=data.jit_grant_id or "",
         )
         session_id = f"graphical-{uuid4().hex}"
         await sync_graphical_session(
@@ -404,8 +412,8 @@ async def issue_graphical_token(
             protocol=protocol,
             status="issued",
             organization_id=str(user.get("organization_id") or ""),
-            jit_grant_id=data.jit_grant_id,
-            workflow_request_id=binding.workflow_request_id,
+            jit_grant_id=data.jit_grant_id or "",
+            workflow_request_id=binding.workflow_request_id if binding else "",
             actor_username=str(user.get("username") or ""),
             event_type="session.graphical.issued",
             message="图形会话已签发",
@@ -417,7 +425,7 @@ async def issue_graphical_token(
             asset_id=data.asset_id,
             account_id=data.account_id,
             protocol=protocol,
-            asset_login_grant_id=binding.asset_login_grant_id,
+            asset_login_grant_id=binding.asset_login_grant_id if binding else "",
             ttl_seconds=30,
         )
     except PermissionError as exc:
@@ -431,7 +439,7 @@ async def issue_graphical_token(
         ws_ticket=issue.ticket,
         graphical_ticket=issue.ticket,
         expires_at=issue.expires_at.isoformat(),
-        workflow_request_id=binding.workflow_request_id,
+        workflow_request_id=binding.workflow_request_id if binding else "",
         asset_id=data.asset_id,
         account_id=data.account_id,
         protocol=protocol,
@@ -464,7 +472,7 @@ async def graphical_websocket(
     try:
         lease = await lease_service.claim_gateway_ticket(lease_id, ticket)
         if getattr(lease_service, "session_factory", None) and isinstance(websocket, WebSocket):
-            _, renewal = await stack.enter_async_context(
+            attachment, renewal = await stack.enter_async_context(
                 websocket.app.state.gateway.attach(lease.session_id, lease_service.session_factory)
             )
         request = ConnectorDispatchRequest(
@@ -522,9 +530,15 @@ async def graphical_websocket(
                     recording_error = True
                     raise
 
+        clock = None
+        if isinstance(websocket, WebSocket) and getattr(lease_service, "session_factory", None):
+            async with lease_service.session_factory() as db:
+                model = await db.get(SessionModel, lease.session_id)
+                if model:
+                    clock = await session_clock(db, lease.tenant_id, model.jit_grant_id)
         stream = asyncio.create_task(
             proxy.run(
-                websocket,
+                TimedGraphicalSocket(websocket, clock) if clock else websocket,
                 protocol=lease.protocol,
                 parameters=parameters,
                 on_ready=on_ready,
@@ -542,6 +556,15 @@ async def graphical_websocket(
                 if done:
                     await stream
                     break
+                if activated and clock and (frame := clock.tick()):
+                    await websocket.send_json(frame)
+                    if frame["type"] == "terminated":
+                        await websocket.close(code=4409)
+                        from app.services.gateway_terminal import close_owned_terminal
+
+                        async with lease_service.session_factory() as db:
+                            await close_owned_terminal(db, lease.session_id, attachment, str(frame["reason"]))
+                        break
                 current = await lease_service.get(lease_id, tenant_id=lease.tenant_id)
                 if current.closed_at:
                     await websocket.close(code=4410)
@@ -670,6 +693,7 @@ async def list_sessions(
         )
         sessions = [s for s in sessions if s.id in allowed]
     result = SessionListResponse.from_records(sessions)
+    await _add_timing(db, str(user.get("tenant_id", "default")), result.items)
     by_id = {s.id: s for s in result.items}
     records = await db.execute(
         select(SessionRecording.session_id, SessionRecording.id)
@@ -686,10 +710,19 @@ async def list_sessions(
     return result
 
 
+async def _add_timing(db: AsyncSession, tenant: str, items: list[SessionResponse]) -> None:
+    expiry = await expiries(db, tenant, {s.jit_grant_id for s in items})
+    idle = await idle_seconds(db, tenant)
+    for item in items:
+        item.idle_timeout_seconds = idle
+        item.grant_expires_at = expiry.get(item.jit_grant_id)
+
+
 @router.post("/", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
 async def create_session(
     data: SessionCreateRequest,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_login_user),
     service: SessionGatewayService = Depends(get_session_gateway_service),
 ) -> SessionResponse:
@@ -707,7 +740,7 @@ async def create_session(
             connection_token=data.connection_token,
             client_ip=client_ip,
             client_ip_source=client_ip_source,
-            jit_grant_id=data.jit_grant_id,
+            jit_grant_id=data.jit_grant_id or "",
             pod=data.pod,
             container=data.container,
             k8s_stream_mode=data.k8s_stream_mode,
@@ -733,7 +766,10 @@ async def create_session(
             )
             raise HTTPException(status_code=400, detail=session_public_error(exc)) from exc
         raise
-    return SessionResponse.from_record(session)
+    response = SessionResponse.from_record(session)
+    if isinstance(service.session_store, SqlAlchemySessionStore):
+        await _add_timing(db, session.tenant_id, [response])
+    return response
 
 
 @router.post("/{session_id}/close", response_model=SessionResponse)
@@ -772,4 +808,7 @@ async def close_session(
         detail = session_public_error(exc)
         status_code = 404 if detail == "SESSION_NOT_FOUND" else 400
         raise HTTPException(status_code=status_code, detail=detail) from exc
-    return SessionResponse.from_record(session)
+    response = SessionResponse.from_record(session)
+    if isinstance(service.session_store, SqlAlchemySessionStore):
+        await _add_timing(db, session.tenant_id, [response])
+    return response

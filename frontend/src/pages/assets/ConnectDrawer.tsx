@@ -4,7 +4,7 @@ import { Alert, Button, Checkbox, Form, Input, Radio, Segmented, Select, Tooltip
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ApiError } from '../../api/client';
-import { createSessionWithConnectionToken } from '../../api/sessionTokens';
+import { autoOpenKey, connectUri, startConnection, type Ready } from './assetActions';
 import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../i18n/errors';
@@ -16,10 +16,9 @@ import { webProtocols } from '../connect/transport';
 import type { Asset, JitGrant, ListResponse } from '../types';
 import { isWiredConnectProtocol, isK8sProtocol, k8sConnectBlockedCopy } from './connectProtocols';
 
-type Candidate = { username: string; account_id: string; protocol: string; verify_status: string };
+type Candidate = { access_mode?: Asset['access_mode']; username: string; account_id: string; protocol: string; verify_status: string };
 type Pod = { name: string; containers: string[] };
-type Ready = { sessionId?:string; id: string; expires: string; url?: string };
-type Props = { asset: Asset; grant?: JitGrant; onClose: () => void; onRequested?: () => void };
+type Props = { initialError?: ApiError; initialReady?: Ready; asset: Asset; grant?: JitGrant; onClose: () => void; onRequested?: () => void };
 
 function reviewRequired(e?: Partial<ApiError>) {
   const detail = e?.detail as { code?: string } | undefined;
@@ -36,12 +35,12 @@ function usage(g: JitGrant, now: number) {
   return { max, remaining, ms, exhausted, available, last: max > 1 && remaining === 1, soon: ms <= 900000 };
 }
 
-export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: Props) {
+export function ConnectDrawer({ initialError, initialReady, asset, grant: initial, onClose, onRequested }: Props) {
   const { t, locale } = useI18n();
   const { api, user } = useAuth();
   const navigate = useNavigate();
   const mobile = useMedia('(max-width: 767px)');
-  const accounts = useResource<{ items: Candidate[] }>('/api/v1/assets/' + asset.id + '/connectable-accounts');
+  const accounts = useResource<{ items: Candidate[]; access_mode?: Asset['access_mode']; default_account_id?: string }>('/api/v1/assets/' + asset.id + '/connectable-accounts');
   const grants = useResource<ListResponse<JitGrant>>('/api/v1/workflows/grants/active?include_recent_inactive=true');
   const protocols = [...new Set([...(asset.connect_protocols ?? []), ...(accounts.data?.items ?? []).map(a => a.protocol)])];
   const [selected, setSelected] = useState(initial?.protocol);
@@ -56,11 +55,10 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
   const [ttl, setTtl] = useState(1800);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ApiError>();
-  const [autoOpen, setAutoOpen] = useState(false);
+  const [error, setError] = useState<ApiError | undefined>(initialError);
+  const [autoOpen, setAutoOpen] = useState(() => localStorage.getItem(autoOpenKey) !== 'false');
   const canOpen = !!user?.menu_permissions?.includes('sessions') && webProtocols.includes(protocol);
-  const uri = (id: string) => '/connect/' + encodeURIComponent(id) + '?protocol=' + encodeURIComponent(protocol);
-  const [ready, setReady] = useState<Ready>();
+  const [ready, setReady] = useState<Ready | undefined>(initialReady);
   const [submitted, setSubmitted] = useState<'review' | 'access'>();
   const [draft, setDraft] = useState<string>();
   const k8s = isK8sProtocol(protocol);
@@ -77,7 +75,13 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
     && g.account_id === accountId && g.protocol === protocol && g.action === 'session.connect') ?? [];
   const eligible = matches.filter(g => usage(g, now).available);
   const active = eligible.find(g => g.id === initial?.id) ?? eligible[0];
-  const grant = renew ? undefined : active;
+  const selectedMode = candidates.find(c => c.account_id === accountId)?.access_mode ??
+    (accountId === (accounts.data?.default_account_id ?? asset.default_account_id) ? accounts.data?.access_mode ?? asset.access_mode : undefined);
+  const fallback = !!error && (error === initialError || reviewRequired(error) || error.code === 'APPROVAL_REQUIRED' ||
+    error.detail === 'APPROVAL_REQUIRED' || (error.detail as { code?: string })?.code === 'APPROVAL_REQUIRED');
+  const permanent = !renew && !fallback && selectedMode === 'permanent' && !initial;
+  const grant = renew || permanent || fallback ? undefined : active;
+  const available = permanent || !!grant;
   const recent = matches.sort((a, b) => Date.parse(b.issued_at) - Date.parse(a.issued_at))[0];
   const info = active ? usage(active, now) : undefined;
   const warning = info?.soon || info?.last;
@@ -96,18 +100,18 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
     setBusy(true);
     setError(undefined);
     const target = { asset_id: String(asset.id), account_id: accountId, protocol };
-    const tab = autoOpen && canOpen && grant && !review ? window.open('about:blank', '_blank') : null;
+    const tab = autoOpen && canOpen && available && !review ? window.open('about:blank', '_blank') : null;
     if (tab) tab.opener = null;
     const finish = (result: Ready) => {
       setReady(result);
       if (tab && !tab.closed) {
-        if (result.sessionId) tab.location.replace(uri(result.sessionId));
+        if (result.sessionId) tab.location.replace(connectUri(result.sessionId, protocol));
         else tab.close();
       }
     };
     const extras = k8s ? { pod, container, k8s_stream_mode: mode } : {};
     try {
-      if (review || !grant) {
+      if (review || !available) {
         const body = { ...target, reason: reason.trim(), requested_ttl_seconds: ttl, metadata: extras };
         if (review) {
           await api.post('/api/v1/workflows/asset-login-reviews', { ...body, action: 'asset_login.review' });
@@ -121,20 +125,15 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
         setDraft(undefined);
         if (!review) grants.reload();
         onRequested?.();
-      } else if (['rdp', 'vnc'].includes(protocol)) {
-        const lease = await api.post<{ session_id?: string; lease_id: string; expires_at: string }>('/api/v1/sessions/graphical-token',
-          { ...target, jit_grant_id: grant.id });
-        finish({ sessionId:lease.session_id,id: lease.lease_id, expires: lease.expires_at });
       } else {
-        const session = await createSessionWithConnectionToken(api, grant, extras);
-        finish({ sessionId:session.id,id: session.id, url: session.connection_url, expires: grant.expires_at });
+        finish(await startConnection(api, target, grant, extras));
       }
     } catch (e) { tab?.close(); setError(e as ApiError); }
     finally { setBusy(false); }
   };
   const disabled = !asset.is_active || !isWiredConnectProtocol(protocol) || accounts.loading || grants.loading ||
-    !!grants.error || !!blocked || (!review && k8s && (!pod || pods.loading || !!pods.error)) ||
-    ((review || !grant) && !reason.trim());
+    (!permanent && !!grants.error) || !!blocked || (!review && k8s && (!pod || pods.loading || !!pods.error)) ||
+    ((review || !available) && !reason.trim());
   return <DetailDrawer destroyOnHidden width={mobile ? '100%' : 480} title={t('workspace.connect.title')}
     keyboard={!busy} maskClosable={!busy} closable={!busy} onClose={onClose}
     footer={<div className="jg-w2-footer">
@@ -143,16 +142,16 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
         {t('workspace.connect.goSessions')}</Button> : pending ?
         user?.menu_permissions?.includes('workflows') && <Button type="primary" onClick={() => navigate('/workspace/requests')}>{t('nav.menu.requests')}</Button> :
         <Button loading={busy} type="primary" disabled={disabled} onClick={() => void submit()}>
-          {t(review ? 'workspace.assets.review' : grant ? 'workspace.connect.startSession' : 'workspace.connect.submitRequest')}</Button>}
+          {t(review ? 'workspace.assets.review' : available ? 'workspace.connect.startSession' : 'workspace.connect.submitRequest')}</Button>}
     </div>}>
     <div className="jg-stack-md">
       <div className="jg-row"><EntityRef kind="asset" id={asset.id} name={asset.name} meta={asset.address + ':' + asset.port} />
         <StatusBadge domain="account" status={asset.is_active} /></div>
-      {error && !review && <DataState variant="error" message={errorText(error, locale)} requestId={error.requestId} />}
+      {error && <DataState variant="error" message={fallback ? t('workspace.connect.directFailedFallback') : errorText(error, locale)} requestId={error.requestId} />}
       {!protocol && !accounts.loading && <Alert type="warning" message={t('workspace.assets.blocked')} />}
       {ready ? <>
         <Alert showIcon type="success" message={t('workspace.connect.sessionReady')}
-          description={<>{t(['rdp', 'vnc'].includes(protocol) ? 'workspace.connect.ticketExpires' : 'workspace.connect.expires')} <TimeText value={ready.expires} /></>} />
+          description={ready.expires && <>{t(['rdp', 'vnc'].includes(protocol) ? 'workspace.connect.ticketExpires' : 'workspace.connect.expires')} <TimeText value={ready.expires} /></>} />
         <section className="jg-w2-result jg-mono">
           <strong>{t(ready.url ? 'common.table.sessionId' : 'workspace.connect.lease')}</strong>
           <div>{ready.id}<CopyId id={ready.id} /></div>
@@ -160,7 +159,7 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
         </section>
         {canOpen &&
           <Button type="primary" disabled={!ready.sessionId} icon={<CodeOutlined aria-hidden />}
-            onClick={()=>window.open(uri(ready.sessionId!), '_blank', 'noopener')}>
+            onClick={()=>window.open(connectUri(ready.sessionId!, protocol), '_blank', 'noopener')}>
             {t('workspace.connect.openWebTerminal')}</Button>}
       </> : pending ? <>
         <Alert type="success" message={t('workspace.requests.submitted')} />
@@ -203,8 +202,12 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
             </Form.Item>
             {pods.error && !review && <DataState variant="error" message={pods.error} requestId={pods.requestId} onRetry={pods.reload} />}
           </>}
-          {grants.error ? <DataState variant="error" message={grants.error} requestId={grants.requestId} onRetry={grants.reload} />
-            : grants.loading ? <DataState variant="loading" rows={2} /> : grant && info && !review ? <>
+          <div data-testid="connect-drawer-grant-mode" data-mode={permanent ? 'permanent' : 'jit'}>
+          {accounts.loading || grants.loading ? <DataState variant="loading" rows={2} /> : permanent ?
+            <section className="jg-permanent"><StatusBadge domain="grant" status="active" tone="info" label={t('workspace.connect.permanentBadge')} />
+              <div>{t('workspace.connect.permanentHint')}</div></section>
+            : grants.error ? <DataState variant="error" message={grants.error} requestId={grants.requestId} onRetry={grants.reload} />
+            : grant && info && !review ? <>
               <section className="jg-w2-allowed" data-tone={warning ? 'warning' : info.max === 1 ? 'info' : 'success'}>
                 <div className="jg-row">
                   <StatusBadge domain="grant" status={info.soon ? 'expiring' : info.last ? 'last_use'
@@ -218,9 +221,6 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
                 {info.soon && <strong>{t('workspace.connect.expiringSoon', { minutes: Math.ceil(info.ms / 60000) })}</strong>}
                 {warning && <Button onClick={() => setRenew(true)}>{t('workspace.connect.requestRenewal')}</Button>}
               </section>
-              <Form.Item label={t('workspace.connect.noteLabel')} extra={t('workspace.connect.noteLocalHint')} htmlFor="session-note">
-                <Input.TextArea id="session-note" rows={2} maxLength={200} /></Form.Item>
-              {canOpen && <Checkbox checked={autoOpen} onChange={event => setAutoOpen(event.target.checked)}>{t('connect.chrome.autoOpen')}</Checkbox>}
             </> : <>
               {!review && !active && recent && (
                 usage(recent, now).exhausted
@@ -231,7 +231,7 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
                     time: new Date(recent.expires_at).toLocaleString(locale)
                   })}</p>
               )}
-              <section className="jg-w2-request">
+              <section className="jg-w2-request" data-testid="connect-drawer-jit-form">
                 {renew && active && <Button onClick={() => setRenew(false)}>{t('common.actions.cancel')}</Button>}
                 <strong>{t(review ? 'workspace.connect.review' : 'workspace.connect.grantRequired')}</strong>
                 {!review && <Form.Item label={t('workspace.connect.duration')}>
@@ -243,6 +243,11 @@ export function ConnectDrawer({ asset, grant: initial, onClose, onRequested }: P
                 </Form.Item>
               </section>
             </>}
+          {!permanent && <small>{t('workspace.connect.jitBadge')}</small>}
+          </div>
+          {available && !review && canOpen && <Checkbox data-testid="connect-drawer-auto-open" checked={autoOpen}
+            onChange={({ target }) => { setAutoOpen(target.checked); localStorage.setItem(autoOpenKey, String(target.checked)); }}>
+            {t('connect.chrome.autoOpen')}</Checkbox>}
         </Form>}
     </div>
   </DetailDrawer>;

@@ -46,7 +46,9 @@ export default function WorkspaceHomePage() {
   const openGrant = async (g: JitGrant) => {
     try {
       const asset = byId.get(Number(g.asset_id)) ?? await api.get<Asset>('/api/v1/assets/' + encodeURIComponent(g.asset_id));
-      actions.open(asset, undefined, g);
+      const target = actions.directTarget(asset, [g]);
+      if (target) await actions.directConnect(asset, target);
+      else actions.open(asset, undefined, g);
     } catch (e) { notify.error(e); }
   };
   const myAssets = '/workspace/assets';
@@ -55,8 +57,8 @@ export default function WorkspaceHomePage() {
   const browse = menu('assets') && <Link to={myAssets}>{t('workspace.home.browse')}</Link>;
   const metrics = [
     { label: t('workspace.home.tabFavorites'), count: page.total, path: myAssets + '?favorite=1', query: stars, show: menu('assets') },
-    { label: t('workspace.home.activeGrants'), count: current.length, path: myRequests, query: grants, show: menu('workflows') },
-    { label: t('workspace.home.pendingRequests'), count: pending.length, path: myRequests, query: requests, show: menu('workflows') }
+    { label: t('workspace.home.activeGrants'), count: current.length, path: myRequests + '?tab=second', query: grants, show: menu('workflows') },
+    { label: t('workspace.home.pendingRequests'), count: pending.length, path: myRequests + '?status=pending', query: requests, show: menu('workflows') }
   ];
   const shown = recent ? visited : favorites;
   const queue = active ? current : pending;
@@ -77,7 +79,7 @@ export default function WorkspaceHomePage() {
             { value: 1, label: t('workspace.home.tabRecent') + ' (' + visited.length + ')' }]} />{more(myAssets)}</div>
         <QueryBlock query={recent ? inventory : stars} layout="card">
           {shown.length ? <div className="jg-asset-grid jg-mini">{shown.map(asset =>
-            <AssetCard key={asset.id} compact asset={asset} platform={platforms.data?.find(p => p.id === asset.platform_id)} actions={actions} />)}
+            <AssetCard activeGrants={current} key={asset.id} compact asset={asset} platform={platforms.data?.find(p => p.id === asset.platform_id)} actions={actions} />)}
           </div> : <DataState variant="empty" compact title={t(recent ? 'workspace.sessions.empty' : 'workspace.assets.noFavorites')}
             description={!recent ? t('workspace.assets.star') : undefined} action={browse} />}
         </QueryBlock>
@@ -93,19 +95,20 @@ export default function WorkspaceHomePage() {
               <StatusBadge status={row.status} domain={active ? 'grant' : 'workflow'} />
               <TimeText mode="relative" value={'issued_at' in row ? row.expires_at : row.created_at} />
               {'issued_at' in row && menu('assets') ? <Button type="link" size="small" onClick={() => void openGrant(row)}>
-                {t('workspace.assets.connect')}</Button> : <Link to={myRequests}>{t('workspace.home.view')}</Link>}
+                {t('workspace.assets.connect')}</Button> : <Link data-testid={'home-pending-request-' + row.id} to={myRequests + '?requestId=' + encodeURIComponent(row.id)}>{t('workspace.home.view')}</Link>}
             </div>) : <DataState variant="empty" compact title={t(active ? 'common.state.empty' : 'workspace.home.empty')}
               description={t('workspace.home.hint')} action={<Link to={myRequests}>{t('workspace.assets.request')}</Link>} />}
           </QueryBlock>
         </section>}
         {menu('sessions') && <Card title={t('workspace.home.recentSessions')} extra={more('/workspace/sessions')}>
-          <QueryBlock query={sessions}>{latest.length ? latest.slice(0, 5).map(s => <div key={s.id} className="jg-brief">
-            <EntityRef kind="asset" id={s.asset_id} name={byId.get(Number(s.asset_id))?.name} meta={s.protocol} />
+          <QueryBlock query={sessions}>{latest.length ? latest.slice(0, 5).map(s => <Link key={s.id} className="jg-brief" data-testid={'home-recent-session-' + s.id}
+            to={'/sessions/' + encodeURIComponent(s.id) + '?space=workspace'}>
+            <EntityRef kind="asset" id={s.asset_id} copyable={false} name={byId.get(Number(s.asset_id))?.name} meta={s.protocol} />
             <StatusBadge domain="session" status={s.status} /><TimeText mode="relative" value={s.updated_at} />
-          </div>) : <DataState variant="empty" compact title={t('workspace.sessions.empty')} action={browse} />}</QueryBlock>
+          </Link>) : <DataState variant="empty" compact title={t('workspace.sessions.empty')} action={browse} />}</QueryBlock>
         </Card>}
       </div>
     </div>
-    <Overlay value={actions.selection}>{selection => <ConnectDrawer {...selection} onClose={actions.close} onRequested={requests.reload} />}</Overlay>
+    <Overlay value={actions.selection}>{selection => <ConnectDrawer key={selection.asset.id + ':' + (selection.initialReady?.id || selection.initialError?.code || 'manual')} {...selection} onClose={actions.close} onRequested={requests.reload} />}</Overlay>
   </section>;
 }

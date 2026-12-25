@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.api.sessions.service import JitGrantSessionBinding
+from app.api.workflows.notifications import can_decide
 from app.api.workflows.service_models import (
     MAX_GRANT_TTL_SECONDS,
     WORKFLOW_TRANSITIONS,
@@ -167,6 +168,7 @@ class WorkflowServiceCore:
         return await self.store.list_requests(
             tenant_id=str(actor.get("tenant_id", "default")),
             requester_id=requester_id,
+            include_assigned=True,
         )
 
     async def get_request(self, request_id: str, *, tenant_id: str) -> WorkflowRequestRecord | None:
@@ -187,7 +189,7 @@ class WorkflowServiceCore:
         )
         if request is None:
             return None
-        if self._can_view_tenant_requests(actor) or request.requester_id == str(actor["id"]):
+        if self._can_view_tenant_requests(actor) or request.requester_id == str(actor["id"]) or can_decide(request, actor):
             return request
         return None
 
@@ -309,6 +311,7 @@ class WorkflowServiceCore:
         decision_reason: str = "",
         actor: dict[str, Any] | None = None,
     ) -> None:
+        await self.store.notify(event_type, request)
         await self.audit_sink.publish(
             {
                 "id": uuid.uuid4().hex,
