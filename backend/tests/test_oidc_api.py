@@ -27,6 +27,7 @@ from app.services.oidc import (
     safe_next_url,
     validate_issuer_url,
 )
+from tests.test_ldap_login import session_factory as session_factory
 
 
 class ScalarResult:
@@ -479,3 +480,41 @@ def test_pkce_challenge_is_s256() -> None:
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     assert challenge == expected
+
+
+async def test_non_default_login_isolation(session_factory, monkeypatch):
+    from app.core.security import decode_token, hash_password
+    from tests.memory_redis import MemoryRedis
+
+    async with session_factory.begin() as db:
+        db.add(provider(tenant_id="blue", display_name="Blue SSO"))
+        db.add(user(tenant_id="blue", password_hash=hash_password("Strong-test-18!")))
+
+    async def database():
+        async with session_factory() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = database
+    app.dependency_overrides[get_read_db] = database
+    redis = install_redis()
+    monkeypatch.setattr(oidc_api, "oidc_service", OidcService(transport=mock_idp_transport()))
+    with TestClient(app) as client:
+        base = "/api/v1/auth/oidc/"
+        for suffix in ("", "?tenant_id=green"):
+            assert not client.get(base + "login-options" + suffix).json()["enabled"]
+            denied = client.get(base + "start" + suffix, follow_redirects=False)
+            assert "idp.example.com" not in denied.headers["location"]
+        assert client.get(base + "login-options?tenant_id=blue").json() == {
+            "enabled": True, "display_name": "Blue SSO",
+        }
+        response = client.get(base + "start?tenant_id=blue", follow_redirects=False)
+        state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+        assert json.loads(redis.store["oidc:state:" + state])["tenant_id"] == "blue"
+        app.dependency_overrides[get_redis] = lambda: MemoryRedis()
+        login = "/api/v1/auth/login"
+        credentials = {"username": "alice", "password": "Strong-test-18!"}
+        assert client.post(login, json=credentials).status_code == 401
+        assert client.post(login, json={**credentials, "tenant_id": "green"}).status_code == 401
+        result = client.post(login, json={**credentials, "tenant_id": "blue"})
+        assert result.status_code == 200, result.text
+        assert decode_token(result.json()["access_token"])["tenant_id"] == "blue"

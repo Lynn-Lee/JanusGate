@@ -604,7 +604,7 @@ async def test_refresh_resigns_new_org_context(
         scope_type="organization", organization_id="org-target",
     )
     login = api.post(
-        "/api/v1/auth/login", json={"username": user.username, "password": "Password123!"}
+        "/api/v1/auth/login", json={"tenant_id": user.tenant_id, "username": user.username, "password": "Password123!"}
     )
     assert login.status_code == 200, login.text
     tokens = login.json()

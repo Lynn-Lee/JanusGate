@@ -43,7 +43,7 @@ async def client(actor, audit_db):
             yield session
 
     app.dependency_overrides.update({get_db: db, get_read_db: db, current_user: lambda: actor})
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
+    async with AsyncClient(headers={"reason": "approved maintenance"}, transport=ASGITransport(app=app), base_url="http://test") as api:
         yield api
 
 

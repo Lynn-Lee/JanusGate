@@ -88,7 +88,7 @@ async def test_zone_create_edit_list_delete(session_factory: async_sessionmaker[
     gw = await seed_host(session_factory, name="jump-a")
     target = await seed_host(session_factory, name="target-a")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         empty = client.get("/api/v1/zones/")
         assert empty.status_code == 200
         assert empty.json()["total"] == 0
@@ -143,7 +143,7 @@ async def test_zone_delete_with_members_clears_not_cascade_assets(
     gw = await seed_host(session_factory, name="jump-b")
     target = await seed_host(session_factory, name="target-b")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         zone_id = client.post(
             "/api/v1/zones/",
             json={"name": "有成员", "gateway_asset_ids": [gw.id]},
@@ -155,7 +155,7 @@ async def test_zone_delete_with_members_clears_not_cascade_assets(
         asset.zone_id = zone_id
         await session.commit()
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         assert client.delete(f"/api/v1/zones/{zone_id}").status_code == 204
 
     async with session_factory() as session:

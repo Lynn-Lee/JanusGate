@@ -173,7 +173,7 @@ describe('NotificationTemplatePanel', () => {
 
     const row = await screen.findByRole('row', { name: /运维模板/ });
     await userEvent.click(within(row).getByRole('button', { name: '停用' }));
-    await userEvent.type(await screen.findByLabelText('操作理由'), '模板停用');
+    expect(screen.queryByLabelText('操作理由')).toBeNull();
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() =>
       expect(

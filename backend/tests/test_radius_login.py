@@ -96,8 +96,8 @@ async def test_radius_login_binds_existing_user_without_provisioning(
             },
         )
         listed = client.get("/api/v1/auth/radius/settings")
-        missing = client.post("/api/v1/auth/login", json={"username": "bob", "password": "radius-password"})
-        accepted = client.post("/api/v1/auth/login", json={"username": "alice", "password": "radius-password"})
+        missing = client.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "bob", "password": "radius-password"})
+        accepted = client.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": "radius-password"})
 
     app.dependency_overrides.clear()
     assert saved.status_code == 200
@@ -131,7 +131,7 @@ async def test_radius_reject_stays_generic_unauthorized(
             "/api/v1/auth/radius/settings",
             json={"enabled": True, "host": "radius.example.test", "shared_secret": "radius-secret"},
         )
-        response = client.post("/api/v1/auth/login", json={"username": "alice", "password": "radius-password"})
+        response = client.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": "radius-password"})
     app.dependency_overrides.clear()
     assert response.status_code == 401
     assert response.json()["detail"] == "用户名或密码错误"

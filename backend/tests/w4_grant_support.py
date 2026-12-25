@@ -45,7 +45,7 @@ class GrantFlow:
     async def approve(self, limit=None, protocol="ssh", *, asset="asset-1", account="root", **options):
         self.scope = {"asset_id": asset, "account_id": account, "protocol": protocol}
         self.as_user("admin", "workflow:admin")
-        policy = await self.client.post("workflows/approval-policies", json={
+        policy = await self.client.post("workflows/approval-policies", headers={"reason": "set grant limits"}, json={
             "resource_selector": {"asset_id": asset, "account_id": account},
             "action_selector": "session.connect", "approver_subject_ids": ["reviewer"],
             "max_grant_ttl_seconds": 28800, **options,

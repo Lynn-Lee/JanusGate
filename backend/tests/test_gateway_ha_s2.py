@@ -225,18 +225,20 @@ async def issue(flow, controls, i):
 
 
 @asynccontextmanager
-async def attach(control, gateway, sid, *, reject=None, lost=False):
-    result = await control.post(f"sessions/{sid}/ws-ticket")
+async def attach(control, gateway, sid, *, reject=None, lost=False, issued=None):
+    result = issued or await control.post(f"sessions/{sid}/ws-ticket")
     assert result.status_code == 200 and not result.json()["simulation"]
     incoming, outgoing = asyncio.Queue(), asyncio.Queue()
     await incoming.put({"type": "websocket.connect"})
+    await incoming.put({"type": "websocket.receive", "text": json.dumps(
+        {"type": "auth", "ticket": result.json()["ws_ticket"]})})
     task = asyncio.create_task(
         gateway(
             {
                 "type": "websocket",
                 "path": f"/api/v1/sessions/{sid}/terminal/ws",
                 "scheme": "ws",
-                "query_string": f"ticket={result.json()['ws_ticket']}".encode(),
+                "query_string": b"",
                 "headers": [],
                 "client": ("127.0.0.1", 12345),
                 "server": ("test", 80),
@@ -445,13 +447,15 @@ async def test_graphical_claim_tracks_gateway_until_close(cluster, flow, tmp_pat
     )
     incoming = asyncio.Queue()
     await incoming.put({"type": "websocket.connect"})
+    await incoming.put({"type": "websocket.receive", "text": json.dumps(
+        {"type": "auth", "ticket": ticket["ws_ticket"]})})
     await gateway(
         {
             "type": "websocket",
             "path": f"/api/v1/sessions/graphical/{ticket['lease_id']}/ws",
             "scheme": "ws",
             "headers": [],
-            "query_string": f"ticket={ticket['ws_ticket']}".encode(),
+            "query_string": b"",
             "client": ("127.0.0.1", 12345),
             "server": ("test", 80),
             "subprotocols": [],
@@ -485,3 +489,89 @@ async def test_role_routes(cluster):
         ):
             scope = {"type": "websocket", "path": "/api/v1/" + path, "root_path": ""}
             assert any(route.matches(scope)[0].name == "FULL" for route in target.routes) == ws
+
+
+async def test_control_save_preserves_gateway_and_concurrent_audit(cluster, flow):
+    controls, _ = cluster
+    sid = await issue(flow, controls, 0)
+    store = SqlAlchemySessionStore(session_factory=flow.factory)
+    stale = await store.get(sid)
+    stamp = datetime.now(UTC)
+    async with flow.factory.begin() as db:
+        row = await db.get(SessionModel, sid)
+        row.owner_instance_id, row.attach_id = "gw", "generation"
+        row.last_heartbeat_at, row.close_reason = stamp, "gateway_instance_lost"
+        row.audit_event_ids = [*row.audit_event_ids, "gateway"]
+    stale.audit_event_ids.append("control")
+    await store.save(stale)
+    saved = await store.get(sid)
+    assert (saved.owner_instance_id, saved.attach_id) == ("gw", "generation")
+    assert (saved.last_heartbeat_at, saved.close_reason) == (stamp, "gateway_instance_lost")
+    assert saved.audit_event_ids[-2:] == ["gateway", "control"]
+
+
+async def test_redis_renewal_error_stops_stream(cluster, flow, monkeypatch):
+    controls, gateways = cluster
+    sid = await issue(flow, controls, 0)
+    runtime = gateways[0].state.gateway
+    async with attach(controls[0], gateways[0], sid, lost=True) as echo:
+        await echo(b"before redis error")
+        monkeypatch.setattr(runtime.locks, "renew", AsyncMock(side_effect=redis.ConnectionError()))
+    assert not await runtime.locks.is_attached(sid)
+    assert not gateways[0].state.session_service.connector_scheduler._runtime.active_ids()
+    async with flow.factory() as db:
+        assert (await db.get(SessionModel, sid)).attach_id is None
+
+
+async def test_cross_replica_duplicate_ticket(cluster, flow):
+    controls, gateways = cluster
+    sid = await issue(flow, controls, 0)
+    issued = await controls[0].post(f"sessions/{sid}/ws-ticket")
+    async with (
+        attach(controls[0], gateways[0], sid, issued=issued) as echo,
+        attach(controls[1], gateways[1], sid, issued=issued, reject=4401),
+    ):
+        await echo(b"still attached")
+
+
+async def test_skew_within_grace_keeps_session(cluster, flow):
+    _, gateways = cluster
+    runtime = gateways[0].state.gateway
+    sid = uuid4().hex
+    runtime.reaper.grace = 60
+    async with flow.factory.begin() as db:
+        db.add(SessionModel(id=sid, tenant_id="t", subject_id="1", asset_id="a", account_id="b",
+                            protocol="ssh", status="active", owner_instance_id="missing",
+                            last_heartbeat_at=datetime.now(UTC) - timedelta(seconds=55)))
+    assert await runtime.reaper.sweep() == 0
+    async with flow.factory() as db:
+        assert (await db.get(SessionModel, sid)).status == "active"
+
+
+async def test_first_renewal_failure_rolls_back_claim(cluster, flow, monkeypatch):
+    controls, gateways = cluster
+    sid = await issue(flow, controls, 0)
+    runtime = gateways[0].state.gateway
+    monkeypatch.setattr(runtime.locks, "renew", AsyncMock(return_value=False))
+    async with attach(controls[0], gateways[0], sid, reject=4409):
+        pass
+    async with flow.factory() as db:
+        row = await db.get(SessionModel, sid)
+        assert row.owner_instance_id is None and row.attach_id is None
+    assert not await runtime.locks.is_attached(sid)
+
+
+async def test_parallel_control_saves_keep_both_audit_appends(audit_db):
+    store = SqlAlchemySessionStore(session_factory=audit_db)
+    async with audit_db.begin() as db:
+        db.add(SessionModel(id="parallel", tenant_id="t", subject_id="1", asset_id="a",
+                            account_id="root", protocol="ssh", status="active",
+                            owner_instance_id="gateway", audit_event_ids=["original"]))
+    left = await store.get("parallel")
+    right = await store.get("parallel")
+    left.audit_event_ids.append("left")
+    right.audit_event_ids.append("right")
+    await asyncio.gather(store.save(left), store.save(right))
+    result = await store.get("parallel")
+    assert result.owner_instance_id == "gateway"
+    assert sorted(result.audit_event_ids) == ["left", "original", "right"]

@@ -13,7 +13,7 @@ import type { ListResponse, TicketFlow } from '../types';
 export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const messages = useApiMessage();
   const flows = useApiData(() => api.get<ListResponse<TicketFlow>>('/api/v1/workflows/ticket-flows'), []);
   const [open, setOpen] = useState(false);
@@ -51,12 +51,12 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (row: TicketFlow) => {
-    void confirmLocal({
+    void confirmAudited({
       title: t('console.flows.delete'),
       description: row.name,
       okText: t('common.actions.delete'),
-      onConfirm: async () => {
-        await api.delete(`/api/v1/workflows/ticket-flows/${row.id}`);
+      onConfirm: async ({ reason }) => {
+        await api.delete(`/api/v1/workflows/ticket-flows/${row.id}`, reason);
         messages.success(t('console.settings.deleted'));
         flows.reload();
       }
@@ -133,26 +133,26 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
       levels,
       ...(editing ? {} : { flow_type: flowType })
     };
-    const doSave = async () => {
+    const doSave = async ({ reason }: { reason: string }) => {
       if (editing) {
         await api.patch(`/api/v1/workflows/ticket-flows/${editing.id}`, {
           name: payload.name,
           enabled: payload.enabled,
           levels: payload.levels
-        });
+        }, reason);
       } else {
-        await api.post('/api/v1/workflows/ticket-flows', payload);
+        await api.post('/api/v1/workflows/ticket-flows', payload, reason);
       }
       setOpen(false);
       messages.success(t('console.settings.saved'));
       flows.reload();
     };
     if (editing?.enabled && !payload.enabled) {
-      void confirmLocal({ title: t('console.flows.disable'), description: editing.name, onConfirm: doSave });
+      void confirmAudited({ title: t('console.flows.disable'), description: editing.name, onConfirm: doSave });
       return;
     }
     if (payload.enabled && enabledOther) {
-      void confirmLocal({
+      void confirmAudited({
         title: t('console.flows.impact'),
         okText: t('console.flows.continue'),
         description: enabledOther.name,
@@ -160,7 +160,7 @@ export function TicketFlowPanels({ canWrite }: { canWrite: boolean }) {
       });
       return;
     }
-    await doSave();
+    await confirmAudited({ title: t('common.actions.save'), description: payload.name, onConfirm: doSave });
   };
 
   return (

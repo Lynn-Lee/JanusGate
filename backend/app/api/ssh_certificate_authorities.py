@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.ssh_certificate_schemas import (
     SshCertificateAuthorityCreateRequest,
     SshCertificateAuthorityListResponse,
@@ -107,7 +108,7 @@ async def create_ssh_certificate_authority(
     return _authority_response(authority)
 
 
-@router.post("/{authority_id}/disable", response_model=SshCertificateAuthorityResponse)
+@router.post("/{authority_id}/disable", response_model=SshCertificateAuthorityResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def disable_ssh_certificate_authority(
     authority_id: int,
     db: AsyncSession = Depends(get_db),

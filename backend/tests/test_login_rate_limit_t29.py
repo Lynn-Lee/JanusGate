@@ -189,7 +189,7 @@ def _password(client: TestClient, username: str, password: str = "wrong-password
 def reject_password(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
 
-    async def authenticate(_db: object, username: str, _password: str) -> None:
+    async def authenticate(_db: object, username: str, _password: str, tenant_id: str = "default") -> None:
         calls.append(username)
         return None
 
@@ -310,7 +310,7 @@ def test_successful_login_does_not_consume_username_budget(
     monkeypatch.setattr(login_rate_limit_now(), lambda: 1_700_000_180.0)
     calls: list[str] = []
 
-    async def authenticate(_db: object, username: str, password: str) -> Any:
+    async def authenticate(_db: object, username: str, password: str, tenant_id: str = "default") -> Any:
         calls.append(password)
         if password == "correct-password":
             return user()
@@ -663,7 +663,7 @@ async def test_login_audit_and_session_use_the_trusted_proxy_ip(
     monkeypatch.setattr(settings, "TRUSTED_PROXY_CIDRS", "10.0.0.0/8")
     monkeypatch.setattr(login_rate_limit_now(), lambda: 1_700_000_720.0)
 
-    async def authenticate(_db: object, username: str, password: str) -> Any:
+    async def authenticate(_db: object, username: str, password: str, tenant_id: str = "default") -> Any:
         del username
         if password == "correct-password":
             return user()
@@ -720,7 +720,7 @@ def _directory_spies(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], list[s
     ldap_calls: list[str] = []
     radius_calls: list[str] = []
 
-    async def authenticate(_db: object, username: str, _password: str) -> None:
+    async def authenticate(_db: object, username: str, _password: str, tenant_id: str = "default") -> None:
         auth_calls.append(username)
         return None
 
@@ -830,7 +830,7 @@ def test_username_counter_failure_is_closed(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(login_rate_limit_now(), lambda: 1_700_000_840.0)
     calls: list[str] = []
 
-    async def authenticate(_db: object, username: str, _password: str) -> None:
+    async def authenticate(_db: object, username: str, _password: str, tenant_id: str = "default") -> None:
         calls.append(username)
         return None
 
@@ -902,7 +902,7 @@ async def test_concurrent_password_verification_capped_by_username_limit(
     active = 0
     max_active = 0
 
-    async def authenticate(_db: object, _username: str, _password: str) -> Any:
+    async def authenticate(_db: object, _username: str, _password: str, tenant_id: str = "default") -> Any:
         nonlocal active, max_active
         active += 1
         max_active = max(max_active, active)

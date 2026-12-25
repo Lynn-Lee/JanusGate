@@ -20,7 +20,7 @@ export function Bindings({ rbac, user }: { rbac: Rbac; user?: DirectoryUser }) {
   const users = user ? [user] : directory.data?.items ?? [];
   const names = new Map(users.map(u => [String(u.id), u.display_name || u.username]));
   const groups = new Map(rbac.groups.data?.items.map(g => [String(g.id), g.name]));
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const [form] = Form.useForm<Binding>();
   const type = Form.useWatch('subject_type', form);
   const roleId = Form.useWatch('role_id', form);
@@ -37,10 +37,12 @@ export function Bindings({ rbac, user }: { rbac: Rbac; user?: DirectoryUser }) {
         setBusy(true);
         setError(undefined);
         try {
-          await api.post('/api/v1/role-bindings/', { ...values, subject_type: uid ? 'user' : values.subject_type,
-            subject_id: String(uid ?? values.subject_id), organization_id: values.scope_type === 'organization' ? values.organization_id : null });
-          form.resetFields();
-          rbac.reload();
+          await confirmAudited({ title: t('console.roles.bindings'), description: role?.name, onConfirm: async ({ reason }) => {
+            await api.post('/api/v1/role-bindings/', { ...values, subject_type: uid ? 'user' : values.subject_type,
+            subject_id: String(uid ?? values.subject_id), organization_id: values.scope_type === 'organization' ? values.organization_id : null }, reason);
+            form.resetFields();
+            rbac.reload();
+          } });
         } catch (e) { setError(e as ApiError); }
         finally { setBusy(false); }
       }}>
@@ -77,9 +79,9 @@ export function Bindings({ rbac, user }: { rbac: Rbac; user?: DirectoryUser }) {
       { title: t('console.roles.scope'), render: (_, b) => b.organization_id ?
         <EntityRef kind="org" id={b.organization_id} name={rbac.organizations.data?.items.find(o => o.id === b.organization_id)?.name} /> : t('console.roles.scopeSystem') },
       { title: t('common.table.action'), fixed: 'right', render: (_, b) => rbac.write && <RowActions actions={[
-        { label: t('console.roles.revoke'), danger: true, onClick: () => void confirmLocal({ title: t('console.roles.revoke'),
+        { label: t('console.roles.revoke'), danger: true, onClick: () => void confirmAudited({ title: t('console.roles.revoke'),
           description: <EntityRef kind="role" id={b.role_id} name={roles.find(r => r.id === b.role_id)?.display_name} />,
-          onConfirm: async () => { await api.delete('/api/v1/role-bindings/' + b.id); rbac.reload(); } }) }
+          onConfirm: async ({ reason }) => { await api.delete('/api/v1/role-bindings/' + b.id, reason); rbac.reload(); } }) }
       ]} /> }
     ]} />
   </div>;

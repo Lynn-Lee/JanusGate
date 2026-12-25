@@ -72,7 +72,7 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
   const { t } = useI18n();
   const { api } = useAuth();
   const { can } = useAccess();
-  const { confirmLocal, confirm } = useConfirm();
+  const { confirmAudited, confirm } = useConfirm();
   const mobile = useMedia('(max-width: 767px)');
   const compact = useMedia('(max-width: 1279px)');
   const stackAddress = useMedia('(max-width: 1399px)');
@@ -106,8 +106,8 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
       onChange={v => { target = v; }} />, onConfirm: async () => {
         const base = '/api/v1/asset-nodes/' + (target ? target + '/hang' : 'ungroup');
         const impact = await api.get<ConnectImpact>(base + '-impact?asset_id=' + a.id);
-        void confirmLocal({ title: t('console.assets.confirmMove'), description: <pre>{impactCopy(impact, t)}</pre>, onConfirm: async () => {
-          await api.post(target ? '/api/v1/asset-nodes/' + target + '/assets' : base, { asset_id: a.id });
+        void confirmAudited({ title: t('console.assets.confirmMove'), description: <pre>{impactCopy(impact, t)}</pre>, onConfirm: async ({ reason }) => {
+          await api.post(target ? '/api/v1/asset-nodes/' + target + '/assets' : base, { asset_id: a.id }, reason);
           reload();
         } });
       } });
@@ -144,10 +144,10 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
           ...(onUngroup ? [{ label: t('common.actions.remove'), onClick: () => onUngroup(a.id) }] : []),
           ...(can('assets:test') ? [{ label: t('console.assets.testConnection'), onClick: () => void test(a) }] : []),
           ...(a.node_id || nodes.some(n => !n.is_root) ? [{ label: t('console.assets.move'), onClick: () => place(a) }] : []),
-          { label: t('console.assets.deleteTitle'), danger: true, onClick: () => void confirmLocal({ severity: 'critical',
+          { label: t('console.assets.deleteTitle'), danger: true, onClick: () => void confirmAudited({ severity: 'critical',
             title: t('console.assets.deleteTitle'), description: a.name, requireMatchText: a.name,
-            impacts: [t('console.assets.deleteImpact'), t('console.assets.grantImpact')], onConfirm: async () => {
-              await api.delete('/api/v1/assets/' + a.id);
+            impacts: [t('console.assets.deleteImpact'), t('console.assets.grantImpact')], onConfirm: async ({ reason }) => {
+              await api.delete('/api/v1/assets/' + a.id, reason);
               if (page > 1 && query.data?.items.length === 1) setPage(page - 1);
               reload();
             } }) }

@@ -173,6 +173,7 @@ export default {
   'workspace.sessions.join': "Join as Observer",
   'workspace.sessions.leave': "Leave Session",
   'workspace.sessions.live': "Live observation: {{status}}",
+  'workspace.sessions.newInvitation': 'Observation tickets are single-use. Ask the owner for a new invitation.',
   'workspace.sessions.waiting': "Waiting for commands. Observers have read-only access.",
   'workspace.sessions.output': "Output Summary",
   'workspace.sessions.exit': "Exit Code",

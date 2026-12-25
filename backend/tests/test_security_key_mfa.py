@@ -162,7 +162,7 @@ def api(factory: async_sessionmaker[AsyncSession], redis: MemoryRedis, actor: di
     email = OkSender()
     monkeypatch.setattr(auth_api, "sms_mfa_sender", sms)
     monkeypatch.setattr(auth_api, "email_mfa_sender", email)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         client.sms = sms  # type: ignore[attr-defined]
         client.email = email  # type: ignore[attr-defined]
         yield client
@@ -358,7 +358,7 @@ async def test_register_and_login_issues_session_without_key_material(
     assert b64url_encode(public_key) not in listed.text
     assert b64url_encode(credential_id) not in listed.text
 
-    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert login.status_code == 200, login.text
     assert login.json()["requires_2fa"] is True
     assert login.json()["mfa_method"] == "security_key"
@@ -400,7 +400,7 @@ async def test_login_rejects_negative_assertions(
         {"credential": other_id},
     ]
     for case in cases:
-        login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+        login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
         finished, _body = _assert_login(
             api,
             private_key=other_private if "credential" in case else private_key,
@@ -413,7 +413,7 @@ async def test_login_rejects_negative_assertions(
         assert finished.json()["detail"] == "无法登录"
         assert b64url_encode(public_key) not in finished.text
 
-    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     token = login.json()["two_fa_token"]
     first, body = _assert_login(
         api, private_key=private_key, credential_id=credential_id, two_fa_token=token, sign_count=4
@@ -432,7 +432,7 @@ async def test_login_rejects_negative_assertions(
     assert replay.status_code == 401
     assert replay.json()["detail"] == "无法登录"
 
-    again = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    again = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     regressed, _body = _assert_login(
         api,
         private_key=private_key,
@@ -537,7 +537,7 @@ async def test_deleted_key_cannot_login_and_priority_falls_back(
     assert duplicated.status_code == 409
     assert duplicated.json()["detail"] == "这把安全密钥已登记"
 
-    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert login.json()["mfa_method"] == "security_key"
     assert api.sms.calls == 0  # type: ignore[attr-defined]
     bypass = api.post(
@@ -547,7 +547,7 @@ async def test_deleted_key_cannot_login_and_priority_falls_back(
     assert bypass.status_code == 401
     assert bypass.json()["detail"] == "无法登录"
 
-    deleted_login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    deleted_login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     removed = _assert_login(
         api,
         private_key=second_private,
@@ -577,7 +577,7 @@ async def test_deleted_key_cannot_login_and_priority_falls_back(
         json={"step_up_token": delete_token.json()["step_up_token"]},
     )
     assert deleted.status_code == 204, deleted.text
-    after_delete = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    after_delete = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     stale, _body = _assert_login(
         api,
         private_key=second_private,
@@ -612,23 +612,23 @@ async def test_deleted_key_cannot_login_and_priority_falls_back(
         json={"step_up_token": last_token.json()["step_up_token"]},
     )
     assert removed_last.status_code == 204, removed_last.text
-    totp_login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    totp_login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert totp_login.json()["mfa_method"] == "totp"
     assert api.sms.calls == 0  # type: ignore[attr-defined]
 
     await _patch_user(factory, user_id, totp_enabled=False)
-    sms_login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    sms_login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert sms_login.status_code == 200, sms_login.text
     assert sms_login.json()["mfa_method"] == "sms"
     assert api.sms.calls == 1  # type: ignore[attr-defined]
 
     await _patch_user(factory, user_id, sms_mfa_enabled=False)
-    email_login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    email_login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert email_login.json()["mfa_method"] == "email"
     assert api.email.calls == 1  # type: ignore[attr-defined]
 
     await _patch_user(factory, user_id, email_mfa_enabled=False)
-    plain = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    plain = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert plain.json()["requires_2fa"] is False
     assert plain.json()["access_token"]
 
@@ -653,7 +653,7 @@ async def test_login_2fa_rejects_totp_ticket_issued_before_security_key_registra
     secret = pyotp.random_base32()
     user_id = await _add_user(factory, totp_enabled=True, totp_secret=encrypt_field(secret))
     _bind(actor, user_id)
-    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert login.status_code == 200, login.text
     assert login.json()["mfa_method"] == "totp"
     ticket = login.json()["two_fa_token"]
@@ -683,7 +683,7 @@ async def test_login_2fa_rejects_sms_ticket_issued_before_security_key_registrat
 ) -> None:
     user_id = await _add_user(factory, sms_mfa_enabled=True, phone="13800000000")
     _bind(actor, user_id)
-    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert login.status_code == 200, login.text
     assert login.json()["mfa_method"] == "sms"
     await _store_security_key(factory, user_id)
@@ -698,7 +698,7 @@ async def test_login_2fa_rejects_email_ticket_issued_before_security_key_registr
 ) -> None:
     user_id = await _add_user(factory, email_mfa_enabled=True, email="alice@example.test")
     _bind(actor, user_id)
-    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     assert login.status_code == 200, login.text
     assert login.json()["mfa_method"] == "email"
     await _store_security_key(factory, user_id)
@@ -761,7 +761,7 @@ async def test_admin_clear_rejects_self_and_restores_fallback(
     assert cleared.status_code == 200, cleared.text
     assert cleared.json() == {"cleared": 1, "other_mfa_remaining": False}
     assert b64url_encode(public_key) not in cleared.text
-    login = api.post("/api/v1/auth/login", json={"username": "bob", "password": PASSWORD})
+    login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "bob", "password": PASSWORD})
     assert login.json()["requires_2fa"] is False
 
     actor["permissions"] = []
@@ -783,7 +783,7 @@ async def test_audit_omits_credential_material(
         api, private_key=private_key, public_key=public_key, credential_id=credential_id, name="审计"
     )
     assert created.status_code == 201
-    login = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    login = api.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": PASSWORD})
     failed, _body = _assert_login(
         api,
         private_key=private_key,
@@ -832,7 +832,7 @@ async def test_passkey_login_still_requires_security_key(
         },
     )
     assert registered.status_code == 201, registered.text
-    login_options = api.post("/api/v1/auth/passkeys/login/options", json={"username": "alice"})
+    login_options = api.post("/api/v1/auth/passkeys/login/options", json={"tenant_id": "tenant-a", "username": "alice"})
     login_data = _auth_data(1)
     login_client = _client_data("webauthn.get", login_options.json()["challenge"])
     login_sig = _sign(passkey_private, login_data, login_client)

@@ -376,6 +376,7 @@ async def record_login_failed(
     method: str,
     ip: str,
     tenant_id: str,
+    claimed_tenant_id: str | None = None,
 ) -> None:
     """登录失败。不接收密码或验证码，metadata 里也不写失败原因。"""
 
@@ -393,6 +394,7 @@ async def record_login_failed(
                 metadata={
                     "method": method,
                     "attempted_username": attempted,
+                    **({"claimed_tenant_id": claimed_tenant_id} if claimed_tenant_id is not None else {}),
                     "ip": ip,
                     "status": "failed",
                 },

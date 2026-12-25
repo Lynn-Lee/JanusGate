@@ -432,7 +432,7 @@ async def test_job_changes_and_execution_detail(session_factory):
     install_queue(RecordingRedisStream())
     await seed_assets(session_factory)
     base = "/api/v1/job-center"
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         book = _create_playbook(client)
         path = f"{base}/playbooks/{book}"
         assert client.patch(path, json={"name": "check"}).json()["name"] == "check"

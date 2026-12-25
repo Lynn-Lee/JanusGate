@@ -9,7 +9,9 @@ JWT 权限快照带 ``perm_ver`` 权限版本（B-3）：与用户行 ``permissi
 ``current_login_user``，它拒绝 API Key，防止泄露的脚本凭据接管账号登录能力。
 登出用 ``logout_user``：允许过期 access token，但仍校验签名与会话归属。
 """
+import asyncio
 import hmac
+import json
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -67,9 +69,28 @@ async def require_ws_origin(websocket: WebSocket) -> None:
     if len(origins) == 1 and origin.startswith(("http://", "https://")):
         if host and origin in (f"http://{host}", f"https://{host}"):
             return
-        if any(origin == allowed.lower().rstrip("/") for allowed in settings.CORS_ORIGINS):
+        config = getattr(websocket.app.state, "gateway", None)
+        origins_allowed = config.config.CORS_ORIGINS if config else settings.CORS_ORIGINS
+        if any(origin == allowed.lower().rstrip("/") for allowed in origins_allowed):
             return
     raise WebSocketException(code=4403)
+
+
+async def websocket_ticket(websocket: WebSocket) -> str:
+    """Authenticate before handing the socket to any stream parser."""
+    await websocket.accept()
+    try:
+        frame = await asyncio.wait_for(websocket.receive(), timeout=5)
+        text = frame.get("text")
+        if isinstance(text, str) and len(text) <= 1024:
+            message = json.loads(text)
+            if isinstance(message, dict) and message.get("type") == "auth":
+                ticket = message.get("ticket")
+                if isinstance(ticket, str) and 0 < len(ticket) <= 512 and ticket.isascii():
+                    return ticket
+    except (TimeoutError, ValueError, RecursionError):
+        raise WebSocketException(code=4401) from None
+    raise WebSocketException(code=4401)
 
 
 async def get_redis() -> AsyncGenerator[Redis, None]:

@@ -1,3 +1,4 @@
+# RDP/VNC requires guacd. Helm: graphicalGateway.enabled=true. Compose: GRAPHICAL_GATEWAY_ENABLED=true and --profile graphical.
 # ADR 15: two gateway replicas and autoscaled control plane.
 # Supply the production secrets, ingress host/TLS and RWX storage class or S3.
 # Redis token store + optional database read replica:

@@ -95,7 +95,7 @@ async def test_restore_updates_secret_reference_without_returning_plaintext(
 ) -> None:
     await _seed(session_factory, ciphertext_ok=True)
     _install(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         response = client.post("/api/v1/accounts/1/backups/9/restore")
     app.dependency_overrides.clear()
     body = response.json()
@@ -118,7 +118,7 @@ async def test_restore_failure_records_risk_and_keeps_old_secret(
 ) -> None:
     await _seed(session_factory, ciphertext_ok=False)
     _install(session_factory)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         response = client.post("/api/v1/accounts/1/backups/9/restore")
     app.dependency_overrides.clear()
     assert response.status_code == 400

@@ -30,7 +30,7 @@ type SqlFormValues = { name: string; description?: string; sql: string };
 export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const messages = useApiMessage();
   const reports = useApiData(() => api.get<ReportList>('/api/v1/governance/reports'), []);
   const [open, setOpen] = useState(false);
@@ -71,12 +71,12 @@ export function SqlReportPanel({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (row: ReportRecord) => {
-    void confirmLocal({
+    void confirmAudited({
       title: t('console.reports.delete'),
       description: row.name,
       okText: t('common.actions.delete'),
-      onConfirm: async () => {
-        await api.delete(`/api/v1/governance/reports/${row.id}`);
+      onConfirm: async ({ reason }) => {
+        await api.delete(`/api/v1/governance/reports/${row.id}`, reason);
         messages.success(t('console.reports.deleted'));
         reports.reload();
       }

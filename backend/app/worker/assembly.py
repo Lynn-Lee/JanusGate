@@ -41,7 +41,7 @@ from app.vault.provider import (
     AsyncEnvelopeEncryptedSecretProvider,
     SqlAlchemySecretRecordStore,
     VaultHttpSecretUnwrapper,
-    build_kms_key_provider,
+    configured_kms,
 )
 
 
@@ -83,17 +83,7 @@ class _SessionSecretUnwrapper:
     async def unwrap(self, secret_id: str, *, tenant_id: str) -> str:
         if self._http is not None:
             return await self._http.unwrap(secret_id, tenant_id=tenant_id)
-        kms = build_kms_key_provider(
-            provider=self._settings.KMS_PROVIDER,
-            key_id=self._settings.KMS_KEY_ID,
-            region_name=self._settings.KMS_AWS_REGION,
-            endpoint_url=self._settings.KMS_AWS_ENDPOINT_URL,
-            http_addr=self._settings.KMS_HTTP_ADDR,
-            token=self._settings.KMS_TOKEN,
-            timeout_seconds=self._settings.KMS_HTTP_TIMEOUT_SECONDS,
-            local_master_key_b64=self._settings.VAULT_LOCAL_KMS_MASTER_KEY,
-            secret_key=self._settings.SECRET_KEY,
-        )
+        kms = configured_kms(self._settings)
         async with self._session_factory() as session:
             provider = AsyncEnvelopeEncryptedSecretProvider(
                 kms_provider=kms,

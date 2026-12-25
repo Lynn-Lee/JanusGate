@@ -116,6 +116,10 @@ function getDocsScreenshotFixtureResponse(path: string): unknown | undefined {
   return undefined;
 }
 
+function reasonHeaders(reason?: string) {
+  return reason === undefined ? undefined : { reason: encodeURIComponent(reason.trim()) };
+}
+
 export class ApiClient {
   private readonly baseUrl: string;
   private readonly getToken?: () => string | null;
@@ -245,9 +249,9 @@ export class ApiClient {
     return this.requestBlob(path);
   }
 
-  post<T>(path: string, body?: unknown): Promise<T> {
+  post<T>(path: string, body?: unknown, reason?: string): Promise<T> {
     return this.request<T>(path, {
-      method: 'POST',
+      method: 'POST', headers: reasonHeaders(reason),
       body: body === undefined ? undefined : JSON.stringify(body)
     });
   }
@@ -259,15 +263,15 @@ export class ApiClient {
     });
   }
 
-  patch<T>(path: string, body?: unknown): Promise<T> {
+  patch<T>(path: string, body?: unknown, reason?: string): Promise<T> {
     return this.request<T>(path, {
-      method: 'PATCH',
+      method: 'PATCH', headers: reasonHeaders(reason),
       body: body === undefined ? undefined : JSON.stringify(body)
     });
   }
 
-  delete<T>(path: string): Promise<T> {
-    return this.request<T>(path, { method: 'DELETE' });
+  delete<T>(path: string, reason?: string): Promise<T> {
+    return this.request<T>(path, { method: 'DELETE', headers: reasonHeaders(reason) });
   }
 }
 

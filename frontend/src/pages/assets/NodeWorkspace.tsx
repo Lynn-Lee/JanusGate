@@ -29,7 +29,7 @@ export function NodeWorkspace({
   onFocusAsset: (id: number | null) => void;
   onTreeChanged: () => void;
 }) {
-  const { confirm, confirmLocal } = useConfirm();
+  const { confirm, confirmAudited } = useConfirm();
   const { t } = useI18n();
   const { api } = useAuth();
   const grantsPath =
@@ -75,11 +75,11 @@ export function NodeWorkspace({
         const impact = await api.get<ConnectImpact>(
           `/api/v1/asset-nodes/${node.id}/move-impact?parent_id=${encodeURIComponent(parentId)}`
         );
-        void confirmLocal({
+        void confirmAudited({
           title: t('console.assets.confirmMove'),
           description: <pre className="jg-impact-preview">{impactCopy(impact, t)}</pre>,
-          onConfirm: async () => {
-            await api.post(`/api/v1/asset-nodes/${node.id}/move`, { parent_id: parentId });
+          onConfirm: async ({ reason }) => {
+            await api.post(`/api/v1/asset-nodes/${node.id}/move`, { parent_id: parentId }, reason);
             onTreeChanged();
           }
         });
@@ -87,11 +87,11 @@ export function NodeWorkspace({
     });
   };
 
-  const removeNode = () => confirmLocal({
+  const removeNode = () => confirmAudited({
     title: t('console.assets.delete'), severity: 'critical', requireMatchText: node.name,
     description: t('console.assets.deleteImpactNode', { name: node.name }), okText: t('common.actions.delete'),
-    onConfirm: async () => {
-      await api.delete(`/api/v1/asset-nodes/${node.id}`);
+    onConfirm: async ({ reason }) => {
+      await api.delete(`/api/v1/asset-nodes/${node.id}`, reason);
       onTreeChanged();
     }
   });

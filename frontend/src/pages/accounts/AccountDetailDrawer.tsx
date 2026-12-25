@@ -33,7 +33,7 @@ export function AccountDetailDrawer({
     { t } = useI18n(),
     { can } = useAccess(),
     msg = useApiMessage(),
-    { confirmLocal } = useConfirm();
+    { confirmAudited } = useConfirm();
   const mobile = useMedia('(max-width: 767px)');
   const [tab, setTab] = useState('overview'),
     [reveal, setReveal] = useState(false);
@@ -160,12 +160,12 @@ export function AccountDetailDrawer({
                 <Button
                   danger
                   onClick={() =>
-                    void confirmLocal({
+                    void confirmAudited({
                       title: t('console.accounts.restoreTitle'),
                       description: t('console.accounts.restoreImpact'),
                       impacts: [r.message_id],
-                      onConfirm: async () => {
-                        await api.post(path + '/backups/' + r.id + '/restore');
+                      onConfirm: async ({ reason }) => {
+                        await api.post(path + '/backups/' + r.id + '/restore', undefined, reason);
                         setReveal(false);
                         reload();
                         msg.success(t('console.accounts.restored'));

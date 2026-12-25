@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.sessions.service_models import SessionRecord, SessionStatus
@@ -59,9 +59,29 @@ class SqlAlchemySessionStore:
 
     async def save(self, session: SessionRecord) -> SessionRecord:
         async with self._session_factory() as db:
-            await db.merge(_session_to_model(session))
+            # SQLite ignores FOR UPDATE. Acquire its writer lock before reading the JSON list.
+            if db.get_bind().dialect.name == "sqlite":
+                await db.execute(text("BEGIN IMMEDIATE"))
+            row = await db.get(SessionModel, session.id, with_for_update=True)
+            if row is None:
+                row = _session_to_model(session)
+                db.add(row)
+            else:
+                # The gateway owns attachment, heartbeat and close reason. Both sides append events.
+                if row.closed_at is None and (
+                    session.closed_at or session.updated_at >= _session_utc(row.updated_at)
+                ):
+                    row.status = session.status.value
+                    row.updated_at = session.updated_at
+                    row.closed_at = session.closed_at
+                    row.failure_reason = session.failure_reason
+                row.audit_event_ids = list(dict.fromkeys([
+                    *(row.audit_event_ids or []), *session.audit_event_ids,
+                ]))
+            await db.flush()
+            saved = _session_to_record(row)
             await db.commit()
-        return session
+        return saved
 
     async def save_active_with_grant(
         self, session: SessionRecord, asset_login_grant_id: str
@@ -124,6 +144,10 @@ def _session_to_model(record: SessionRecord) -> SessionModel:
         updated_at=record.updated_at,
         closed_at=record.closed_at,
         failure_reason=record.failure_reason,
+        owner_instance_id=record.owner_instance_id,
+        attach_id=record.attach_id,
+        last_heartbeat_at=record.last_heartbeat_at,
+        close_reason=record.close_reason,
         audit_event_ids=list(record.audit_event_ids),
     )
 
@@ -151,6 +175,10 @@ def _session_to_record(model: SessionModel) -> SessionRecord:
         updated_at=_session_utc(model.updated_at),
         closed_at=_session_as_utc(model.closed_at),
         failure_reason=model.failure_reason,
+        owner_instance_id=model.owner_instance_id,
+        attach_id=model.attach_id,
+        last_heartbeat_at=_session_as_utc(model.last_heartbeat_at),
+        close_reason=model.close_reason,
         audit_event_ids=list(model.audit_event_ids or []),
     )
 

@@ -147,7 +147,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       title: t('connect.chrome.disconnect'),
       description: t('workspace.sessions.closeImpact'),
       severity: 'danger',
-      reasonMode: 'optional',
+      reasonMode: observe ? 'none' : 'optional',
       onConfirm: async ({ reason }) => {
         if (!observe) await api.post('/api/v1/sessions/' + s.id + '/close', reason ? { reason } : {});
         stop();

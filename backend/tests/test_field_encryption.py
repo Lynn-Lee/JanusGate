@@ -42,6 +42,7 @@ PLAINTEXT = "root-password-123"
 def _settings(**overrides: Any) -> Settings:
     base: dict[str, Any] = {
         "SECRET_KEY": "s" * 48,
+        "VAULT_LOCAL_KMS_MASTER_KEY": "a" * 43 + "=",
         "AUDIT_CHAIN_HMAC_SECRET": "a" * 48,
         # C-5 起生产还要求云 KMS 签章与外部 WORM 归档；给合法值隔离字段加密断言。
         "COMPLIANCE_REPORT_SIGNER_PROVIDER": "aws-kms",

@@ -1,3 +1,4 @@
+import { useAssetsById } from './assets/assetQueries';
 import { Overlay } from '../ui/Overlay';
 import { useEffect, useState } from 'react';
 import { Button, Select, Switch, Tabs } from 'antd';
@@ -9,7 +10,7 @@ import { tableState, useAccess, useResource } from './queries';
 import { active, clock, launch, webProtocols } from './connect/transport';
 import { ShareDialog } from './sessions/Sharing';
 import { useSessionActions } from './sessions/useSessionActions';
-import type { Asset, ListResponse, SessionRecord } from './types';
+import type { ListResponse, SessionRecord } from './types';
 
 export function SessionsPage() {
   const { t } = useI18n(),
@@ -41,8 +42,8 @@ export function SessionsPage() {
       : '/api/v1/audits/online-sessions';
   const source = useResource<ListResponse<SessionRecord>>(path);
   const { stop, canStop } = useSessionActions(source.reload);
-  const assets = useResource<Asset[]>(!monitor && menu('assets') && '/api/v1/assets/?limit=200');
   const rows = source.data?.items ?? [];
+  const assets = useAssetsById(!monitor && menu('assets') ? rows.map(s => s.asset_id) : []);
   const ids = rows
     .filter((s) => ['rdp', 'vnc'].includes(s.protocol))
     .map((s) => s.id)

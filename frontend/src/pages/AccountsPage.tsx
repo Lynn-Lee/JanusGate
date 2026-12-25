@@ -1,3 +1,4 @@
+import { useAssetsById } from './assets/assetQueries';
 import { Overlay } from '../ui/Overlay';
 import { useState } from 'react';
 import { Button, Select, Tag } from 'antd';
@@ -30,8 +31,8 @@ export function AccountsPage() {
     [revision, refresh] = useState(0);
   const [tasks, setTasks] = useState<Record<number, string[]>>({});
   const source = useResource<ListResponse<Account>>('/api/v1/accounts/', revision);
-  const inventory = useResource<ListResponse<TreeAsset>>(can('assets:read') && '/api/v1/asset-nodes/ungrouped-assets');
-  const assets = inventory.data?.items ?? [];
+  const inventory = useAssetsById<TreeAsset>(can('assets:read') ? source.data?.items.map(a => a.asset_id) ?? [] : [], true);
+  const assets = inventory.data ?? [];
   const asset = (a: Account) => assets.find((v) => v.id === a.asset_id);
   const rows = (source.data?.items ?? []).filter(
     (a) =>
@@ -222,7 +223,6 @@ export function AccountsPage() {
       <Overlay value={edit}>{edit => (
         <AccountFormDrawer
           account={edit}
-          assets={assets}
           close={() => setEdit(undefined)}
           saved={() => {
             setEdit(undefined);

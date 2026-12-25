@@ -1,3 +1,6 @@
+import { useConfirm } from '../../hooks/useConfirm';
+import { AssetSelect } from './AssetSelect';
+import { useAssetsById } from './assetQueries';
 import { DetailDrawer, Overlay } from '../../ui/Overlay';
 import { useState } from 'react';
 import { Alert, Button, DatePicker, Descriptions, Form, Input, Radio, Select, Steps, TreeSelect } from 'antd';
@@ -26,6 +29,7 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
     { t, locale } = useI18n(),
     { can } = useAccess(),
     msg = useApiMessage();
+  const { confirmAudited } = useConfirm();
   const mobile = useMedia('(max-width: 767px)');
   const [step, setStep] = useState(0),
     [group, setGroup] = useState(false),
@@ -43,7 +47,7 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
   const users = useApiData(() => fetchAllDirectoryUsers(api));
   const groups = useResource<ListResponse<UserGroup>>(group && '/api/v1/user-groups/');
   const nodes = useResource<ListResponse<AssetNode>>('/api/v1/asset-nodes/');
-  const inventory = useResource<ListResponse<TreeAsset>>('/api/v1/asset-nodes/ungrouped-assets');
+  const inventory = useAssetsById<TreeAsset>(assets, true);
   const accounts = useResource<ListResponse<Account>>(
     !byNode && assets.length === 1 && can('accounts:read') && '/api/v1/accounts/'
   );
@@ -73,9 +77,10 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
   };
   const scope = byNode
     ? tree.find((n) => n.id === node)?.name
-    : assets.map((id) => inventory.data?.items.find((a) => a.id === id)?.name ?? id).join(', ');
-  const descendants = tree.filter((n) => n.id === node || n.ancestor_ids.includes(node)).map((n) => n.id);
-  const submit = async () => {
+    : assets.map((id) => inventory.data?.find((a) => a.id === id)?.name ?? id).join(', ');
+  const subtree = useResource<{ total: number }>(byNode && !!node &&
+    '/api/v1/admin/assets/?limit=1&subtree=' + encodeURIComponent(node));
+  const submit = async ({ reason }: { reason: string }) => {
     if (!valid.every(Boolean) || busy) return;
     const items = subjects.flatMap((subject_id) =>
       targets.flatMap((resource_id) =>
@@ -95,7 +100,7 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
     setBusy(true);
     setError(undefined);
     try {
-      const result = await api.post<{ created: number; skipped: number }>('/api/v1/asset-permissions/batch', { items });
+      const result = await api.post<{ created: number; skipped: number }>('/api/v1/asset-permissions/batch', { items }, reason);
       msg.success(t('console.grants.result', result));
       onDone();
     } catch (e) {
@@ -134,7 +139,7 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
             type="primary"
             disabled={!valid[step]}
             loading={busy}
-            onClick={() => (step < 3 ? setStep(step + 1) : void submit())}
+            onClick={() => (step < 3 ? setStep(step + 1) : void confirmAudited({ title: t('console.grants.submit'), description: scope, onConfirm: submit }))}
           >
             {t(step === 3 ? 'console.grants.submit' : 'console.grants.next')}
           </Button>
@@ -229,16 +234,12 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
                     treeData={buildTree(tree).map((n) => ({ ...n, disabled: true }))}
                   />
                 ) : (
-                  <Select
-                    mode="multiple"
-                    showSearch
-                    optionFilterProp="label"
+                  <AssetSelect<number[]> directory mode="multiple"
                     value={assets}
                     onChange={(ids) => {
                       setAssets(ids);
                       setAccount('');
                     }}
-                    options={inventory.data?.items.map((a) => ({ label: a.name + ' · ' + a.address, value: a.id }))}
                   />
                 )}
               </Form.Item>
@@ -321,7 +322,7 @@ function Wizard({ nodeId, assetId, onClose, onDone }: Props) {
                   {scope}{' '}
                   {byNode &&
                     '(' +
-                      (inventory.data?.items.filter((a) => a.node_id && descendants.includes(a.node_id)).length ?? '—') +
+                      (subtree.data?.total ?? '—') +
                       ')'}{' '}
                   · {available.find((a) => String(a.id) === account)?.username || t('console.grants.all')}
                 </Descriptions.Item>

@@ -9,13 +9,14 @@ import type { Asset, AssetNode, ListResponse, Platform, Zone } from '../types';
 import { connectProtocolsForPlatform, isK8sProtocol } from './connectProtocols';
 
 type Draft = Pick<Asset, 'name' | 'address' | 'port' | 'asset_type' | 'username' | 'description' | 'namespace'
-  | 'zone_id' | 'platform_id' | 'is_active'> & { assign?: boolean; server_ca?: string };
+  | 'zone_id' | 'platform_id' | 'is_active'> & { assign?: boolean; reason?: string; server_ca?: string };
 
 function Fields({ edit, assign }: { edit?: Asset; assign: boolean }) {
   const { t } = useI18n();
   const form = Form.useFormInstance();
   const type = Form.useWatch('asset_type', form);
   const selected = Form.useWatch('platform_id', form);
+  const assigning = Form.useWatch('assign', form);
   const catalog = useAssetTypes();
   const zones = useResource<ListResponse<Zone>>('/api/v1/zones/');
   const platforms = useResource<Platform[]>('/api/v1/assets/platforms');
@@ -44,6 +45,9 @@ function Fields({ edit, assign }: { edit?: Asset; assign: boolean }) {
       <Select allowClear placeholder={t('console.assets.zoneDirect')} options={zones.data?.items.map(z => ({ value: z.id, label: z.name }))} />
     </Form.Item>
     {assign && <Form.Item name="assign" valuePropName="checked" label={t('console.assets.auto')}><Switch /></Form.Item>}
+    {assign && assigning && <Form.Item name="reason" label={t('common.confirm.reason')} rules={required} preserve={false}>
+      <Input.TextArea maxLength={200} rows={2} />
+    </Form.Item>}
     {(type === 'cloud' || connectProtocolsForPlatform(current).some(isK8sProtocol)) && <>
       <h3>{t('console.assets.advanced')}</h3>
       <Form.Item name="namespace" preserve={false} label={t('workspace.assets.namespace')}><Input maxLength={253} /></Form.Item>
@@ -62,7 +66,7 @@ export function AssetEditor({ asset, node, close, reload }: {
   const { api } = useAuth();
   const message = useApiMessage();
   return <Editor<Draft> title={t(asset ? 'console.assets.edit' : 'console.assets.create')} onClose={close} width={560}
-    initial={asset ?? { asset_type: 'host', port: 22 }} onSave={async ({ asset_type, platform_id, assign, server_ca, ...rest }) => {
+    initial={asset ?? { asset_type: 'host', port: 22 }} onSave={async ({ asset_type, platform_id, assign, reason, server_ca, ...rest }) => {
       const data = { ...rest, zone_id: rest.zone_id ?? null, server_ca: server_ca?.trim() || undefined };
       if (asset) {
         const changes = Object.fromEntries(Object.entries(data).filter(([k, v]) => v !== asset[k as keyof Asset]));
@@ -70,7 +74,7 @@ export function AssetEditor({ asset, node, close, reload }: {
       } else {
         const created = await api.post<Asset>('/api/v1/assets/', { ...data, asset_type, platform_id });
         if (assign && node) {
-          try { await api.post('/api/v1/asset-nodes/' + node.id + '/assets', { asset_id: created.id }); }
+          try { await api.post('/api/v1/asset-nodes/' + node.id + '/assets', { asset_id: created.id }, reason); }
           catch { message.error(t('console.assets.partial')); }
         }
       }

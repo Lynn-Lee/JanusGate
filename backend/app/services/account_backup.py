@@ -79,15 +79,15 @@ class SecretRestorer(Protocol):
 class EnvelopeSecretRestorer:
     """把恢复出的明文写入信封加密的 secret_records，并返回新的 secret_id。"""
 
-    def __init__(self, session: AsyncSession, master_key: bytes) -> None:
+    def __init__(self, session: AsyncSession) -> None:
         from app.vault.provider import (
             AsyncEnvelopeEncryptedSecretProvider,
-            LocalKmsEnvelopeKeyProvider,
             SqlAlchemySecretRecordStore,
+            configured_kms,
         )
 
         self._provider = AsyncEnvelopeEncryptedSecretProvider(
-            LocalKmsEnvelopeKeyProvider(master_key),
+            configured_kms(settings),
             SqlAlchemySecretRecordStore(session),
         )
 
@@ -128,7 +128,7 @@ async def restore_account_backup(
             nonce=backup.nonce,
             ciphertext=backup.ciphertext,
         )
-        writer = restorer or EnvelopeSecretRestorer(session, master_key)
+        writer = restorer or EnvelopeSecretRestorer(session)
         new_secret_id = await writer.store(
             name=f"account-{account_id}-restore", plaintext=plaintext, tenant_id=tenant_id
         )

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_body_reason
 from app.api.ssh_certificate_schemas import (
     SshCertificateIssueRequest,
     SshCertificateListResponse,
@@ -110,7 +111,7 @@ async def issue_ssh_certificate(
     return _certificate_response(certificate)
 
 
-@router.post("/{certificate_id}/revoke", response_model=SshCertificateResponse)
+@router.post("/{certificate_id}/revoke", response_model=SshCertificateResponse, dependencies=[Depends(audit_body_reason, scope="function")])
 async def revoke_ssh_certificate(
     certificate_id: int,
     data: SshCertificateRevokeRequest,

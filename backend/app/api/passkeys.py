@@ -14,6 +14,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.auth import issue_login_tokens
 from app.api.resource_changes import commit_change
 from app.api.security_keys import security_key_login_response
@@ -56,6 +57,7 @@ class PasskeyRegisterRequest(BaseModel):
 
 
 class PasskeyLoginOptionsRequest(BaseModel):
+    tenant_id: str = Field(default="default", min_length=1, max_length=64)
     username: str = Field(min_length=1, max_length=30)
 
 
@@ -93,7 +95,7 @@ async def list_passkeys(
     return PasskeyListResponse(items=items, total=len(items))
 
 
-@router.delete("/{key_id}", status_code=204)
+@router.delete("/{key_id}", status_code=204, dependencies=[Depends(audit_reason, scope="function")])
 async def remove_passkey(
     key_id: int, db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_login_user),
@@ -191,7 +193,7 @@ async def login_options(
     challenge_id = secrets.token_urlsafe(24)
     await redis.set(
         f"passkey:login:{challenge_id}",
-        json.dumps({"challenge": b64url_encode(challenge), "username": data.username}),
+        json.dumps({"challenge": b64url_encode(challenge), "username": data.username, "tenant_id": data.tenant_id}),
         ex=CHALLENGE_TTL_SECONDS,
     )
     return PasskeyOptionsResponse(
@@ -214,7 +216,7 @@ async def login_passkey(
     payload = json.loads(raw)
     result = await db.execute(
         select(User)
-        .where(User.username == str(payload["username"]))
+        .where(User.username == str(payload["username"]), User.tenant_id == payload.get("tenant_id", "default"))
         .where(User.is_active.is_(True))
     )
     account = result.scalar_one_or_none()

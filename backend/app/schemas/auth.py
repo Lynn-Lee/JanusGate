@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 
 class LoginRequest(BaseModel):
+    tenant_id: str = Field(default="default", min_length=1, max_length=64, pattern=r"^\S+$")
     username: str = Field(min_length=1, max_length=30)
     password: str = Field(min_length=1)
 

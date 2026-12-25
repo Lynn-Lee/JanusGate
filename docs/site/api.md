@@ -55,6 +55,16 @@ SSH 认证失败返回 502 和 `SSH_AUTH_FAILED`。图形通道 ready 后即使�
 | GET `/auth/password/policy`，GET、PUT `/governance/preferences` | 密码策略返回当前租户的 min_length。偏好 items 按 key 更新，支持 locale、theme、density、timezone 和原有 page_size。 |
 | GET `/ssh-certificates/?limit=20&offset=0&status=issued` | `ssh-certificates:read`。按可见账号和租户过滤，可选状态 issued 或 revoked。limit 为 1 至 200，默认 20。total 为过滤后分页前的记录数。 |
 
+## Wave 5 Batch 1 接口变更
+
+以下路径使用 `/api/v1` 前缀。
+
+- 高危删除（取消收藏除外）、管理员重置密码、角色与绑定、连接授权、ACL、用户组、审批策略与审批流等写入请求必须携带 `reason` 请求头。按 UTF-8 百分号编码，例如 `reason: retire%20host`，解码去除首尾空白后要求 1 至 500 个字符。缺失必填值或校验失败返回 422。已有强终、轮换、吊销证书及工单撤销接口沿用请求体 `reason`，审批决定用 `decision_reason`。理由写入审计事件的 `metadata.reason` 并参与验链，勿填写口令或凭据。
+- `PATCH /accounts/{account_id}` 提交 `credential_source`、`credential_secret`、`credential_type`、`secret_id`、`password`、`private_key`、`passphrase`、`status` 或 `use_token_request` 中任一字段，以及 `PATCH /admin/users/{user_id}` 提交 `is_active` 时，必须携带同一 `reason` 头。按字段是否出现判断，即使值未变化也要提供理由。仅更新资料时可省略，若提供则照常校验并记录。
+- `GET /assets/` 在租户及有效直接、继承和用户组授权范围内过滤。显式传 `offset=0&limit=25` 获取 `items,total,limit,offset`，单页最多 200 条。省略 offset 沿用 skip 与数组响应。支持 q、protocol、node_id、subtree、ungrouped、label_id、favorite、active、trusted_ssh_ca_id、重复 ids 和 sort（id、name、address、created_at）及 order（asc、desc）。`GET /assets/node-counts` 返回可见资产按直属节点的数量，未分组键为 ungrouped。目录选择器 `GET /asset-nodes/ungrouped-assets` 支持 q、ids、offset、limit 和 exclude_node。
+- `POST /auth/login`、`/auth/login-requests` 和 `/auth/passkeys/login/options` 的请求体支持 tenant_id。OIDC、SAML、OAuth2 和 CAS 的 `/auth/{provider}/login-options` 与 `/auth/{provider}/start` 通过查询参数 tenant_id 选择同一租户。省略时使用 default，认证失败不会改用其他租户。
+- 口令登录失败时，按全局唯一用户名将审计事件写入用户所属租户，未知用户写入 `default`。请求中声明的租户仅作为 `metadata.claimed_tenant_id` 留存。登录页清理 SSO 回调参数时保留 `tenant_id`、`tenant` 和通过校验的跳转路径。
+
 ## Wave 2B 会话、回放与报表
 
 以下路径均使用 `/api/v1` 前缀。新写入接口、票据签发、会话关闭、强制下线、审批决定与账号运维需要登录会话。API Key 不能执行这些操作。跨租户资源返回 404。组织受限时，按授权时的组织记录限制会话可见性，历史记录缺少组织快照时按所属用户的组织判断。
@@ -67,7 +77,7 @@ SSH 认证失败返回 502 和 `SSH_AUTH_FAILED`。图形通道 ready 后即使�
 | POST `/sessions/{session_id}/ws-ticket` | 本人且有 `sessions:connect`。返回 session_id、ws_ticket、expires_at、mode 和 simulation。30 秒内单次有效，受临时授权有效期限制。 |
 | POST `/sessions/graphical-token`、`/sessions/graphical/{lease_id}/ws-ticket` | 首次响应新增 session_id、ws_ticket，保留 lease_id 和 graphical_ticket。两个票据字段指向同一票据。换票仅适用于本人未过期、未使用的租约，并作废旧票。 |
 | POST `/session-sharing/sessions/{session_id}/admin-observe` | `sessions:manage`。签发一次性只读票据并记审计，仅收取脱敏字符命令事件。图形旁观尚未接入。 |
-| WS `/session-sharing/joins/{join_id}/ws` | 使用 share_token 订阅脱敏事件。转发前和空闲时每秒从主库复核分享、有效期、加入记录与会话。撤销、过期、离开或普通关闭时以 4409 断开，管理员终止会话时以 4410 断开。 |
+| WS `/session-sharing/joins/{join_id}/ws` | 指定参与者通过 POST `/session-sharing/shares/{share_id}/join` 在请求体提交 share_token，一次性换取 join_id 和独立的 ws_ticket。连接首帧消费 ws_ticket。转发前和空闲时每秒从主库复核分享、有效期、加入记录与会话。撤销、过期、离开或普通关闭时以 4409 断开，管理员终止会话时以 4410 断开。 |
 | GET `/session-recordings/commands?query=…` | `audit:read` 或 `session-recordings:read`。SQL 与 Elasticsearch 均最多返回 200 条匹配记录，total 表示匹配总数。 |
 | GET `/sessions/{session_id}/recordings`、`/session-recordings/{recording_id}` | 会话或录像所有者及有对应管理或审计权限的用户可查看。返回脱敏元数据，不暴露存储地址。 |
 | GET `/session-recordings/{recording_id}/cast` | 录像本人或具有 `session-recordings:read`、`sessions:manage`、`audit:read`。返回校验后的 asciicast v2 流，媒体类型为 `application/x-asciicast`。旧版和受控会话从同租户命令事件生成 `mode=commands` 的回放。服务端不会打开用户提交的文件路径。 |
@@ -77,7 +87,7 @@ SSH 认证失败返回 502 和 `SSH_AUTH_FAILED`。图形通道 ready 后即使�
 
 终端、图形和分享旁观 WebSocket 均在握手前检查 Origin。浏览器来源须与请求 Host（含非默认端口）一致或列在 `CORS_ORIGINS` 中。未附带 Origin 的非浏览器客户端仍需通过原有票据或分享凭证校验。
 
-浏览器使用 `WS /sessions/{session_id}/terminal/ws?ticket=…`。支持 UTF-8 二进制输入和 JSON 帧。原始模式输出二进制帧，支持跨帧 UTF-8。受控模式使用 `{"type":"input","data":"…"}` 与 output 帧。resize 带整数 cols、rows，ping 带整数 ts，pong 原样返回 ts。close 关闭传输，关闭会话使用本人 close 接口。关闭码 4401 表示票据无效，4403 表示禁止访问，4409 表示已被占用或会话不可用，4410 表示管理员终止，4501 保留给单机预连接通道缺失。图形 WebSocket 使用 `/sessions/graphical/{lease_id}/ws?ticket=…` 的二进制 Guacamole 协议。两类通道均不接收查询字符串中的登录 JWT。
+所有 WebSocket 握手通过后，客户端必须在 5 秒内发送文本首帧 `{"type":"auth","ticket":"<ws_ticket>"}`，随后才能发送业务帧。URL 不携带票据。终端使用 `WS /sessions/{session_id}/terminal/ws`。支持 UTF-8 二进制输入和 JSON 帧。原始模式输出二进制帧，支持跨帧 UTF-8。受控模式使用 `{"type":"input","data":"…"}` 与 output 帧。resize 带整数 cols、rows，ping 带整数 ts，pong 原样返回 ts。close 关闭传输，关闭会话使用本人 close 接口。关闭码 4401 表示票据无效，4403 表示禁止访问，4409 表示已被占用或会话不可用，4410 表示管理员终止，4501 保留给单机预连接通道缺失。图形 WebSocket 使用 `/sessions/graphical/{lease_id}/ws` 的二进制 Guacamole 协议。两类通道均不接收查询字符串中的登录 JWT。
 
 独立网关模式下，SSH/K8s 创建返回 `issued`。网关收到一次性票据并成功建连后才转为 `active` 并扣次。断开后可换新票重连同一有效会话，远端 shell 状态不会保留。兼容路径 `/sessions/{session_id}/terminal`，`/sessions/{session_id}/observe` 只接受观察票。会话详情和管理列表可见 `owner_instance_id`、`last_heartbeat_at` 和 `close_reason`。实例失联回收的原因为 `gateway_instance_lost`，对应审计事件为 `session.zombie_reclaimed`。
 
@@ -90,7 +100,7 @@ SSH 认证失败返回 502 和 `SSH_AUTH_FAILED`。图形通道 ready 后即使�
 | POST `/api/v1/assets/platforms`、PATCH、DELETE `/api/v1/assets/platforms/{platform_id}` | 需 `assets:write` 和启用中的超级管理员身份，租户管理员单凭写权限会收到 403 SUPER_ADMIN_REQUIRED。可改 name、category、is_active 和 protocols（JSON 数组字符串）。重名返回 409 PLATFORM_EXISTS。任一租户有启用资产引用时，停用或改协议（含顺序）返回 409 PLATFORM_IN_USE。删除时有任何引用返回 400 PLATFORM_IN_USE。 |
 | POST `/api/v1/admin/users/` | `users:manage`。本地用户字段为 username、password、display_name、email 和 is_active。用户名全局唯一，非空邮箱在租户内检查重复。 |
 | PATCH、DELETE `/api/v1/admin/users/{user_id}` | `users:manage`。可改 display_name、email、is_active。禁止自停用、自删除或移除最后一个启用的超管。越租户返回 404。 |
-| POST `/api/v1/admin/users/{user_id}/reset-password`、`/api/v1/admin/users/{user_id}/mfa/reset` | `users:manage`。重置本地口令传 new_password，重置 MFA 无需请求体。后者保留安全密钥，单独清除密钥需要 `security-keys:manage`。 |
+| POST `/api/v1/admin/users/{user_id}/reset-password`、`/api/v1/admin/users/{user_id}/mfa/reset` | `users:manage`。两者均须提供 `reason` 请求头。重置本地口令传 new_password，重置 MFA 无需请求体。后者保留安全密钥，单独清除密钥需要 `security-keys:manage`。 |
 
 上述五个用户写接口要求 JWT 登录会话，API Key 返回 403。重复邮箱返回 409 EMAIL_EXISTS。用户和平台写操作在提交后记录操作审计，`user.delete` 在 `resource_name` 中保留用户名，不记录口令和验证密钥。管理写入拒绝另记应用日志，仅含操作、状态码和错误码。使用停用平台创建或重新启用资产返回 400 PLATFORM_DISABLED。删除受外键保护的资产返回 409 ASSET_IN_USE。个人资产接口仍按有效连接授权过滤，管理端读取不产生连接授权。
 

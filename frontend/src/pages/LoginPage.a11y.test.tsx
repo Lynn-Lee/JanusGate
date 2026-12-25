@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../auth/AuthContext';
 import { LoginPage } from './LoginPage';
@@ -93,6 +93,19 @@ describe('LoginPage 无障碍基线（E-3b）', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });
+it('keeps tenant parameters and safe next when removing SSO callback details', async () => {
+  function Location() {
+    return <span data-testid="search">{useLocation().search}</span>;
+  }
+  installFetch(() => Response.json({}));
+  render(<MemoryRouter initialEntries={['/login?error=failed&ticket=discard&provider=oidc&tenant_id=blue&tenant=green&next=/assets']}>
+    <AuthProvider><LoginPage /></AuthProvider><Location />
+  </MemoryRouter>);
+  await screen.findByRole('alert');
+  const params = new URLSearchParams(screen.getByTestId('search').textContent ?? '');
+  expect(Object.fromEntries(params)).toEqual({ tenant_id: 'blue', tenant: 'green', next: '/assets' });
+});
+
 it('hides disabled passkey login and never displays arbitrary callback errors', async () => {
   vi.stubGlobal('PublicKeyCredential', class {});
   installFetch(() => Response.json({}));

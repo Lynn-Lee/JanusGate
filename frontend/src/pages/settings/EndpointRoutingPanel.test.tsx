@@ -33,7 +33,7 @@ function installFetch() {
     if (url.includes('/api/v1/endpoints/') && method === 'GET') return Response.json({ items: endpoints, total: 2 });
     if (url.includes('/api/v1/endpoint-rules/') && method === 'GET') return Response.json({ items: rules, total: 2 });
     if (url.includes('/api/v1/connectors/') && method === 'GET') return Response.json({ items: connectors, total: 2 });
-    if (url.endsWith('/assets/')) return Response.json([{ id: 10, name: 'web-a' }, { id: 11, name: 'web-b' }]);
+    if (url.includes('/assets/?')) return Response.json([{ id: 10, name: 'web-a' }, { id: 11, name: 'web-b' }]);
     if (url.endsWith('/zones/')) return Response.json({ items: [{ id: 7, name: 'zone-a' }] });
     if (method === 'GET') return Response.json({ items: [], total: 0 });
     return Response.json({});

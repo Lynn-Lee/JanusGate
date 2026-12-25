@@ -318,7 +318,7 @@ async def test_ticket_flow_crud_new_types_and_cross_tenant_404() -> None:
 
     app.dependency_overrides[current_user] = admin_user
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"reason": "approved maintenance"}) as client:
             created = client.post(
                 "/api/v1/workflows/ticket-flows",
                 json={

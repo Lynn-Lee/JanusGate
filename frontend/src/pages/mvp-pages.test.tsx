@@ -505,6 +505,7 @@ describe('MVP pages', () => {
       if (url.endsWith('/api/v1/session-sharing/shares/share-1/join') && init?.method === 'POST') {
         return Response.json({
           join_id: 'join-1',
+          ws_ticket: 'observation-only',
           share_id: 'share-1',
           session_id: 'session-1',
           participant_user_id: '2',
@@ -825,6 +826,11 @@ describe('MVP pages', () => {
     await userEvent.click(screen.getByRole('switch'));
     expect(await screen.findByText('令牌有效期（秒）')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button',{name:'保存'}));
+    const reason = await screen.findByLabelText('操作理由');
+    const confirm = screen.getByRole('button', { name: '确认' });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(reason, '启用短期令牌');
+    await userEvent.click(confirm);
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/v1/accounts/2',
@@ -834,6 +840,8 @@ describe('MVP pages', () => {
         })
       )
     );
+    const patch = fetchMock.mock.calls.find(([url, init]) => url === '/api/v1/accounts/2' && init?.method === 'PATCH');
+    expect(new Headers(patch?.[1]?.headers).get('reason')).toBe(encodeURIComponent('启用短期令牌'));
   });
 
   it('shows SSH CA authorities, trust bundle, and issued certificates without private key references', async () => {
@@ -1407,9 +1415,9 @@ describe('Wave 1 route compatibility and high-risk decisions', () => {
       await userEvent.click(await screen.findByRole(path === 'scheduler/tick' ? 'menuitem' : 'button', { name: label }));
       const dialog = await screen.findByRole('dialog');
       const submit = within(dialog).getByRole('button', { name: '确认' });
-      expect(submit).toBeDisabled();
+      expect(submit).toBeEnabled();
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith(path))).toBe(false);
-      fireEvent.change(within(dialog).getByLabelText('操作理由'), { target: { value: '计划变更' } });
+      expect(within(dialog).queryByLabelText('操作理由')).toBeNull();
       await userEvent.click(submit);
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(fetchMock).toHaveBeenCalledWith('/api/v1/job-center/' + path, expect.objectContaining({ method: 'POST' }));

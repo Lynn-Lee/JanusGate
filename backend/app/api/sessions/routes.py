@@ -14,7 +14,6 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
-    Query,
     Request,
     WebSocket,
     WebSocketDisconnect,
@@ -51,7 +50,7 @@ from app.connectors.session_runtime import build_production_session_resolver
 from app.connectors.ssh_channel import SshChannelError
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, get_db, get_read_db
-from app.core.deps import current_login_user, current_user, require_ws_origin
+from app.core.deps import current_login_user, current_user, require_ws_origin, websocket_ticket
 from app.core.redis import create_redis_client
 from app.graphical.failure_reason import (
     GRAPHICAL_LOG_ALLOWLIST,
@@ -446,7 +445,7 @@ ws_router = APIRouter(prefix="/sessions")
 async def graphical_websocket(
     websocket: WebSocket,
     lease_id: str,
-    ticket: str = Query(min_length=1),
+    ticket: str = Depends(websocket_ticket),
     lease_service: GraphicalSessionLeaseService = Depends(get_graphical_lease_service),
     resolver: AssetVaultSessionConnectionResolver = Depends(get_graphical_resolver),
     proxy: GuacamoleWebSocketProxy = Depends(get_graphical_websocket_proxy),
@@ -454,7 +453,6 @@ async def graphical_websocket(
 ) -> None:
     """消费 bearer ticket，把浏览器 Guacamole 流代理到内部 guacd。"""
 
-    await websocket.accept()
     lease = None
     activated = False
     recording_id: int | None = None

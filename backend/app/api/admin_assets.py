@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.assets import _asset_response, _platform_response
+from app.api.assets import _asset_response, _platform_response, subtree_ids
 from app.core.database import get_read_db
 from app.core.deps import require_permission
 from app.models.asset import Asset, Platform
@@ -65,7 +65,9 @@ async def list_inventory(
     q: str = Query("", max_length=200),
     zone_id: int | None = None,
     node_id: str | None = None,
+    subtree: str | None = None,
     grouped: bool | None = None,
+    ids: list[int] | None = Query(None, max_length=200),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> AdminAssets:
@@ -83,8 +85,12 @@ async def list_inventory(
                 Asset.description.icontains(term, autoescape=True),
             )
         )
+    if ids is not None:
+        query = query.where(Asset.id.in_(ids))
     if zone_id is not None:
         query = query.where(Asset.zone_id == zone_id)
+    if subtree is not None:
+        query = query.where(Asset.node_id.in_(subtree_ids(scope, subtree)))
     if node_id is not None:
         query = query.where(Asset.node_id == node_id)
     if grouped is not None:

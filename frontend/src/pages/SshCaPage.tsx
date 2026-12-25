@@ -1,3 +1,4 @@
+import { AssetSelect } from './assets/AssetSelect';
 import { Button, Form, Input, InputNumber, Select, Tabs, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useState } from 'react';
@@ -12,7 +13,7 @@ import { Editor } from './console/Editor';
 import { useApiData, useApiMessage } from './pageUtils';
 import { tableState, useAccess, useResource } from './queries';
 import { useTab } from './useTab';
-import type { Account, Asset, ListResponse, SshCertificate, SshCertificateAuthority, SshCertificateAuthorityTrustBundle } from './types';
+import type { Account, ListResponse, SshCertificate, SshCertificateAuthority, SshCertificateAuthorityTrustBundle } from './types';
 
 const caPath = '/api/v1/ssh-certificate-authorities/';
 const certPath = '/api/v1/ssh-certificates/';
@@ -39,9 +40,8 @@ export function SshCaPage() {
   if (status) params.set('status', status);
   const certificates = useResource<ListResponse<SshCertificate>>(listing && certPath + '?' + params);
   const accounts = useResource<ListResponse<Account>>((listing || issuing) && '/api/v1/accounts/');
-  const assets = useResource<Asset[]>(issuing && '/api/v1/assets/');
   const directory = useApiData(() => listing ? fetchAllDirectoryUsers(api) : Promise.resolve(null), [listing]);
-  const { confirm, confirmLocal } = useConfirm();
+  const { confirm, confirmAudited } = useConfirm();
   const revokeCertificate = (certificate: SshCertificate) => confirm({
     title: t('console.ca.revoke'), description: t('console.ca.impact'),
     severity: 'danger', reasonMode: 'required', impacts: [String(certificate.serial), certificate.principal],
@@ -54,11 +54,11 @@ export function SshCaPage() {
   });
 
 
-  const disable = (row: SshCertificateAuthority) => confirmLocal({
+  const disable = (row: SshCertificateAuthority) => confirmAudited({
     title: t('console.ca.disableAuthority'), description: t('console.ca.disableImpact'),
     severity: 'critical', requireMatchText: row.name, impacts: [row.name],
-    onConfirm: async () => {
-      await api.post(caPath + row.id + '/disable', {});
+    onConfirm: async ({ reason }) => {
+      await api.post(caPath + row.id + '/disable', {}, reason);
       authorities.reload();
       trustBundle.reload();
     }
@@ -129,10 +129,9 @@ export function SshCaPage() {
           <Select options={cas.filter(c => c.status === 'active').map(c => ({ value: c.id, label: c.name }))} />
         </Form.Item>
         <Form.Item noStyle dependencies={['ca_id']}>{form => {
-          const trusted = trustBundle.data?.items.find(c => c.ca_id === form.getFieldValue('ca_id'))?.trusted_asset_ids ?? [];
+          const caId = form.getFieldValue('ca_id');
           return <Form.Item name="asset_id" label={t('common.table.asset')} rules={required}>
-            <Select loading={assets.loading || trustBundle.loading} showSearch optionFilterProp="label"
-              options={assets.data?.filter(a => trusted.includes(a.id)).map(a => ({ value: a.id, label: a.name }))} />
+            <AssetSelect key={caId} disabled={!caId} caId={caId} />
           </Form.Item>;
         }}</Form.Item>
         <Form.Item noStyle dependencies={['asset_id']}>{form =>

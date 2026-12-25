@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.auth import (
@@ -756,7 +757,7 @@ async def register_security_key(
     return SecurityKeyItem(id=row.id, name=row.name, created_at=row.created_at)
 
 
-@router.post("/{key_id}/delete", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{key_id}/delete", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_security_key(
     key_id: int,
     data: DeleteRequest,
@@ -896,7 +897,7 @@ async def login_security_key(
     )
 
 
-@admin_router.post("/{user_id}/security-keys/clear", response_model=AdminClearResponse)
+@admin_router.post("/{user_id}/security-keys/clear", response_model=AdminClearResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def admin_clear_security_keys(
     user_id: int,
     data: AdminClearRequest,

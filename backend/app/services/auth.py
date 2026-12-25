@@ -56,8 +56,8 @@ def _reject_directory_managed_password(user: User) -> None:
 class AuthService:
 
     @staticmethod
-    async def authenticate(db: AsyncSession, username: str, password: str) -> User | None:
-        result = await db.execute(select(User).where(User.username == username))
+    async def authenticate(db: AsyncSession, username: str, password: str, tenant_id: str = "default") -> User | None:
+        result = await db.execute(select(User).where(User.username == username, User.tenant_id == tenant_id))
         user = result.scalar_one_or_none()
         if not user or not user.is_active:
             return None

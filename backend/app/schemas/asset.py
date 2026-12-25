@@ -82,6 +82,13 @@ class AssetResponse(BaseModel):
     is_favorite: bool = False
 
 
+class AssetPage(BaseModel):
+    items: list[AssetResponse]
+    total: int
+    offset: int
+    limit: int
+
+
 class AssetFavoriteState(BaseModel):
     is_favorite: bool
 

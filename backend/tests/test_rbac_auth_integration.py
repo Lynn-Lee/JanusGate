@@ -62,7 +62,7 @@ async def test_login_issues_rbac_permissions_for_superuser(
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/auth/login",
-            json={"username": "root", "password": "Password123!"},
+            json={"tenant_id": "tenant-a", "username": "root", "password": "Password123!"},
         )
         assert response.status_code == 200
         token = response.json()["access_token"]
@@ -97,7 +97,7 @@ async def test_login_issues_default_user_permissions(
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/auth/login",
-            json={"username": "alice", "password": "Password123!"},
+            json={"tenant_id": "tenant-a", "username": "alice", "password": "Password123!"},
         )
         assert response.status_code == 200
         token = response.json()["access_token"]

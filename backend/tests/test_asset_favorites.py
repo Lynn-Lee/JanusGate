@@ -392,3 +392,61 @@ def test_favorite_routes_require_assets_read() -> None:
 
     assert put_response.status_code == 403
     assert delete_response.status_code == 403
+
+
+async def test_large_asset_sql_page_and_filters(session_factory):
+    from app.models.asset import Platform
+    from app.models.asset_tree import NodeModel
+    from app.models.governance import ResourceLabel, ResourceLabelBinding
+
+    async with session_factory.begin() as db:
+        db.add(Platform(id=1, name="host", protocols='["ssh"]'))
+        db.add_all([
+            NodeModel(id="root", tenant_id="t", name="root"),
+            NodeModel(id="parent", tenant_id="t", parent_id="root", name="parent"),
+            NodeModel(id="child", tenant_id="t", parent_id="parent", name="child",
+                      ancestor_ids_json='["root", "parent"]'),
+            AssetPermissionModel(id="group", tenant_id="t", subject_type="user_group",
+                                 subject_id="g", resource_type="node", resource_id="parent"),
+            AssetPermissionModel(id="duplicate", tenant_id="t", subject_id="user-1",
+                                 resource_type="asset", resource_id="501"),
+            ResourceLabel(id=1, tenant_id="t", name="prod"),
+        ])
+        db.add_all([Asset(id=i, name=f"server-{i:03}", address=f"host-{i}", tenant_id="t",
+                            node_id="child" if i <= 510 else "root", platform_id=1)
+                    for i in range(1, 521)])
+        await db.flush()
+        db.add(ResourceLabelBinding(tenant_id="t", resource_id="501", label_id=1))
+        db.add_all([AssetFavorite(tenant_id="t", asset_id=i, user_id="user-1")
+                    for i in range(1, 21)])
+
+    statements = []
+
+    @event.listens_for(session_factory.kw["bind"].sync_engine, "before_cursor_execute")
+    def capture(conn, cursor, statement, params, context, many):
+        statements.append(" ".join(statement.lower().split()))
+
+    install_db(session_factory)
+    install_user(tenant_id="t", group_ids=("g",))
+    try:
+        with TestClient(app) as client:
+            def page(params):
+                response = client.get("/api/v1/assets/?limit=8&" + params)
+                assert response.status_code == 200
+                return response.json()
+
+            assert client.get("/api/v1/assets/node-counts").json() == {"child": 510}
+            assert page("offset=0&subtree=parent")["total"] == 510
+            data = page("offset=500&protocol=ssh&node_id=child")
+            assert data["total"] == 510 and len(data["items"]) == 8
+            assert data["items"][0]["id"] == 501
+            assert page("offset=0&q=host-501&label_id=1")["total"] == 1
+            assert page("offset=0&protocol=vnc")["total"] == 0
+            assert page("offset=0&favorite=true")["total"] == 20
+            assert page("offset=800")["total"] == 510
+            assert page("offset=0&ids=501&ids=511")["total"] == 1
+            reads = [s for s in statements if " from assets " in s and "count(" not in s]
+            assert reads and all("limit" in s and "offset" in s and "asset_permissions" in s
+                                 for s in reads)
+    finally:
+        app.dependency_overrides.clear()

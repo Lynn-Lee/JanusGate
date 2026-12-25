@@ -1,29 +1,28 @@
 import { DetailDrawer, Overlay } from '../../ui/Overlay';
 import { AppstoreOutlined, ApartmentOutlined, ReloadOutlined, TableOutlined } from '@ant-design/icons';
-import { Button, Card, Input, Segmented, Select, Switch, Tag, Tooltip } from 'antd';
+import { Button, Card, Input, Pagination, Segmented, Select, Switch, Tag, Tooltip } from 'antd';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
 import { useMedia } from '../../theme/Preferences';
 import { DataState, DataTable, EntityRef, RowActions, StatusBadge } from '../../ui';
-import { useApiData } from '../pageUtils';
+import { assetPage } from './assetQueries';
 import { QueryBlock } from '../QueryBlock';
 import { useAccess, useResource } from '../queries';
-import type { Asset, AssetNode, ListResponse, Platform, TreeAsset } from '../types';
+import type { Asset, AssetNode, ListResponse, Platform } from '../types';
 import { useAssetActions } from './assetActions';
 import { AssetCard, Labels, Star, type Label } from './AssetCard';
 import { AssetTree } from './AssetTree';
 import { ConnectDrawer } from './ConnectDrawer';
-import { connectProtocolsForAsset } from './connectProtocols';
+import { connectProtocolsForAsset, connectProtocolsForPlatform } from './connectProtocols';
 
 export function AssetConnectPanel() {
   const { t } = useI18n();
-  const { api } = useAuth();
   const { menu, can } = useAccess();
   const [params, setParams] = useSearchParams();
   const set = (key: string, value?: string) => {
     const next = new URLSearchParams(params);
+    if (key !== 'page' && key !== 'view') next.delete('page');
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
@@ -44,38 +43,34 @@ export function AssetConnectPanel() {
   const label = params.get('label') || undefined;
   const [version, setVersion] = useState(0);
   const reload = () => setVersion(v => v + 1);
-  const loadAssets = async (only: boolean) => {
-    const rows: Asset[] = [];
-    for (;;) {
-      const page = await api.get<Asset[]>('/api/v1/assets/?' + (only ? 'favorite=true&' : '') + 'skip=' + rows.length + '&limit=200');
-      rows.push(...page);
-      if (page.length < 200) return rows;
-    }
-  };
-  const assets = useApiData(() => loadAssets(false), [version]);
-  const starred = useApiData(() => favorites ? loadAssets(true) : Promise.resolve([]), [favorites, version]);
   const platforms = useResource<Platform[]>('/api/v1/assets/platforms', version);
   const labels = useResource<ListResponse<Label>>('/api/v1/governance/labels/', version);
   const nodes = useResource<ListResponse<AssetNode>>('/api/v1/asset-nodes/', version);
-  const mapping = useResource<ListResponse<TreeAsset>>('/api/v1/asset-nodes/ungrouped-assets', version);
+  const counts = useResource<Record<string, number>>('/api/v1/assets/node-counts', version);
   const actions = useAssetActions(reload);
   const platform = new Map(platforms.data?.map(p => [p.id, p]));
   const folders = nodes.data?.items ?? [];
-  const locations = new Map(mapping.data?.items.map(a => [a.id, a.node_id]));
-  const descendants = new Set(folders.filter(n => n.id === node || n.ancestor_ids.includes(node)).map(n => n.id));
   const isRoot = folders.some(n => n.id === node && n.is_root);
   const tags = (a: Asset) => (labels.data?.items ?? []).filter(l => l.asset_ids.includes(a.id));
   const protocols = (a: Asset) => connectProtocolsForAsset(a, platform.get(a.platform_id));
-  const all = assets.data ?? [];
-  const rows = ((favorites ? starred : assets).data ?? []).filter(a => {
-    const folder = locations.get(a.id);
-    return (!favorites || actions.favorite(a)) && (!protocol || protocols(a).includes(protocol))
-      && (!node || isRoot || (node === 'ungrouped' ? !folder : descendants.has(folder ?? '')))
-      && (!label || labels.failure?.status === 403 || tags(a).some(l => String(l.id) === label))
-      && [a.name, a.address, a.description].some(s => s.toLowerCase().includes(term.trim().toLowerCase()));
-  });
-  const tree = <QueryBlock query={nodes.error || nodes.loading ? nodes : mapping} rows={6}>
-    <AssetTree nodes={folders} assets={all.map(a => ({ node_id: locations.get(a.id) ?? null }))} value={node}
+  const current = Math.max(1, Math.floor(Number(params.get('page')) || 1));
+  const pageSize = 25;
+  const filtersQuery = new URLSearchParams();
+  if (favorites) filtersQuery.set('favorite', 'true');
+  filtersQuery.set('limit', String(pageSize));
+  filtersQuery.set('offset', String((current - 1) * pageSize));
+  if (term.trim()) filtersQuery.set('q', term.trim());
+  if (protocol) filtersQuery.set('protocol', protocol);
+  if (node === 'ungrouped') filtersQuery.set('ungrouped', 'true');
+  else if (node && !isRoot) filtersQuery.set('subtree', node);
+  if (label && labels.failure?.status !== 403) filtersQuery.set('label_id', label);
+  const query = useResource<ListResponse<Asset> | Asset[]>('/api/v1/assets/?' + filtersQuery, version);
+  const { items: rows, total } = assetPage(query.data ?? []);
+  const methods = new Set([...(platforms.data ?? []).flatMap(connectProtocolsForPlatform), ...rows.flatMap(protocols)]);
+  const pagination = { current, pageSize, total, showSizeChanger: false, hideOnSinglePage: true,
+    onChange: (n: number) => set('page', n > 1 ? String(n) : '') };
+  const tree = <QueryBlock query={nodes.error || nodes.loading ? nodes : counts} rows={6}>
+    <AssetTree nodes={folders} nodeCounts={counts.data ?? {}} value={node}
       onSelect={v => { set('node', v); setDrawer(false); }} onCollapse={mobile ? undefined : () => collapse(true)} />
   </QueryBlock>;
   const filters = <>
@@ -84,7 +79,7 @@ export function AssetConnectPanel() {
     <Input.Search value={term} placeholder={t('common.actions.search')} aria-label={t('common.actions.search')}
       allowClear onChange={e => set('q', e.target.value)} />
     <Select allowClear aria-label={t('workspace.assets.filterProtocol')} placeholder={t('workspace.assets.filterProtocol')}
-      value={protocol} onChange={v => set('protocol', v)} options={[...new Set(all.flatMap(protocols))].map(value => ({ value, label: value.toUpperCase() }))} />
+      value={protocol} onChange={v => set('protocol', v)} options={[...methods].map(value => ({ value, label: value.toUpperCase() }))} />
     {!!labels.data?.items.length && <Select allowClear aria-label={t('workspace.assets.filterLabel')} placeholder={t('workspace.assets.filterLabel')}
       value={label} onChange={v => set('label', v)} options={labels.data.items.map(l => ({ value: String(l.id),
         label: <span><span className="jg-w2-dot" style={/* jg-dynamic-style */ { backgroundColor: l.color }} />{l.name}</span> }))} />}
@@ -95,10 +90,11 @@ export function AssetConnectPanel() {
     localStorage.setItem('jg.workspace.assetsView', v); set('view', v);
   }} options={[{ value: 'table', icon: <TableOutlined aria-label={t('workspace.assets.viewTable')} /> },
     { value: 'card', icon: <AppstoreOutlined aria-label={t('workspace.assets.viewCard')} /> }]} />;
-  const empty = !all.length ? { title: t('workspace.assets.none'), description: t('workspace.assets.contact') }
-    : { ...(favorites && !starred.data?.length ? { title: t('workspace.assets.noFavorites'), description: t('workspace.assets.star') }
+  const unfiltered = !favorites && !term && !node && !label && !protocol;
+  const noAccess = !total && (unfiltered || (counts.data && !Object.values(counts.data).some(n => n > 0)));
+  const empty = noAccess ? { title: t('workspace.assets.none'), description: t('workspace.assets.contact') }
+    : { ...(favorites && !total ? { title: t('workspace.assets.noFavorites'), description: t('workspace.assets.star') }
       : { title: t('workspace.assets.noMatch') }), action: <Button onClick={() => setParams({})}>{t('common.actions.reset')}</Button> };
-  const query = assets.error || !favorites ? assets : starred;
   return <div className="jg-connect-layout">
     <DetailDrawer open={mobile && drawer} onClose={() => setDrawer(false)} placement="left" title={t('workspace.assets.toggleTree')}
       width={280}>{tree}</DetailDrawer>
@@ -111,9 +107,10 @@ export function AssetConnectPanel() {
         <QueryBlock query={query} layout="card">{rows.length ? <div className="jg-asset-grid">
           {rows.map(a => <AssetCard key={a.id} asset={a} platform={platform.get(a.platform_id)} actions={actions} labels={tags(a)} />)}
         </div> : <DataState variant="empty" {...empty} />}</QueryBlock>
+        <Pagination {...pagination} />
       </> : <DataTable rowKey="id" dataSource={rows} filters={filters} toolbarExtra={views} empty={empty}
         className="jg-asset-table" tableLayout="fixed" scroll={{ x: mobile ? '100%' : 570 }}
-        loading={assets.loading || (favorites && starred.loading)} error={query.error} errorRequestId={query.requestId} onRefresh={reload}
+        pagination={pagination} loading={query.loading} error={query.error} errorRequestId={query.requestId} onRefresh={reload}
         columns={[
           { key: 'star', width: 48, render: (_, a) => <Star asset={a} actions={actions} /> },
           { title: t('workspace.assets.name'), render: (_, a) => <>

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -147,7 +148,10 @@ async def _periodic(interval: int, operation: Callable[[], Awaitable[object]]) -
         try:
             await operation()
         except Exception as exc:
-            logger.error("gateway %s failed: %s", operation.__name__, type(exc).__name__)
+            # DB and Redis exception messages may include statement parameters or addresses.
+            frames = traceback.extract_tb(exc.__traceback__)
+            logger.error("gateway %s failed: %s at %s", operation.__qualname__,
+                         type(exc).__name__, [(f.name, f.lineno) for f in frames])
 
 
 class GatewayRuntime:
@@ -232,7 +236,8 @@ class GatewayRuntime:
                         ):
                             return
             except Exception as exc:
-                logger.error("gateway renewal failed: %s", type(exc).__name__)
+                logger.error("gateway renewal failed: %s instance=%s session=%s",
+                             type(exc).__name__, self.config.INSTANCE_ID, sid)
                 return
 
     @asynccontextmanager

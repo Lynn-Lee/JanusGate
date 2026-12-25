@@ -96,16 +96,16 @@ class WorkflowRequestCreate(BaseModel):
 
 
 class WorkflowDecisionRequest(BaseModel):
-    decision_reason: str = Field(min_length=1, max_length=500)
+    decision_reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
     grant_ttl_seconds: int = Field(default=1800, gt=0, le=86_400)
 
 
 class WorkflowRejectRequest(BaseModel):
-    decision_reason: str = Field(min_length=1, max_length=500)
+    decision_reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
 
 
 class WorkflowRevokeRequest(BaseModel):
-    reason: str = Field(default="revoked", min_length=1, max_length=500)
+    reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
 
 
 class TicketStepResponse(BaseModel):

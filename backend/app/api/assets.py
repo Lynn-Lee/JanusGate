@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import delete, select
+from sqlalchemy import Select, String, and_, cast, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.audits.typed import record_operate_after_commit
 from app.api.sessions.routes import _raise_connect_denied
 from app.api.sessions.service import ConnectorDispatchRequest
@@ -19,12 +21,12 @@ from app.core.database import get_db, get_read_db
 from app.core.deps import require_permission
 from app.models.account import Account
 from app.models.asset import Asset, Platform
+from app.models.asset_favorite import AssetFavorite
+from app.models.asset_tree import AssetPermissionModel, NodeModel
+from app.models.governance import ResourceLabelBinding
 from app.models.protocol import PlatformProtocolModel
 from app.models.user import User
 from app.models.zone import Zone
-from app.policy.asset_permission import connectable_asset_ids
-from app.policy.asset_tree_ops import list_assets as list_scoped_assets
-from app.policy.asset_tree_ops import list_nodes, list_permissions, nodes_by_id
 from app.policy.schemas import PolicyDecision, PolicyDecisionRequest, ResourceRef, SubjectRef
 from app.protocols.catalog import validate_protocol_for_asset
 from app.protocols.repository import ensure_builtin_protocols, sync_platform_protocols
@@ -36,6 +38,7 @@ from app.protocols.validation import (
 from app.schemas.asset import (
     AssetCreate,
     AssetFavoriteState,
+    AssetPage,
     AssetResponse,
     AssetUpdate,
     ConnectableAccount,
@@ -49,36 +52,129 @@ from app.schemas.asset import (
 from app.services.asset import AssetService
 from app.services.asset_favorite import delete_favorite, list_favorite_asset_ids, put_favorite
 from app.services.http_public_error import logged_client_error
-from app.tenancy.scope import actor_scope_from_user, scoped_select
+from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
 
 router = APIRouter(prefix="/assets", tags=["资产管理"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("/", response_model=list[AssetResponse])
+def subtree_ids(scope: ActorScope, node_id: str) -> Select[tuple[str]]:
+    nodes = scoped_select(NodeModel, scope).with_only_columns(NodeModel.id)
+    tree = nodes.where(NodeModel.id == node_id).cte("subtree", recursive=True)
+    tree = tree.union(nodes.join(tree, NodeModel.parent_id == tree.c.id))
+    return select(tree.c.id)
+
+
+def _visible_assets(user: dict[str, Any], protocol: str = "") -> Select[tuple[Asset]]:
+    scope = actor_scope_from_user(user)
+    p = AssetPermissionModel
+    grants = scoped_select(p, scope).where(
+        p.action == "connect",
+        or_(p.expires_at.is_(None), p.expires_at > datetime.now(UTC)),
+        or_(
+            and_(p.subject_type == "user", p.subject_id == scope.user_id),
+            and_(p.subject_type == "user_group",
+                 p.subject_id.in_([str(g) for g in user.get("group_ids", ())])),
+        ),
+    )
+    if protocol:
+        grants = grants.where(p.protocol.in_(("", "*", protocol)))
+    direct = grants.with_only_columns(p.resource_id).where(p.resource_type == "asset")
+    folders = grants.with_only_columns(p.resource_id).where(p.resource_type == "node")
+    nodes = scoped_select(NodeModel, scope).with_only_columns(NodeModel.id)
+    covered = nodes.where(NodeModel.parent_id.is_not(None), NodeModel.id.in_(folders)).cte(
+        "covered", recursive=True
+    )
+    covered = covered.union(nodes.join(covered, NodeModel.parent_id == covered.c.id))
+    query = scoped_select(Asset, scope).where(or_(
+        cast(Asset.id, String).in_(direct), Asset.node_id.in_(select(covered.c.id))
+    ))
+    if protocol:
+        matches = Platform.protocols.contains(json.dumps(protocol), autoescape=True)
+        if protocol == "ssh":
+            matches = or_(matches, Platform.protocols.in_(("", "[]")))
+        protocols = select(Platform.id).where(Platform.is_active.is_(True), matches)
+        query = query.where(Asset.platform_id.in_(protocols))
+    return query
+
+
+async def _asset_page(
+    db: AsyncSession, user: dict[str, Any], query: Select[tuple[Asset]],
+    favorite: bool, offset: int, limit: int,
+) -> AssetPage:
+    scope = actor_scope_from_user(user)
+    starred = scoped_select(AssetFavorite, scope).where(
+        AssetFavorite.user_id == scope.user_id, AssetFavorite.asset_id == Asset.id
+    ).exists()
+    if favorite:
+        query = query.where(starred)
+    total = await db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
+    rows = (await db.execute(query.add_columns(starred).offset(offset).limit(limit))).all()
+    protocols = await _connect_protocols_by_asset(db, user, [row[0] for row in rows])
+    return AssetPage(
+        items=[_asset_response(asset, connect_protocols=protocols.get(asset.id, []),
+                               is_favorite=is_favorite) for asset, is_favorite in rows],
+        total=total or 0, limit=limit, offset=offset,
+    )
+
+
+@router.get("/")
 async def list_assets(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
-    favorite: bool = Query(False),
+    offset: int | None = Query(None, ge=0),
+    favorite: bool = False,
+    q: str = Query("", max_length=200),
+    protocol: str = Query("", max_length=32),
+    node_id: str | None = None,
+    subtree: str | None = None,
+    ungrouped: bool = False,
+    label_id: int | None = None,
+    ids: list[int] | None = Query(None, max_length=200),
+    trusted_ssh_ca_id: int | None = None,
+    active: bool | None = None,
+    sort: Literal["id", "name", "address", "created_at"] = "id",
+    order: Literal["asc", "desc"] = "asc",
     db: AsyncSession = Depends(get_read_db),
     user: dict[str, Any] = Depends(require_permission("assets:read")),
-) -> list[AssetResponse]:
-    """使用面：只返回当前有效 connect 的资产。admin 不绕过。favorite=true 再按当前用户的收藏收窄。授权被收回的资产不会出现，即使收藏行还在。"""
-
-    visible = await _visible_assets(db, user)
-    favorite_ids = await list_favorite_asset_ids(db, user)
-    if favorite:
-        visible = [asset for asset in visible if asset.id in favorite_ids]
-    sliced = visible[skip : skip + limit]
-    protocol_map = await _connect_protocols_by_asset(db, user, sliced)
-    return [
-        _asset_response(
-            asset,
-            connect_protocols=protocol_map.get(asset.id, []),
-            is_favorite=asset.id in favorite_ids,
+) -> AssetPage | list[AssetResponse]:
+    """有效 connect 授权资产。传 offset 返回带 total 的分页对象，旧 skip 调用仍返回数组。"""
+    query = _visible_assets(user, protocol.strip().lower())
+    if term := q.strip():
+        query = query.where(or_(Asset.name.icontains(term, autoescape=True),
+                                Asset.address.icontains(term, autoescape=True),
+                                Asset.description.icontains(term, autoescape=True)))
+    if node_id is not None:
+        query = query.where(Asset.node_id == node_id)
+    if subtree is not None:
+        query = query.where(Asset.node_id.in_(subtree_ids(actor_scope_from_user(user), subtree)))
+    if ungrouped:
+        query = query.where(Asset.node_id.is_(None))
+    if label_id is not None:
+        binding = ResourceLabelBinding
+        labels = scoped_select(binding, actor_scope_from_user(user)).where(
+            binding.resource_type == "asset", binding.label_id == label_id,
         )
-        for asset in sliced
-    ]
+        query = query.where(cast(Asset.id, String).in_(labels.with_only_columns(binding.resource_id)))
+    if ids is not None:
+        query = query.where(Asset.id.in_(ids))
+    if active is not None:
+        query = query.where(Asset.is_active == active)
+    if trusted_ssh_ca_id is not None:
+        query = query.where(Asset.trusted_ssh_ca_id == trusted_ssh_ca_id)
+    column = getattr(Asset, sort)
+    query = query.order_by(column.desc() if order == "desc" else column.asc(), Asset.id)
+    page = await _asset_page(db, user, query, favorite, skip if offset is None else offset, limit)
+    return page.items if offset is None else page
+
+
+@router.get("/node-counts")
+async def node_counts(
+    db: AsyncSession = Depends(get_read_db),
+    user: dict[str, Any] = Depends(require_permission("assets:read")),
+) -> dict[str, int]:
+    counts = _visible_assets(user).with_only_columns(Asset.node_id, func.count()).group_by(Asset.node_id)
+    return {node_id or "ungrouped": count for node_id, count in await db.execute(counts)}
 
 
 async def _check_platform(db: AsyncSession, data: AssetCreate | Asset) -> None:
@@ -163,7 +259,7 @@ async def update_asset(
     return _asset_response(asset)
 
 
-@router.delete("/{asset_id}")
+@router.delete("/{asset_id}", dependencies=[Depends(audit_reason, scope="function")])
 async def delete_asset(
     asset_id: int,
     db: AsyncSession = Depends(get_db),
@@ -334,7 +430,7 @@ async def update_platform(
     return await _save_platform(db, platform, user, "platform.update")
 
 
-@router.delete("/platforms/{platform_id}")
+@router.delete("/platforms/{platform_id}", dependencies=[Depends(audit_reason, scope="function")])
 async def delete_platform(
     platform_id: int,
     db: AsyncSession = Depends(get_db),
@@ -420,8 +516,7 @@ async def list_k8s_pods(
 ) -> K8sPodListResponse:
     """列出资产单一 namespace 内可 exec 的 Pod。失败不打开建连弹层。"""
 
-    visible = await _visible_assets(db, user)
-    asset = next((item for item in visible if item.id == asset_id), None)
+    asset = await db.scalar(_visible_assets(user).where(Asset.id == asset_id))
     if asset is None:
         raise HTTPException(404, "资产不存在")
     selected_account = account_id.strip() or asset.username or "default"
@@ -466,7 +561,7 @@ async def connectable_accounts(
     if not asset.is_active or not platform or not platform.is_active:
         return ConnectableAccounts(items=[])
     scope = actor_scope_from_user(user)
-    policy = await build_tenant_policy_service(db, scope)
+    policy = await build_tenant_policy_service(db, scope, asset_node_ids={str(asset.id): asset.node_id})
     accounts = await db.scalars(
         scoped_select(Account, scope)
         .where(
@@ -514,27 +609,10 @@ async def get_asset(
 
 
 async def _require_visible_asset(db: AsyncSession, user: dict[str, Any], asset_id: int) -> Asset:
-    visible = await _visible_assets(db, user)
-    asset = next((item for item in visible if item.id == asset_id), None)
+    asset = await db.scalar(_visible_assets(user).where(Asset.id == asset_id))
     if asset is None:
         raise HTTPException(status_code=404, detail="资产不存在")
     return asset
-
-
-async def _visible_assets(db: AsyncSession, user: dict[str, Any]) -> list[Asset]:
-    actor_scope = actor_scope_from_user(user)
-    assets = await list_scoped_assets(db, actor_scope)
-    nodes = nodes_by_id(await list_nodes(db, actor_scope))
-    permissions = await list_permissions(db, actor_scope)
-    allowed = connectable_asset_ids(
-        subject_id=str(user["id"]),
-        subject_group_ids=tuple(str(group_id) for group_id in user.get("group_ids", ())),
-        tenant_id=actor_scope.tenant_id,
-        assets=[(str(asset.id), asset.node_id) for asset in assets],
-        permissions=permissions,
-        nodes_by_id=nodes,
-    )
-    return [asset for asset in assets if str(asset.id) in allowed]
 
 
 def _platform_protocols(platform: Platform | None) -> list[str]:
@@ -572,11 +650,12 @@ async def _connect_protocols_by_asset(
     if not assets:
         return {}
     try:
-        result = await db.execute(select(Platform).order_by(Platform.id))
+        result = await db.execute(select(Platform).where(Platform.id.in_({a.platform_id for a in assets})))
         platforms = {item.id: item for item in result.scalars().all()}
         from app.policy.repository import build_tenant_policy_service
 
-        policy = await build_tenant_policy_service(db, actor_scope_from_user(user))
+        policy = await build_tenant_policy_service(db, actor_scope_from_user(user),
+            asset_node_ids={str(a.id): a.node_id for a in assets})
     except Exception:
         return {}
 

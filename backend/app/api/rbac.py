@@ -8,6 +8,7 @@ from typing import Any, NoReturn
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.rbac_schemas import (
     EffectiveRbacResponse,
     ObjectPermissionResponse,
@@ -126,7 +127,7 @@ async def list_roles(
     return RoleListResponse(items=items, total=len(items))
 
 
-@router.post("/roles/", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/roles/", response_model=RoleResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(audit_reason, scope="function")])
 async def create_role(
     data: RoleCreate,
     db: AsyncSession = Depends(get_db),
@@ -184,7 +185,7 @@ async def get_role(
     return _role_response(role)
 
 
-@router.patch("/roles/{role_id}", response_model=RoleResponse)
+@router.patch("/roles/{role_id}", response_model=RoleResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def update_role(
     role_id: str,
     data: RoleUpdate,
@@ -217,7 +218,7 @@ async def update_role(
     return _role_response(role)
 
 
-@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_role(
     role_id: str,
     db: AsyncSession = Depends(get_db),
@@ -264,6 +265,7 @@ async def list_role_bindings(
     "/role-bindings/",
     response_model=RoleBindingResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_role_binding(
     data: RoleBindingCreate,
@@ -333,6 +335,7 @@ async def create_role_binding(
     "/role-bindings/{binding_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def delete_role_binding(
     binding_id: str,
@@ -359,6 +362,7 @@ async def delete_role_binding(
     "/roles/{role_id}/object-permissions",
     response_model=ObjectPermissionResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def add_object_permission(
     role_id: str,

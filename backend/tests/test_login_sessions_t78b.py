@@ -419,10 +419,10 @@ async def _add_user(
         await session.commit()
 
 
-def _login(client: TestClient, username: str) -> dict[str, Any]:
+def _login(client: TestClient, username: str, tenant_id: str = "tenant-a") -> dict[str, Any]:
     response = client.post(
         "/api/v1/auth/login",
-        json={"username": username, "password": "Password123!"},
+        json={"tenant_id": tenant_id, "username": username, "password": "Password123!"},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -439,7 +439,7 @@ async def test_revoke_kills_only_that_sid_access_and_refresh(
     _bind_db(session_factory)
     redis = _install_redis()
     await _add_user(session_factory, username="root", tenant_id="tenant-a", superuser=True)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         first = _login(client, "root")
         second = _login(client, "root")
         first_sid = decode_token(first["access_token"])["sid"]
@@ -544,7 +544,7 @@ async def test_refresh_after_session_key_expiry_lets_admin_revoke_access_and_ref
     _bind_db(session_factory)
     redis = _install_redis()
     await _add_user(session_factory, username="root", tenant_id="tenant-a", superuser=True)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         issued = _login(client, "root")
         sid = decode_token(issued["access_token"])["sid"]
         redis.values.pop(f"login-session:{sid}")
@@ -589,7 +589,7 @@ async def test_legacy_refresh_without_sid_appears_in_the_list_and_can_be_revoked
     _bind_db(session_factory)
     _install_redis()
     await _add_user(session_factory, username="root", tenant_id="tenant-a", superuser=True)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         issued = _login(client, "root")
         original_sid = decode_token(issued["access_token"])["sid"]
         legacy_claims = decode_token(issued["refresh_token"])
@@ -649,6 +649,28 @@ def test_login_failure_audits_hide_secrets_and_match_responses(
     assert password not in existing.text
 
 
+@pytest.mark.parametrize(("username", "claimed", "expected"), [
+    ("alice", "tenant-b", "tenant-a"),
+    ("missing", "tenant-b", "default"),
+    ("alice", "unknown-tenant", "tenant-a"),
+    ("missing", "unknown-tenant", "default"),
+])
+async def test_failed_login_uses_account_tenant(session_factory, username, claimed, expected):
+    _bind_db(session_factory)
+    _install_redis()
+    await _add_user(session_factory, username="alice", tenant_id="tenant-a", superuser=False)
+    await _add_user(session_factory, username="bob", tenant_id="tenant-b", superuser=False)
+    with TestClient(app) as client:
+        denied = client.post("/api/v1/auth/login", json={
+            "username": username, "password": "wrong-password", "tenant_id": claimed,
+        })
+    assert denied.status_code == 401
+    [event] = await _activity(expected)
+    assert event.event_type == "auth.login.failed"
+    assert event.metadata["claimed_tenant_id"] == claimed
+    assert not await _activity(claimed)
+
+
 @pytest.mark.asyncio
 async def test_login_failure_events_do_not_store_password_or_code(
     monkeypatch: pytest.MonkeyPatch,
@@ -661,7 +683,7 @@ async def test_login_failure_events_do_not_store_password_or_code(
     with TestClient(app) as client:
         denied = client.post(
             "/api/v1/auth/login",
-            json={"username": "alice", "password": password},
+            json={"tenant_id": "claimed", "username": "alice", "password": password},
         )
     assert denied.status_code == 401
     failed = [item for item in await _activity("tenant-z") if item.event_type == "auth.login.failed"]
@@ -669,6 +691,7 @@ async def test_login_failure_events_do_not_store_password_or_code(
     dumped = json.dumps(failed[0].metadata)
     assert password not in dumped
     assert failed[0].metadata["attempted_username"] == "alice"
+    assert failed[0].metadata["claimed_tenant_id"] == "claimed"
     assert failed[0].metadata["method"] == "password"
     assert "reason" not in failed[0].metadata
     assert failed[0].actor_id == "anonymous"
@@ -830,7 +853,7 @@ async def test_login_sessions_page_newest_first_without_gaps_or_other_tenants(
         assert len(seen) == len(set(seen)) == 4
         assert "foreign-sid" not in seen
 
-        other = _login(client, "other")
+        other = _login(client, "other", "tenant-b")
         other_sid = decode_token(other["access_token"])["sid"]
         listed = client.get(
             "/api/v1/audits/login-sessions",
@@ -857,9 +880,9 @@ async def test_cross_tenant_revoke_is_404_and_non_admin_is_403(
     await _add_user(session_factory, username="root", tenant_id="tenant-a", superuser=True)
     await _add_user(session_factory, username="other", tenant_id="tenant-b", superuser=True)
     await _add_user(session_factory, username="alice", tenant_id="tenant-a", superuser=False)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         admin = _login(client, "root")
-        other = _login(client, "other")
+        other = _login(client, "other", "tenant-b")
         member = _login(client, "alice")
         other_sid = decode_token(other["access_token"])["sid"]
         member_sid = decode_token(member["access_token"])["sid"]
@@ -975,7 +998,7 @@ async def test_self_sessions_are_owner_scoped(session_factory):
     _install_redis()
     for name in ("alice", "bob"):
         await _add_user(session_factory, username=name, tenant_id="tenant-a", superuser=False)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         first = _login(client, "alice")["access_token"]
         other = _login(client, "bob")["access_token"]
         current = _auth(_login(client, "alice")["access_token"])

@@ -399,7 +399,7 @@ async def test_rejected_command_is_blocked_not_persisted_and_audited(
     install_db(session_factory)
     blocked_command = "sudo rm -rf /secret-payload"
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin", "audit:read"])
         recording = _create_recording(client)
         created_acl = client.post(
@@ -497,7 +497,7 @@ async def test_connector_ingest_blocks_reject_and_masks_output(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
         connector = _enroll_connector(
             client, session_factory, name="edge-a", fingerprint="sha256:connector-a"
@@ -553,7 +553,7 @@ async def test_other_tenant_acl_does_not_block_this_tenant_command(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-b", permissions=["admin"])
         foreign_acl = client.post(
             "/api/v1/command-filter-acls/",
@@ -628,7 +628,7 @@ async def test_persist_review_is_blocked_not_stored(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin", "audit:read"])
         recording = _create_recording(client)
         created_acl = client.post(

@@ -297,7 +297,7 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
 function LoginSessions() {
   const { api, user, logout } = useAuth(),
     { t } = useI18n(),
-    { confirmLocal } = useConfirm(),
+    { confirmAudited } = useConfirm(),
     navigate = useNavigate(),
     apiMessage = useApiMessage();
   const canRevokeLoginSession = isAuditAdmin(user);
@@ -307,15 +307,15 @@ function LoginSessions() {
   );
   const confirmRevokeLoginSession = (record: LoginSession) => {
     const kickingSelf = record.current;
-    void confirmLocal({
+    void confirmAudited({
       title: t('console.audit.offline'),
       impacts: [record.username],
       description: kickingSelf ? t('console.audit.selfImpact') : t('console.audit.otherImpact'),
       okText: t('console.audit.offline'),
       cancelText: t('common.actions.cancel'),
-      onConfirm: async () => {
+      onConfirm: async ({ reason }) => {
         try {
-          await api.post(`/api/v1/audits/login-sessions/${encodeURIComponent(record.sid)}/revoke`);
+          await api.post(`/api/v1/audits/login-sessions/${encodeURIComponent(record.sid)}/revoke`, undefined, reason);
           apiMessage.success(t('console.audit.ended'));
           if (kickingSelf) {
             await logout();

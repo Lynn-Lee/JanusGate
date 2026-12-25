@@ -42,6 +42,7 @@ _PROD_COMPLIANCE: dict[str, Any] = {
 def _settings(**overrides: Any) -> Settings:
     base: dict[str, Any] = {
         "SECRET_KEY": "s" * 48,
+        "VAULT_LOCAL_KMS_MASTER_KEY": "a" * 43 + "=",
         "AUDIT_CHAIN_HMAC_SECRET": "a" * 48,
         "FIELD_ENCRYPTION_KEYS": "alpha=" + "0123456789abcdef" * 4,
         "_env_file": None,

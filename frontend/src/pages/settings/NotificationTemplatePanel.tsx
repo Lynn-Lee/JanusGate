@@ -36,7 +36,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
   const channelOptions = [{ value: '*', label: t('console.templates.all') }, ...notificationChannels(t).options];
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited, confirm } = useConfirm();
   const messages = useApiMessage();
   const templates = useApiData(
     () => api.get<ListResponse<NotificationTemplate>>('/api/v1/notification-templates/'),
@@ -84,12 +84,12 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
   };
 
   const confirmDelete = (row: NotificationTemplate) => {
-    void confirmLocal({
+    void confirmAudited({
       title: t('console.templates.delete'),
       description: row.name,
       okText: t('common.actions.delete'),
-      onConfirm: async () => {
-        await api.delete(`/api/v1/notification-templates/${row.id}`);
+      onConfirm: async ({ reason }) => {
+        await api.delete(`/api/v1/notification-templates/${row.id}`, reason);
         messages.success(t('console.settings.deleted'));
         templates.reload();
       }
@@ -154,7 +154,7 @@ export function NotificationTemplatePanel({ canWrite }: { canWrite: boolean }) {
                   {t('common.actions.edit')}
                 </Button>
                 <Button type="link" onClick={() => {
-                    if (record.status === 'active') void confirmLocal({
+                    if (record.status === 'active') void confirm({
                       title: t('console.templates.disable'), description: record.name, onConfirm: () => toggleStatus(record)
                     });
                     else void toggleStatus(record);

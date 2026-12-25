@@ -28,7 +28,7 @@ function mount(path: string, overrides: Record<string, unknown> = {}) {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const method = init?.method ?? 'GET';
     requests.push({ method, path: key, body });
-    const response = records[method + ' ' + key] ?? records[key] ?? list();
+    const response = records[method + ' ' + key] ?? records[input.replace('/api/v1', '')] ?? records[key] ?? list();
     return typeof response === 'function' ? (response as Handler)(body) : Response.json(response);
   }));
   history.pushState(null, '', path);
@@ -234,4 +234,29 @@ it('offers renewal within 15 minutes without spending the remaining use', async 
   await userEvent.click(await screen.findByRole('button', { name: 'Request renewal' }));
   expect(await screen.findByLabelText('Request reason')).toBeVisible();
   expect(calls.some(c => c.path.includes('connection-token'))).toBe(false);
+});
+
+
+it('counts the complete favorites result and hydrates a recent asset beyond the first page', async () => {
+  mount('/dashboard', {
+    '/assets/?favorite=true&offset=0&limit=8': { items: [asset], total: 20 },
+    '/assets/?offset=0&limit=100&ids=501': list({ ...asset, id: 501, name: 'Beyond page one' }),
+    '/sessions/': list({ id: 's', asset_id: '501', status: 'closed', protocol: 'ssh' })
+  });
+  expect(await screen.findByText('20')).toBeVisible();
+  expect(await screen.findByText('Beyond page one')).toBeVisible();
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('ids=501'))).toBe(true));
+});
+
+it('searches the server from the JIT drawer and hydrates the selected asset', async () => {
+  mount('/workspace/requests', {
+    '/assets/?q=501&offset=0&limit=25': list({ ...asset, id: 501, name: 'Server 501' }),
+    '/assets/?offset=0&limit=100&ids=501': list({ ...asset, id: 501, name: 'Server 501' })
+  });
+  await userEvent.click(await screen.findByRole('button', { name: 'New Access Request' }));
+  const input = await screen.findByRole('combobox', { name: 'Asset' });
+  await userEvent.type(input, '501');
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('q=501&offset=0'))).toBe(true));
+  await userEvent.click(await screen.findByText(/Server 501/, { selector: '.ant-select-item-option-content' }));
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('ids=501'))).toBe(true));
 });

@@ -123,7 +123,18 @@ def test_asset_crud_api_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     install_auth_and_db()
     monkeypatch.setattr(assets_api, "ensure_builtin_protocols", async_value([]))
     monkeypatch.setattr(assets_api, "validate_asset_protocol_binding", async_value(None))
-    monkeypatch.setattr(assets_api, "_visible_assets", async_value([asset(id=1)]))
+    from app.schemas.asset import AssetPage
+
+    page = AssetPage(items=[assets_api._asset_response(asset(id=1))], total=1, limit=10, offset=0)
+    monkeypatch.setattr(assets_api, "_asset_page", async_value(page))
+
+    async def visible(_db, _user, asset_id):
+        from fastapi import HTTPException
+        if asset_id != 1:
+            raise HTTPException(404)
+        return asset(id=1)
+
+    monkeypatch.setattr(assets_api, "_require_visible_asset", visible)
     monkeypatch.setattr(assets_api, "list_favorite_asset_ids", async_value(set()))
     monkeypatch.setattr(AssetService, "create_asset", async_call(lambda _db, data: asset(id=2, **data)))
     monkeypatch.setattr(
@@ -133,7 +144,7 @@ def test_asset_crud_api_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(AssetService, "delete_asset", async_call(lambda _db, asset_id: asset_id == 1))
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         list_response = client.get("/api/v1/assets/", params={"skip": 0, "limit": 10})
         get_response = client.get("/api/v1/assets/1")
         missing_response = client.get("/api/v1/assets/404")

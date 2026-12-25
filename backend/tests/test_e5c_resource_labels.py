@@ -317,7 +317,7 @@ async def test_delete_label_clears_all_type_bindings(
         _bind(client, label_id, "asset", ["1"])
         _bind(client, label_id, "account", ["11"])
         _bind(client, label_id, "session", ["sess-a1"])
-        deleted = client.delete(f"/api/v1/governance/labels/{label_id}")
+        deleted = client.delete(f"/api/v1/governance/labels/{label_id}", headers={"reason": "retire label"})
         assert deleted.status_code == 204
 
     async with session_factory() as session:

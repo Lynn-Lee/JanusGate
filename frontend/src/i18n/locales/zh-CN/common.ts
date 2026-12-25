@@ -28,7 +28,6 @@ export default {
   'common.state.error': "请求失败",
   'common.confirm.reason': "操作理由",
   'common.confirm.placeholder': "请填写操作理由",
-  'common.confirm.local': "此接口不记录理由，仅用于本次确认。",
   'common.confirm.match': "请输入 {{name}} 以确认",
   'common.confirm.decision': "审批意见",
   'common.table.status': "状态",

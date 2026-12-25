@@ -11,7 +11,8 @@ events {
 http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
-    access_log /dev/stdout;
+    log_format safe '$remote_addr "$request_method $uri $server_protocol" $status $body_bytes_sent';
+    access_log /dev/stdout safe;
 
     sendfile on;
     tcp_nopush on;

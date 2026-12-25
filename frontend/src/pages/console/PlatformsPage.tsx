@@ -72,7 +72,7 @@ export default function PlatformsPage() {
   const { t } = useI18n();
   const { api, user } = useAuth();
   const write = !!user?.is_superuser;
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const types = useAssetTypes();
   const query = useResource<Platform[]>(path);
   const [search, setSearch] = useState('');
@@ -96,9 +96,9 @@ export default function PlatformsPage() {
         { title: t('common.table.action'), fixed: 'right', render: (_, p) => <RowActions actions={[
           { label: t('console.platforms.viewProtocols'), onClick: () => setDetail(p) },
           ...(write ? [{ label: t('common.actions.edit'), onClick: () => setEdit(p) },
-          { label: t('common.actions.delete'), danger: true, onClick: () => void confirmLocal({
+          { label: t('common.actions.delete'), danger: true, onClick: () => void confirmAudited({
             title: t('console.platforms.delete'), description: p.name, requireMatchText: p.name, severity: 'critical',
-            onConfirm: async () => { await api.delete(path + '/' + p.id); query.reload(); }
+            onConfirm: async ({ reason }) => { await api.delete(path + '/' + p.id, reason); query.reload(); }
           }) }] : [])
         ]} /> }
       ]} /></Card>

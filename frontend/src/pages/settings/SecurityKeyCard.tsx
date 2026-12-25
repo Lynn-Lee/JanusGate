@@ -65,7 +65,7 @@ export function SecurityKeyCard() {
   const items = query.data?.items ?? [];
   const { reload } = query;
   const [open, setOpen] = useState(false);
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const [mode, setMode] = useState<ModalMode>('register');
   const [target, setTarget] = useState<SecurityKeyItem | null>(null);
   const [step, setStep] = useState<'verify' | 'name'>('verify');
@@ -137,10 +137,10 @@ export function SecurityKeyCard() {
       setStep('name');
     } else if (target) {
       closeModal();
-      void confirmLocal({
+      void confirmAudited({
         title: t('workspace.security.delete'), description: deleteCopy, impacts: [target.name], okText: t('common.actions.delete'),
-        onConfirm: async () => {
-          await api.post(`/api/v1/auth/security-keys/${target.id}/delete`, { step_up_token: token });
+        onConfirm: async ({ reason }) => {
+          await api.post(`/api/v1/auth/security-keys/${target.id}/delete`, { step_up_token: token }, reason);
           await reload();
         }
       });

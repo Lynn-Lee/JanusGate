@@ -8,8 +8,15 @@ const grant = { id: 'grant-a', subject_id: '1', asset_id: '101', protocol: 'ssh'
 
 const list = (items: unknown[]) => ({ items, total: items.length });
 const dialog = (page: Page) => page.getByRole('dialog');
-async function save(page: Page) {
+async function confirmAudit(page: Page) {
+  const modal = dialog(page).filter({ has: page.getByLabel('Reason') });
+  await modal.getByLabel('Reason').fill('Role maintenance');
+  await modal.getByRole('button', { name: 'Confirm' }).click();
+  await expect(modal).toBeHidden();
+}
+async function save(page: Page, audited = false) {
   await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+  if (audited) await confirmAudit(page);
   await expect(dialog(page)).toBeHidden();
 }
 
@@ -332,15 +339,19 @@ test('local users create, edit, password and MFA reset, lifecycle and delete', a
   let username = '';
   let display = '';
   const writes: string[] = [];
+  const reasons: (string | undefined)[] = [];
   await page.route('**/api/v1/admin/users/**', async (route: Route) => {
     const req = route.request();
     if (req.method() === 'GET') return route.fulfill({ json: list(username ? [{
       id: 13, username, display_name: display, auth_type: 'local', is_active: true, email: '', security_key_count: 0
     }] : []) });
     writes.push(req.method() + ' ' + new URL(req.url()).pathname);
+    reasons.push(req.headers().reason);
     if (req.method() === 'DELETE') username = '';
     else if (req.postData()) {
       const data = req.postDataJSON();
+      if (req.url().endsWith('/reset-password')) expect(Object.keys(data)).toEqual(['new_password']);
+      if (data.display_name === 'User edited') expect(data).not.toHaveProperty('is_active');
       username = data.username ?? username;
       display = data.display_name ?? display;
     }
@@ -359,11 +370,16 @@ test('local users create, edit, password and MFA reset, lifecycle and delete', a
   await more.click();
   await page.getByRole('menuitem', { name: 'Reset Password' }).click();
   await dialog(page).getByLabel('New password').fill('Test-only-456!');
+  await dialog(page).getByLabel('Reason').fill('   ');
+  await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog(page).locator('.ant-form-item-explain-error').first()).toBeVisible();
+  await dialog(page).getByLabel('Reason').fill(' 密码恢复 ');
   await save(page);
   for (const action of ['Reset MFA', 'Disable', 'Delete User']) {
     await remove(page, 'new-user', action);
     await expect(dialog(page)).toHaveCount(0);
   }
+  expect(reasons).toEqual([undefined, undefined, encodeURIComponent('密码恢复'), 'Decommission', 'Decommission', 'Decommission']);
   expect(writes).toEqual(['POST /api/v1/admin/users/', 'PATCH /api/v1/admin/users/13',
     'POST /api/v1/admin/users/13/reset-password', 'POST /api/v1/admin/users/13/mfa/reset',
     'PATCH /api/v1/admin/users/13', 'DELETE /api/v1/admin/users/13']);
@@ -395,11 +411,11 @@ test('custom roles enforce binding removal before deletion', async ({ page }) =>
     await box.click();
     await expect(box).toBeChecked();
   }
-  await save(page);
+  await save(page, true);
   const row = page.getByRole('row', { name: /Observer/ });
   await row.getByRole('button', { name: 'Edit' }).click();
   await dialog(page).getByLabel('Display Name').fill('Observer QA');
-  await save(page);
+  await save(page, true);
   await expect(row).toContainText('Observer QA');
   expect(roles[0]).toMatchObject({ name: 'observer', permissions: ['audit:read'], menu_permissions: ['audits'] });
   const form = page.locator('main form');
@@ -410,6 +426,7 @@ test('custom roles enforce binding removal before deletion', async ({ page }) =>
   await picker.locator('.ant-select-selector').click();
   await page.locator('.ant-select-item-option:visible').getByText('Observer QA').click();
   await form.getByRole('button', { name: 'Assign Role' }).click();
+  await confirmAudit(page);
   await expect(row.first().getByRole('button', { name: 'Delete' })).toBeDisabled();
   await expect(page.getByRole('row', { name: /test-member/ })).toContainText('Observer QA');
   const reason = page.getByText('Remove all role bindings before deleting this role');
@@ -450,6 +467,28 @@ test('six Wave 2A pages fit desktop, tablet and mobile in English', async ({ pag
         path: info.outputPath(path.replace(/\W/g, '-') + '-' + width + '.png') });
     }
   }
+});
+
+test('asset search retries in place with an opaque pager on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let requests = 0;
+  await page.route('**/api/v1/asset-nodes/ungrouped-assets?*', route => ++requests === 1
+    ? route.fulfill({ status: 500, json: { detail: 'boom' } })
+    : route.fulfill({ json: { items: [host], total: 26 } }));
+  await page.goto('/console/accounts');
+  await page.getByRole('button', { name: 'Create Account' }).click();
+  await dialog(page).locator('#asset_id').click();
+  const popup = page.locator('.jg-asset-select-popup');
+  await expect(popup).toContainText('Could not load assets');
+  await popup.getByRole('button', { name: 'Retry' }).click();
+  const footer = popup.locator('.jg-asset-select-footer');
+  await expect(footer).toBeVisible();
+  await expect(footer).toHaveCSS('background-color', /^rgb\(/);
+  await expect(footer).toHaveCSS('border-top-style', 'solid');
+  await expect.poll(() => footer.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return rect.right <= innerWidth && el.contains(document.elementFromPoint(rect.left + 5, rect.bottom - 4));
+  })).toBe(true);
 });
 
 test('account creation keeps local private key files in the browser until submit', async ({ page }, info) => {

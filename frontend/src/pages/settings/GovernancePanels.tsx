@@ -39,7 +39,7 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
   const { t } = useI18n();
   const { api } = useAuth();
   const messages = useApiMessage();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const labels = useApiData(() => api.get<LabelList>('/api/v1/governance/labels/'), []);
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm<{ name: string; color: string }>();
@@ -95,10 +95,10 @@ export function GovernanceLabelPanels({ canWrite }: { canWrite: boolean }) {
     }
   };
 
-  const removeLabel = (record: LabelRecord) => confirmLocal({
+  const removeLabel = (record: LabelRecord) => confirmAudited({
     title: t('console.governance.delete'), description: record.name, okText: t('common.actions.delete'),
-    onConfirm: async () => {
-      await api.delete(`/api/v1/governance/labels/${record.id}`);
+    onConfirm: async ({ reason }) => {
+      await api.delete(`/api/v1/governance/labels/${record.id}`, reason);
       messages.success(t('console.governance.deleted'));
       labels.reload();
     }

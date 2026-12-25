@@ -326,6 +326,7 @@ class WorkflowServiceCore:
                 "action": request.action,
                 "status": request.status.value,
                 "decision_reason": decision_reason,
+                **({"reason": request.reason} if event_type == "workflow.request.created" else {}),
                 "occurred_at": self.now().isoformat(),
             }
         )

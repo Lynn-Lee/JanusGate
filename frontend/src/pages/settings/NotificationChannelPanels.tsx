@@ -65,7 +65,7 @@ export function NotificationChannelPanel({ canWrite }: { canWrite: boolean }) {
   const { options, channelLabel } = notificationChannels(t);
   const { api } = useAuth();
   const messages = useApiMessage();
-  const { confirmLocal, confirm } = useConfirm();
+  const { confirmAudited, confirm } = useConfirm();
   const [editing, setEditing] = useState<NotificationChannel>();
   const [busy, setBusy] = useState(false);
   const channels = useApiData(() => api.get<ListResponse<NotificationChannel>>('/api/v1/webhook-endpoints/'), []);
@@ -133,9 +133,9 @@ export function NotificationChannelPanel({ canWrite }: { canWrite: boolean }) {
             messages.success(t('console.channels.enqueued'));
           }
         }) },
-        { label: t('common.actions.delete'), danger: true, onClick: () => void confirmLocal({
-          title: t('common.actions.delete'), description: row.name, onConfirm: async () => {
-            await api.delete(path);
+        { label: t('common.actions.delete'), danger: true, onClick: () => void confirmAudited({
+          title: t('common.actions.delete'), description: row.name, onConfirm: async ({ reason }) => {
+            await api.delete(path, reason);
             channels.reload();
           }
         }) }
@@ -287,20 +287,20 @@ export function SystemMessageSubscriptionPanel({ canWrite }: { canWrite: boolean
     }
   ];
 
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited, confirm } = useConfirm();
   if (canWrite) columns.push({
     title: t('common.table.action'), render: (_, row) => {
       const path = '/api/v1/notification-subscriptions/' + row.id;
       const active = row.status === 'active';
       const label = t(active ? 'common.actions.disable' : 'common.actions.enable');
       return <RowActions actions={[
-        { label, onClick: () => void confirmLocal({ title: label, description: row.name, onConfirm: async () => {
+        { label, onClick: () => void confirm({ title: label, description: row.name, onConfirm: async () => {
           await api.patch(path, { status: active ? 'disabled' : 'active' });
           subscriptions.reload();
         } }) },
-        { label: t('common.actions.delete'), danger: true, onClick: () => void confirmLocal({
-          title: t('common.actions.delete'), description: row.name, onConfirm: async () => {
-            await api.delete(path);
+        { label: t('common.actions.delete'), danger: true, onClick: () => void confirmAudited({
+          title: t('common.actions.delete'), description: row.name, onConfirm: async ({ reason }) => {
+            await api.delete(path, reason);
             subscriptions.reload();
           }
         }) }

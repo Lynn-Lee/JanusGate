@@ -57,7 +57,7 @@ async def test_approval_policy_api_creates_and_lists_with_tenant_scope(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -104,7 +104,7 @@ async def test_policy_versions_validate_usage(session_factory):
     install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
     path = "/api/v1/workflows/approval-policies"
     payload = {"action_selector": "session.connect", "approver_subject_ids": ["manager-1"]}
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         for invalid in (0, -1, True, 1.5):
             assert client.post(path, json={**payload, "approval_max_uses": invalid}).status_code == 422
         policy = client.post(path, json=payload).json()
@@ -135,7 +135,7 @@ async def test_approval_policy_simulation_evaluates_current_tenant_templates(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -192,7 +192,7 @@ async def test_approval_policy_rollout_percentage_can_exclude_simulation_subject
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -231,7 +231,7 @@ async def test_approval_policy_dsl_context_equals_filters_simulation_requests(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -284,7 +284,7 @@ async def test_approval_policy_dsl_context_in_filters_simulation_requests(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -337,7 +337,7 @@ async def test_approval_policy_dsl_context_not_equals_filters_simulation_request
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -390,7 +390,7 @@ async def test_approval_policy_dsl_context_not_in_filters_simulation_requests(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -443,7 +443,7 @@ async def test_approval_policy_dsl_numeric_thresholds_filter_simulation_requests
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -533,7 +533,7 @@ async def test_approval_policy_dsl_context_number_between_filters_simulation_req
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -612,7 +612,7 @@ async def test_approval_policy_dsl_context_number_not_between_filters_simulation
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -691,7 +691,7 @@ async def test_approval_policy_dsl_strict_numeric_thresholds_filter_simulation_r
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -767,7 +767,7 @@ async def test_approval_policy_dsl_context_exists_filters_simulation_requests(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -838,7 +838,7 @@ async def test_approval_policy_dsl_context_contains_filters_simulation_requests(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -925,7 +925,7 @@ async def test_approval_policy_dsl_context_not_contains_filters_simulation_reque
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -999,7 +999,7 @@ async def test_approval_policy_dsl_context_starts_with_filters_simulation_reques
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -1086,7 +1086,7 @@ async def test_approval_policy_dsl_context_ends_with_filters_simulation_requests
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -1173,7 +1173,7 @@ async def test_approval_policy_dsl_context_matches_regex_filters_simulation_requ
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -1278,7 +1278,7 @@ async def test_approval_policy_dsl_context_ip_in_cidr_filters_simulation_request
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -1397,7 +1397,7 @@ async def test_approval_policy_dsl_context_time_between_filters_simulation_reque
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -1474,7 +1474,7 @@ async def test_approval_policy_dsl_context_time_not_between_filters_simulation_r
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -1551,7 +1551,7 @@ async def test_approval_policy_dsl_any_all_composes_simulation_conditions(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -1629,7 +1629,7 @@ async def test_approval_policy_version_api_supersedes_current_tenant_policy(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",
@@ -1701,7 +1701,7 @@ async def test_approval_policy_rollback_reactivates_selected_tenant_version(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["workflow:admin"])
         create_response = client.post(
             "/api/v1/workflows/approval-policies",

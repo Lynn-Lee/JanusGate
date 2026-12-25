@@ -1,3 +1,4 @@
+import { AssetSelect } from '../assets/AssetSelect';
 import { useConfirm } from '../../hooks/useConfirm';
 import { tableState, useResource } from '../queries';
 import { DataTable, RowActions } from '../../ui';
@@ -7,7 +8,7 @@ import { Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, T
 import { useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useApiData, useApiMessage } from '../pageUtils';
-import type { ConnectorSummary, Endpoint, EndpointRule, ListResponse, Asset, Zone } from '../types';
+import type { ConnectorSummary, Endpoint, EndpointRule, ListResponse, Zone } from '../types';
 
 export function EndpointRoutingPanel({ canWrite = true }: { canWrite?: boolean }) {
   const { t } = useI18n();
@@ -22,8 +23,7 @@ export function EndpointRoutingPanel({ canWrite = true }: { canWrite?: boolean }
   const [ruleForm] = Form.useForm();
 
   const [editing, setEditing] = useState<Endpoint | EndpointRule>();
-  const { confirmLocal } = useConfirm();
-  const assets = useResource<Asset[]>(ruleOpen && '/api/v1/assets/');
+  const { confirmAudited } = useConfirm();
   const zones = useResource<ListResponse<Zone>>(ruleOpen && '/api/v1/zones/');
   const protocols = ['ssh', 'rdp', 'vnc', 'sftp', 'mysql', 'postgresql', 'k8s'].map(value => ({ label: value.toUpperCase(), value }));
   const refresh = () => {
@@ -43,9 +43,9 @@ export function EndpointRoutingPanel({ canWrite = true }: { canWrite?: boolean }
         if (rule) setRuleOpen(true);
         else setEndpointOpen(true);
       } },
-      { label: t('common.actions.delete'), danger: true, onClick: () => void confirmLocal({
+      { label: t('common.actions.delete'), danger: true, onClick: () => void confirmAudited({
         title: t('common.actions.delete'), description: row.name,
-        onConfirm: async () => { await api.delete(base + row.id); refresh(); }
+        onConfirm: async ({ reason }) => { await api.delete(base + row.id, reason); refresh(); }
       }) }
     ]} />;
   };
@@ -128,8 +128,7 @@ export function EndpointRoutingPanel({ canWrite = true }: { canWrite?: boolean }
           <Form.Item name="enabled" valuePropName="checked" initialValue={true} label={t('common.actions.enable')}><Switch /></Form.Item>
           <Form.Item label={t('console.zones.priority')} name="priority" initialValue={100}><InputNumber min={1} max={1000} /></Form.Item>
           <Form.Item label={t('common.table.protocol')} name="protocol"><Select allowClear placeholder={t('console.zones.any')} options={protocols} /></Form.Item>
-          <Form.Item label={t('common.table.asset')} name="asset_ids"><Select mode="multiple" optionFilterProp="label" loading={assets.loading}
-            options={(assets.data ?? []).map(item => ({ label: item.name, value: item.id }))} /></Form.Item>
+          <Form.Item label={t('common.table.asset')} name="asset_ids"><AssetSelect<number[]> mode="multiple" /></Form.Item>
           <Form.Item label={t('console.zones.zone')} name="zone_ids"><Select mode="multiple" optionFilterProp="label" loading={zones.loading}
             options={zones.data?.items.map(item => ({ label: item.name, value: item.id }))} /></Form.Item>
         </Form>

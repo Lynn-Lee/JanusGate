@@ -278,7 +278,7 @@ async def test_sql_report_crud_and_run(session_factory: async_sessionmaker[Async
     install_db(session_factory)
     await seed_assets(session_factory)
     install_user(tenant_id="tenant-a", permissions=["audit:read", "audit:write"])
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         created = client.post(
             "/api/v1/governance/reports/sql",
             json={"name": "资产清单", "description": "只读", "sql": VALID_SQL},
@@ -338,7 +338,7 @@ async def test_sql_report_create_rejects_invalid(session_factory: async_sessionm
 async def test_sql_report_name_conflict_and_not_sql(session_factory: async_sessionmaker[AsyncSession]) -> None:
     install_db(session_factory)
     install_user(tenant_id="tenant-a", permissions=["audit:read", "audit:write"])
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         first = client.post("/api/v1/governance/reports/sql", json={"name": "dup", "sql": VALID_SQL})
         assert first.status_code == 201
         again = client.post("/api/v1/governance/reports/sql", json={"name": "dup", "sql": VALID_SQL})
@@ -364,11 +364,11 @@ async def test_sql_report_permissions(session_factory: async_sessionmaker[AsyncS
     install_db(session_factory)
     await seed_assets(session_factory)
     install_user(tenant_id="tenant-a", permissions=["audit:write"])
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         report_id = client.post("/api/v1/governance/reports/sql", json={"name": "p", "sql": VALID_SQL}).json()["id"]
 
     install_user(tenant_id="tenant-a", permissions=["audit:read"], user_id="2")
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         assert client.get("/api/v1/governance/reports").status_code == 200
         assert client.post("/api/v1/governance/reports/run", json={"report_id": report_id}).status_code == 200
         assert client.post("/api/v1/governance/reports/sql", json={"name": "q", "sql": VALID_SQL}).status_code == 403
@@ -376,7 +376,7 @@ async def test_sql_report_permissions(session_factory: async_sessionmaker[AsyncS
         assert client.delete(f"/api/v1/governance/reports/{report_id}").status_code == 403
 
     install_user(tenant_id="tenant-a", permissions=[], user_id="3")
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         assert client.get("/api/v1/governance/reports").status_code == 403
         assert client.post("/api/v1/governance/reports/run", json={"report_id": report_id}).status_code == 403
         assert client.post("/api/v1/governance/reports/sql", json={"name": "q", "sql": VALID_SQL}).status_code == 403
@@ -387,11 +387,11 @@ async def test_sql_report_cross_tenant_404_and_isolation(session_factory: async_
     install_db(session_factory)
     await seed_assets(session_factory)
     install_user(tenant_id="tenant-a", permissions=["audit:read", "audit:write"])
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         report_id = client.post("/api/v1/governance/reports/sql", json={"name": "iso", "sql": VALID_SQL}).json()["id"]
 
     install_user(tenant_id="tenant-b", permissions=["audit:read", "audit:write"], user_id="9")
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         assert client.post("/api/v1/governance/reports/run", json={"report_id": report_id}).status_code == 404
         assert client.patch(f"/api/v1/governance/reports/{report_id}", json={"name": "x"}).status_code == 404
         assert client.delete(f"/api/v1/governance/reports/{report_id}").status_code == 404

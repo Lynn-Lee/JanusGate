@@ -274,6 +274,9 @@ secret:
   # config.fieldEncryptionActiveKeyId 指向新 key，跑 rotate-field-encryption 重加密
   # 存量后再移除旧 key。密钥只进 Secret，不进 ConfigMap。
   fieldEncryptionKeys: ""
+  # Required for local KMS in production. Prefer existingSecret.
+  vaultLocalKmsMasterKey: ""
+  vaultLocalKmsPreviousKeys: ""
   # 可选：显式 legacy 密钥材料（32 字节）。留空按 sha256(SECRET_KEY) 读存量密文。
   fieldEncryptionLegacyKey: ""
   # C-5 合规报表敏感值：只进 Secret，不进 ConfigMap。

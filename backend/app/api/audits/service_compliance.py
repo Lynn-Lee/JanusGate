@@ -155,7 +155,13 @@ class AwsKmsMacComplianceReportSigner:
             import boto3
         except ImportError as exc:  # pragma: no cover
             raise ValueError("COMPLIANCE_REPORT_AWS_SDK_UNAVAILABLE") from exc
-        kwargs: dict[str, str] = {"region_name": self._region_name}
+        from app.core.kms import sdk_config
+
+        timeout = settings.KMS_HTTP_TIMEOUT_SECONDS
+        kwargs: dict[str, Any] = {
+            "region_name": self._region_name,
+            "config": sdk_config(timeout),
+        }
         if self._endpoint_url:
             kwargs["endpoint_url"] = self._endpoint_url
         self._client = boto3.client("kms", **kwargs)

@@ -343,7 +343,7 @@ def test_domain_http_details_hide_exception_text(
 
     monkeypatch.setattr(ElasticsearchCommandSearchBackend, "search", _search)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         role = client.post(
             "/api/v1/roles/",
             json={"name": "ops", "display_name": "Ops", "scope_type": "system"},
@@ -432,7 +432,7 @@ def test_known_domain_codes_remain_visible(monkeypatch: pytest.MonkeyPatch) -> N
         "validate_scope",
         lambda **_kwargs: (_ for _ in ()).throw(ValueError("SCOPE_TYPE_INVALID")),
     )
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         scope = client.post(
             "/api/v1/roles/",
             json={"name": "ops", "display_name": "Ops", "scope_type": "system"},
@@ -441,36 +441,36 @@ def test_known_domain_codes_remain_visible(monkeypatch: pytest.MonkeyPatch) -> N
     assert scope.json()["detail"] == "SCOPE_TYPE_INVALID"
 
     app.dependency_overrides[workflow_routes.get_workflow_service] = lambda: _Missing()
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         missing = client.post("/api/v1/workflows/requests/req-1/submit")
     assert missing.status_code == 404
     assert missing.json()["detail"] == "WORKFLOW_REQUEST_NOT_FOUND"
 
     app.dependency_overrides[workflow_routes.get_workflow_service] = lambda: _Transition()
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         transition = client.post("/api/v1/workflows/requests/req-1/submit")
     assert transition.json()["detail"] == "INVALID_WORKFLOW_TRANSITION:draft->pending"
 
     app.dependency_overrides[workflow_routes.get_workflow_service] = lambda: _Approve()
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         denied = client.post("/api/v1/workflows/requests/req-1/submit")
     assert denied.status_code == 403
     assert denied.json()["detail"] == "WORKFLOW_APPROVE_NOT_ALLOWED"
 
     monkeypatch.setattr(workflow_routes.TicketFlowRepository, "delete_flow", _missing)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         absent = client.delete("/api/v1/workflows/ticket-flows/flow-1")
     assert absent.status_code == 404
     assert absent.json()["detail"] == "TICKET_FLOW_NOT_FOUND"
 
     monkeypatch.setattr(workflow_routes.TicketFlowRepository, "delete_flow", _busy)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         busy = client.delete("/api/v1/workflows/ticket-flows/flow-1")
     assert busy.status_code == 400
     assert busy.json()["detail"] == "有进行中的工单"
 
     monkeypatch.setattr(workflow_routes.TicketFlowRepository, "delete_flow", _type)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         invalid = client.delete("/api/v1/workflows/ticket-flows/flow-1")
     assert invalid.status_code == 400
     assert invalid.json()["detail"] == "不支持的审批流类型"

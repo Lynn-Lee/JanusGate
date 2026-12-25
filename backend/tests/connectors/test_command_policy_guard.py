@@ -183,7 +183,7 @@ def _seed_reject_rm_via_crud(*, tenant_id: str = "tenant-a") -> None:
         "project_id": None,
         "permissions": list(expand_legacy_admin_permissions(["admin"])),
     }
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "protect filesystem"}) as client:
         created = client.post(
             "/api/v1/command-filter-acls/",
             json={

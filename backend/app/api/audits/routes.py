@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.filters import Filters, export_events, trends
+from app.api.audits.reason import audit_reason
 from app.api.audits.schemas import (
     AuditCategory,
     AuditComplianceReport,
@@ -222,7 +223,7 @@ async def login_session_page(
     return LoginSessionList(items=items, total=len(sessions), limit=limit, offset=offset)
 
 
-@router.post("/login-sessions/{sid}/revoke", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/login-sessions/{sid}/revoke", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def revoke_tenant_login_session(
     sid: str,
     user: Annotated[dict[str, Any], Depends(current_login_user)],

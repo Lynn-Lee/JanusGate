@@ -14,6 +14,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.core.auth_cookies import REFRESH_COOKIE_NAME, set_refresh_cookie
 from app.core.config import settings
 from app.core.database import get_db, get_read_db
@@ -146,13 +147,27 @@ async def login(
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
             await record_username_failure_or_reject(redis, data.username)
+            # Usernames are globally unique. A claimed tenant cannot select the audit chain.
+            owner = await db.execute(select(User.tenant_id).where(User.username == data.username))
             await record_login_failed(
                 username=data.username,
                 method="password",
                 ip=client_ip(request),
-                tenant_id=await _tenant_id_for_username(db, data.username),
+                tenant_id=owner.scalar_one_or_none() or "default",
+                claimed_tenant_id=data.tenant_id,
             )
         raise
+
+
+async def _tenant_login_user(db: AsyncSession, data: LoginRequest) -> User:
+    user = await AuthService.authenticate(db, data.username, data.password, data.tenant_id)
+    if user is None and settings.LDAP_ENABLED and data.tenant_id == settings.LDAP_TENANT_ID:
+        user = await _ldap_login_user(db, data.username, data.password)
+    if user is None:
+        user = await _authenticate_radius_user(db, data.username, data.password, data.tenant_id)
+    if not user or (getattr(user, "tenant_id", None) or "default") != data.tenant_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+    return user
 
 
 async def _login_with_password(
@@ -162,13 +177,7 @@ async def _login_with_password(
     db: AsyncSession,
     redis: Redis,
 ) -> TokenResponse:
-    user = await AuthService.authenticate(db, data.username, data.password)
-    if user is None and settings.LDAP_ENABLED:
-        user = await _ldap_login_user(db, data.username, data.password)
-    if user is None:
-        user = await _authenticate_radius_user(db, data.username, data.password)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+    user = await _tenant_login_user(db, data)
 
     review = await _enforce_login_acl(db, user, request)
     if review is not None:
@@ -209,19 +218,6 @@ async def _login_with_password(
         )
 
     return await issue_login_tokens(db, user, request, "password", redis, response=response)
-
-
-async def _tenant_id_for_username(db: AsyncSession, username: str) -> str:
-    """失败审计落到已有用户的租户。查不到或查询失败时用 default，不改变 401 响应。"""
-
-    try:
-        result = await db.execute(select(User.tenant_id).where(User.username == username))
-        tenant = result.scalar_one_or_none()
-    except Exception:
-        return "default"
-    if not tenant:
-        return "default"
-    return str(tenant)
 
 
 async def _authenticate_ldap(username: str, password: str) -> ExternalIdentity | None:
@@ -389,14 +385,14 @@ async def _load_current_user(
     return account
 
 
-async def _authenticate_radius_user(db: AsyncSession, username: str, password: str) -> User | None:
+async def _authenticate_radius_user(db: AsyncSession, username: str, password: str, tenant_id: str = "default") -> User | None:
     """本地口令失败后，用租户 RADIUS 校验已有用户。不自动创建用户。
 
     共享密钥密文不可解密时按认证失败返回 None（fail-closed），只记稳定码日志。
     """
 
     result = await db.execute(
-        select(User).where(User.username == username).where(User.is_active.is_(True))
+        select(User).where(User.username == username, User.tenant_id == tenant_id, User.is_active.is_(True))
     )
     user = result.scalar_one_or_none()
     if user is None:
@@ -903,7 +899,7 @@ async def list_api_keys(
     return await AuthService.list_api_keys(db, user["id"])
 
 
-@router.delete("/apikeys/{key_id}", response_model=dict)
+@router.delete("/apikeys/{key_id}", response_model=dict, dependencies=[Depends(audit_reason, scope="function")])
 async def revoke_api_key(
     key_id: str,
     user: dict[str, Any] = Depends(current_login_user),
@@ -1008,13 +1004,7 @@ async def _create_login_request_ticket(
         USER_MSG_LOGIN_REUSE,
     )
 
-    user = await AuthService.authenticate(db, data.username, data.password)
-    if user is None and settings.LDAP_ENABLED:
-        user = await _ldap_login_user(db, data.username, data.password)
-    if user is None:
-        user = await _authenticate_radius_user(db, data.username, data.password)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+    user = await _tenant_login_user(db, data)
 
     review = await _enforce_login_acl(db, user, request)
     if review is None:

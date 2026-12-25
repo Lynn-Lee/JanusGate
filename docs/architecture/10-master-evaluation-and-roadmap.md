@@ -1,6 +1,6 @@
 # JanusGate 研发任务书
 
-> 本文是后续任务状态的权威记录。当前基线 `origin/dev` `2c678d621`（Wave 4 Batch 2B 开发基线）；评估整改切片 A-1~A-5、B-1~B-7、C-1、C-2、C-3、C-4、C-5、C-6、C-7、C-8、C-9、E-1、E-2a、E-2b、E-2c、E-3a、E-3b、E-4a、E-4b、E-4c、E-5a、E-5b、E-5c 与 E-5d 的代码与测试（E-4c 为评估/ADR 文档与门禁）已落地在工作区（均已通过独立审核），**均已提交 dev `f0845171e`**；E-6a（许可事实统一与交付状态看板，纯文档/门禁）的文档与门禁已落地在工作区并通过独立审核（已提交 dev `f0845171e`），E-6b（Apache-2.0 开源口径落地与 #t58 商业授权下线，产品负责人 2026-12-18 书面决策：直接开源、不走商业版/双许可）的代码、测试与文档已落地在工作区（已通过独立审核 PASS，已提交 dev `65135833b`）。见第 3.5 节与第 3.9 节。下文历史切片各自注明对齐的 `dev` 提交。
+> 本文是后续任务状态的权威记录。当前基线 `origin/dev` `866a1d2ae`（Wave 5 Batch 1 开发基线）；评估整改切片 A-1~A-5、B-1~B-7、C-1、C-2、C-3、C-4、C-5、C-6、C-7、C-8、C-9、E-1、E-2a、E-2b、E-2c、E-3a、E-3b、E-4a、E-4b、E-4c、E-5a、E-5b、E-5c 与 E-5d 的代码与测试（E-4c 为评估/ADR 文档与门禁）已落地在工作区（均已通过独立审核），**均已提交 dev `f0845171e`**；E-6a（许可事实统一与交付状态看板，纯文档/门禁）的文档与门禁已落地在工作区并通过独立审核（已提交 dev `f0845171e`），E-6b（Apache-2.0 开源口径落地与 #t58 商业授权下线，产品负责人 2026-12-18 书面决策：直接开源、不走商业版/双许可）的代码、测试与文档已落地在工作区（已通过独立审核 PASS，已提交 dev `65135833b`）。见第 3.5 节与第 3.9 节。下文历史切片各自注明对齐的 `dev` 提交。
 > JumpServer 的历史问题清单在 `00-final-evaluation.md`，不在这里重复。
 > 每完成一个功能切片，同一变更里要更新 `docs/site/` 和本文。规则见 `AGENTS.md`。
 >
@@ -29,7 +29,7 @@
 | 文档站页面 | 35 页（manifest==实际 md，死链 0） |
 | 后端依赖锁定 | uv lock 123 包（`uv lock --check` 通过） |
 | 迁移 | Wave 4 Batch 2B 工作区唯一 head `w4d1a2b3c4d5`，56 versions |
-| OpenAPI | `docs/site/openapi.json` 249 路径 / 337 操作，sha256 `f88d815bb8702ef8bbad96a3829c2dc164810b1e553d295a4f996aebb8aeffc9`（两次导出逐字节一致） |
+| OpenAPI | `docs/site/openapi.json` 250 路径 / 338 操作，sha256 `4a2ba0bc96adf251408300c430d56497d56f02ed4344ea5a33c836af69f49759`（两次导出逐字节一致） |
 
 统计口径（可复现命令，在仓库根目录执行）：
 
@@ -41,6 +41,8 @@
 控制台路由：`/login`、`/assets`、`/accounts`、`/sessions`、`/workflow`、`/tenancy`、`/ssh-ca`、`/audits`、`/jobs`、`/settings`（与 `frontend/src/App.tsx` 一致）。
 
 ## 2. 阶段状态
+
+Wave 5 Batch 1 对齐 `origin/dev` `866a1d2ae`，网关 P2、审计理由、资产分页、票据和 KMS 加固、多租户登录已在工作区实现，未提交。现场环境和全量门禁仍待确认，功能域保持部分实现。
 
 Wave 4 Batch 2B 对齐 `origin/dev` `2c678d621`，在 Batch 2A 的双终端模式和录像基础上落地 D3=C 独立连接网关。双控制面、双网关、本机 Redis 7 和 PostgreSQL 16 下，使用 AsyncSSH PTY 回显服务的 ASGI 随机路由测试成功 100/100。新变更未提交、未合入、未部署。首轮 PoC 范围仍按 D5=B。
 
@@ -269,11 +271,27 @@ Batch 2A 对齐 `dev` `e5ae6fc7b`。Batch 2B 对齐 `origin/dev` `2c678d621`。
 | W4-05 交互终端 | 代码与本地验收已落地 | G-W4-05，SSH/K8s 双向字节与策略按行受控，`terminal.py`、`useTerminalSocket.ts`、会话与票据模式。OpenSSH F2-01 至 08 通过，G-09、深色舞台和自托管字体已接入 | 真实 Kubernetes 集群和 Windows 字体现场验收 |
 | W4-06 终端录像 | 代码与本地验收已落地 | `w4c1a2b3c4d5`、`services/terminal_recording.py`、`session_recordings.py`、`replay/player.ts`。asciicast v2、尺寸与全屏重放、输出及命令 SHA-256 入链、失败断开。复用本地卷与 S3 适配器 | 外部对象存储现场验收、大文件分段读取 |
 | W4-07 图形录像 | 部分实现 | `GRAPHICAL_RECORDING_ROOT` 生产路径校验、Compose 命名卷、Helm PVC、共享卷配置与回放测试 | 真实集群重建和目标机回放验收 |
-| W4-08 独立连接网关 | 代码和本机验收已落地，工作区未提交 | [ADR 15](15-standalone-connection-gateway-ha-adr.md)、`w4d1a2b3c4d5`、`main.py`、`services/gateway_coordination.py`、`session_lease.py`、`gateway_terminal.py`、Helm 与 Compose。S2 覆盖跨副本收发、4409 互斥、续租、TTL、重连、孤儿回收和审计链 | Kubernetes 实删网关 Pod、共享存储与真实目标联调。W6-01 仅预留原生 SSH 接入边界 |
+| W4-08 独立连接网关 | 已纳入本批 dev 基线，现场未验收 | [ADR 15](15-standalone-connection-gateway-ha-adr.md)、`w4d1a2b3c4d5`、`main.py`、`services/gateway_coordination.py`、`session_lease.py`、`gateway_terminal.py`、Helm 与 Compose。S2 覆盖跨副本收发、4409 互斥、续租、TTL、重连、孤儿回收和审计链 | Kubernetes 实删网关 Pod、共享存储与真实目标联调。W6-01 仅预留原生 SSH 接入边界 |
 
 PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿用上表状态和现场验收范围。W4-03 的 `ConnectDrawer` 区分最后一次与即将到期，单列耗尽和过期提示，双语明暗主题测试覆盖徽章对比度和等宽数字。W4-04 的 `LocalFileButton` 隐藏原生控件，`CredentialFields` 统一脱敏摘要。W4-05 的移动终端顶栏保留协议全称。W4-06 的 `terminal.py` 在失败关闭时记录异常类名，W4-06/07 共用的 `graphical/recording.py` 收紧本地目录和文件权限至 `0700` 和 `0600`。
 
 首轮 PoC（D5=B）范围不含多副本现场验收。
+
+### 3.15 Wave 5 Batch 1（2026-12-24）
+
+对齐 `origin/dev` `866a1d2ae`。PR #88 基于 `a2686a48f` 的复审修复尚未提交或合入。升级说明见[安装文档](../site/install.md)，契约见[接口文档](../site/api.md)。
+
+| 任务 | 状态 | 代码和测试 | 未验收项 |
+| --- | --- | --- | --- |
+| W4-08 QA P2 | 工作区已实现 | PostgreSQL 使用行锁，SQLite 在读取前获取写锁。合并审计 ID，保留网关归属和关闭原因。Ingress 双向超时，补充 guacd 前提。前端 nginx 模板去重，CI 检查渲染后的重复指令和括号配对。`test_gateway_ha_s2.py` 增加续约异常、跨副本重放、时钟偏移和保存回归 | 真实集群故障与图形目标 |
+| W5-05 D7=C | 工作区已实现 | `useConfirm` 分级，危险写入理由进入 `AuditService` 哈希链。账号凭据、状态、短期令牌开关、用户启停及管理员重置密码强制提供理由。`test_wave2b.py` 覆盖条件校验、资料编辑与验链。授权、角色变更与删除验链，日常调度取消理由框 | 外部 API 客户端升级 |
+| W5-09 S9/X7 | 工作区已实现 | `api/assets.py` 按授权、条件和排序在 SQL 中分页计数。`AssetSelect` 服务端搜索，区分加载和空结果，支持失败重试，分页底栏使用不透明背景。首页按 ID 回填并显示收藏总数。含移动端分页、520 资产和 20 收藏回归 | 生产规模的 PostgreSQL 并发及 P95 阈值验收 |
+| W5-11 S3/S5/S8 | 工作区已实现 | 统一 WS 限时首帧，邀请与观察票据分别原子单次消费。生产本地 KMS 强制独立主密钥，旧钥只读，SDK 调用移至线程池。含分享竞争、密钥兼容和超时测试 | 客户密钥轮换、云 KMS、真实目标联调 |
+| W5-16 F10 | 工作区已实现 | 登录页按输入、URL 和子域解析租户，口令、Passkey、SSO 选项与发起按租户隔离。SSO 回调清理保留租户参数。口令失败审计按用户名归属写入，未知用户归入 default，声明租户另记。SQLite 认证与审计、OIDC 模拟 IdP 与 Playwright 回归 | 客户域名与外部 IdP 回调 |
+
+本机 SQLite 内存库、ASGI 直连、单租户 1 万台 SSH 资产、单节点授权。每组预热 3 次后串行测 30 次，limit 50，offset 9950 时 P95 为 28.4 ms，按名称搜索命中 11 条时为 17.0 ms。仅作本次开发观测。
+
+本地回归记录（非 CI 结论）：SQLite 并发追加审计 ID 修复后连续 100 次完整保留。前端 Vitest 392 项、Chromium 86 项通过，预览端口 8417。后端覆盖率运行达到 81.23%，管理端分组达标。沙箱禁止本地端口绑定，122 项网络测试无法完成，完整门禁仍需在允许回环监听的环境复核。
 
 ## 4. 还没做的工作
 
@@ -413,11 +431,13 @@ Batch 2A 仍需在目标 Kubernetes、外部 Vault 与真实 S3 环境验证。O
 
 ## 5. 功能等价
 
+Wave 5 Batch 1 增加操作理由留存、资产服务端搜索、单次票据、KMS 护栏和登录租户选择。真实环境与性能目标仍需验证。
+
 0 个功能域等价，19 个部分实现，0 个未开始。
 
 Wave 4 Batch 2A 已用本机标准 OpenSSH 和 Keycloak 验证建连、终端录制与签名登录。真实 Kubernetes、外部 Vault、S3 及图形录像持久化仍待现场验收，相关功能域保持部分实现。
 
-Batch 2B 增加可独立扩容的控制面和网关。S2 使用本机 AsyncSSH PTY 回显服务。另在隔离容器内启动一个控制面、两个独立 Uvicorn 网关进程，使用测试身份和预置会话，经 HTTP 换票和 WebSocket 建连后对其中一个网关发出 SIGKILL。租约 TTL、实例 TTL 和宽限均设为 4 秒，扫描间隔 1 秒。两次演练分别在 4.64 秒、4.35 秒后确认孤儿会话关闭，各有一条回收事件且验链通过，另一条 PTY 持续可用。还验证了跨进程 4409 互斥、Redis Pub/Sub 观察和管理员终止 4410。时间仅适用于本次缩短参数的演练。真实集群仍待验证，会话域保持部分实现。
+Batch 2B 增加可独立扩容的控制面和网关。S2 使用本机 AsyncSSH PTY 回显服务。以下耗时来自一次性历史演练，仓库未附可复现脚本。本次未复跑。演练在隔离容器内启动一个控制面、两个独立 Uvicorn 网关进程，使用测试身份和预置会话，经 HTTP 换票和 WebSocket 建连后对其中一个网关发出 SIGKILL。租约 TTL、实例 TTL 和宽限均设为 4 秒，扫描间隔 1 秒。两次演练分别在 4.64 秒、4.35 秒后确认孤儿会话关闭，各有一条回收事件且验链通过，另一条 PTY 持续可用。还验证了跨进程 4409 互斥、Redis Pub/Sub 观察和管理员终止 4410。时间仅适用于本次缩短参数的演练。真实集群仍待验证，会话域保持部分实现。
 
 Wave 2B 在 Wave 2A 基础上增加浏览器命令通道、会话监控与回放、审批、合规报表和授权向导。原有命令级回放仍兼容，图形旁观与现场联调未完成，19 个功能域继续保持部分实现。
 

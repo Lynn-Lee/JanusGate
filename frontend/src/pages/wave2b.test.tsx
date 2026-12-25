@@ -48,6 +48,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (path.endsWith('/session-recordings/11'))
     return Response.json({ ...session, session_id: 'id1', started_at: session.created_at });
   if (path.endsWith('/11/cast')) return Response.json({}, { status: 404 });
+  if (path.endsWith('/shares/invite/join')) return Response.json({ join_id: 'join-1', session_id: 'id1', ws_ticket: 'once-only' });
   if (path.endsWith('/ws-ticket')) return Response.json({ ws_ticket: 'once' });
   if (path.endsWith('/online-sessions')) return Response.json({ items: [session], total: 1 });
   if (path.includes('/admin/sessions/'))
@@ -142,14 +143,23 @@ test('authorization failure is distinct from administrator termination', async (
   expect(screen.getByRole('status')).toHaveTextContent('Authorization expired or denied');
 });
 
-test('a refreshed observation can resume with a re-entered share token held only in memory', async () => {
+test('a refreshed observation needs a new invitation', async () => {
   open('/sessions/id1?space=workspace&joinId=join-1');
-  const token = await screen.findByLabelText('Share Token');
+  expect(await screen.findByText(/Ask the owner/)).toBeVisible();
+  expect(sockets).toHaveLength(0);
+});
+
+test('join exchanges the invitation for a distinct first-frame ticket', async () => {
+  open('/workspace/sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Join Shared Session' }));
+  fireEvent.change(await screen.findByPlaceholderText('Share ID'), { target: { value: 'invite' } });
+  const token = await screen.findByPlaceholderText('Share Token');
   expect(sockets).toHaveLength(0);
   fireEvent.change(token, { target: { value: 'temporary-share' } });
   fireEvent.click(screen.getByRole('button', { name: 'Join as Observer' }));
   await waitFor(() => expect(sockets).toHaveLength(1));
-  expect(sockets[0].url).toMatch(/\/joins\/join-1\/ws\?share_token=temporary-share$/);
+  expect(sockets[0].url).toMatch(/\/joins\/join-1\/ws$/);
+  expect(sends).toHaveBeenCalledWith(JSON.stringify({ type: 'auth', ticket: 'once-only' }));
   expect(location.href).not.toContain('temporary-share');
   expect(Array.from({ length: localStorage.length }, (_, i) => localStorage.getItem(localStorage.key(i)!)))
     .not.toContain('temporary-share');
@@ -160,7 +170,8 @@ test('restores the terminal without loading the shell, guards dangerous single-l
   const view = open('/connect/id1?protocol=rdp');
   expect(await screen.findByText('REC')).toBeVisible();
   expect(document.querySelector('.jg-shell')).toBeNull();
-  expect(sockets[0].url).toMatch(/\/sessions\/id1\/terminal\/ws\?ticket=once$/);
+  expect(sockets[0].url).toMatch(/\/sessions\/id1\/terminal\/ws$/);
+  expect(sends).toHaveBeenCalledWith(JSON.stringify({ type: 'auth', ticket: 'once' }));
   expect(location.href).not.toContain('once');
   expect(sends).toHaveBeenCalledWith(expect.stringContaining('"resize"'));
   const host = document.querySelector('.jg-terminal')!;

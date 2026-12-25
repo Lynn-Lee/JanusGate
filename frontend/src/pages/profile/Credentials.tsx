@@ -16,7 +16,7 @@ type Session = { sid: string; method: string; ip: string; issued_at: string; cur
 
 export function PersonalKeys({ passkeys = false }: { passkeys?: boolean }) {
   const { api, user } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const { t } = useI18n();
   const toast = useApiMessage();
   const path = base + (passkeys ? 'passkeys/' : 'apikeys');
@@ -54,10 +54,10 @@ export function PersonalKeys({ passkeys = false }: { passkeys?: boolean }) {
       toast.error(error instanceof WebAuthnCancelled ? t('auth.passkey.cancelled') : error);
     } finally { setBusy(false); }
   };
-  const revoke = (row: Key) => confirmLocal({
+  const revoke = (row: Key) => confirmAudited({
     severity: 'danger', title: t(passkeys ? 'common.actions.delete' : 'common.actions.revoke'), description: row.name,
-    onConfirm: async () => {
-      await api.delete(passkeys ? path + row.id : path + '/' + row.key_id);
+    onConfirm: async ({ reason }) => {
+      await api.delete(passkeys ? path + row.id : path + '/' + row.key_id, reason);
       keys.reload();
     }
   });
@@ -108,8 +108,8 @@ export function LoginSessions() {
         { title: t('common.table.startedAt'), dataIndex: 'issued_at', render: value => <TimeText value={value} /> },
         { title: t('common.table.action'), render: (_, row) => row.current
           ? <Tag>{t('workspace.profile.current')}</Tag>
-          : <ConfirmAction title={t('common.actions.revoke')} severity="danger" description={row.ip} onConfirm={async () => {
-            await api.post(base + 'sessions/' + encodeURIComponent(row.sid) + '/revoke', {});
+          : <ConfirmAction title={t('common.actions.revoke')} severity="danger" description={row.ip} reasonMode="required" onConfirm={async ({ reason }) => {
+            await api.post(base + 'sessions/' + encodeURIComponent(row.sid) + '/revoke', {}, reason);
             if (page > 1 && query.data?.items.length === 1) change(page - 1);
             else query.reload();
           }}>{trigger => <Button type="link" danger onClick={trigger}>{t('common.actions.revoke')}</Button>}</ConfirmAction> }

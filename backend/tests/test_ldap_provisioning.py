@@ -170,7 +170,7 @@ def client(
 
 
 def _login(client: TestClient, username: str, password: str) -> Any:
-    return client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    return client.post("/api/v1/auth/login", json={"tenant_id": TENANT, "username": username, "password": password})
 
 
 async def _users(factory: async_sessionmaker[AsyncSession]) -> list[User]:

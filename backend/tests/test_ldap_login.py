@@ -83,7 +83,7 @@ async def test_login_falls_back_to_ldap_and_binds_existing_tenant_user(
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/auth/login",
-            json={"username": "alice", "password": "ldap-password"},
+            json={"tenant_id": "tenant-a", "username": "alice", "password": "ldap-password"},
         )
 
     assert response.status_code == 200, response.text
@@ -108,7 +108,7 @@ async def test_ldap_login_does_not_auto_create_unknown_user(
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/auth/login",
-            json={"username": "new-user", "password": "ldap-password"},
+            json={"tenant_id": "tenant-a", "username": "new-user", "password": "ldap-password"},
         )
 
     assert response.status_code == 401

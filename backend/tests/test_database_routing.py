@@ -57,6 +57,7 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/accounts/{account_id}/rotations"),
     ("GET", "/accounts/{account_id}/backups"),
     ("GET", "/assets/"),
+    ("GET", "/assets/node-counts"),
     ("GET", "/assets/platforms"),
     ("GET", "/assets/{asset_id}/k8s/pods"),
     ("GET", "/assets/{asset_id}"),
@@ -267,6 +268,7 @@ def test_asset_read_routes_use_read_database_dependency() -> None:
     read_routes = [
         ("GET", "/assets/{asset_id}/connectable-accounts"),
         ("GET", "/assets/"),
+        ("GET", "/assets/node-counts"),
         ("GET", "/assets/platforms"),
         ("GET", "/assets/{asset_id}/k8s/pods"),
         ("GET", "/assets/{asset_id}"),

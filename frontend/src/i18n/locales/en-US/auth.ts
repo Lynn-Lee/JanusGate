@@ -6,6 +6,7 @@ export default {
   'auth.brand.audit': "Tamper-Evident Audit & Session Replay",
   'auth.login.title': "Sign in to JanusGate",
   'auth.login.subtitle': "Sign in with your organization account to access managed resources.",
+  'auth.login.tenant': 'Tenant ID (optional)',
   'auth.login.username': "Username or email",
   'auth.login.password': "Password",
   'auth.login.enterUsername': "Enter your username or email",

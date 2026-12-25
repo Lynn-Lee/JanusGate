@@ -1,3 +1,4 @@
+import { confirmAudit } from '../../test/confirmAudit';
 import { App as AntApp } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -51,6 +52,11 @@ function installFetch() {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
+    if (['POST', 'PATCH', 'DELETE'].includes(method)) {
+      const header = new Headers(init?.headers).get('reason');
+      expect(header).toBeTruthy();
+      if (method !== 'DELETE') expect(decodeURIComponent(header!)).toBe('权限复核');
+    }
     calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
     if (url.endsWith('/api/v1/auth/token/refresh')) {
       return Response.json({ access_token: 'token-1', refresh_token: 'refresh-1' });
@@ -63,7 +69,7 @@ function installFetch() {
     if (url.includes('/api/v1/connect-method-acls/') && method === 'GET') return Response.json({ items: connectMethodAcls, total: 1 });
     if (url.includes('/api/v1/users/')) return Response.json(directory);
     if (url.includes('/api/v1/asset-nodes/')) return Response.json(nodes);
-    if (url.endsWith('/api/v1/assets/')) return Response.json(assets);
+    if (url.startsWith('/api/v1/assets/?')) return Response.json(assets);
     if (method === 'GET') return Response.json({ items: [], total: 0 });
     return Response.json({});
   });
@@ -143,6 +149,7 @@ describe('OverlayAclPanels', () => {
     const combos = within(dialog).getAllByRole('combobox');
     await selectOption(combos[combos.length - 1], 'bob');
     await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await confirmAudit();
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/login-acls/') && call.method === 'POST');
       expect(post).toBeTruthy();
@@ -167,6 +174,7 @@ describe('OverlayAclPanels', () => {
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, '改名拒绝');
     await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await confirmAudit();
     await waitFor(() => {
       const patch = calls.find((call) => call.url.endsWith('/api/v1/login-acls/la-1') && call.method === 'PATCH');
       expect(patch).toBeTruthy();
@@ -193,6 +201,7 @@ describe('OverlayAclPanels', () => {
     await selectOption(within(dialog).getByRole('combobox', { name: '作用对象类型' }), '节点');
     await selectOption(within(dialog).getByRole('combobox', { name: '作用对象' }), '生产节点');
     await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await confirmAudit();
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/login-asset-acls/') && call.method === 'POST');
       expect(post).toBeTruthy();
@@ -257,6 +266,7 @@ describe('OverlayAclPanels', () => {
     expect(within(dialog).getByText('新增连接方式 ACL')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('名称'), '全局禁 SFTP');
     await userEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    await confirmAudit();
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/connect-method-acls/') && call.method === 'POST');
       expect(post).toBeTruthy();
@@ -273,8 +283,9 @@ describe('OverlayAclPanels', () => {
     const editDialog = await screen.findByRole('dialog');
     expect(within(editDialog).getByText('编辑连接方式 ACL')).toBeInTheDocument();
     await selectOption(within(editDialog).getByRole('combobox', { name: '作用对象' }), '资产');
-    await selectOption(within(editDialog).getByRole('combobox', { name: '节点或资产' }), '核心主机');
+    await selectOption(within(editDialog).getByRole('combobox', { name: '节点或资产' }), '核心主机 · 10.0.0.5:22');
     await userEvent.click(within(editDialog).getByRole('button', { name: 'OK' }));
+    await confirmAudit();
     await waitFor(() => {
       const patch = calls.find((call) => call.url.endsWith('/api/v1/connect-method-acls/ma-1') && call.method === 'PATCH');
       expect(patch).toBeTruthy();

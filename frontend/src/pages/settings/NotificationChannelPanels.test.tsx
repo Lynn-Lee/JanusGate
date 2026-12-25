@@ -255,7 +255,8 @@ it('confirms subscription disable and deletion', async () => {
   for (const [name, method] of [[/停\s*用/, 'PATCH'], [/删\s*除/, 'DELETE']] as const) {
     await userEvent.click(await screen.findByRole('button', { name }));
     const modal = within(await screen.findByRole('dialog'));
-    await userEvent.type(modal.getByLabelText('操作理由'), 'review');
+    if (method === 'DELETE') await userEvent.type(modal.getByLabelText('操作理由'), 'review');
+    else expect(modal.queryByLabelText('操作理由')).toBeNull();
     await userEvent.click(modal.getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => expect(calls.some(c => c.method === method && c.url.endsWith('/notification-subscriptions/5'))).toBe(true));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

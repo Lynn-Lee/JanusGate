@@ -301,7 +301,7 @@ async def test_channel_and_subscription_changes(session_factory):
     install_db(session_factory)
     permissions = ["webhooks:write", "notifications:write", "notifications:read"]
     install_user(tenant_id="a", permissions=permissions)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         base = "/api/v1/webhook-endpoints/"
         channel = client.post(base, json={"name": "in", "channel_type": "inbox", "event_types": ["login"]}).json()
         url = base + str(channel["id"])
@@ -430,7 +430,7 @@ async def test_disabled_channel_cancels_stale_deliveries(session_factory, legacy
     install_db(session_factory)
     install_user(tenant_id="a", permissions=["webhooks:write"])
     base = "/api/v1/webhook-endpoints/"
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         channel = client.post(base, json={
             "name": "out", "url": "https://old.test/", "event_types": ["login"],
             "status": "disabled" if legacy_disabled else "active",

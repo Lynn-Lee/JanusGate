@@ -58,7 +58,7 @@ def use_memory_redis(monkeypatch: pytest.MonkeyPatch, redis: MemoryRedis) -> Non
 
 
 def _accept(account: object):
-    async def authenticate(_db: object, _username: str, _password: str) -> object:
+    async def authenticate(_db: object, _username: str, _password: str, tenant_id: str = "default") -> object:
         return account
 
     return authenticate
@@ -78,7 +78,7 @@ async def test_sms_mfa_login_hides_code_and_prefers_sms_over_email(
     monkeypatch.setattr(auth_api.AuthService, "authenticate", _accept(account))
 
     with TestClient(app) as client:
-        login = client.post("/api/v1/auth/login", json={"username": "alice", "password": "pw"})
+        login = client.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": "pw"})
         body = login.json()
         assert redis.values["mfa:sms:1"] == hash_sms_code(user_id=1, code=sender.codes[0])
         ok = client.post(
@@ -105,7 +105,7 @@ async def test_sms_delivery_failure_drops_code(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(auth_api.AuthService, "authenticate", _accept(account))
 
     with TestClient(app) as client:
-        response = client.post("/api/v1/auth/login", json={"username": "alice", "password": "pw"})
+        response = client.post("/api/v1/auth/login", json={"tenant_id": "tenant-a", "username": "alice", "password": "pw"})
 
     assert response.status_code == 503
     assert response.json()["detail"] == "暂时无法发送验证码"

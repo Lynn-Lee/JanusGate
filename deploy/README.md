@@ -194,6 +194,8 @@ curl -fsS http://localhost:8000/health
 
 ## 4. 多副本连接网关与票据
 
+HA 配置默认关闭图形网关。RDP/VNC 需要所有连接网关都能访问内部 guacd。Helm 叠加 `values-ha.yaml` 时同时设置 `graphicalGateway.enabled=true`。Compose 在 `.env` 设置 `GRAPHICAL_GATEWAY_ENABLED=true`，启动时增加 `--profile graphical`。确认网络策略允许网关访问 guacd 的 4822 端口，并按下文配置共享录像存储。
+
 使用 `docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d --build` 运行同机双控制面、双网关示例。Nginx 将终端、观察和图形 WebSocket 转给 connection-gateway，REST 转给 backend。共享命名卷用于同机回放。Helm 多节点部署需 RWX 存储或 S3，升级与验证见[安装手册](../docs/site/install.md)。
 
 默认 session connection token store 仍为后端进程内短期存储，适合本地开发和单副本部署。为避免 token 签发和消费落到不同 Pod，默认 Helm `replicaCount` 保持为 `1`。

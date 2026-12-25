@@ -84,7 +84,7 @@ async def test_command_filter_acl_crud_is_tenant_isolated(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
         created = client.post("/api/v1/command-filter-acls/", json=_acl_payload())
         listed_a = client.get("/api/v1/command-filter-acls/")
@@ -140,7 +140,7 @@ async def test_data_masking_rule_crud_is_tenant_isolated(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=["admin"])
         created = client.post("/api/v1/data-masking-rules/", json=_mask_payload())
         listed_a = client.get("/api/v1/data-masking-rules/")
@@ -185,7 +185,7 @@ async def test_acl_crud_requires_permission(
 ) -> None:
     install_db(session_factory)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"reason": "approved maintenance"}) as client:
         install_user(tenant_id="tenant-a", permissions=[])
         create_acl = client.post("/api/v1/command-filter-acls/", json=_acl_payload())
         list_acl = client.get("/api/v1/command-filter-acls/")

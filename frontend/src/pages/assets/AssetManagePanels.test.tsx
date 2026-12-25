@@ -1,3 +1,4 @@
+import { confirmAudit } from '../../test/confirmAudit';
 import { MemoryRouter } from 'react-router-dom';
 import { App as AntApp } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -262,10 +263,12 @@ describe('DirectAssetsTab', () => {
     await selectNode('生产节点');
     await userEvent.click(await screen.findByRole('button', { name: '挂已有资产' }));
     const picker = await confirmDialog('挂已有资产');
-    expect(within(picker).getByText('待挂资产（机房D）')).toBeInTheDocument();
+    fireEvent.mouseDown(within(picker).getByRole('combobox'));
+    fireEvent.click(await screen.findByText('待挂资产 · 10.0.0.9', { selector: '.ant-select-item-option-content' }));
     await userEvent.click(within(picker).getByRole('button', { name: /确\s*认/ }));
     const confirm = await confirmDialog('确认挂载');
     expect(within(confirm).getByText('没有人会因此失去连接。')).toBeInTheDocument();
+    await userEvent.type(within(confirm).getByLabelText('操作理由'), '调整归属');
     await userEvent.click(within(confirm).getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       const post = calls.find((call) => call.url.endsWith('/api/v1/asset-nodes/n-1/assets') && call.method === 'POST');
@@ -393,6 +396,7 @@ describe('WhoCanConnectTab / AddGrantModal', () => {
     for (let i=0;i<3;i++) fireEvent.click(within(panel).getByRole('button',{name:'下一步'}));
     expect(within(panel).getByText(/预计创建 1 条/)).toBeVisible();
     fireEvent.click(within(panel).getByRole('button',{name:'确认授予权限'}));
+    await confirmAudit();
   }
 
   it('adds a user grant to the node and a group grant to a focused asset', async () => {

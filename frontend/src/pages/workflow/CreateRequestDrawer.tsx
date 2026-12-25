@@ -1,3 +1,5 @@
+import { AssetSelect } from '../assets/AssetSelect';
+import { useAssetsById } from '../assets/assetQueries';
 import { DetailDrawer } from '../../ui/Overlay';
 import { useState } from 'react';
 import { Button, Form, Input, InputNumber, Radio, Select } from 'antd';
@@ -6,7 +8,6 @@ import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
 import { DataState } from '../../ui';
 import { useResource } from '../queries';
-import type { Asset } from '../types';
 import type { ApiError } from '../../api/client';
 import { errorText } from '../../i18n/errors';
 import { isWiredConnectProtocol } from '../assets/connectProtocols';
@@ -20,12 +21,10 @@ type Seed = {
   k8sStreamMode?: string;
 };
 export function CreateRequestDrawer({
-  assets,
   seed,
   close,
   done
 }: {
-  assets: Asset[];
   seed?: Seed;
   close: () => void;
   done: () => void;
@@ -42,7 +41,7 @@ export function CreateRequestDrawer({
   const [draft, setDraft] = useState(''),
     [busy, setBusy] = useState(false),
     [failure, setFailure] = useState<ApiError>();
-  const target = assets.find((a) => String(a.id) === assetId);
+  const target = useAssetsById(assetId ? [assetId] : []).data?.find((a) => String(a.id) === assetId);
   const candidates = useResource<{
     items: { username: string; account_id: string; protocol: string; verify_status: string }[];
   }>(!!assetId && '/api/v1/assets/' + assetId + '/connectable-accounts');
@@ -114,17 +113,14 @@ export function CreateRequestDrawer({
       {failure && <DataState variant="error" message={errorText(failure, locale)} requestId={failure.requestId} />}
       <Form layout="vertical" disabled={busy || !!draft}>
         <Form.Item required label={t('common.table.asset')}>
-          <Select
+          <AssetSelect<string> stringIds
             aria-label={t('common.table.asset')}
-            showSearch
-            optionFilterProp="label"
             value={assetId}
             onChange={(id) => {
               pick(id);
               setProto(undefined);
               setAccount(undefined);
             }}
-            options={assets.map((a) => ({ label: a.name + ' · ' + a.address + ':' + a.port, value: String(a.id) }))}
           />
         </Form.Item>
         <Form.Item label={t('common.table.protocol')} required>

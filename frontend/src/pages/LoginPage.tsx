@@ -53,6 +53,15 @@ function LoginBrand() {
   );
 }
 
+function initialTenant(params: URLSearchParams) {
+  const explicit = params.get('tenant_id') ?? params.get('tenant');
+  if (explicit !== null) return explicit.trim();
+  const host = window.location.hostname;
+  const [first, ...rest] = host.split('.');
+  if (!first || /^\d+$/.test(first) || ['www', 'login', 'console', 'app', 'janusgate'].includes(first)) return '';
+  return rest.length >= 2 || rest[0] === 'localhost' ? first : '';
+}
+
 export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { passkeyEnabled?: boolean } }) {
   const { t, locale } = useI18n();
   const {
@@ -62,6 +71,9 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
   } = useAuth();
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
+  const [tenantInput, setTenant] = useState(() => initialTenant(params));
+  const tenant = tenantInput.trim();
+  const tenantParam = tenant ? 'tenant_id=' + encodeURIComponent(tenant) : '';
   const [options, setOptions] = useState<LoginOption[]>([]);
   const [error, setError] = useState<Failure>();
   const [review, setReview] = useState<Review>();
@@ -87,24 +99,33 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all(providers.map(async provider => {
+    setOptions([]);
+    const timer = setTimeout(() => void Promise.all(providers.map(async provider => {
       try {
-        const data = await api.get<Omit<LoginOption, 'provider'>>(`/api/v1/auth/${provider}/login-options`);
+        const data = await api.get<Omit<LoginOption, 'provider'>>(`/api/v1/auth/${provider}/login-options` + (tenantParam ? "?" + tenantParam : ""));
         return { ...data, provider };
       } catch {
         return { enabled: false, display_name: '', provider };
       }
     })).then(items => {
       if (!cancelled) setOptions(items.filter(item => item.enabled && item.display_name));
-    });
-    return () => { cancelled = true; };
-  }, [api]);
+    }), tenantParam ? 250 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [api, tenantParam]);
 
   useEffect(() => {
     const code = params.get('error');
     const ticket = params.get('ticket');
     if (code === null && !ticket) return;
-    const clean = () => setParams(destination === '/' ? {} : { next: destination }, { replace: true, state });
+    const clean = () => {
+      const keep = new URLSearchParams();
+      if (destination !== '/') keep.set('next', destination);
+      for (const key of ['tenant_id', 'tenant']) {
+        const value = params.get(key);
+        if (value !== null) keep.set(key, value);
+      }
+      setParams(keep, { replace: true, state });
+    };
     if (code !== null) {
       setError({ key: AUTH_ERROR_CODE_MAP.get(code) ?? 'errors.auth.failed' });
       clean();
@@ -138,7 +159,7 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
 
   const signIn = (values: { username: string; password: string }) => run(async () => {
     try {
-      await login(values.username, values.password);
+      await login(values.username, values.password, tenant || undefined);
     } catch (err) {
       const apiError = err as ApiError;
       const detail = apiError.detail as { code?: string; can_apply?: boolean; review_token?: string; reused?: boolean } | undefined;
@@ -159,7 +180,7 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
     if (isPasskey) setPasskey('challenging');
     try {
       const options = isPasskey
-        ? await api.post<SecurityKeyLoginOptions>('/api/v1/auth/passkeys/login/options', { username })
+        ? await api.post<SecurityKeyLoginOptions>('/api/v1/auth/passkeys/login/options', { username, tenant_id: tenant || undefined })
         : await prepareSecurityKeyLogin();
       const assertion = await requestSecurityKeyAssertion({
         challenge: options.challenge, rpId: options.rp_id, allowCredentials: options.allow_credentials ?? [],
@@ -209,7 +230,7 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
                 <Form layout="vertical" size="large" disabled={busy} clearOnDestroy
                   onFinish={({ password }) => run(async () => {
                     await api.post('/api/v1/auth/login-requests', review.token
-                      ? { review_token: review.token } : { username: review.username, password });
+                      ? { review_token: review.token } : { username: review.username, password, tenant_id: tenant || undefined });
                     setReview({ ...review, token: undefined, submitted: true });
                   })}>
                   {!review.token && <Form.Item name="password" label={t('auth.review.password')}
@@ -242,6 +263,10 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
           ) : (
             <>
               <Form key="login" form={form} clearOnDestroy layout="vertical" size="large" disabled={busy} onFinish={signIn}>
+                <Form.Item label={t('auth.login.tenant')} htmlFor="tenant">
+                  <Input id="tenant" autoComplete="off" maxLength={64} value={tenantInput} disabled={busy}
+                    onChange={event => setTenant(event.target.value)} />
+                </Form.Item>
                 <Form.Item label={t('auth.login.username')} name="username" rules={[{ required: true, message: t('auth.login.enterUsername') }]}>
                   <Input prefix={<UserOutlined aria-hidden />} autoComplete="username" />
                 </Form.Item>
@@ -259,7 +284,7 @@ export function LoginPage({ authCapabilities = {} }: { authCapabilities?: { pass
                 {passkey === 'cancelled' && <small>{t('auth.passkey.cancelled')}</small>}
                 {options.map(({ provider, display_name }) => (
                   <Button size="large" block key={provider} icon={<SafetyOutlined aria-hidden />} disabled={busy}
-                    onClick={() => window.location.assign(`/api/v1/auth/${provider}/start?next=${encodeURIComponent(destination)}`)}>
+                    onClick={() => window.location.assign(`/api/v1/auth/${provider}/start?next=${encodeURIComponent(destination)}` + (tenantParam ? "&" + tenantParam : ""))}>
                     {t('auth.login.provider', { name: display_name })}
                   </Button>
                 ))}

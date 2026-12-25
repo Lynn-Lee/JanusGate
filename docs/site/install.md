@@ -476,7 +476,19 @@ Helm：密钥材料只进 Secret（`secret.fieldEncryptionKeys` / `secret.fieldE
 
 迁移 `w4c1a2b3c4d5` 为审批策略和会话新增终端模式，为现有录像表增加格式与命令摘要。升级前关闭在途会话，确认 `GRAPHICAL_RECORDING_ROOT` 和对象存储可写且有足够容量。若高危资产需要逐行拦截，请在恢复访问前将对应审批策略设为 `line_buffered` 并重新签发授权。存量策略默认使用原始 PTY。回退至 Batch 1 前导出新录像和策略并备份数据库，执行 `alembic downgrade w4b1a2b3c4d5` 将删除新增字段，旧版不能校验或播放新格式。
 
+## Wave 5 Batch 1 升级
+
+升级前排空连接，备份数据库和现有密钥，并更新 API 客户端。控制面、网关、worker 与前端应在同一维护窗口升级。原 URL 票据方式已移除，未兑换的旧分享也应重新签发。高危变更新增必填理由，详见[接口文档](api.md)。回退时整组回退，保留新旧密钥和对应备份。旧版本无法读取仅由新主密钥保护的记录。
+
+生产环境必须配置外部 KMS（`KMS_PROVIDER=aws-kms` 或 `external-http`）或显式本地主密钥。使用本地 KMS 时把独立生成的 32 字节随机密钥按 Base64 编码，作为 `VAULT_LOCAL_KMS_MASTER_KEY` 注入所有实例。Helm 建议通过 `secret.existingSecret` 提供同名键。生产拒绝空主密钥及由登录密钥派生的默认主密钥。开发环境仍兼容原回退行为。
+
+在隔离的密钥管理环境中，把旧本地主密钥按 Base64 编码后加入 `VAULT_LOCAL_KMS_PREVIOUS_KEYS`，多把以逗号分隔。原先未配置本地主密钥的部署，旧值为当时 `SECRET_KEY` 的 UTF-8 字节的 SHA-256 摘要，需编码摘要的原始 32 字节。不要输出密钥到日志或在命令行传递密钥。先验证存量解密，再逐项轮换凭据。新写入只使用当前主密钥，确认全部旧记录和备份已妥善迁移后才能移除旧钥。这个密钥环只适用于本地信封加密，切换外部提供方前另行迁移。
+
+`KMS_HTTP_TIMEOUT_SECONDS` 默认 5 秒，范围为大于 0 且不超过 120 秒。外部 KMS 调用在线程池执行，等待超时返回失败。已开始的线程可能继续运行至 SDK 网络超时。
+
 ## 独立连接网关与图形录像
+
+HA 配置默认关闭图形网关。RDP/VNC 需要所有连接网关都能访问内部 guacd。Helm 叠加 `values-ha.yaml` 时同时设置 `graphicalGateway.enabled=true`。Compose 在 `.env` 设置 `GRAPHICAL_GATEWAY_ENABLED=true`，启动时增加 `--profile graphical`。确认网络策略允许网关访问 guacd 的 4822 端口，并按下文配置共享录像存储。
 
 [ADR 15](../architecture/15-standalone-connection-gateway-ha-adr.md) 采用 D3=C。迁移 `w4d1a2b3c4d5` 在 sessions 增加实例归属、租约代次、心跳、关闭原因和建连参数。先备份主库和录像，排空旧会话并停止签发，再升级数据库和两个角色。回退前关闭新会话、停止新进程，恢复旧版并执行 `alembic downgrade w4c1a2b3c4d5`，该操作会丢弃新增字段。
 

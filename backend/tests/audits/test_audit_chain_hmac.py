@@ -144,6 +144,7 @@ def test_empty_secret_raises_not_silent_sha256_fallback() -> None:
 def _settings(**overrides: Any) -> Settings:
     base: dict[str, Any] = {
         "SECRET_KEY": "s" * 48,
+        "VAULT_LOCAL_KMS_MASTER_KEY": "a" * 43 + "=",
         "AUDIT_CHAIN_HMAC_SECRET": "a" * 48,
         # C-4 起生产还要求独立字段加密密钥环；这里给合法值，隔离审计链密钥断言。
         "FIELD_ENCRYPTION_KEYS": "alpha=" + "0123456789abcdef" * 4,

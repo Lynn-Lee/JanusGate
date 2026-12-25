@@ -234,3 +234,39 @@ def test_local_kms_provider_can_load_base64_master_key():
     kms = LocalKmsEnvelopeKeyProvider.from_base64_master_key(encoded_key)
 
     assert kms.unwrap_key(kms.wrap_key(b"d" * 32)) == b"d" * 32
+
+
+async def test_async_kms_off_loop_and_bounded():
+    import asyncio
+    import threading
+    import time
+    from unittest.mock import AsyncMock
+
+    from app.vault.provider import AsyncEnvelopeEncryptedSecretProvider
+
+    loop_thread = threading.get_ident()
+
+    class SlowKms(LocalKmsEnvelopeKeyProvider):
+        timeout_seconds = 1.0
+
+        def wrap_key(self, plaintext_key):
+            assert threading.get_ident() != loop_thread
+            time.sleep(0.05)
+            return super().wrap_key(plaintext_key)
+
+        def unwrap_key(self, wrapped_key):
+            assert threading.get_ident() != loop_thread
+            time.sleep(0.05)
+            return super().unwrap_key(wrapped_key)
+
+    store = AsyncMock()
+    kms = SlowKms(b"k" * 32)
+    vault = AsyncEnvelopeEncryptedSecretProvider(kms, store)
+    tasks = [asyncio.create_task(vault.create_secret("n", "value", tenant_id="t")) for _ in range(3)]
+    await asyncio.sleep(0.005)
+    assert all(not task.done() for task in tasks)
+    store.get.return_value = (await asyncio.gather(*tasks))[0]
+    assert await vault.unwrap("id", tenant_id="t") == "value"
+    kms.timeout_seconds = 0.005
+    with pytest.raises(ValueError, match="KMS_TIMEOUT"):
+        await vault.unwrap("id", tenant_id="t")

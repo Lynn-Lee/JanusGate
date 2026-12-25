@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_body_reason, audit_reason
 from app.api.audits.service import audit_service
 from app.api.sessions.routes import get_session_revoker
 from app.api.workflows.schemas import (
@@ -93,6 +94,7 @@ async def list_ticket_flows(
     "/ticket-flows",
     response_model=TicketFlowResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_ticket_flow(
     data: TicketFlowCreate,
@@ -115,7 +117,7 @@ async def create_ticket_flow(
     return TicketFlowResponse.from_snapshot(flow)
 
 
-@router.patch("/ticket-flows/{flow_id}", response_model=TicketFlowResponse)
+@router.patch("/ticket-flows/{flow_id}", response_model=TicketFlowResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def update_ticket_flow(
     flow_id: str,
     data: TicketFlowUpdate,
@@ -138,7 +140,7 @@ async def update_ticket_flow(
     return TicketFlowResponse.from_snapshot(flow)
 
 
-@router.delete("/ticket-flows/{flow_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/ticket-flows/{flow_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(audit_reason, scope="function")])
 async def delete_ticket_flow(
     flow_id: str,
     db: AsyncSession = Depends(get_db),
@@ -180,6 +182,7 @@ async def list_approval_policies(
     "/approval-policies",
     response_model=ApprovalPolicyResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_approval_policy(
     data: ApprovalPolicyCreate,
@@ -213,6 +216,7 @@ async def create_approval_policy(
     "/approval-policies/{policy_id}/versions",
     response_model=ApprovalPolicyResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def create_approval_policy_version(
     policy_id: str,
@@ -252,6 +256,7 @@ async def create_approval_policy_version(
 @router.post(
     "/approval-policies/{policy_id}/rollback",
     response_model=ApprovalPolicyResponse,
+    dependencies=[Depends(audit_reason, scope="function")],
 )
 async def rollback_approval_policy(
     policy_id: str,
@@ -374,7 +379,7 @@ async def submit_workflow_request(
     return WorkflowRequestResponse.from_record(record)
 
 
-@router.post("/requests/{request_id}/approve", response_model=WorkflowRequestResponse)
+@router.post("/requests/{request_id}/approve", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
 async def approve_workflow_request(
     request_id: str,
     data: WorkflowDecisionRequest,
@@ -408,7 +413,7 @@ async def approve_workflow_request(
     return WorkflowRequestResponse.from_record(record)
 
 
-@router.post("/requests/{request_id}/reject", response_model=WorkflowRequestResponse)
+@router.post("/requests/{request_id}/reject", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
 async def reject_workflow_request(
     request_id: str,
     data: WorkflowRejectRequest,
@@ -440,7 +445,7 @@ async def reject_workflow_request(
     return WorkflowRequestResponse.from_record(record)
 
 
-@router.post("/requests/{request_id}/revoke", response_model=WorkflowRequestResponse)
+@router.post("/requests/{request_id}/revoke", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
 async def revoke_workflow_request(
     request_id: str,
     data: WorkflowRevokeRequest,

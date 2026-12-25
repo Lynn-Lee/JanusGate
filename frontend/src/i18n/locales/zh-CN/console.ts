@@ -145,6 +145,8 @@ export default {
   'console.overview.recentAlerts': "最新高危审计告警",
   'console.overview.partialError': "部分统计数据加载失败",
   'console.assets.create': "新建资产",
+  'console.assets.loading': "加载中…",
+  'console.assets.loadFailed': "资产加载失败",
   'console.assets.detail': "资产详情",
   'console.assets.testConnection': "连通性测试",
   'console.assets.deleteTitle': "删除资产",

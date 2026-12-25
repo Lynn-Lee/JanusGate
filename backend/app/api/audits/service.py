@@ -15,8 +15,11 @@ E-4a 结构拆分：本文件保持既有导入路径与公开导出契约（re-
 
 import asyncio
 import logging
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy import event as sql_event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
@@ -172,6 +175,18 @@ class SiemDeliveryClient:
         """内置桩不做任何外呼；未配置时不会被调用。真实实现必须覆写本方法。"""
 
 
+@dataclass
+class Mutation:
+    reason: str
+    recorded: bool = False
+
+    def committed(self, _session: object) -> None:
+        self.recorded = True
+
+
+current_mutation: ContextVar[Mutation | None] = ContextVar("current_mutation", default=None)
+
+
 class AuditService:
     def __init__(
         self,
@@ -227,6 +242,9 @@ class AuditService:
         last = await self._repository.latest_for_update(db, tenant_id=tenant_id)
         sequence_number = last.sequence_number + 1 if last is not None else 1
         previous_hash = last.event_hash if last is not None else None
+        metadata = redact_metadata(payload.metadata)
+        if mutation := current_mutation.get():
+            metadata = {**metadata, "reason": mutation.reason}
         event = AuditEvent(
             tenant_id=tenant_id,
             actor_id=str(actor["id"]),
@@ -239,7 +257,7 @@ class AuditService:
             session_id=payload.session_id,
             severity=payload.severity,
             message=payload.message,
-            metadata=redact_metadata(payload.metadata),
+            metadata=metadata,
             sequence_number=sequence_number,
             previous_event_hash=previous_hash,
             event_hash="",
@@ -271,6 +289,8 @@ class AuditService:
                     previous_anchor.anchor_hash if previous_anchor is not None else None
                 ),
             )
+        if mutation:
+            sql_event.listen(db.sync_session, "after_commit", mutation.committed, once=True)
         return model
 
     async def list_events(

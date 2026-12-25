@@ -19,18 +19,19 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
-    Query,
     Request,
     WebSocket,
     WebSocketDisconnect,
     status,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_reason
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
 from app.api.session_sharing_schemas import (
+    SessionJoinIssued,
     SessionJoinListResponse,
     SessionJoinResponse,
     SessionShareCreate,
@@ -40,7 +41,7 @@ from app.api.session_sharing_schemas import (
 )
 from app.api.sessions.access import visible
 from app.core.database import get_db, get_read_db
-from app.core.deps import current_login_user, current_user, require_ws_origin
+from app.core.deps import current_login_user, current_user, require_ws_origin, websocket_ticket
 from app.models.session import SessionModel
 from app.models.session_sharing import SessionJoinRecord, SessionShare
 from app.models.user import User
@@ -209,7 +210,7 @@ async def list_session_shares(
     return SessionShareListResponse(items=items, total=len(items))
 
 
-@router.post("/shares/{share_id}/revoke", response_model=SessionShareResponse)
+@router.post("/shares/{share_id}/revoke", response_model=SessionShareResponse, dependencies=[Depends(audit_reason, scope="function")])
 async def revoke_session_share(
     share_id: str,
     db: AsyncSession = Depends(get_db),
@@ -246,7 +247,7 @@ async def revoke_session_share(
 
 @router.post(
     "/shares/{share_id}/join",
-    response_model=SessionJoinResponse,
+    response_model=SessionJoinIssued,
     status_code=status.HTTP_201_CREATED,
 )
 async def join_shared_session(
@@ -255,17 +256,12 @@ async def join_shared_session(
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(current_login_user),
-) -> SessionJoinResponse:
-    """验证一次分享 token 并建立不携带连接材料的观察 join 记录。"""
+) -> SessionJoinIssued:
+    """一次性兑换分享邀请，返回独立的单次观察票据。"""
 
     share = await _load_share(db, share_id=share_id, tenant_id=_tenant_id(user))
     if share.participant_subject_id != _actor_id(user):
         raise HTTPException(status_code=403, detail="SESSION_SHARE_PARTICIPANT_MISMATCH")
-    if not hmac.compare_digest(
-        share.token_digest,
-        hashlib.sha256(data.share_token.encode("utf-8")).hexdigest(),
-    ):
-        raise HTTPException(status_code=403, detail="SESSION_SHARE_TOKEN_INVALID")
     now = datetime.now(UTC)
     if _utc(share.expires_at) <= now:
         share.status = "expired"
@@ -275,13 +271,13 @@ async def join_shared_session(
         raise HTTPException(status_code=409, detail="SESSION_SHARE_NOT_ACTIVE")
 
     session = await _load_session(db, session_id=share.session_id, tenant_id=share.tenant_id,user=user)
-    if session.status != "active":
+    if session.status != "active" or session.closed_at:
         raise HTTPException(status_code=410, detail="SESSION_NOT_ACTIVE")
     existing_result = await db.execute(
         select(SessionJoinRecord)
         .where(SessionJoinRecord.share_id == share.id)
         .where(SessionJoinRecord.participant_subject_id == _actor_id(user))
-        .where(SessionJoinRecord.status == "active")
+        .limit(1)
     )
     if existing_result.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="SESSION_SHARE_ALREADY_JOINED")
@@ -296,6 +292,12 @@ async def join_shared_session(
         client_ip=request.client.host if request.client else "",
         joined_at=now,
     )
+    digest = hashlib.sha256(data.share_token.encode()).hexdigest()
+    if not hmac.compare_digest(share.token_digest, digest):
+        raise HTTPException(status_code=403, detail="SESSION_SHARE_TOKEN_INVALID")
+    ticket = secrets.token_urlsafe(32)
+    if not await _rotate_digest(db, share.id, digest, _observation_digest(join.id, ticket)):
+        raise HTTPException(status_code=409, detail="SESSION_SHARE_ALREADY_JOINED")
     db.add(join)
     await db.commit()
     await db.refresh(join)
@@ -307,7 +309,23 @@ async def join_shared_session(
         session_id=join.session_id,
         metadata={"share_id": join.share_id},
     )
-    return _join_response(join)
+    return SessionJoinIssued(**_join_response(join).model_dump(), ws_ticket=ticket)
+
+
+def _observation_digest(join_id: str, ticket: str) -> str:
+    return hashlib.sha256(f"observe:{join_id}:{ticket}".encode()).hexdigest()
+
+
+async def _rotate_digest(db: AsyncSession, share_id: str, old: str, new: str) -> bool:
+    # Both exchanges use the same row as the atomic single-use boundary.
+    return bool(await db.scalar(
+        update(SessionShare)
+        .where(SessionShare.id == share_id, SessionShare.token_digest == old,
+               SessionShare.status == "active", SessionShare.expires_at > datetime.now(UTC))
+        .values(token_digest=new)
+        .execution_options(synchronize_session=False)
+        .returning(SessionShare.id)
+    ))
 
 
 @router.get(
@@ -376,10 +394,10 @@ ws_router = APIRouter(prefix="/session-sharing")
 async def observe_shared_session(
     websocket: WebSocket,
     join_id: str,
-    share_token: str = Query(min_length=1, max_length=512),
+    ticket: str = Depends(websocket_ticket),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """通过短期分享 token 订阅已授权 join 的脱敏命令事件。"""
+    """通过单次观察票据 订阅已授权 join 的脱敏命令事件。"""
 
     result = await db.execute(
         select(SessionJoinRecord)
@@ -394,17 +412,17 @@ async def observe_shared_session(
     if share.status != "active" or _utc(share.expires_at) <= datetime.now(UTC):
         await websocket.close(code=4409)
         return
-    if not hmac.compare_digest(
-        share.token_digest,
-        hashlib.sha256(share_token.encode("utf-8")).hexdigest(),
-    ):
-        await websocket.close(code=4403)
-        return
     session = await _load_session(db, session_id=join.session_id, tenant_id=join.tenant_id)
     if session.status != "active" or session.closed_at:
         await websocket.close(code=4409)
         return
 
+    if not await _rotate_digest(
+        db, share.id, _observation_digest(join.id, ticket), secrets.token_hex(32)
+    ):
+        await websocket.close(code=4401)
+        return
+    await db.commit()
     # Release the handshake transaction. Read the primary to avoid replica lag on revocation.
     check = (
         select(
@@ -428,7 +446,6 @@ async def observe_shared_session(
         )
     )
     await db.close()
-    await websocket.accept()
     broker = getattr(websocket.app.state, "observation_broker", session_observation_broker)
     subscription = await broker.subscribe(join.session_id)
     try:

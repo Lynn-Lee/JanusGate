@@ -119,3 +119,18 @@ async def test_line_mode_is_bound_by_policy_and_visible_on_ticket(flow):
     path = f"sessions/{result.json()['id']}"
     assert (await flow.client.get(path)).json()["terminal_mode"] == "line_buffered"
     assert (await flow.client.post(path + "/ws-ticket")).json()["terminal_mode"] == "line_buffered"
+
+
+async def test_grant_and_policy_reasons_are_signed(flow):
+    from app.api.audits.chain_verification import verify_tenant_chain
+    from app.models.audit import AuditEventModel
+
+    await flow.approve(1)
+    async with flow.ledger() as db:
+        rows = await db.scalars(select(AuditEventModel).filter_by(tenant_id="t"))
+        reasons = {e.event_type: e.event_metadata.get("reason") for e in rows}
+        assert "set grant limits" in reasons.values()
+        assert reasons["workflow.request.created"] == "Maintenance"
+        assert reasons["workflow.request.approved"] == "Approved"
+        assert reasons["jit.grant.issued"] == "Approved"
+        assert (await verify_tenant_chain(db, tenant_id="t")).ok

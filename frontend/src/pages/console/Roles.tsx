@@ -66,7 +66,7 @@ function RoleFields({ edit, organizations }: { edit: boolean; organizations: { i
 export function Roles() {
   const { t } = useI18n();
   const { api } = useAuth();
-  const { confirmLocal } = useConfirm();
+  const { confirmAudited } = useConfirm();
   const rbac = useRbac();
   const { roles, bindings, organizations, write } = rbac;
   const [edit, setEdit] = useState<Role | null>();
@@ -89,9 +89,9 @@ export function Roles() {
             { label: t(r.is_builtin || !write ? 'common.actions.details' : 'common.actions.edit'), onClick: () => setEdit(r) },
             ...(write ? [{ label: t('common.actions.delete'), disabled: locked, danger: true,
               disabledReason: t(r.is_builtin ? 'console.roles.builtinImmutable' : 'console.roles.hasBindings'),
-              onClick: () => void confirmLocal({
+              onClick: () => void confirmAudited({
                 title: t('common.actions.delete'), description: r.display_name, severity: 'critical', requireMatchText: r.name,
-                onConfirm: async () => { await api.delete('/api/v1/roles/' + r.id); rbac.reload(); }
+                onConfirm: async ({ reason }) => { await api.delete('/api/v1/roles/' + r.id, reason); rbac.reload(); }
               }) }] : [])
           ]} />;
         } }
@@ -100,9 +100,12 @@ export function Roles() {
     <Overlay value={edit}>{edit => <Editor<Role> title={t(readOnly ? 'common.actions.details' : edit ? 'console.roles.edit' : 'console.roles.create')}
       width={600} initial={edit ?? { scope_type: 'system', permissions: [], menu_permissions: [] }}
       onClose={() => setEdit(undefined)} onSave={readOnly ? undefined : async ({ name, scope_type, organization_id, ...body }) => {
-        if (edit) await api.patch('/api/v1/roles/' + edit.id, body);
-        else await api.post('/api/v1/roles/', { ...body, name, scope_type, organization_id });
-        rbac.reload();
+        return confirmAudited({ title: t('common.actions.save'), description: name || edit?.name,
+          onConfirm: async ({ reason }) => {
+            if (edit) await api.patch('/api/v1/roles/' + edit.id, body, reason);
+            else await api.post('/api/v1/roles/', { ...body, name, scope_type, organization_id }, reason);
+            rbac.reload();
+          } });
       }}>
       {edit?.is_builtin && <p>{t('console.roles.builtinImmutable')}</p>}
       <RoleFields edit={!!edit} organizations={organizations.data?.items ?? []} />
