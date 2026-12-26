@@ -1,0 +1,23 @@
+.jg-preview {
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--jg-bg-subtle);
+  padding: 12px;
+  font: 13px/1.6 var(--jg-font-mono);
+}
+.jg-session-address {
+  color: var(--jg-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jg-grant-steps.ant-steps-label-vertical .ant-steps-item-title {
+  white-space: normal;
+  line-height: 1.4;
+}
+.jg-w2b .jg-workflows .ant-table-cell { white-space: normal; overflow-wrap: anywhere; overflow: hidden; }
+.jg-workflows .jg-entity, .jg-workflows .ant-btn { max-width: 100%; }
+.jg-workflow-actions { display: flex; flex-wrap: wrap; }
+.jg-workflow-actions .ant-btn { padding-inline: 4px; color: var(--jg-brand-text); }
+.jg-workflow-actions .ant-btn-dangerous { color: var(--jg-danger-fg); }

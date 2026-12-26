@@ -1,0 +1,5 @@
+.jg-template.ant-input {
+  max-width: 240px;
+}
+.ant-tag.jg-unwired { border: 1px dashed var(--jg-border-strong); }
+.jg-permission-grid .ant-checkbox-group { display: flex; flex-direction: column; overflow-wrap: anywhere; }

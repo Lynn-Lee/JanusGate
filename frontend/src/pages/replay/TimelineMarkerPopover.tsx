@@ -1,0 +1,45 @@
+import { useState, type ReactNode } from 'react';
+import { Button, Popover } from 'antd';
+import { useI18n } from '../../i18n';
+import { StatusBadge } from '../../ui';
+import { clock } from '../connect/transport';
+import { riskOf, type Marker, type RiskLevel } from './player';
+
+export const riskBadge: Record<RiskLevel, { status: string; key: `replay.markers.${RiskLevel}` }> = {
+  critical: { status: 'critical', key: 'replay.markers.critical' },
+  high: { status: 'high', key: 'replay.markers.high' },
+  normal: { status: 'info', key: 'replay.markers.normal' }
+};
+
+export function useMarkerLabel() {
+  const { t } = useI18n();
+  return (marker: Marker) => marker.label.trim() || t('replay.markers.unnamed', { time: clock(marker.ms) });
+}
+
+export function DegradedBadge() {
+  const { t } = useI18n();
+  return <span className="jg-marker-degraded" data-testid="replay-degraded-badge">{t('replay.markers.degraded')}</span>;
+}
+
+export function TimelineMarkerPopover({ marker, onJump, children }: {
+  marker: Marker; onJump: () => void; children: ReactNode
+}) {
+  const { t } = useI18n();
+  const label = useMarkerLabel();
+  const [open, setOpen] = useState(false);
+  const risk = riskBadge[riskOf(marker)];
+  return <Popover trigger="click" open={open} onOpenChange={setOpen}
+    getPopupContainer={node => node.closest<HTMLElement>('.jg-stage') ?? document.body}
+    content={<div className="jg-marker-popover" data-testid="replay-marker-popover">
+      <div className="jg-row">
+        <time className="jg-mono">{clock(marker.ms)}</time>
+        <StatusBadge domain="audit_severity" status={risk.status} label={t(risk.key)} />
+        {!marker.label.trim() && <DegradedBadge />}
+      </div>
+      <div className="jg-marker-summary">{label(marker)}</div>
+      {!!marker.code && <div>{t('replay.markers.exitCode', { code: marker.code })}</div>}
+      <Button size="small" type="primary" onClick={() => { setOpen(false); onJump(); }}>{t('replay.markers.jump')}</Button>
+    </div>}>
+    {children}
+  </Popover>;
+}

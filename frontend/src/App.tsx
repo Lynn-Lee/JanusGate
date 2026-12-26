@@ -15,13 +15,18 @@ import { LiveRegion } from './components/LiveRegion';
 // 登录页保留在入口 chunk：未认证首屏即登录页，避免再等一次动态加载；
 // 其余页面按路由 React.lazy 拆独立 chunk（E-3a）。
 import { LoginPage } from './pages/LoginPage';
+import { stashShareToken } from './pages/connect/invitation';
 import {BrandLogo} from './ui/BrandLogo';
 import './styles.css';
-import './pages/wave2b.css';
 import './ui/ui.css';
 import './components/shell/shell.css';
 import './pages/login.css';
-import './pages/wave2.css';
+import './styles/layout.css';
+import './styles/assets.css';
+import './styles/overview.css';
+import './styles/operations.css';
+import './styles/audits.css';
+import './styles/settings.css';
 
 const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
 const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })));
@@ -64,7 +69,11 @@ function ProtectedFullscreen() {
   const {pathname, search, hash} = useLocation();
   const {t}=useI18n();
   if (restoring || (isAuthenticated && !user)) return <div className="jg-restoring jg-restoring-full" role="status"><BrandLogo variant="mark" size={32}/><Spin/>{t('nav.shell.restoring')}</div>;
-  if (!isAuthenticated) return <Navigate to={'/login?next='+encodeURIComponent(pathname+search+hash)} replace/>;
+  if (!isAuthenticated) {
+    // 存储不可用时保留 fragment，邀请链接仍可用。
+    const next = pathname + search + (stashShareToken(search, hash) ? '' : hash);
+    return <Navigate to={'/login?next=' + encodeURIComponent(next)} replace/>;
+  }
   if (!user?.menu_permissions?.includes('sessions') && !(pathname.startsWith('/replay/') && user?.menu_permissions?.includes('audits'))) return <StatusPage code="403" />;
   return <Outlet key={pathname+search}/>;
 }

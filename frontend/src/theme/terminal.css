@@ -104,7 +104,7 @@
 }
 .jg-term-protocol {
   font: 12px var(--jg-font-mono);
-  padding: 3px 7px;
+  padding: 4px 8px;
   color: var(--jg-term-blue);
   background: var(--jg-term-info-bg);
   border: 1px solid var(--jg-term-info-border);
@@ -156,7 +156,7 @@
 .jg-terminated button {
   min-width: 28px;
   height: 28px;
-  padding: 0 5px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -290,7 +290,7 @@
   display: flex;
   gap: 12px;
   align-items: center;
-  padding: 10px 12px;
+  padding: 8px 12px;
   height: auto;
   text-align: left;
   font: 13px var(--jg-font-mono);
@@ -309,7 +309,7 @@
 }
 .jg-playbar {
   min-height: 76px;
-  padding: 6px 14px;
+  padding: 8px 12px;
   background: var(--jg-term-chrome-bg);
 }
 .jg-playbar .jg-term-tools {
@@ -329,17 +329,48 @@
   margin: 0;
   accent-color: var(--jg-term-blue);
 }
-.jg-mark {
-  padding: 0;
+.jg-marks {
+  position: relative;
+  height: 16px;
+}
+.jg-playbar .jg-scrub button.jg-mark {
   position: absolute;
-  top: 4px;
-  width: 10px;
-  height: 10px;
-  transform: translateX(-50%) rotate(45deg);
-  background: var(--jg-term-yellow);
+  top: 0;
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0;
+  transform: translateX(-50%);
+  background: transparent;
   border: none;
+  border-radius: var(--jg-radius-xs);
   cursor: pointer;
 }
+/* 颜色与形状双重编码：拦截=红三角，高危=琥珀菱形，普通=蓝圆点 */
+.jg-mark::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--jg-term-blue);
+}
+.jg-mark[data-risk='high']::before {
+  border-radius: 0;
+  transform: rotate(45deg);
+  background: var(--jg-term-yellow);
+}
+.jg-mark[data-risk='critical']::before {
+  inset: 2px;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: var(--jg-term-danger);
+}
+.jg-mark[data-risk='high'] { z-index: 1; }
+.jg-mark[data-risk='critical'] { z-index: 2; }
+.jg-marker-popover { display: grid; gap: 8px; justify-items: start; max-width: min(320px, 80vw); }
+.jg-marker-summary { overflow-wrap: anywhere; font: 13px var(--jg-font-mono); }
+.jg-marker-degraded { font-size: 12px; padding: 0 4px; border: 1px dashed var(--jg-term-secondary); border-radius: var(--jg-radius-xs); color: var(--jg-term-secondary); white-space: nowrap; }
+.jg-timeline .jg-empty strong { color: var(--jg-term-fg); }
 @media (max-width: 1023px) {
   .jg-term-info {
     display: none;
@@ -353,8 +384,8 @@
     display: none;
   }
   .jg-term-bar {
-    gap: 5px;
-    padding: 0 6px;
+    gap: 4px;
+    padding: 0 8px;
   }
   .jg-term-tools {
     gap: 0;
@@ -363,10 +394,10 @@
     font-size: 12px;
   }
   .jg-playbar .jg-term-tools {
-    gap: 6px;
+    gap: 8px;
   }
   .jg-playbar {
-    padding: 6px;
+    padding: 8px;
   }
   .jg-playbar button {
     font-size: 12px;
@@ -415,7 +446,7 @@
   .jg-term-mode > :last-child { display: inline; }
   .jg-term-mode { padding: 0 4px; }
   .jg-term-bar:has(.jg-term-mode) [data-rtt] { display: none; }
-  .jg-term-protocol { flex: none; padding: 2px 5px; }
+  .jg-term-protocol { flex: none; padding: 2px 4px; }
 }
 .jg-grant-clock {
   flex: none; padding: 0 8px; height: 22px; font: 500 12px/20px var(--jg-font-mono);
@@ -437,6 +468,7 @@
 .jg-renew a, .jg-renew button, .jg-sftp-toolbar button:not(.ant-btn), .jg-sftp-entry > button {
   color: var(--jg-term-blue); background: transparent; border: none; cursor: pointer; text-align: start;
 }
+.jg-renew button.jg-renew-dismiss { margin-left: auto; color: var(--jg-term-secondary); }
 .jg-graph-alert { position: absolute; inset: 56px 0 auto; z-index: 5; }
 .jg-sftp-toolbar { display: flex; gap: 8px; min-height: 40px; align-items: center; flex-wrap: wrap; }
 .jg-sftp-toolbar .ant-breadcrumb, .jg-sftp-toolbar .ant-input-search { flex: 1; min-width: 120px; overflow-wrap: anywhere; }

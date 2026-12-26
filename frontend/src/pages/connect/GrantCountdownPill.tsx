@@ -42,6 +42,6 @@ export function Renewal({ session, remaining, expired }: { session: SessionRecor
   if (remaining === undefined || remaining > 300 || (remaining > 60 && dismissed)) return null;
   return <div className="jg-renew" aria-live="polite">
     {t(remaining <= 60 ? 'connect.countdown.criticalSoon' : 'connect.countdown.warningSoon')} {link}
-    {remaining > 60 && <button onClick={() => dismiss(true)}>{t('common.actions.dismiss')}</button>}
+    {remaining > 60 && <button type="button" className="jg-renew-dismiss" onClick={() => dismiss(true)}>{t('common.actions.dismiss')}</button>}
   </div>;
 }

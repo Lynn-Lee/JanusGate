@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ConfigProvider, Drawer, Select, Switch, Tooltip } from 'antd';
+import { App, ConfigProvider, Drawer, Select, Switch } from 'antd';
 import {
   ArrowLeftOutlined,
   DownloadOutlined,
   UnorderedListOutlined,
   FullscreenOutlined,
+  LinkOutlined,
   PlayCircleOutlined,
   PauseCircleOutlined
 } from '@ant-design/icons';
@@ -13,14 +14,15 @@ import { useMedia } from '../../theme/Preferences';
 import { cinemaTheme } from '../../theme/antdTheme';
 import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
-import { DataState, TimeText } from '../../ui';
+import { DataState, SectionTitle, TimeText } from '../../ui';
 import { useApiData } from '../pageUtils';
 import { useResource } from '../queries';
 import type { SessionRecord } from '../types';
 import { QueryBlock } from '../QueryBlock';
 import { download } from '../download';
 import { clock, fullscreen } from '../connect/transport';
-import { loadPlayback, mountPlayer, type Playback } from './player';
+import { linkedTime, loadPlayback, mountPlayer, nearestMarker, riskOf, type Playback } from './player';
+import { DegradedBadge, TimelineMarkerPopover, riskBadge, useMarkerLabel } from './TimelineMarkerPopover';
 import '../../theme/terminal.css';
 import { WatermarkOverlay } from '../connect/WatermarkOverlay';
 
@@ -46,6 +48,10 @@ function Player({ media, id }: { media: Playback; id: string }) {
   );
   const assetName = record.asset_name || (session.data?.id === record.session_id && session.data?.asset_name);
   const [params] = useSearchParams();
+  const { message } = App.useApp();
+  const markerLabel = useMarkerLabel();
+  // 深链打开时高亮离目标时间最近的事件，直到用户自己跳转或播放。
+  const [linked, setLinked] = useState(-1);
   const small = useMedia('(max-width: 1023px)');
   const [open, setOpen] = useState(!small);
   const [filter, setFilter] = useState(''),
@@ -66,7 +72,9 @@ function Player({ media, id }: { media: Playback; id: string }) {
       media,
       (length) => {
         setDuration(length);
-        setAt(Math.max(0, Math.min(length, Number(params.get('t')) || 0)));
+        const target = linkedTime(params.get('t'), length);
+        setAt(target ?? 0);
+        setLinked(target === null ? -1 : nearestMarker(media.markers, target));
       },
       () => setError(true)
     );
@@ -96,8 +104,21 @@ function Player({ media, id }: { media: Playback; id: string }) {
   useEffect(() => {
     if (duration && at >= duration) setPlaying(false);
   }, [duration, at]);
-  const jump = (ms: number) => setAt(Math.min(duration, Math.max(0, ms)));
+  const jump = (ms: number) => {
+    setLinked(-1);
+    setAt(Math.min(duration, Math.max(0, ms)));
+  };
+  const copyLink = async () => {
+    const link = `${location.origin}/replay/${encodeURIComponent(id)}?t=${Math.floor(at / 1000)}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      void message.success(t('replay.markers.copied', { time: clock(at) }));
+    } catch {
+      void message.error(t('replay.markers.copyFailed', { link }));
+    }
+  };
   const toggle = () => {
+    setLinked(-1);
     if (at >= duration) setAt(0);
     setPlaying((v) => !v);
   };
@@ -114,13 +135,13 @@ function Player({ media, id }: { media: Playback; id: string }) {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   });
-  const current = markers.reduce((index, m, i) => (m.ms <= at ? i : index), -1);
+  const current = linked >= 0 ? linked : markers.reduce((index, m, i) => (m.ms <= at ? i : index), -1);
   useEffect(() => {
     active.current?.scrollIntoView?.({ block: 'nearest' });
   }, [current, open]);
   const timeline = (
     <aside className="jg-timeline">
-      {!small && <h2>{t('replay.controls.timeline')}</h2>}
+      {!small && <SectionTitle as="h2" size="sm">{t('replay.controls.timeline')}</SectionTitle>}
       <input
         type="search"
         placeholder={t('replay.controls.searchEvents')}
@@ -140,8 +161,9 @@ function Player({ media, id }: { media: Playback; id: string }) {
           { value: 'mark', label: t('replay.controls.mark') }
         ]}
       />
+      {!markers.length && <DataState variant="empty" compact title={t('replay.markers.empty')} />}
       {markers.map((m, i) => {
-        const label = m.label || t('replay.controls.mark');
+        const label = markerLabel(m);
         return (
           (!kind || m.kind === kind) &&
           label.toLowerCase().includes(filter.toLowerCase()) && (
@@ -156,6 +178,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
             >
               <time>{clock(m.ms)}</time>
               <span title={label}>{label}</span>
+              {!m.label.trim() && <DegradedBadge />}
               {m.code != null && <b>{m.code}</b>}
             </button>
           )
@@ -184,6 +207,10 @@ function Player({ media, id }: { media: Playback; id: string }) {
           >
             <DownloadOutlined />
           </button>
+          <button data-testid="replay-copy-deeplink-btn" aria-label={t('replay.markers.copy')} title={t('replay.markers.copy')}
+            disabled={!duration} onClick={() => void copyLink()}>
+            <LinkOutlined />
+          </button>
           <button className="jg-key-action" aria-label={t('connect.chrome.fullscreen')} onClick={fullscreen}>
             <FullscreenOutlined />
           </button>
@@ -201,6 +228,21 @@ function Player({ media, id }: { media: Playback; id: string }) {
       </section>
       <footer className="jg-playbar">
         <div className="jg-scrub">
+          <div className="jg-marks">
+            {duration > 0 &&
+              markers.map((m, i) => (
+                <TimelineMarkerPopover key={i} marker={m} onJump={() => jump(m.ms)}>
+                  <button
+                    type="button"
+                    className="jg-mark"
+                    data-risk={riskOf(m)}
+                    data-testid={'replay-marker-' + i}
+                    style={/* jg-dynamic-style */ { left: Math.min(100, (m.ms / duration) * 100) + '%' }}
+                    aria-label={`${t(riskBadge[riskOf(m)].key)} ${clock(m.ms)} ${markerLabel(m)}`}
+                  />
+                </TimelineMarkerPopover>
+              ))}
+          </div>
           <input
             aria-label={t('replay.controls.seek')}
             type="range"
@@ -209,20 +251,6 @@ function Player({ media, id }: { media: Playback; id: string }) {
             value={at}
             onChange={(e) => jump(Number(e.target.value))}
           />
-          {duration > 0 &&
-            markers.map(
-              (m, i) =>
-                m.kind !== 'command' && (
-                  <Tooltip key={i} title={clock(m.ms) + ' ' + (m.label || t('replay.controls.mark'))}>
-                    <button
-                      className="jg-mark"
-                      style={/* jg-dynamic-style */ { left: Math.min(100, (m.ms / duration) * 100) + '%' }}
-                      aria-label={t('replay.controls.seek') + ' ' + clock(m.ms)}
-                      onClick={() => jump(m.ms)}
-                    />
-                  </Tooltip>
-                )
-            )}
         </div>
         <div className="jg-term-tools">
           <button

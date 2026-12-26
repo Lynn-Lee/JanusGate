@@ -61,6 +61,26 @@
   --jg-radius-md: 8px;
   --jg-radius-lg: 10px;
   --jg-radius-pill: 9999px;
+  --jg-text-xs: 12px;
+  --jg-leading-xs: 18px;
+  --jg-text-sm: 13px;
+  --jg-leading-sm: 20px;
+  --jg-text-base: 14px;
+  --jg-leading-base: 22px;
+  --jg-text-lg: 16px;
+  --jg-leading-lg: 24px;
+  --jg-text-xl: 20px;
+  --jg-leading-xl: 28px;
+  --jg-text-2xl: 28px;
+  --jg-leading-2xl: 36px;
+  --jg-space-1: 4px;
+  --jg-space-2: 8px;
+  --jg-space-3: 12px;
+  --jg-space-4: 16px;
+  --jg-space-6: 24px;
+  --jg-space-8: 32px;
+  --jg-content-max-width-wide: 1600px;
+  --jg-content-max-width-form: 1080px;
 }
 
 :root[data-theme='dark'],
@@ -125,8 +145,6 @@
   --jg-sider-collapsed-width: 64px;
   --jg-topbar-height: 56px;
   --jg-content-padding: 24px;
-  --jg-content-max-width-form: 1080px;
-  --jg-content-max-width-wide: 1600px;
 
   /* Z-Index */
   --jg-z-sticky: 20;

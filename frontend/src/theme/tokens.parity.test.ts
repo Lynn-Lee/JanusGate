@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { JANUS_TERMINAL_THEME } from '../pages/connect/terminalTheme';
 import {
-  BRAND_PANEL_BG, DARK_TOKENS, FONT_FAMILY_MONO, FONT_FAMILY_SANS, LIGHT_TOKENS, RADIUS, TERMINAL_TOKENS,
+  BRAND_PANEL_BG, DARK_TOKENS, FONT_FAMILY_MONO, FONT_SCALE, LAYOUT_WIDTHS, SPACING_SCALE, FONT_FAMILY_SANS, LIGHT_TOKENS, RADIUS, TERMINAL_TOKENS,
   type JanusThemeTokens
 } from './tokens';
 
@@ -51,7 +51,12 @@ describe.each([LIGHT_TOKENS, DARK_TOKENS])('$mode tokens', t => {
     const actual = declarations(css('variables.css'), `:root[data-theme='${t.mode}']`);
     const extras = t.mode === 'light' ? {
       '--jg-font-sans': FONT_FAMILY_SANS, '--jg-font-mono': FONT_FAMILY_MONO,
-      ...Object.fromEntries(Object.entries(RADIUS).map(([k, v]) => [`--jg-radius-${k}`, v + 'px']))
+      ...Object.fromEntries(Object.entries(RADIUS).map(([k, v]) => [`--jg-radius-${k}`, v + 'px'])),
+      ...Object.fromEntries(Object.entries(FONT_SCALE).flatMap(([k, v]) =>
+        [[`--jg-text-${k}`, v.size + 'px'], [`--jg-leading-${k}`, v.leading + 'px']])),
+      ...Object.fromEntries(Object.entries(SPACING_SCALE).map(([k, v]) => [`--jg-space-${k}`, v + 'px'])),
+      '--jg-content-max-width-wide': LAYOUT_WIDTHS.wide + 'px',
+      '--jg-content-max-width-form': LAYOUT_WIDTHS.form + 'px'
     } : {};
     expect(actual).toEqual({ ...expected(t), ...extras });
   });

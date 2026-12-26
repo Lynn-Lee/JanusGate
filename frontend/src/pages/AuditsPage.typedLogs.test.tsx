@@ -377,9 +377,33 @@ it('filters all events by actor, resource, category and result and persists filt
   expect(fetch).toHaveBeenCalledWith('/api/v1/audits/events?category=auth', expect.anything());
   await userEvent.click(screen.getByRole('combobox', { name: '结果' }));
   await userEvent.click(await screen.findByText('成功', { selector: '.ant-select-item-option-content *' }));
-  expect(await screen.findByText('没有匹配的审计事件')).toBeVisible();
+  expect(await screen.findByText('当前筛选无匹配结果')).toBeVisible();
   expect(location.search).toContain('result=success');
   await userEvent.click(screen.getByRole('button', { name: '重置' }));
   expect(await screen.findByText('session.close')).toBeVisible();
   expect(location.search).toBe('?keep=1');
+}, 15000);
+
+it('shows removable filter chips, time presets and a separate filtered empty state', async () => {
+  installFetch(undefined, []);
+  history.pushState(null, '', '/audits');
+  render(<App />);
+  expect(await screen.findByText('暂无审计记录')).toBeVisible();
+  expect(screen.queryByTestId('audit-filter-chips')).toBeNull();
+
+  await userEvent.click(screen.getByTestId('audit-time-preset-24h'));
+  expect(await screen.findByTestId('audit-empty-filtered')).toHaveTextContent('当前筛选无匹配结果');
+  expect(new URLSearchParams(location.search).get('preset')).toBe('24h');
+  const start = Date.parse(new URLSearchParams(location.search).get('start_time')!);
+  expect(Math.abs(Date.now() - start - 86400000)).toBeLessThan(60000);
+  await userEvent.type(screen.getByPlaceholderText('操作人'), 'bob');
+  const chips = screen.getByTestId('audit-filter-chips');
+  expect(chips).toHaveTextContent('最近 24 小时');
+  expect(chips).toHaveTextContent('操作人: bob');
+
+  await userEvent.click(within(chips).getByRole('img', { name: '移除筛选 最近 24 小时' }));
+  expect(location.search).toBe('?actor=bob');
+  await userEvent.click(screen.getByTestId('audit-filter-clear-all'));
+  expect(location.search).toBe('');
+  expect(await screen.findByText('暂无审计记录')).toBeVisible();
 }, 15000);

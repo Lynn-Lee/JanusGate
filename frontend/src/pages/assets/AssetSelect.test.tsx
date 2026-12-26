@@ -45,6 +45,6 @@ it('puts pagination on an opaque elevated panel above form controls', async () =
   render(<I18nProvider><AssetSelect open /></I18nProvider>);
   await screen.findByText('Edge');
   expect(document.querySelector('.jg-asset-select-popup .jg-asset-select-footer .ant-pagination')).toBeInTheDocument();
-  const styles = readFileSync('src/pages/wave2.css', 'utf8');
+  const styles = readFileSync('src/styles/assets.css', 'utf8');
   expect(styles).toMatch(/\.jg-asset-select-footer\s*\{[^}]*background-color:\s*var\(--jg-bg-elevated\)/);
 });

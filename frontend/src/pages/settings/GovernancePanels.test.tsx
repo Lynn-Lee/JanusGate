@@ -175,7 +175,7 @@ describe('GovernanceSettingCard watermark', () => {
     await userEvent.click(await screen.findByTestId('watermark-switch'));
     await userEvent.click(screen.getByRole('button', { name: '保存系统配置' }));
     const dialog = await screen.findByRole('dialog');
-    const confirm = within(dialog).getByRole('button', { name: /确\s?认/ });
+    const confirm = within(dialog).getByRole('button', { name: '停用水印' });
     expect(confirm).toBeDisabled();
     expect(calls.some((call) => call.method === 'PUT')).toBe(false);
 

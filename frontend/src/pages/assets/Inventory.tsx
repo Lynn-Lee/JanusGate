@@ -1,5 +1,7 @@
 import { Overlay, DetailDrawer } from '../../ui';
 import { Button, Descriptions, Select, Tabs, Tag } from 'antd';
+import { useState } from 'react';
+import { MoveAssetModal } from './MoveAssetModal';
 import { useUrlFilters } from '../../hooks/useUrlFilters';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
@@ -11,10 +13,9 @@ import { useAssetTypes } from '../console/assetTypes';
 import { QueryBlock } from '../QueryBlock';
 import { useApiMessage } from '../pageUtils';
 import { tableState, useAccess, useResource } from '../queries';
-import type { Account, Asset, AssetGrant, AssetNode, ConnectImpact, ListResponse, Platform, Zone } from '../types';
+import type { Account, Asset, AssetGrant, AssetNode, ListResponse, Platform, Zone } from '../types';
 import { Labels, type Label } from './AssetCard';
 import { AssetEditor } from './AssetEditor';
-import { impactCopy } from './treeUtils';
 
 type InventoryAsset = Asset & { node_id: string | null; platform: Platform | null; labels: Label[] };
 export type InventoryProps = { nodes: AssetNode[]; node?: AssetNode; revision: number; reload: () => void;
@@ -72,7 +73,8 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
   const { t } = useI18n();
   const { api } = useAuth();
   const { can } = useAccess();
-  const { confirmAudited, confirm } = useConfirm();
+  const { confirmAudited } = useConfirm();
+  const [moving, setMoving] = useState<InventoryAsset>();
   const mobile = useMedia('(max-width: 767px)');
   const compact = useMedia('(max-width: 1279px)');
   const stackAddress = useMedia('(max-width: 1399px)');
@@ -95,20 +97,6 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
       if (result.reachable) message.success(t('console.assets.reachable'));
       else message.error(t('console.assets.unreachable'));
     } catch (e) { message.error(e); }
-  };
-  const place = (a: InventoryAsset) => {
-    const options = nodes.filter(n => !n.is_root && n.id !== a.node_id).map(n => ({ label: n.name, value: n.id }));
-    let target = a.node_id ? '' : options[0]?.value;
-    void confirm({ title: t('console.assets.move'), description: <Select className="jg-w2-wide" defaultValue={target}
-      options={a.node_id ? [{ label: t('workspace.assets.ungrouped'), value: '' }, ...options] : options}
-      onChange={v => { target = v; }} />, onConfirm: async () => {
-        const base = '/api/v1/asset-nodes/' + (target ? target + '/hang' : 'ungroup');
-        const impact = await api.get<ConnectImpact>(base + '-impact?asset_id=' + a.id);
-        void confirmAudited({ title: t('console.assets.confirmMove'), description: <pre>{impactCopy(impact, t)}</pre>, onConfirm: async ({ reason }) => {
-          await api.post(target ? '/api/v1/asset-nodes/' + target + '/assets' : base, { asset_id: a.id }, reason);
-          reload();
-        } });
-      } });
   };
   return <>
     <DataTable rowKey="id" {...tableState(query)} dataSource={query.data?.items}
@@ -141,7 +129,7 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
           ...(onWhoCanConnect ? [{ label: t('console.assets.access'), onClick: () => onWhoCanConnect(a.id) }] : []),
           ...(onUngroup ? [{ label: t('common.actions.remove'), onClick: () => onUngroup(a.id) }] : []),
           ...(can('assets:test') ? [{ label: t('console.assets.testConnection'), onClick: () => void test(a) }] : []),
-          ...(a.node_id || nodes.some(n => !n.is_root) ? [{ label: t('console.assets.move'), onClick: () => place(a) }] : []),
+          ...(a.node_id || nodes.some(n => !n.is_root) ? [{ label: t('console.assets.move'), onClick: () => setMoving(a) }] : []),
           { label: t('console.assets.deleteTitle'), danger: true, onClick: () => void confirmAudited({ severity: 'critical',
             title: t('console.assets.deleteTitle'), description: a.name, requireMatchText: a.name,
             impacts: [t('console.assets.deleteImpact'), t('console.assets.grantImpact')], onConfirm: async ({ reason }) => {
@@ -153,6 +141,9 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
       ]} />
     <Overlay value={action === 'create' ? null : action === 'edit' ? item ?? undefined : undefined}>
       {asset => <AssetEditor asset={asset ?? undefined} close={close} node={node} reload={reload} />}
+    </Overlay>
+    <Overlay value={moving}>
+      {asset => <MoveAssetModal key={asset.id} asset={asset} nodes={nodes} onClose={() => setMoving(undefined)} onMoved={reload} />}
     </Overlay>
     <DetailDrawer title={t('console.assets.detail')} open={!!assetId && action !== 'edit' && action !== 'create'} width={mobile ? '100%' : 560} onClose={close}>
         <QueryBlock query={detail}>{item && <Details nodes={nodes} zones={zones.data?.items ?? []}

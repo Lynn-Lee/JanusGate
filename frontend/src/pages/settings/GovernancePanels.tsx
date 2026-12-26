@@ -279,10 +279,20 @@ export function GovernanceSettingCard() {
       settings.reload();
     };
     if (values.terminal_watermark_enabled !== (settingValue(items, 'terminal_watermark_enabled') ?? true)) {
-      await confirmAudited({
-        title: t('console.governance.save'),
-        description: t('console.governance.watermarkEnabled'),
-        onConfirm: ({ reason }) => submit(reason)
+      const onConfirm = ({ reason }: { reason: string }) => submit(reason);
+      await confirmAudited(values.terminal_watermark_enabled ? {
+        severity: 'standard',
+        title: t('console.governance.watermarkOnTitle'),
+        description: t('console.governance.watermarkOnDesc'),
+        impacts: [t('console.governance.watermarkOnImpact')],
+        okText: t('console.governance.watermarkOnOk'),
+        onConfirm
+      } : {
+        title: t('console.governance.watermarkOffTitle'),
+        description: t('console.governance.watermarkOffDesc'),
+        impacts: [t('console.governance.watermarkOffTrace'), t('console.governance.watermarkOffScope')],
+        okText: t('console.governance.watermarkOffOk'),
+        onConfirm
       });
       return;
     }

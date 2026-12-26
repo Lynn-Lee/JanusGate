@@ -12,6 +12,24 @@ type Recording = Pick<GraphicalPlaybackSession, 'protocol' | 'session_id' | 'ass
 };
 export type Marker = { ms: number; label: string; kind: 'command' | 'alert' | 'mark'; code?: number | null };
 type Size = { cols: number; rows: number };
+export type RiskLevel = 'critical' | 'high' | 'normal';
+
+/** 由已有命令事件推断风险：被拦截 > 非零退出/告警 > 普通。 */
+export function riskOf({ label, code, kind }: Marker): RiskLevel {
+  if (/\[denied\]|\bblocked\b/i.test(label)) return 'critical';
+  return code || kind === 'alert' ? 'high' : 'normal';
+}
+
+/** 解析 `?t=`（秒）为毫秒并钳到 [0, duration]；缺省返回 null。 */
+export function linkedTime(value: string | null, duration: number) {
+  if (value === null) return null;
+  const ms = Number(value) * 1000;
+  return Number.isNaN(ms) ? 0 : Math.min(duration, Math.max(0, ms));
+}
+
+export function nearestMarker(markers: Marker[], ms: number) {
+  return markers.reduce((best, m, i) => (best < 0 || Math.abs(m.ms - ms) < Math.abs(markers[best].ms - ms) ? i : best), -1);
+}
 type Frame = { ms: number; text: string; size?: Size };
 
 function dimensions(cols: number, rows: number): Size {

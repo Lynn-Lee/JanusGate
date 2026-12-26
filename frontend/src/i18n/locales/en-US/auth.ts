@@ -7,6 +7,7 @@ export default {
   'auth.login.title': "Sign in to JanusGate",
   'auth.login.subtitle': "Sign in with your organization account to access managed resources.",
   'auth.login.tenant': 'Tenant ID (optional)',
+  'auth.login.tenantAutoHint': "Auto-detected tenant: {{tenant}}",
   'auth.login.username': "Username or email",
   'auth.login.password': "Password",
   'auth.login.enterUsername': "Enter your username or email",
