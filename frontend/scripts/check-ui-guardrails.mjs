@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { syncThemeTokens } from './sync-theme-tokens.mjs';
+import { checkArchitecture, checkConfirm, checkFouc, checkScale } from './w6-guardrails.mjs';
 
 const root = fileURLToPath(new URL('../src/', import.meta.url));
 const palette = new Set([
@@ -19,6 +20,15 @@ for (const problem of await syncThemeTokens({ check: true })) {
   console.error('W5-G10 theme drift ' + problem);
   violations++;
 }
+let w6 = 0;
+function report(problems) {
+  for (const problem of problems) console.error(problem);
+  violations += problems.length;
+  w6 += problems.length;
+}
+const read = path => { try { return readFileSync(new URL(path, import.meta.url), 'utf8'); } catch { return ''; } };
+report(checkFouc({ html: read('../index.html'), themeInit: read('../public/theme-init.js'),
+  variables: read('../src/theme/variables.css') }));
 // W5-G11：CSS 只允许三档断点，可读文本 >= 12px
 const widths = new Set(['max-width: 767px', 'max-width: 1023px', 'max-width: 1279px',
   'min-width: 768px', 'min-width: 1024px', 'min-width: 1280px']);
@@ -26,6 +36,8 @@ for (const path of readdirSync(root, { recursive: true }).sort()) {
   if (!/\.(tsx?|css)$/.test(path) || /\.test\.tsx?$/.test(path)) continue;
   const source = readFileSync(root + path, 'utf8');
   checked++;
+  report(checkArchitecture(path, source));
+  report(path.endsWith('.css') ? checkScale(path, source) : checkConfirm(path, source));
   function fail(index, reason) {
     console.error(path + ':' + source.slice(0, index).split('\n').length + ' ' + reason);
     violations++;
@@ -96,5 +108,6 @@ for (const path of readdirSync(root, { recursive: true }).sort()) {
   }
   visit(tree);
 }
+console.log(`W6-G13~W6-G16 (scale, audited confirm, zero-FOUC/CSP, domain CSS): ${w6} violation(s)`);
 console.log({ checked, dynamicStyleExpressions: styles, violations });
 if (violations) process.exitCode = 1;

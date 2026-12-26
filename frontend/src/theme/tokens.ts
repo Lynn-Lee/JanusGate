@@ -74,6 +74,20 @@ export const RADIUS = {
   pill: 9999
 } as const;
 
+/** 字号阶梯（px）：CSS font-size 只取这些值。 */
+export const FONT_SCALE = {
+  xs: { size: 12, leading: 18 },
+  sm: { size: 13, leading: 20 },
+  base: { size: 14, leading: 22 },
+  lg: { size: 16, leading: 24 },
+  xl: { size: 20, leading: 28 },
+  '2xl': { size: 28, leading: 36 }
+} as const;
+
+export const SPACING_SCALE = { 1: 4, 2: 8, 3: 12, 4: 16, 6: 24, 8: 32 } as const;
+
+export const LAYOUT_WIDTHS = { wide: 1600, form: 1080, formInner: 720, drawer: 480, drawerWide: 560 } as const;
+
 export const BRAND_PANEL_BG: Record<ThemeMode, string> = { light: '#EEF3FA', dark: '#0E1525' };
 
 /** 视口上限（px）：CSS @media 只允许这三档及其 +1 的 min-width。 */

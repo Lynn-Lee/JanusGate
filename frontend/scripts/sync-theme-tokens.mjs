@@ -25,6 +25,11 @@ function themeBlock(tokens, t) {
   if (t.mode === 'light') {
     group('font', { sans: tokens.FONT_FAMILY_SANS, mono: tokens.FONT_FAMILY_MONO });
     for (const [key, value] of Object.entries(tokens.RADIUS)) lines.push(`--jg-radius-${key}: ${value}px;`);
+    for (const [key, { size, leading }] of Object.entries(tokens.FONT_SCALE)) {
+      lines.push(`--jg-text-${key}: ${size}px;`, `--jg-leading-${key}: ${leading}px;`);
+    }
+    for (const [key, value] of Object.entries(tokens.SPACING_SCALE)) lines.push(`--jg-space-${key}: ${value}px;`);
+    for (const key of ['wide', 'form']) lines.push(`--jg-content-max-width-${key}: ${tokens.LAYOUT_WIDTHS[key]}px;`);
   }
   return lines.map(line => '  ' + line).join('\n');
 }

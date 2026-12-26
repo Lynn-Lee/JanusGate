@@ -1,3 +1,4 @@
+import { SectionTitle } from '../../ui';
 import { Alert, Form, Input, InputNumber, Segmented, Select, Switch } from 'antd';
 import { useConfirm } from '../../hooks/useConfirm';
 import { HostKeyPanel } from './HostKeyPanel';
@@ -46,7 +47,7 @@ function Fields({ edit, assign }: { edit?: Asset; assign: boolean }) {
   const offered = connectProtocolsForPlatform(current);
   const tlsMode = Form.useWatch('rdp_tls_mode', form);
   return <>
-    <h3>{t('console.assets.basic')}</h3>
+    <SectionTitle>{t('console.assets.basic')}</SectionTitle>
     <Form.Item name="name" label={t('workspace.assets.name')} rules={required}><Input maxLength={100} /></Form.Item>
     <Form.Item name="address" label={t('workspace.assets.address')} rules={required}><Input maxLength={200} /></Form.Item>
     <Form.Item name="asset_type" label={t('console.assets.fieldType')} rules={[{ required: true }]}>
@@ -61,7 +62,7 @@ function Fields({ edit, assign }: { edit?: Asset; assign: boolean }) {
     <Form.Item name="port" label={t('workspace.assets.port')} rules={[{ required: true, type: 'number', min: 1, max: 65535 }]}>
       <InputNumber className="jg-mono" min={1} max={65535} precision={0} /></Form.Item>
     <Form.Item name="username" label={t('common.table.username')}><Input maxLength={100} /></Form.Item>
-    <h3>{t('console.assets.network')}</h3>
+    <SectionTitle>{t('console.assets.network')}</SectionTitle>
     <Form.Item name="zone_id" label={t('console.assets.fieldZone')} extra={zones.error}>
       <Select allowClear placeholder={t('console.assets.zoneDirect')} options={zones.data?.items.map(z => ({ value: z.id, label: z.name }))} />
     </Form.Item>
@@ -70,13 +71,13 @@ function Fields({ edit, assign }: { edit?: Asset; assign: boolean }) {
       <Input.TextArea maxLength={200} rows={2} />
     </Form.Item>}
     {(type === 'cloud' || connectProtocolsForPlatform(current).some(isK8sProtocol)) && <>
-      <h3>{t('console.assets.advanced')}</h3>
+      <SectionTitle>{t('console.assets.advanced')}</SectionTitle>
       <Form.Item name="namespace" preserve={false} label={t('workspace.assets.namespace')}><Input maxLength={253} /></Form.Item>
       <Form.Item name="server_ca" preserve={false} label={t('console.assets.fieldServerCa')}
         extra={edit?.has_server_ca && t('console.assets.caConfigured')}><Input.TextArea rows={4} /></Form.Item>
     </>}
     {edit && <>
-      <h3>{t('console.assets.securityTitle')}</h3>
+      <SectionTitle>{t('console.assets.securityTitle')}</SectionTitle>
       {offered.includes('ssh') && <HostKeyPanel assetId={edit.id} />}
       {offered.includes('rdp') && <>
         <Form.Item name="rdp_tls_mode" label={t('console.assets.rdpTlsMode')}>

@@ -46,7 +46,7 @@ export function PreferencesCard() {
         </Form.Item>
         <Form.Item label={t('nav.preferences.theme')}>
           <Select aria-label={t('nav.preferences.theme')} value={theme} onChange={value => { setTheme(value); save('theme', value); }}
-            options={(['light', 'dark', 'system'] as const).map(value => ({ value, label: t(`nav.preferences.${value}`) }))} />
+            options={(['light', 'dark', 'system'] as const).map(value => ({ value, label: t(`nav.preferences.theme${({ light: 'Light', dark: 'Dark', system: 'System' } as const)[value]}`) }))} />
         </Form.Item>
         <Form.Item label={t('nav.preferences.density')}>
           <Select aria-label={t('nav.preferences.density')} value={density} onChange={value => { setDensity(value); save('density', value); }}

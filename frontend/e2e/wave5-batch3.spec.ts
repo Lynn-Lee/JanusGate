@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { ADMIN_USER, ASSET_FIXTURES, installApiFixtures, loginThroughUi } from './fixtures';
+import { ADMIN_USER, ASSET_FIXTURES, expectNoTokenInWebStorage, installApiFixtures, loginThroughUi } from './fixtures';
 
 test.use({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
 
@@ -77,14 +77,16 @@ test.describe('unauthenticated invitee', () => {
     const link = '/connect/s1?mode=share&shareId=sh1#token=tok1';
     await page.goto(link);
     await expect(page).toHaveURL(/\/login\?next=/);
-    expect(new URL(page.url()).search).toContain('%23token%3Dtok1');
-    expect(new URL(page.url()).searchParams.get('next')).toBe(link);
+    expect(page.url()).not.toContain('tok1');
+    expect(new URL(page.url()).searchParams.get('next')).toBe(link.split('#')[0]);
     await loginThroughUi(page);
     await expect(page.getByTestId('share-observe-banner')).toContainText('lee');
+    await expect(page.getByTestId('share-observe-banner')).toBeVisible();
     await expect(page.locator('.jg-terminal .xterm')).toBeVisible();
     await expect(page.locator('.jg-terminal .xterm-accessibility')).toContainText('live-output');
     const url = new URL(page.url());
     expect(url.pathname + url.search + url.hash).toBe('/connect/s1?mode=share&shareId=sh1');
+    await expectNoTokenInWebStorage(page);
   });
 });
 

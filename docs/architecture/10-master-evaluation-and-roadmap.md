@@ -327,7 +327,16 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 | --- | --- | --- | --- |
 | W6-01 F11 | 代码已合入分支，目标环境未验收 | `app/ssh_gateway/`：用户名目标解析、口令/TOTP 认证、常驻授权与 JIT、shell/exec/SFTP/`scp -O`、租约、录像 fail-closed、审计、强制终止。`test_ssh_proxy_gateway.py` 用系统 `ssh`/`scp` 对回环目标；`e2e_targets/test_real_openssh_proxy_gateway.py` 对 OpenSSH 容器。Helm、Compose 配置 | SSH 公钥登录、WebAuthn/短信/邮件二次验证、PROXY protocol、端口转发未做。kubectl 与数据库原生接入（F11 的后续扩展）未做。Windows 客户端、真实集群多副本、负载均衡后的客户端 IP 未验收 |
 
-### 3.19 Wave 6 后端契约与扩展性（2026-12-25）
+### 3.19 Wave 6 Batch 1（2026-12-25）
+
+对齐 `dev` `bdec96c53`。分支 `feat/wave6-batch1-visual-polish`，未合入。纯前端切片，不改后端接口，功能域等价口径（第 2、5 节）不变。
+
+| 任务 | 状态 | 代码和测试 | 未验收项与偏差 |
+| --- | --- | --- | --- |
+| W6-04 视觉系统收口 | 分支已实现 | 字号、间距、版宽 token；`theme-init.js`；领域 CSS 取代 `wave*.css`；`SectionTitle`；护栏 W6-G13~G16（`w6-guardrails.mjs` 及自测）；`wave6-visual-regression.spec.ts`（W6-G17） | 像素基线需设 `JG_VISUAL_SNAPSHOTS=1`，未提交基线图片，CI 只跑布局与主题断言。设计走查 |
+| W6-05 前端项 | 分支已实现 | 分享令牌经 `sessionStorage`；水印确认文案；`MoveAssetModal`；审计筛选标签与快捷时间；回放风险标记与 `?t=`（秒）；Vitest 与 `wave6-batch1.spec.ts` | 移动预览只有失去访问清单，新增访问需后端接口。真实录像与真机触控未验收 |
+
+### 3.20 Wave 6 后端契约与扩展性（2026-12-25）
 
 基于 `dev` `bdec96c53`，未提交。接口说明见 [API 文档](../site/api.md)。测试：`tests/test_wave6_backend_contracts.py`、`tests/test_wave6_jwt_keyring_and_session_signal.py`。
 

@@ -5,10 +5,11 @@ import type { ApiError } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../i18n/errors';
 import { useMedia } from '../../theme/Preferences';
+import { LAYOUT_WIDTHS } from '../../theme/tokens';
 import { DataState } from '../../ui';
 import { useApiMessage } from '../pageUtils';
 
-export function Editor<T extends object>({ title, width = 480, initial, onClose, onSave, children, onValuesChange }: {
+export function Editor<T extends object>({ title, width = LAYOUT_WIDTHS.drawer, initial, onClose, onSave, children, onValuesChange }: {
   onValuesChange?: (changed: Partial<T>, form: import('antd').FormInstance<T>) => void;
   title: string; width?: number; initial?: Partial<T>; onClose: () => void;
   onSave?: (values: T) => Promise<void | boolean>; children: ReactNode
@@ -25,7 +26,7 @@ export function Editor<T extends object>({ title, width = 480, initial, onClose,
       <Button disabled={busy} onClick={onClose}>{t(onSave ? 'common.actions.cancel' : 'common.actions.dismiss')}</Button>
       {onSave && <Button type="primary" loading={busy} onClick={form.submit}>{t('common.actions.save')}</Button>}
     </div>}>
-    <Form form={form} layout="vertical" onValuesChange={changed => onValuesChange?.(changed, form)} initialValues={initial} disabled={busy || !onSave}
+    <Form form={form} layout="vertical" scrollToFirstError onValuesChange={changed => onValuesChange?.(changed, form)} initialValues={initial} disabled={busy || !onSave}
       onFinish={async values => {
         if (!onSave || busy) return;
         setBusy(true);
