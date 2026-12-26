@@ -8,7 +8,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -36,6 +36,7 @@ from app.core.config import settings
 from app.core.database import get_db, get_read_db
 from app.core.deps import current_login_user, current_user
 from app.graphical.recording import (
+    GraphicalCommandMark,
     GraphicalPlaybackSession,
     GraphicalRecordingCoordinator,
     GraphicalRecordingError,
@@ -56,6 +57,7 @@ from app.rbac.permissions import (
     require_any_permission_or_403,
     require_permission_or_403,
 )
+from app.services.command_risk import RiskLevel, is_blocked, risk_level
 from app.services.command_search import (
     CommandSearchBackendError,
     ElasticsearchCommandSearchBackend,
@@ -94,7 +96,10 @@ def _playback_response(session: GraphicalPlaybackSession) -> GraphicalPlaybackSe
         asset_id=session.asset_id,
         account_id=session.account_id,
         protocol=session.protocol,
-        audit_marks=[GraphicalAuditMark(offset_ms=offset) for offset in session.audit_marks_ms],
+        audit_marks=(
+            [_audit_mark(mark, session.protocol) for mark in session.command_marks]
+            or [GraphicalAuditMark(offset_ms=offset) for offset in session.audit_marks_ms]
+        ),
     )
 
 
@@ -145,7 +150,7 @@ async def append_session_command_event(
     _ensure_recording_is_open(recording)
     event = await _persist_command_event(db=db, user=user, recording=recording, data=data)
     await _publish_observation_event(event)
-    return _command_response(event)
+    return _command_response(event, recording.protocol)
 
 
 @router.post(
@@ -166,7 +171,7 @@ async def ingest_connector_session_command_event(
     _ensure_recording_is_open(recording)
     event = await _persist_command_event(db=db, user=user, recording=recording, data=data)
     await _publish_observation_event(event)
-    return _command_response(event)
+    return _command_response(event, recording.protocol)
 
 
 @router.get(
@@ -189,7 +194,7 @@ async def list_session_recording_commands(
         .order_by(SessionCommandEvent.sequence.asc(), SessionCommandEvent.id.asc())
     )
     events = result.scalars().all()
-    items = [_command_response(event) for event in events]
+    items = [_command_response(event, recording.protocol) for event in events]
     return SessionCommandEventListResponse(items=items, total=len(items))
 
 
@@ -275,6 +280,15 @@ async def search_session_commands(
                 status_code=503,
                 detail=logged_client_error(logger, "command search failed", exc),
             ) from exc
+        protocols: dict[int, str] = {}
+        if search_result.items:
+            recording_ids = {hit.recording_id for hit in search_result.items}
+            protocol_rows = await db.execute(
+                select(SessionRecording.id, SessionRecording.protocol).where(
+                    *recording_scope(user), SessionRecording.id.in_(recording_ids)
+                )
+            )
+            protocols = dict(protocol_rows.tuples().all())
         items = [
             SessionCommandEventResponse(
                 id=hit.id,
@@ -286,13 +300,21 @@ async def search_session_commands(
                 exit_code=hit.exit_code,
                 output_excerpt=hit.output_excerpt,
                 occurred_at=hit.occurred_at,
+                **_risk_fields(
+                    hit.command, hit.output_excerpt, hit.exit_code, protocols.get(hit.recording_id, "")
+                ),
             )
             for hit in search_result.items
         ]
         return SessionCommandEventListResponse(items=items, total=search_result.total)
     dialect_name = db.get_bind().dialect.name
+    protocol_column = (
+        select(SessionRecording.protocol)
+        .where(SessionRecording.id == SessionCommandEvent.recording_id)
+        .scalar_subquery()
+    )
     result = await db.execute(
-        select(SessionCommandEvent, func.count().over())
+        select(SessionCommandEvent, func.count().over(), protocol_column)
         .where(SessionCommandEvent.tenant_id == tenant_id)
         .where(
             SessionCommandEvent.recording_id.in_(
@@ -304,7 +326,7 @@ async def search_session_commands(
         .limit(COMMAND_SEARCH_LIMIT)
     )
     rows = result.all()
-    items = [_command_response(event) for event, _ in rows]
+    items = [_command_response(event, protocol or "") for event, _, protocol in rows]
     return SessionCommandEventListResponse(items=items, total=rows[0][1] if rows else 0)
 
 
@@ -605,8 +627,36 @@ def _recording_response(recording: SessionRecording) -> SessionRecordingResponse
     )
 
 
-def _command_response(event: SessionCommandEvent) -> SessionCommandEventResponse:
+class _RiskFields(TypedDict):
+    risk_level: RiskLevel
+    blocked: bool
+
+
+def _risk_fields(
+    command: str, output_excerpt: str, exit_code: int | None, protocol: str
+) -> _RiskFields:
+    blocked = is_blocked(command, output_excerpt, exit_code)
+    return {"risk_level": risk_level(command, blocked=blocked, protocol=protocol), "blocked": blocked}
+
+
+def _audit_mark(mark: GraphicalCommandMark, protocol: str) -> GraphicalAuditMark:
+    command = _redact_command_excerpt(mark.command)
+    risk = _risk_fields(mark.command, mark.output_excerpt, mark.exit_code, protocol)
+    if risk["blocked"]:
+        summary = "命令已拦截"
+    else:
+        summary = "高危命令" if risk["risk_level"] == "high" else "命令执行"
+    return GraphicalAuditMark(
+        offset_ms=mark.offset_ms,
+        label=command[:80],
+        severity=risk["risk_level"],
+        summary=summary,
+    )
+
+
+def _command_response(event: SessionCommandEvent, protocol: str) -> SessionCommandEventResponse:
     return SessionCommandEventResponse(
+        **_risk_fields(event.command, event.output_excerpt, event.exit_code, protocol),
         id=event.id,
         tenant_id=event.tenant_id,
         recording_id=event.recording_id,

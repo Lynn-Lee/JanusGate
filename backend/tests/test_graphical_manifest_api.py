@@ -134,7 +134,9 @@ def test_graphical_playback_route_returns_session_metadata_and_marks() -> None:
         payload = response.json()
         assert payload["asset_id"] == "asset-win"
         assert payload["protocol"] == "rdp"
-        assert payload["audit_marks"] == [{"offset_ms": 1200}]
+        assert payload["audit_marks"] == [
+            {"offset_ms": 1200, "label": "", "kind": "command", "severity": "low", "summary": ""}
+        ]
         assert "password" not in response.text
     finally:
         app.dependency_overrides.clear()

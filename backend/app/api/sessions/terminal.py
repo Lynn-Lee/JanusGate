@@ -65,6 +65,7 @@ from app.services.pty_fanout import (
     forward,
     output_channel,
 )
+from app.services.session_events import SessionSignal, notify_session_changed, session_signal
 from app.services.session_lease import LeaseToken
 from app.services.session_observation import (
     SessionObservationBroker,
@@ -283,19 +284,32 @@ async def valid(db: AsyncSession, token: ConnectionToken, clock: SessionClock | 
 
 async def watch(ws: WebSocket, token: ConnectionToken, db: AsyncSession, clock: SessionClock,
                 lease: LeaseToken | None, service: SessionGatewayService) -> None:
+    async with session_signal(token.session_id, observation_broker(ws)) as signal:
+        await _watch_until_closed(ws, token, db, clock, lease, service, signal)
+
+
+async def _watch_until_closed(
+    ws: WebSocket, token: ConnectionToken, db: AsyncSession, clock: SessionClock,
+    lease: LeaseToken | None, service: SessionGatewayService, signal: SessionSignal,
+) -> None:
+    # 握手刚校验过。首轮稍候，避免与本连接的激活事务交错读到半新半旧的会话与授权。
+    await signal.wait(1.0)
     while True:
-        await asyncio.sleep(1)
         previous = clock.grant_expires_at
         row = await valid(db, token, clock)
         await db.commit()
         event = clock.tick() if lease else None
+        if lease and getattr(ws.state, "closing", False):
+            # 本连接的流处理正在自行收尾并会发送关闭码，监听不抢先关闭。
+            await signal.wait()
+            continue
         if row and not row.closed_at and row.status in ("issued", "active"):
             if previous != clock.grant_expires_at:
                 await ws.send_json({"type":"grant_extended","grant_expires_at":clock.grant_expires_at})
-            if not event:
-                continue
-            if event["type"] == "idle_warning":
+            if event and event["type"] == "idle_warning":
                 await ws.send_json(event)
+            if not event or event["type"] == "idle_warning":
+                await signal.wait(clock.seconds_until_event())
                 continue
         reason = "ADMIN_TERMINATED" if row and row.failure_reason == "ADMIN_TERMINATED" else "SESSION_CLOSED"
         if lease and event and event["type"] == "terminated" and (not row or not row.closed_at):
@@ -475,6 +489,7 @@ async def _raw(
         await audit.flush()
         await cast.seal()
     except Exception as exc:
+        ws.state.closing = True
         logger.error(
             "closing session after terminal stream or recording failure: %s",
             type(exc.__cause__ or exc).__name__,
@@ -497,6 +512,7 @@ async def _raw(
                 SessionRecording.id == recording_id, SessionRecording.status == "recording",
             ).values(status="failed", ended_at=now, failure_reason="RECORDING_WRITE_FAILED"))
             await db.commit()
+            await notify_session_changed(sid)
             await audit_service.stage_event(db, AuditEventCreate(
                 event_type="session.recording.failed", category=AuditCategory.session, action="terminate",
                 resource_type="session", resource_id=sid, session_id=sid, severity=AuditSeverity.high,
@@ -510,6 +526,7 @@ async def _raw(
     elif interrupted is not None:
         raise interrupted
     if eof:
+        ws.state.closing = True
         if deferred:
             await close_owned_terminal(db, sid, lease, "TERMINAL_EOF")
         else:

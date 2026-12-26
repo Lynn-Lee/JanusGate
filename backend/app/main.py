@@ -27,6 +27,7 @@ from app.api import (
     automation,
     cas,
     connectors,
+    console,
     endpoints,
     file_transfers,
     governance,
@@ -191,6 +192,7 @@ def create_app(settings: Settings = settings) -> FastAPI:
         app.include_router(rbac.router, prefix="/api/v1")
         app.include_router(user_groups.router, prefix="/api/v1")
         app.include_router(connectors.router, prefix="/api/v1")
+        app.include_router(console.router, prefix="/api/v1")
         app.include_router(endpoints.router, prefix="/api/v1")
         app.include_router(file_transfers.router, prefix="/api/v1")
         app.include_router(governance.router, prefix="/api/v1")

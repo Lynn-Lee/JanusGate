@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any, Literal
 from typing import cast as cast_to
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import Select, String, and_, cast, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,7 +55,10 @@ from app.schemas.asset import (
     PlatformUpdate,
     RdpTlsMode,
 )
+from app.services import asset_diagnose
 from app.services.asset import AssetService
+from app.services.asset_diagnose import STEP_ORDER, DiagnoseStep, StepName
+from app.services.asset_diagnose import step as diagnose_step
 from app.services.asset_favorite import delete_favorite, list_favorite_asset_ids, put_favorite
 from app.services.http_public_error import logged_client_error
 from app.tenancy.scope import ActorScope, actor_scope_from_user, scoped_select
@@ -291,6 +297,13 @@ async def delete_asset(
     db: AsyncSession = Depends(get_db),
     user: dict[str, Any] = Depends(require_permission("assets:write")),
 ) -> dict[str, str]:
+    await delete_owned_asset(db, user, asset_id)
+    return {"status": "ok"}
+
+
+async def delete_owned_asset(db: AsyncSession, user: dict[str, Any], asset_id: int) -> None:
+    """单条与批量删除共用：同一租户校验、占用冲突与审计。"""
+
     existing = await AssetService.get_asset(db, asset_id)
     if (
         existing is None
@@ -313,7 +326,6 @@ async def delete_asset(
         message=f"删除资产 {resource_name}",
         metadata={"resource_name": resource_name},
     )
-    return {"status": "ok"}
 
 
 @router.put("/{asset_id}/favorite", response_model=AssetFavoriteState)
@@ -363,6 +375,87 @@ async def test_connection(
     if not address or address not in settings.ASSET_TEST_CONNECTION_ALLOWLIST:
         raise HTTPException(400, "连接测试目标必须是已登记资产或显式 allowlist")
     return await AssetService.test_connection(address, port)
+
+
+class AssetDiagnosis(BaseModel):
+    asset_id: int
+    status: Literal["ok", "warn", "fail"]
+    checked_at: datetime
+    total_duration_ms: float
+    steps: list[DiagnoseStep]
+
+
+@router.post("/{asset_id}/diagnose")
+async def diagnose_asset(
+    asset_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(require_permission("assets:test")),
+) -> AssetDiagnosis:
+    """分步诊断。租户校验先于任何探测；跨租户、不存在和停用统一 404。"""
+
+    asset = await db.scalar(
+        scoped_select(Asset, actor_scope_from_user(user)).where(Asset.id == asset_id)
+    )
+    if not asset or not asset.is_active:
+        raise HTTPException(404, "资产不存在")
+    started = monotonic()
+    steps: dict[StepName, DiagnoseStep] = {}
+    try:
+        async with asyncio.timeout(asset_diagnose.OVERALL_TIMEOUT_SECONDS):
+            steps["auth"] = await _diagnose_auth(db, user, asset)
+            steps["permission"] = await _diagnose_permission(db, user, asset)
+            address, port = asset.address, asset.port
+            # 网络探测期间不占用数据库连接。
+            await db.commit()
+            if targets := await asset_diagnose.probe_dns(steps, address, port):
+                await asset_diagnose.probe_tcp(steps, targets, port)
+    except TimeoutError:
+        for name in STEP_ORDER:
+            steps.setdefault(name, diagnose_step(name, "fail", "诊断总超时", "稍后重试"))
+    for name in STEP_ORDER:
+        steps.setdefault(name, diagnose_step(name, "skipped", "前置步骤未通过"))
+    states = {item.status for item in steps.values()}
+    return AssetDiagnosis(
+        asset_id=asset_id,
+        status="fail" if "fail" in states else "warn" if "warn" in states else "ok",
+        checked_at=datetime.now(UTC),
+        total_duration_ms=round((monotonic() - started) * 1000, 1),
+        steps=[steps[name] for name in STEP_ORDER],
+    )
+
+
+async def _diagnose_auth(db: AsyncSession, user: dict[str, Any], asset: Asset) -> DiagnoseStep:
+    """只读账号校验记录，不解密凭据、不在请求内登录目标。"""
+
+    started = monotonic()
+    states = list(await db.scalars(
+        scoped_select(Account, actor_scope_from_user(user))
+        .where(Account.asset_id == asset.id, Account.status == "active")
+        .with_only_columns(Account.verify_status)
+    ))
+    if not states:
+        return diagnose_step("auth", "fail", "没有可用账号", "为资产添加账号和凭据", started=started)
+    if "success" in states:
+        return diagnose_step("auth", "ok", "已有账号通过凭据校验", started=started)
+    if all(state == "failed" for state in states):
+        return diagnose_step("auth", "fail", "账号凭据校验失败", "更新凭据后重新校验", started=started)
+    return diagnose_step("auth", "warn", "账号尚未校验", "在账号页执行校验", started=started)
+
+
+async def _diagnose_permission(
+    db: AsyncSession, user: dict[str, Any], asset: Asset
+) -> DiagnoseStep:
+    started = monotonic()
+    summaries: dict[int, ConnectableAccounts] = {}
+    allowed = await _connect_protocols_by_asset(db, user, [asset], summaries=summaries)
+    if not allowed.get(asset.id):
+        return diagnose_step(
+            "permission", "fail", "当前用户没有连接授权", "配置资产授权或发起访问申请", started=started
+        )
+    summary = summaries.get(asset.id)
+    if summary and summary.items and all(i.access_mode == "jit_required" for i in summary.items):
+        return diagnose_step("permission", "warn", "连接前需要审批", "发起访问申请", started=started)
+    return diagnose_step("permission", "ok", "当前用户有连接授权", started=started)
 
 
 async def _platform_admin(

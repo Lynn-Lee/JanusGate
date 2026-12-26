@@ -103,6 +103,8 @@ async def test_tenancy_organization_api_is_tenant_scoped(
                 "tenant_id": "tenant-a",
                 "name": "Tenant A Ops",
                 "status": "active",
+                "domain": None,
+                "quotas": None,
             }
         ],
         "total": 1,
@@ -200,6 +202,8 @@ async def test_tenancy_team_api_is_tenant_and_team_scoped(
         "tenant_id": "tenant-a",
         "organization_id": "org-a",
         "name": "Ops",
+        "status": "active",
+        "quotas": None,
     }
     assert scoped_list.status_code == 200
     assert scoped_list.json() == {
@@ -209,6 +213,8 @@ async def test_tenancy_team_api_is_tenant_and_team_scoped(
                 "tenant_id": "tenant-a",
                 "organization_id": "org-a",
                 "name": "Ops",
+                "status": "active",
+                "quotas": None,
             }
         ],
         "total": 1,
@@ -294,6 +300,7 @@ async def test_tenancy_project_api_is_tenant_and_project_scoped(
         "team_id": "team-a",
         "name": "Production",
         "status": "active",
+        "quotas": None,
     }
     assert scoped_list.status_code == 200
     assert scoped_list.json() == {
@@ -305,6 +312,7 @@ async def test_tenancy_project_api_is_tenant_and_project_scoped(
                 "team_id": "team-a",
                 "name": "Production",
                 "status": "active",
+                "quotas": None,
             }
         ],
         "total": 1,

@@ -20,6 +20,7 @@ from app.models.asset_favorite import AssetFavorite
 from app.models.asset_tree import AssetPermissionModel
 from app.models.rbac import RoleBindingModel
 from app.models.security_key import SecurityKeyCredential
+from app.models.session import SessionModel
 from app.models.user import ApiKey, User
 from app.rbac.permissions import require_permission_or_403
 from app.services.auth import AuthService
@@ -28,6 +29,7 @@ from app.services.mfa_method import (
     effective_mfa_method,
     mfa_method_after_security_key_clear,
 )
+from app.services.session_events import notify_sessions_where
 
 router = APIRouter(prefix="/admin/users", tags=["用户"])
 
@@ -213,6 +215,12 @@ async def _audit(actor: dict[str, Any], uid: int, action: str, **metadata: Any) 
     )
 
 
+async def _notify_user_sessions(db: AsyncSession, tenant: str, uid: int) -> None:
+    await notify_sessions_where(
+        db, SessionModel.tenant_id == tenant, SessionModel.subject_id == str(uid)
+    )
+
+
 @router.post("/")
 async def create_user(
     data: AdminUserCreate,
@@ -266,6 +274,8 @@ async def update_user(
         )
     )
     await db.commit()
+    if data.is_active is False:
+        await _notify_user_sessions(db, account.tenant_id, user_id)
     await _audit(
         user, user_id, "user.update", changed_fields=sorted(changes), is_active=account.is_active
     )
@@ -293,6 +303,7 @@ async def delete_user(
     await db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
     await db.delete(account)
     await db.commit()
+    await _notify_user_sessions(db, account.tenant_id, user_id)
     await _audit(user, user_id, "user.delete", resource_name=account.username)
     return {"status": "ok"}
 

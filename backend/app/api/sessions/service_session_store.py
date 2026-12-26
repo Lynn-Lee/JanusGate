@@ -12,6 +12,7 @@ from app.api.workflows.service_models import JitGrantRecord
 from app.api.workflows.service_store_sql import SQLAlchemyWorkflowStore
 from app.core.database import AsyncSessionLocal, ReadAsyncSessionLocal
 from app.models.session import SessionModel
+from app.services.session_events import notify_session_changed
 
 
 class InMemorySessionStore:
@@ -81,6 +82,8 @@ class SqlAlchemySessionStore:
             await db.flush()
             saved = _session_to_record(row)
             await db.commit()
+        if saved.closed_at:
+            await notify_session_changed(saved.id)
         return saved
 
     async def save_active_with_grant(

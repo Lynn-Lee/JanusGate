@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.audits.reason import audit_body_reason, audit_reason
 from app.api.audits.service import audit_service
+from app.api.batch import MAX_BATCH_SIZE, BatchReason, BatchResult, run_batch
 from app.api.sessions.routes import get_session_revoker
 from app.api.workflows.notifications import can_decide
 from app.api.workflows.schemas import (
@@ -38,11 +40,13 @@ from app.api.workflows.service import (
 from app.connectors.host_key_trust import HostKeyTrustService
 from app.core.database import AsyncSessionLocal, get_db, get_read_db
 from app.core.deps import current_login_user, current_user
+from app.models.session import SessionModel
 from app.policy.decision import PolicyDecisionService
 from app.policy.schemas import PolicyDecisionRequest, PolicyDecisionResponse
 from app.rbac.permissions import require_permission_or_403
 from app.services.http_public_error import CLIENT_PUBLIC_ERROR_CODES, client_public_error
 from app.services.safe_exception import log_redacted_exception
+from app.services.session_events import notify_sessions_where
 from app.workflows.audit import WorkflowAuditSink
 from app.workflows.repository import SQLAlchemyWorkflowRepository
 from app.workflows.ticket_flows import TicketFlowRepository, TicketFlowSnapshot
@@ -397,14 +401,10 @@ async def submit_workflow_request(
     return await _response(service, record, user)
 
 
-@router.post("/requests/{request_id}/approve", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
-async def approve_workflow_request(
-    request_id: str,
+async def _approve(
+    service: WorkflowService, db: AsyncSession, user: dict[str, Any], request_id: str,
     data: WorkflowDecisionRequest,
-    user: dict[str, Any] = Depends(current_login_user),
-    service: WorkflowService = Depends(get_workflow_service),
-    db: AsyncSession = Depends(get_db),
-) -> WorkflowRequestResponse:
+) -> WorkflowRequestRecord:
     try:
         record = await service.approve_request(
             request_id,
@@ -428,22 +428,18 @@ async def approve_workflow_request(
         ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
-    return await _response(service, record, user)
+    return record
 
 
-@router.post("/requests/{request_id}/reject", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
-async def reject_workflow_request(
-    request_id: str,
-    data: WorkflowRejectRequest,
-    user: dict[str, Any] = Depends(current_login_user),
-    service: WorkflowService = Depends(get_workflow_service),
-    db: AsyncSession = Depends(get_db),
-) -> WorkflowRequestResponse:
+async def _reject(
+    service: WorkflowService, db: AsyncSession, user: dict[str, Any], request_id: str,
+    decision_reason: str,
+) -> WorkflowRequestRecord:
     try:
         record = await service.reject_request(
             request_id,
             actor=user,
-            decision_reason=data.decision_reason,
+            decision_reason=decision_reason,
         )
         await _host_key_trust.apply_workflow_decision(
             tenant_id=record.tenant_id,
@@ -460,6 +456,60 @@ async def reject_workflow_request(
         ) from exc
     except ValueError as exc:
         raise _value_error_to_http(exc) from exc
+    return record
+
+
+class WorkflowBatchDecision(BatchReason):
+    ids: list[str] = Field(min_length=1, max_length=MAX_BATCH_SIZE)
+    decision: Literal["approve", "reject"]
+    grant_ttl_seconds: int = Field(default=1800, gt=0, le=86_400)
+
+
+@router.post("/requests/batch-decision", dependencies=[Depends(audit_body_reason, scope="function")])
+async def batch_decide_workflow_requests(
+    data: WorkflowBatchDecision,
+    user: dict[str, Any] = Depends(current_login_user),
+    service: WorkflowService = Depends(get_workflow_service),
+    db: AsyncSession = Depends(get_db),
+) -> BatchResult[str]:
+    async def decide(request_id: str) -> str:
+        if data.decision == "approve":
+            decision = WorkflowDecisionRequest(
+                decision_reason=data.reason, grant_ttl_seconds=data.grant_ttl_seconds
+            )
+            record = await _approve(service, db, user, request_id, decision)
+        else:
+            record = await _reject(service, db, user, request_id, data.reason)
+        return record.status.value
+
+    return await run_batch(
+        db, user, data.ids, decide,
+        action=f"workflow.batch_{data.decision}", resource_type="workflow_request",
+        reason=data.reason,
+    )
+
+
+@router.post("/requests/{request_id}/approve", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
+async def approve_workflow_request(
+    request_id: str,
+    data: WorkflowDecisionRequest,
+    user: dict[str, Any] = Depends(current_login_user),
+    service: WorkflowService = Depends(get_workflow_service),
+    db: AsyncSession = Depends(get_db),
+) -> WorkflowRequestResponse:
+    record = await _approve(service, db, user, request_id, data)
+    return await _response(service, record, user)
+
+
+@router.post("/requests/{request_id}/reject", response_model=WorkflowRequestResponse, dependencies=[Depends(audit_body_reason, scope="function")])
+async def reject_workflow_request(
+    request_id: str,
+    data: WorkflowRejectRequest,
+    user: dict[str, Any] = Depends(current_login_user),
+    service: WorkflowService = Depends(get_workflow_service),
+    db: AsyncSession = Depends(get_db),
+) -> WorkflowRequestResponse:
+    record = await _reject(service, db, user, request_id, data.decision_reason)
     return await _response(service, record, user)
 
 
@@ -469,9 +519,16 @@ async def revoke_workflow_request(
     data: WorkflowRevokeRequest,
     user: dict[str, Any] = Depends(current_login_user),
     service: WorkflowService = Depends(get_workflow_service),
+    db: AsyncSession = Depends(get_db),
 ) -> WorkflowRequestResponse:
     try:
         record = await service.revoke_request(request_id, actor=user, reason=data.reason)
+        if record.grant_id:
+            await notify_sessions_where(
+                db,
+                SessionModel.tenant_id == record.tenant_id,
+                SessionModel.jit_grant_id == record.grant_id,
+            )
     except PermissionError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
