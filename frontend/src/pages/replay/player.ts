@@ -5,17 +5,21 @@ import Guacamole from 'guacamole-common-js';
 import type { ApiClient, ApiError } from '../../api/client';
 import { fitDisplay } from '../connect/guacd';
 import { terminalOptions } from '../connect/terminalOptions';
-import type { GraphicalPlaybackSession, ListResponse, SessionCommandEvent } from '../types';
+import type { CommandRisk, GraphicalPlaybackSession, ListResponse, SessionCommandEvent } from '../types';
 
 type Recording = Pick<GraphicalPlaybackSession, 'protocol' | 'session_id' | 'asset_id' | 'account_id' | 'started_at'> & {
   asset_name?: string | null;
 };
-export type Marker = { ms: number; label: string; kind: 'command' | 'alert' | 'mark'; code?: number | null };
+export type Marker = {
+  ms: number; label: string; kind: string; code?: number | null;
+  risk?: CommandRisk; blocked?: boolean; summary?: string;
+};
 type Size = { cols: number; rows: number };
-export type RiskLevel = 'critical' | 'high' | 'normal';
+export type RiskLevel = CommandRisk | 'critical' | 'normal';
 
-/** 由已有命令事件推断风险：被拦截 > 非零退出/告警 > 普通。 */
-export function riskOf({ label, code, kind }: Marker): RiskLevel {
+/** 仅旧版录像缺失风险字段时按命令文本和退出码推断。 */
+export function riskOf({ risk, label, code, kind }: Marker): RiskLevel {
+  if (risk) return risk;
   if (/\[denied\]|\bblocked\b/i.test(label)) return 'critical';
   return code || kind === 'alert' ? 'high' : 'normal';
 }
@@ -62,14 +66,18 @@ export async function loadPlayback(api: ApiClient, id: string): Promise<Playback
       graphics: true,
       commandOnly: false,
       frames: [],
-      markers: meta.audit_marks.map((m) => ({ ms: m.offset_ms, label: '', kind: 'mark' }))
+      markers: (meta.audit_marks ?? []).map(m => ({
+        ms: m.offset_ms, label: m.label ?? '', kind: m.kind || 'mark', risk: m.severity, summary: m.summary
+      })).sort((a, b) => a.ms - b.ms)
     };
   }
   const { items } = await api.get<ListResponse<SessionCommandEvent>>(base + '/commands');
   const markers: Marker[] = items.map((e) => ({
     ms: offset(e.occurred_at, record.started_at),
     label: e.command,
-    kind: e.command === '[denied]' || e.exit_code ? 'alert' : 'command',
+    kind: 'command',
+    risk: e.risk_level,
+    blocked: e.blocked,
     code: e.exit_code
   }));
   let blob: Blob;
@@ -107,9 +115,29 @@ export async function loadPlayback(api: ApiClient, id: string): Promise<Playback
   return { record, blob, graphics: false, commandOnly: header.mode === 'commands', size, frames, markers };
 }
 
+// guacamole-common-js 1.5.0 passes an uninitialized recordingBlob to its Blob parser.
+// Feed the authenticated download through its tunnel path without another HTTP request.
+class RecordingTunnel extends Guacamole.Tunnel {
+  private readonly controller = new AbortController();
+
+  constructor(blob: Blob, fail: () => void) {
+    super();
+    const { signal } = this.controller;
+    this.disconnect = () => this.controller.abort();
+    this.connect = () => {
+      const parser = new Guacamole.Parser();
+      parser.oninstruction = this.oninstruction;
+      void blob.stream().pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({
+        write: chunk => parser.receive(chunk),
+        close: () => this.onstatechange?.(Guacamole.Tunnel.State.CLOSED)
+      }), { signal }).catch(() => { if (!signal.aborted) fail(); });
+    };
+  }
+}
+
 export function mountPlayer(host: HTMLElement, media: Playback, loaded: (duration: number) => void, fail: () => void) {
   if (media.graphics && media.blob) {
-    const player = new Guacamole.SessionRecording(media.blob);
+    const player = new Guacamole.SessionRecording(new RecordingTunnel(media.blob, fail));
     const display = player.getDisplay();
     const fit = () => fitDisplay(display, host);
     const observer = new ResizeObserver(fit);
@@ -121,6 +149,7 @@ export function mountPlayer(host: HTMLElement, media: Playback, loaded: (duratio
       loaded(player.getDuration());
     };
     player.onerror = fail;
+    player.connect();
     let pending = false,
       latest = 0;
     const seek = (ms: number) => {

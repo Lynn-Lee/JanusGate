@@ -29,8 +29,8 @@ function mount(path: string, overrides: Record<string, unknown> = {}) {
     '/job-center/executions/3': { ...execution, stdout: 'fixture output', stderr: 'message', exit_code: 0 },
     '/job-center/playbooks/': list({ id: 1, name: 'Deploy', filename: 'deploy.yml', content: '---\n- hosts: all' }),
     '/job-center/variables/': list({ id: 2, name: 'region', extra_vars: { region: 'east' } }),
-    '/tenancy/organizations': list({ id: 'west', name: 'West', status: 'active' }),
-    '/tenancy/teams': list({ id: 'ops', name: 'Operations', organization_id: 'west' }),
+    '/tenancy/organizations': list({ id: 'west', tenant_id: 'default', name: 'West', status: 'active', domain: null, quotas: null }),
+    '/tenancy/teams': list({ id: 'ops', tenant_id: 'default', name: 'Operations', organization_id: 'west', status: 'active', quotas: null }),
     '/ssh-certificate-authorities/': list({ id: 5, name: 'Root CA', status: 'active', validity_seconds: 3600, public_key: 'pub' }),
     '/ssh-certificate-authorities/trust-bundle': list({ ca_id: 5, trusted_asset_ids: [1], public_key: 'pub' }),
     ...overrides
@@ -40,7 +40,8 @@ function mount(path: string, overrides: Record<string, unknown> = {}) {
     const url = input.replace('/api/v1', '').split('?')[0];
     const name = (init?.method ?? 'GET') + ' ' + url;
     calls.push({ url: name, body: init?.body ? JSON.parse(String(init.body)) : null });
-    return Response.json(fixtures[name] ?? fixtures[url] ?? list());
+    const fixture = fixtures[name] ?? fixtures[url] ?? list();
+    return fixture instanceof Response ? fixture.clone() : Response.json(fixture);
   }));
   history.pushState(null, '', path);
   render(<App />);
@@ -174,16 +175,59 @@ it('previews YAML and edits a playbook', async () => {
   await waitFor(() => expect(calls.some(call => call.url === 'PATCH /job-center/playbooks/1')).toBe(true));
 });
 
+it('submits the original organization ID when slug checking is unavailable', async () => {
+  const calls = mount('/console/tenancy', { '/tenancy/check-slug': new Response(null, { status: 404 }) });
+  await click('New Organization');
+  await field('ID', 'East');
+  await field('Name', 'East office');
+  await click('Save');
+  await waitFor(() => expect(calls).toContainEqual({ url: 'POST /tenancy/organizations',
+    body: { id: 'East', name: 'East office' } }));
+  expect(calls.some(call => call.url === 'GET /tenancy/check-slug')).toBe(true);
+});
+
 it('selects an organization and team before creating a project', async () => {
-  const calls = mount('/console/tenancy?tab=projects');
+  const calls = mount('/console/tenancy?tab=projects', {
+    '/tenancy/check-slug': { scope: 'project', slug: 'App!', normalized_slug: 'app', available: true, reason: null }
+  });
   await click('New Project');
-  await field('ID', 'app');
+  await field('ID', 'App!');
   await field('Name', 'App');
   await option('Organizations', 'West');
   await option('Teams', 'Operations');
   await click('Save');
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+    '/api/v1/tenancy/check-slug?scope=project&slug=App%21&organization_id=west&team_id=ops', expect.anything()));
   await waitFor(() => expect(calls).toContainEqual({ url: 'POST /tenancy/projects',
     body: { id: 'app', name: 'App', organization_id: 'west', team_id: 'ops' } }));
+});
+
+it('rejects empty edits and clears the domain without rewriting reordered quotas', async () => {
+  const org = { id: 'west', tenant_id: 'default', name: 'West', status: 'active', domain: 'west.test', quotas: { users: 1, assets: 2 } };
+  const calls = mount('/console/tenancy', { '/tenancy/organizations': list(org),
+    'PATCH /tenancy/organizations/west': { ...org, domain: null } });
+  await click('Edit');
+  await field('Quotas (JSON)', '{"assets":2,"users":1}');
+  await click('Save');
+  expect(await screen.findByText('No changes to save')).toBeVisible();
+  expect(calls.some(call => call.url.startsWith('PATCH /tenancy'))).toBe(false);
+  await field('Domain', '');
+  await click('Save');
+  await waitFor(() => expect(calls).toContainEqual({ url: 'PATCH /tenancy/organizations/west', body: { domain: null } }));
+});
+
+it('audits suspended projects without sending parent IDs or an organization domain', async () => {
+  const project = { id: 'app', tenant_id: 'default', organization_id: 'west', team_id: null, name: 'Portal', status: 'active', quotas: null };
+  const calls = mount('/console/tenancy?tab=projects', { '/tenancy/projects': list(project),
+    'PATCH /tenancy/projects/app': { ...project, status: 'suspended' } });
+  await click('Edit');
+  await option('Status', 'Suspended');
+  await click('Save');
+  expect(await screen.findByRole('button', { name: 'Confirm' })).toBeDisabled();
+  await field('Reason', ' policy change ');
+  await click('Confirm');
+  await waitFor(() => expect(calls).toContainEqual({ url: 'PATCH /tenancy/projects/app',
+    body: { status: 'suspended', audit_reason: 'policy change' } }));
 });
 
 it('requires the exact authority name to disable a CA', async () => {

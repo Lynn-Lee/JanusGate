@@ -288,7 +288,8 @@
 }
 .jg-timeline button {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: var(--jg-space-2);
   align-items: center;
   padding: 8px 12px;
   height: auto;
@@ -354,19 +355,24 @@
   border-radius: 50%;
   background: var(--jg-term-blue);
 }
+.jg-mark[data-risk='medium']::before {
+  background: var(--jg-term-yellow);
+}
 .jg-mark[data-risk='high']::before {
   border-radius: 0;
   transform: rotate(45deg);
   background: var(--jg-term-yellow);
 }
-.jg-mark[data-risk='critical']::before {
+.jg-mark[data-risk='critical']::before,
+.jg-mark[data-blocked='true']::before {
+  transform: none;
   inset: 2px;
   border-radius: 0;
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
   background: var(--jg-term-danger);
 }
 .jg-mark[data-risk='high'] { z-index: 1; }
-.jg-mark[data-risk='critical'] { z-index: 2; }
+.jg-mark[data-risk='critical'], .jg-mark[data-blocked='true'] { z-index: 2; }
 .jg-marker-popover { display: grid; gap: 8px; justify-items: start; max-width: min(320px, 80vw); }
 .jg-marker-summary { overflow-wrap: anywhere; font: 13px var(--jg-font-mono); }
 .jg-marker-degraded { font-size: 12px; padding: 0 4px; border: 1px dashed var(--jg-term-secondary); border-radius: var(--jg-radius-xs); color: var(--jg-term-secondary); white-space: nowrap; }

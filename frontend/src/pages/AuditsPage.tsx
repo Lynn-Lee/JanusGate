@@ -88,7 +88,13 @@ export function AuditsPage() {
         <Tabs
           destroyOnHidden
           activeKey={tab}
-          onChange={(tab) => setParams({ tab })}
+          onChange={(tab) => {
+            const next = new URLSearchParams(params);
+            next.set('tab', tab);
+            next.delete('page');
+            next.delete('category');
+            setParams(tab === 'commands' || tab === 'login' ? { tab } : next);
+          }}
           items={tabs.map((key) => ({
             key,
             label: key === 'commands' ? t('console.audit.tabCommands') : t(`console.audit.${key}`),
@@ -140,7 +146,7 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
     msg = useApiMessage();
   const [selected, setSelected] = useState<AuditEvent>();
   const { params, update } = useUrlFilters({
-    tab: [...tabs], category: Object.keys(categoryKeys), severity: severities, result: results,
+    tab: [...tabs], category: tab === 'all' ? Object.keys(categoryKeys) : [], severity: severities, result: results,
     preset: Object.keys(presets)
   });
   const mobile = useMedia('(max-width: 767px)');
@@ -197,31 +203,27 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
         rowKey="id"
         {...tableState(source)}
         dataSource={columns && tab !== 'activity' ? newestFirst(rows) : rows}
-        search={
-          all
-            ? { value: params.get('q') || '', placeholder: t('console.audit.search'), onChange: (q) => filter({ q }) }
-            : undefined
-        }
+        search={{ value: params.get('q') || '', placeholder: t('console.audit.search'), onChange: (q) => filter({ q: q.slice(0, 200) }) }}
         filters={
-          all && (
             <>
               {(['session_id', 'actor'] as const).map((k) => (
                 <Input
                   key={k}
                   allowClear
+                  maxLength={120}
                   placeholder={t(k === 'actor' ? 'console.audit.actor' : 'common.table.sessionId')}
                   value={params.get(k) || ''}
                   onChange={(e) => filter({ [k]: e.target.value })}
                 />
               ))}
-              <Select
+              {all && <Select
                 allowClear
                 aria-label={t('console.audit.type')}
                 placeholder={t('console.audit.category')}
                 value={params.get('category') || undefined}
                 onChange={(category) => filter({ category })}
                 options={Object.entries(categoryKeys).map(([value, key]) => ({ value, label: t(`console.audit.${key}`) }))}
-              />
+              />}
               <Select
                 allowClear
                 aria-label={t('console.audit.level')}
@@ -263,7 +265,7 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
               <Button onClick={clearAll}>
                 {t('common.actions.reset')}
               </Button>
-              <Button
+              {all && <Button
                 onClick={() =>
                   void api
                     .getBlob(csv)
@@ -272,9 +274,8 @@ function Events({ tab }: { tab: Exclude<Tab, 'commands' | 'login'> }) {
                 }
               >
                 {t('console.audit.csv')}
-              </Button>
+              </Button>}
             </>
-          )
         }
         pagination={{
           current,

@@ -36,6 +36,21 @@ const open = (url: string, items = markers) => {
 
 beforeEach(() => vi.restoreAllMocks());
 
+test('server risk takes precedence over text and exit code and blocked is shown separately', async () => {
+  open('/replay/7?t=3', [
+    { ...markers[0], label: 'echo blocked', risk: 'medium', blocked: false },
+    { ...markers[1], risk: 'low', blocked: false },
+    { ...markers[2], risk: 'high', blocked: true },
+    { ms: 50000, kind: 'command', label: 'whoami', risk: 'low', blocked: false }
+  ]);
+  expect(await screen.findByTestId('replay-marker-0')).toHaveAttribute('data-risk', 'medium');
+  expect(screen.getByTestId('replay-marker-1')).toHaveAttribute('data-risk', 'low');
+  expect(screen.getByRole('button', { name: '00:50 whoami' })).toBeVisible();
+  expect(document.querySelector('.jg-timeline')).toHaveTextContent('中危');
+  expect(document.querySelector('.jg-timeline')).toHaveTextContent('已拦截');
+  expect(document.querySelector('.jg-timeline')).toHaveTextContent('高危');
+});
+
 test('infers risk, parses ?t= seconds and picks the nearest event', () => {
   expect(markers.map(riskOf)).toEqual(['normal', 'high', 'critical', 'normal']);
   expect([null, '12', '1.5', '-3', 'abc', '999', '', 'Infinity'].map(v => linkedTime(v, 60000)))

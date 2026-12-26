@@ -237,6 +237,24 @@ export type EndpointRule = {
   created_at: string | null;
 };
 
+export type DiagnosticStep = {
+  step: 'network' | 'dns' | 'port' | 'auth' | 'permission';
+  status: 'ok' | 'warn' | 'fail' | 'skipped';
+  duration_ms: number;
+  detail: string;
+  fix_hint: string | null;
+};
+
+export type AssetDiagnosticReport = {
+  asset_id: number;
+  status: 'ok' | 'warn' | 'fail';
+  checked_at: string;
+  total_duration_ms: number;
+  steps: DiagnosticStep[];
+};
+
+export type CommandRisk = 'low' | 'medium' | 'high';
+
 export type SessionCommandEvent = {
   id: number;
   tenant_id: string;
@@ -247,6 +265,8 @@ export type SessionCommandEvent = {
   exit_code: number | null;
   output_excerpt: string;
   occurred_at: string | null;
+  risk_level: CommandRisk;
+  blocked: boolean;
 };
 
 export type GraphicalRecordingManifest = {
@@ -262,6 +282,10 @@ export type GraphicalRecordingManifest = {
 
 export type GraphicalAuditMark = {
   offset_ms: number;
+  label: string;
+  kind: string;
+  severity: CommandRisk;
+  summary: string;
 };
 
 export type GraphicalPlaybackSession = GraphicalRecordingManifest & {
@@ -362,11 +386,15 @@ export type AuditComplianceReport = {
   worm_content_hash: string;
 };
 
+export type TenantEntityStatus = 'active' | 'disabled' | 'suspended' | 'archived';
+
 export type Organization = {
   id: string;
   tenant_id: string;
   name: string;
   status: string;
+  domain: string | null;
+  quotas: Record<string, number> | null;
 };
 
 export type Team = {
@@ -374,6 +402,8 @@ export type Team = {
   tenant_id: string;
   organization_id: string;
   name: string;
+  status: string;
+  quotas: Record<string, number> | null;
 };
 
 export type Project = {
@@ -383,6 +413,7 @@ export type Project = {
   team_id: string | null;
   name: string;
   status: string;
+  quotas: Record<string, number> | null;
 };
 
 export type AccountTemplate = {

@@ -12,6 +12,7 @@ import { useConfirm } from './useConfirm';
 type Operation<T> = {
   key: 'move' | 'test' | 'delete' | 'terminate' | 'approve' | 'reject';
   endpoint?: string; danger?: boolean; disabled?: boolean; description: string;
+  grantTtlSeconds?: number;
   single: (row: T, reason: string) => Promise<unknown>;
 };
 
@@ -51,7 +52,8 @@ export function useBatchActions<T extends { id: string | number }>(options: {
         try {
           const decision = key === 'approve' || key === 'reject' ? key : undefined;
           const result = await runBatch(rows, row => action.single(row, reason), endpoint ?
-            () => api.post(endpoint, { ids: rows.map(row => row.id), decision, reason }, reason) : undefined);
+            () => api.post(endpoint, { ids: rows.map(row => row.id), decision, reason,
+              grant_ttl_seconds: action.grantTtlSeconds }, reason) : undefined);
           const failed = new Set(result.failed.map(f => String(f.id)));
           select(rows.filter(row => failed.has(String(row.id))).map(row => row.id));
           const summary = t('common.batch.succeededCount', { count: result.succeeded.length });
