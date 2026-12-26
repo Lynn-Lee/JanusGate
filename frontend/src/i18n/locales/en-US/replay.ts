@@ -1,4 +1,6 @@
 export default {
+  'replay.markers.low': "Low risk",
+  'replay.markers.medium': "Medium risk",
   'replay.controls.skipIdle': "Skip Idle",
   'replay.controls.timeline': "Event Timeline",
   'replay.controls.searchEvents': "Search commands or alerts",

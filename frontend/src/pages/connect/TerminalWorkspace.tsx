@@ -125,7 +125,7 @@ export default function TerminalWorkspace(initial: ConnectionProps) {
       </button>
     </Tooltip>}
   </>;
-  return <div className="jg-stage jg-term-stage" data-theme="dark">
+  return <main className="jg-stage jg-term-stage" data-theme="dark">
     <div ref={setHeader} />
     {showBar && <TerminalTabBar tabs={tabs.map(tab => ({ ...tab, ...states[tab.session.id] }))}
       current={current} select={select} close={close} add={add} />}
@@ -135,6 +135,8 @@ export default function TerminalWorkspace(initial: ConnectionProps) {
         const index = visible.indexOf(id);
         const focused = current === id;
         return <section key={id} hidden={index < 0} data-active={focused} data-slot={index}
+          id={'terminal-panel-' + id} role={showBar ? 'tabpanel' : undefined}
+          aria-labelledby={showBar ? 'terminal-tab-' + id : undefined}
           data-testid={index >= 0 ? 'terminal-pane-' + index : undefined}
           onPointerDownCapture={() => select(id)} onFocusCapture={() => select(id)}>
           <TerminalPage {...tab} focused={focused} header={header} controls={controls} onStatus={report}
@@ -163,5 +165,5 @@ export default function TerminalWorkspace(initial: ConnectionProps) {
       setTabs([...tabs, { session, observe: false }]);
       select(session.id);
     }} />
-  </div>;
+  </main>;
 }

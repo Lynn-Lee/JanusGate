@@ -1,6 +1,6 @@
 import { Overlay, DetailDrawer } from '../../ui';
 import { useBatchActions } from '../../hooks/useBatchActions';
-import { Alert, Button, Descriptions, Select, Tabs, Tag } from 'antd';
+import { Alert, Button, Descriptions, Select, Tabs, Tag, Tooltip } from 'antd';
 import { useState } from 'react';
 import { MoveAssetModal } from './MoveAssetModal';
 import { useUrlFilters } from '../../hooks/useUrlFilters';
@@ -12,7 +12,7 @@ import { useMedia } from '../../theme/Preferences';
 import { DataTable, EntityRef, RowActions, StatusBadge, TimeText } from '../../ui';
 import { useAssetTypes } from '../console/assetTypes';
 import { QueryBlock } from '../QueryBlock';
-import { useApiMessage } from '../pageUtils';
+import { ConnectionDiagnosticsPanel } from './ConnectionDiagnosticsPanel';
 import { tableState, useAccess, useResource } from '../queries';
 import type { Account, Asset, AssetGrant, AssetNode, ListResponse, Platform, Zone } from '../types';
 import { Labels, type Label } from './AssetCard';
@@ -29,15 +29,17 @@ function assetAddress(asset: Asset) {
   </div>;
 }
 
-function Details({ item, edit, test, nodes, zones }: {
-  item: InventoryAsset; edit: () => void; test: () => void; nodes: AssetNode[]; zones: Zone[]
+function Details({ item, edit, nodes, zones }: {
+  item: InventoryAsset; edit: () => void; nodes: AssetNode[]; zones: Zone[]
 }) {
   const { t } = useI18n();
   const { can, menu } = useAccess();
   const types = useAssetTypes();
   const grants = useResource<ListResponse<AssetGrant>>('/api/v1/asset-permissions/by-asset/' + item.id);
   const accounts = useResource<ListResponse<Account>>(can('accounts:read') && '/api/v1/accounts/');
-  return <Tabs items={[
+  const [tab, setTab] = useState('basic');
+  const allowed = can('assets:test');
+  return <Tabs activeKey={tab} onChange={setTab} items={[
     { key: 'basic', label: t('console.assets.basic'), children: <div className="jg-stack-md">
       <Descriptions column={1} bordered size="small" items={[
         { label: t('common.table.asset'), children: <EntityRef kind="asset" id={item.id} name={item.name} showId /> },
@@ -57,8 +59,10 @@ function Details({ item, edit, test, nodes, zones }: {
         { label: t('common.table.description'), children: item.description }
       ].map((field, key) => ({ ...field, key }))} />
       <div className="jg-row"><Button type="primary" onClick={edit}>{t('common.actions.edit')}</Button>
-        {can('assets:test') && <Button onClick={test}>{t('console.assets.testConnection')}</Button>}</div>
+        {allowed && <Button onClick={() => setTab('diagnose')}>{t('console.assets.testConnection')}</Button>}</div>
     </div> },
+    { key: 'diagnose', disabled: !allowed, label: <Tooltip title={!allowed && t('console.onboarding.denied')}>
+      {t('console.diagnostics.title')}</Tooltip>, children: tab === 'diagnose' && <ConnectionDiagnosticsPanel assetId={item.id} /> },
     { key: 'access', label: t('console.assets.access'), children: <DataTable rowKey="id" dataSource={grants.data?.items}
       {...tableState(grants)} columns={[
         { title: t('console.audit.subject'), render: (_, g) => <EntityRef kind={g.subject_type} id={g.subject_id} /> },
@@ -85,7 +89,6 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
   const mobile = useMedia('(max-width: 767px)');
   const compact = useMedia('(max-width: 1279px)');
   const stackAddress = useMedia('(max-width: 1399px)');
-  const message = useApiMessage();
   const { params: filters, filter, update, pagination, q: term, page } = useUrlFilters({ grouped: ['true', 'false'] });
   const zone = Number(filters.get('zone')) || undefined, grouped = filters.get('grouped') || undefined;
   const limit = pagination.pageSize;
@@ -95,7 +98,8 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
   if (node && !node.is_root) params.set('node_id', node.id);
   const query = useResource<ListResponse<InventoryAsset>>('/api/v1/admin/assets/?' + params, revision);
   const zones = useResource<ListResponse<Zone>>('/api/v1/zones/');
-  const detail = useResource<InventoryAsset>(!!assetId && '/api/v1/admin/assets/' + assetId);
+  const diagnosing = action === 'diagnose';
+  const detail = useResource<InventoryAsset>(!!assetId && !diagnosing && '/api/v1/admin/assets/' + assetId);
   const [target, setTarget] = useState<string>();
   const destinations = nodes.filter(n => !n.is_root);
   const destination = destinations.find(n => n.id === target);
@@ -128,15 +132,9 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
   });
   const item = detail.data?.id === Number(assetId) ? detail.data : null;
   const close = () => change();
-  const test = async (a: Asset) => {
-    try {
-      const result = await api.post<{ reachable: boolean }>('/api/v1/assets/test-connection?asset_id=' + a.id);
-      if (result.reachable) message.success(t('console.assets.reachable'));
-      else message.error(t('console.assets.unreachable'));
-    } catch (e) { message.error(e); }
-  };
+  const test = (a: Asset) => change('diagnose', a.id);
   return <>
-    {action === 'diagnose' && can('assets:test') && <Alert type="info" showIcon closable onClose={close}
+    {diagnosing && !assetId && can('assets:test') && <Alert type="info" showIcon closable onClose={close}
       message={t('console.onboarding.diagnose')} action={<Link to="/workspace/assets">{t('nav.menu.assets')}</Link>} />}
     <DataTable rowKey="id" {...batch} {...tableState(query)} dataSource={query.data?.items}
       className="jg-asset-table" tableLayout="fixed" scroll={{ x: mobile ? '100%' : compact ? 570 : 650 }}
@@ -152,8 +150,8 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
       columns={[
         { priority: 'essential', title: t('common.table.asset'), render: (_, a) => <>
           <EntityRef kind="asset" id={a.id} name={a.name} copyable={false} onClick={() => change('detail', a.id)} />
-          {action === 'diagnose' && can('assets:test') && <Button size="small" data-testid={'asset-diagnose-trigger-' + a.id}
-            onClick={() => void test(a)}>{t('console.assets.testConnection')}</Button>}
+          {diagnosing && !assetId && can('assets:test') && <Button size="small" data-testid={'asset-diagnose-trigger-' + a.id}
+            onClick={() => test(a)}>{t('console.assets.testConnection')}</Button>}
           {stackAddress && assetAddress(a)}
           {mobile && <StatusBadge domain="account" status={a.is_active} />}</> },
         { title: t('workspace.assets.address'), hidden: stackAddress, width: 122, render: (_, a) => assetAddress(a) },
@@ -170,7 +168,7 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
           { label: t('common.actions.edit'), onClick: () => change('edit', a.id) },
           ...(onWhoCanConnect ? [{ label: t('console.assets.access'), onClick: () => onWhoCanConnect(a.id) }] : []),
           ...(onUngroup ? [{ label: t('common.actions.remove'), onClick: () => onUngroup(a.id) }] : []),
-          ...(can('assets:test') ? [{ label: t('console.assets.testConnection'), onClick: () => void test(a) }] : []),
+          ...(can('assets:test') ? [{ label: t('console.assets.testConnection'), onClick: () => test(a) }] : []),
           ...(a.node_id || nodes.some(n => !n.is_root) ? [{ label: t('console.assets.move'), onClick: () => setMoving(a) }] : []),
           { label: t('console.assets.deleteTitle'), danger: true, onClick: () => void confirmAudited({ severity: 'critical',
             title: t('console.assets.deleteTitle'), description: a.name, requireMatchText: a.name,
@@ -187,9 +185,13 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
     <Overlay value={moving}>
       {asset => <MoveAssetModal key={asset.id} asset={asset} nodes={nodes} onClose={() => setMoving(undefined)} onMoved={reload} />}
     </Overlay>
-    <DetailDrawer title={t('console.assets.detail')} open={!!assetId && action !== 'edit' && action !== 'create'} width={mobile ? '100%' : 560} onClose={close}>
+    <DetailDrawer title={t('console.diagnostics.title') + ' · ' + (query.data?.items.find(a => a.id === Number(assetId))?.name ?? assetId ?? '')}
+      open={diagnosing && !!assetId} width={560} onClose={close}>
+      {diagnosing && assetId && <ConnectionDiagnosticsPanel key={assetId} assetId={Number(assetId)} />}
+    </DetailDrawer>
+    <DetailDrawer title={t('console.assets.detail')} open={!!assetId && !diagnosing && action !== 'edit' && action !== 'create'} width={mobile ? '100%' : 560} onClose={close}>
         <QueryBlock query={detail}>{item && <Details nodes={nodes} zones={zones.data?.items ?? []}
-          item={item} edit={() => change('edit', item.id)} test={() => void test(item)} />}</QueryBlock>
+          item={item} edit={() => change('edit', item.id)} />}</QueryBlock>
       </DetailDrawer>
   </>;
 }

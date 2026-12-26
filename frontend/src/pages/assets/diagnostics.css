@@ -1,0 +1,14 @@
+.jg-diagnostics {
+  display: grid;
+  gap: var(--jg-space-3);
+  overflow-wrap: anywhere;
+}
+.jg-diagnostics small {
+  margin-inline-start: auto;
+  font-size: var(--jg-text-xs);
+  color: var(--jg-text-secondary);
+}
+.jg-diagnostic-hint {
+  margin-block-start: var(--jg-space-2);
+  font-size: var(--jg-text-sm);
+}

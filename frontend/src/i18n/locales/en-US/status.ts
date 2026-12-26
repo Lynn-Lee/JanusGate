@@ -1,4 +1,5 @@
 export default {
+  'status.tenancy.disabled': "Disabled",
   'status.grant.single_use': "Single-use",
   'status.grant.expiring': "Expiring soon",
   'status.grant.last_use': "Last use",

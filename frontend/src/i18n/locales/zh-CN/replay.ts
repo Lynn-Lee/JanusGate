@@ -1,4 +1,6 @@
 export default {
+  'replay.markers.low': "低危",
+  'replay.markers.medium': "中危",
   'replay.controls.skipIdle': "跳过空闲",
   'replay.controls.timeline': "事件时间轴",
   'replay.controls.searchEvents': "搜索命令或告警事件",

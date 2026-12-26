@@ -1,4 +1,5 @@
 export default {
+  'status.tenancy.disabled': "已停用",
   'status.grant.single_use': "单次授权",
   'status.grant.expiring': "即将失效",
   'status.grant.last_use': "最后 1 次",

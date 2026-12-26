@@ -238,6 +238,17 @@ function rowsInTable(header: string): string[] {
 }
 
 describe('AuditsPage typed logs', () => {
+  it('removes one filter, drops category and resets the typed server offset', async () => {
+    installFetch();
+    history.pushState(null, '', '/console/audits?tab=activity&actor=ops&page=2&category=job&severity=medium');
+    render(<App />);
+    const chips = await screen.findByTestId('audit-filter-chips');
+    expect(fetch).toHaveBeenCalledWith('/api/v1/audits/activity-logs?actor=ops&severity=medium&limit=50&offset=50', expect.anything());
+    await userEvent.click(within(chips).getByRole('img', { name: '移除筛选 操作人: ops' }));
+    expect(location.search).toBe('?tab=activity&severity=medium');
+    expect(fetch).toHaveBeenCalledWith('/api/v1/audits/activity-logs?severity=medium&limit=50&offset=0', expect.anything());
+  });
+
   it('maps the three tabs and falls back to the raw event type', async () => {
     installFetch();
     history.pushState(null, '', '/audits');

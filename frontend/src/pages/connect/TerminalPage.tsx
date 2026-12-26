@@ -307,7 +307,7 @@ export default function TerminalPage({ session: s, observe, focused = true, head
       </header>
   );
   return (
-    <main className="jg-terminal-body">
+    <div className="jg-terminal-body">
       {focused && (header ? createPortal(toolbar, header) : toolbar)}
       {state === 'connecting' && <div className="jg-shade jg-center" role="status">{status}</div>}
       <span role="status" aria-live="polite" className="jg-visually-hidden">
@@ -408,6 +408,6 @@ export default function TerminalPage({ session: s, observe, focused = true, head
         {t('connect.paste.summary', { lines: paste.split(/\r\n|\r|\n/).length, chars: paste.length })}
         <pre className="jg-preview">{paste}</pre>
       </Modal>
-    </main>
+    </div>
   );
 }

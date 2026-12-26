@@ -99,6 +99,7 @@ const tones = {
   'status.audit_result.rate_limited': 'warning',
   'status.audit_result.pending': 'info',
   'status.tenancy.active': 'success',
+  'status.tenancy.disabled': 'neutral',
   'status.tenancy.online': 'success',
   'status.tenancy.suspended': 'warning',
   'status.tenancy.offline': 'warning',

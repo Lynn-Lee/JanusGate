@@ -22,7 +22,7 @@ import { QueryBlock } from '../QueryBlock';
 import { download } from '../download';
 import { clock, fullscreen } from '../connect/transport';
 import { linkedTime, loadPlayback, mountPlayer, nearestMarker, riskOf, type Playback } from './player';
-import { DegradedBadge, TimelineMarkerPopover, riskBadge, useMarkerLabel } from './TimelineMarkerPopover';
+import { MarkerBadges, TimelineMarkerPopover, riskBadge, useMarkerLabel } from './TimelineMarkerPopover';
 import '../../theme/terminal.css';
 import { WatermarkOverlay } from '../connect/WatermarkOverlay';
 
@@ -109,7 +109,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
     setAt(Math.min(duration, Math.max(0, ms)));
   };
   const copyLink = async () => {
-    const link = `${location.origin}/replay/${encodeURIComponent(id)}?t=${Math.floor(at / 1000)}`;
+    const link = `${location.origin}/replay/${encodeURIComponent(id)}?t=${Math.round(at) / 1000}`;
     try {
       await navigator.clipboard.writeText(link);
       void message.success(t('replay.markers.copied', { time: clock(at) }));
@@ -165,8 +165,9 @@ function Player({ media, id }: { media: Playback; id: string }) {
       {markers.map((m, i) => {
         const label = markerLabel(m);
         return (
-          (!kind || m.kind === kind) &&
-          label.toLowerCase().includes(filter.toLowerCase()) && (
+          (!kind || (kind === 'alert' ? m.blocked || ['high', 'critical'].includes(riskOf(m)) :
+            kind === 'mark' ? graphics : m.kind === kind)) &&
+          [label, m.summary].join(' ').toLowerCase().includes(filter.toLowerCase()) && (
             <button
               key={i}
               ref={current === i ? active : null}
@@ -178,7 +179,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
             >
               <time>{clock(m.ms)}</time>
               <span title={label}>{label}</span>
-              {!m.label.trim() && <DegradedBadge />}
+              <MarkerBadges marker={m} />
               {m.code != null && <b>{m.code}</b>}
             </button>
           )
@@ -236,9 +237,10 @@ function Player({ media, id }: { media: Playback; id: string }) {
                     type="button"
                     className="jg-mark"
                     data-risk={riskOf(m)}
+                    data-blocked={m.blocked}
                     data-testid={'replay-marker-' + i}
                     style={/* jg-dynamic-style */ { left: Math.min(100, (m.ms / duration) * 100) + '%' }}
-                    aria-label={`${t(riskBadge[riskOf(m)].key)} ${clock(m.ms)} ${markerLabel(m)}`}
+                    aria-label={`${m.blocked ? t('replay.markers.critical') + ' ' : ''}${t(riskBadge[riskOf(m)].key)} ${clock(m.ms)} ${markerLabel(m)}`}
                   />
                 </TimelineMarkerPopover>
               ))}

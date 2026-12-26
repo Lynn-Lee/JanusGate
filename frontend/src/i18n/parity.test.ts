@@ -15,6 +15,11 @@ function flatten(input: object, prefix = ''): Record<string, string> {
 it('keeps both catalogs complete, with matching interpolation tokens', () => {
   const left = flatten(zh);
   const right = flatten(en);
+  for (const name of ['network', 'dns', 'port', 'auth', 'permission', 'ok', 'warn', 'fail', 'skipped']) {
+    expect(left['console.diagnostics.' + name]).toBeTruthy();
+  }
+  for (const name of ['low', 'medium', 'high']) expect(left['replay.markers.' + name]).toBeTruthy();
+  for (const name of ['active', 'disabled', 'suspended', 'archived']) expect(left['status.tenancy.' + name]).toBeTruthy();
   expect(Object.keys(left).sort()).toEqual(Object.keys(right).sort());
   const tokens = (text: string) => (text.match(/{{\w+}}/g) ?? []).sort();
   for (const key of Object.keys(left)) {

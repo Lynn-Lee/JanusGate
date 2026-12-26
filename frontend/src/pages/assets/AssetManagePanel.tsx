@@ -18,7 +18,7 @@ export function AssetManagePanel() {
   const [revision, setRevision] = useState(0);
   const nodesQuery = useResource<ListResponse<AssetNode>>('/api/v1/asset-nodes/', revision);
   const mapping = useResource<ListResponse<TreeAsset>>('/api/v1/asset-nodes/ungrouped-assets', revision);
-  const rightTab = params.get('tab') || (grants ? 'grants' : 'assets');
+  const rightTab = params.get('action') === 'diagnose' ? 'assets' : params.get('tab') || (grants ? 'grants' : 'assets');
   const nodes = nodesQuery.data?.items ?? [];
   const node = nodes.find(n => n.id === params.get('node')) ?? (rightTab === 'grants' ? nodes.find(n => !n.is_root) : undefined) ?? nodes.find(n => n.is_root);
   const focusAssetId = Number(params.get('grantAsset')) || null;
@@ -37,7 +37,7 @@ export function AssetManagePanel() {
       </QueryBlock>
     </Card>
     <Card>{node && !node.is_root ? <NodeWorkspace key={node.id} node={node} nodes={nodes}
-      rightTab={rightTab} focusAssetId={focusAssetId} onTab={(tab, grantAsset) => update({ tab, page: 1, q: '', grantAsset })}
+      rightTab={rightTab} focusAssetId={focusAssetId} onTab={(tab, grantAsset) => update({ tab, page: 1, q: '', grantAsset, action: null, assetId: null })}
       onTreeChanged={reload} inventory={inventory} /> : <div className="jg-stack-md">
       {node && <div className="jg-w2-between"><Typography.Text type="secondary">{t('console.assets.root')}</Typography.Text>
         <CreateNodeButton parentId={node.id} onDone={reload} /></div>}

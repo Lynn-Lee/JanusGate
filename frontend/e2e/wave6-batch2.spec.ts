@@ -105,6 +105,10 @@ test('mobile guide and bulk confirmation require an explicit DELETE for ten asse
 async function confirmBatch(page: Page, action: string) {
   for (const index of [0, 1]) await page.locator('tbody tr[data-row-key] input[type=checkbox]').nth(index).check();
   await expect(page.getByTestId('batch-action-bar')).toContainText('2 selected');
+  if (action === 'approve') {
+    await page.getByTestId('batch-action-bar').getByText('1800', { exact: true }).click();
+    await page.locator('.ant-select-item-option-content').filter({ hasText: /^3600$/ }).click();
+  }
   if (action === 'move') {
     await expect(page.getByTestId('batch-action-move')).toBeDisabled();
     await page.getByTestId('batch-action-bar').getByRole('combobox').click();
@@ -226,7 +230,7 @@ for (const action of ['terminate', 'approve', 'reject']) {
     const request = page.waitForRequest('**' + endpoint);
     await confirmBatch(page, action);
     expect((await request).postDataJSON()).toEqual({ ids: ['s1', 's2'], reason: 'audit reason',
-      ...(monitor ? {} : { decision: action }) });
+      ...(monitor ? {} : { decision: action }), ...(action === 'approve' ? { grant_ttl_seconds: 3600 } : {}) });
     await expect(page.getByTestId('batch-action-bar')).toHaveCount(0);
   });
 }

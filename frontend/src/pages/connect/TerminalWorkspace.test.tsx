@@ -67,9 +67,15 @@ it('keeps inactive panels mounted, isolates observe mode and enforces the eight 
     const choice = await screen.findByRole('button', { name: new RegExp('host-' + i) });
     fireEvent.click(choice);
     await waitFor(() => expect(screen.getByTestId('terminal-tab-s' + i)).toHaveAttribute('aria-selected', 'true'));
+    expect(document.querySelectorAll('main')).toHaveLength(1);
+    expect(screen.getByRole('tab', { selected: true })).toHaveAttribute('aria-controls', 'terminal-panel-s' + i);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   }
   expect(button()).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowLeft' });
+  expect(screen.getByTestId('terminal-tab-s6')).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'End' });
+  expect(screen.getByTestId('terminal-tab-s7')).toHaveFocus();
   expect(screen.getByTestId('terminal-tab-s0')).toHaveTextContent('旁观');
   fireEvent.click(screen.getByTestId('terminal-tab-s0'));
   expect(screen.getByTestId('terminal-pane-0')).toBe(original);

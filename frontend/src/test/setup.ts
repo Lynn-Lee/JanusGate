@@ -109,8 +109,7 @@ vi.mock('guacamole-common-js', () => {
     onseek: ((ms: number) => void) | null = null;
     private playing = false;
     private position = 0;
-    constructor(source: Blob) {
-      void source;
+    connect() {
       queueMicrotask(() => this.onload?.());
     }
     getDisplay() {
@@ -142,6 +141,7 @@ vi.mock('guacamole-common-js', () => {
   }
   return {
     default: {
+      Tunnel: class {},
       SessionRecording: FakeSessionRecording
     }
   };

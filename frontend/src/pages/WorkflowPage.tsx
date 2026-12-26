@@ -14,7 +14,7 @@ import { RequestDetailDrawer } from './workflow/RequestDetailDrawer';
 import { ConnectDrawer } from './assets/ConnectDrawer';
 import type { JitGrant, ListResponse, WorkflowRequest } from './types';
 import { useBatchActions } from '../hooks/useBatchActions';
-import { decisionBody, useDecisions } from './workflow/useDecisions';
+import { useDecisions } from './workflow/useDecisions';
 import {
   hasTicketFlow,
   hostKeyMeta,
@@ -122,15 +122,22 @@ export function WorkflowPage() {
     grants.reload();
     if (requestId) setDetail(undefined);
   };
+  const [batchTtl, setBatchTtl] = useState(1800);
   const batch = useBatchActions<WorkflowRequest>({
+    controls: busy => <label className="jg-row">{t('console.approvals.batchTtl')}
+      <Select disabled={busy} value={batchTtl} onChange={setBatchTtl}
+        options={[300, 600, 1800, 3600, 28800, 86400].map(value => ({ value, label: String(value) }))} />
+    </label>,
     rows: visible, reload: refresh, eligible: r => r.status === 'pending' && authorized(r),
     name: r => [r.requester_name || r.requester_username, r.asset_name || r.asset_id,
       r.target_account_name || r.account_id, hostKeyMeta(r)?.fingerprint, r.id].filter(Boolean).join(' · '),
     actions: approvals && tab === 'first' && pending.length ? (['approve', 'reject'] as const).map(key => ({
-      key, danger: key === 'reject', description: t(key === 'approve' ? 'console.approvals.review' : 'console.approvals.reject'),
+      key, danger: key === 'reject', grantTtlSeconds: key === 'approve' ? batchTtl : undefined,
+      description: key === 'approve' ? t('console.approvals.review') + ' ' + t('console.approvals.batchTtl') + ' · ' + batchTtl
+        : t('console.approvals.reject'),
       endpoint: '/api/v1/workflows/requests/batch-decision',
       single: (r, reason) => api.post('/api/v1/workflows/requests/' + encodeURIComponent(r.id) + '/' + key,
-        decisionBody(r, key, reason))
+        { decision_reason: reason, grant_ttl_seconds: key === 'approve' ? batchTtl : undefined })
     })) : []
   });
   const { decide, revoke } = useDecisions(refresh);
