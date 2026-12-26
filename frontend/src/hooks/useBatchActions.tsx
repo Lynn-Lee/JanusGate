@@ -6,7 +6,7 @@ import { useI18n } from '../i18n';
 import { useApiMessage } from '../pages/pageUtils';
 import { BatchActionBar } from '../ui/BatchActionBar';
 import { RequestId } from '../ui';
-import { runBatch, type BatchResult } from './runBatch';
+import { runBatch } from './runBatch';
 import { useConfirm } from './useConfirm';
 
 type Operation<T> = {
@@ -24,12 +24,16 @@ export function useBatchActions<T extends { id: string | number }>(options: {
   const { modal } = App.useApp();
   const message = useApiMessage();
   const { confirmAudited } = useConfirm();
-  const [keys, select] = useState<Key[]>([]);
+  const [selected, select] = useState<Key[]>([]);
   const [busy, setBusy] = useState<string>();
+  // Client pagination keeps all filtered rows loaded. Server pagination supplies just the current page.
+  const ids = new Set(selected);
+  const selectedRows = options.actions.length ? options.rows.filter(row => ids.has(row.id)) : [];
+  if (selectedRows.length !== selected.length) select(selectedRows.map(row => row.id));
   if (!options.actions.length) return {};
-  const rows = options.rows.filter(row => keys.includes(row.id) && options.eligible(row));
+  const rows = selectedRows.filter(options.eligible);
   const rowSelection: TableProps<T>['rowSelection'] = {
-    selectedRowKeys: keys, onChange: next => select(next),
+    selectedRowKeys: selected, onChange: next => select(next),
     getCheckboxProps: row => ({ disabled: !!busy || !options.eligible(row) }),
     renderCell: (_, row, __, node) => options.eligible(row) ? node :
       <Tooltip title={t('common.batch.unavailable')}><span>{node}</span></Tooltip>
@@ -47,7 +51,7 @@ export function useBatchActions<T extends { id: string | number }>(options: {
         try {
           const decision = key === 'approve' || key === 'reject' ? key : undefined;
           const result = await runBatch(rows, row => action.single(row, reason), endpoint ?
-            () => api.post<BatchResult>(endpoint, { ids: rows.map(row => row.id), decision, reason }, reason) : undefined);
+            () => api.post(endpoint, { ids: rows.map(row => row.id), decision, reason }, reason) : undefined);
           const failed = new Set(result.failed.map(f => String(f.id)));
           select(rows.filter(row => failed.has(String(row.id))).map(row => row.id));
           const summary = t('common.batch.succeededCount', { count: result.succeeded.length });
@@ -66,6 +70,6 @@ export function useBatchActions<T extends { id: string | number }>(options: {
     });
     return { key, label, danger, disabled: action.disabled, onClick };
   });
-  return { rowSelection, batchBar: <BatchActionBar count={keys.length} eligible={rows.length} clear={() => select([])}
+  return { rowSelection, batchBar: <BatchActionBar count={selected.length} eligible={rows.length} clear={() => select([])}
     busy={busy} actions={actions}>{options.controls?.(!!busy)}</BatchActionBar> };
 }

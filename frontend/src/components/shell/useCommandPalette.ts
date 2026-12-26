@@ -11,7 +11,9 @@ export function useCommandPalette() {
     const shortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
         !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
-      if (document.activeElement?.closest(protectedFocus) ||
+      const overlays = document.querySelectorAll<HTMLElement>('.ant-modal-wrap, .ant-drawer-open');
+      if (Array.from(overlays).some(el => el.style.display !== 'none') ||
+        document.activeElement?.closest(protectedFocus) ||
         event.composedPath().some(el => el instanceof Element && el.matches(protectedFocus))) return;
       event.preventDefault();
       setOpen(true);

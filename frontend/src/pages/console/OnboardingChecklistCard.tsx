@@ -6,12 +6,12 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { useI18n } from '../../i18n';
 import { DataState } from '../../ui';
 import { useAccess } from '../queries';
-import { guideKeys, useOnboardingStatus } from './useOnboardingStatus';
+import { canUseOnboarding, guideKeys, useOnboardingStatus } from './useOnboardingStatus';
 
 export function OnboardingChecklistCard({ revision }: { revision?: number }) {
   const { user } = useAuth();
   const { can } = useAccess();
-  if (!user || !(can('assets:write') || can('accounts:write'))) return null;
+  if (!user || !canUseOnboarding(can)) return null;
   return <Checklist key={guideKeys(user).dismissed} user={user} revision={revision} />;
 }
 
@@ -29,7 +29,7 @@ function Checklist({ user, revision }: { user: UserMe; revision?: number }) {
   const steps = [
     ['asset', status.has_asset ?? guide.result('asset')?.value, '/console/assets?action=create', assets],
     ['account', status.has_account ?? guide.result('account')?.value, '/console/accounts?action=create', menu('accounts') && can('accounts:write')],
-    ['grant', status.has_grant ?? guide.grant, '/console/grants', assets],
+    ['grant', status.has_permission_or_acl ?? guide.grant, '/console/grants', assets],
     ['connect', status.has_session ?? guide.result('connect')?.value, '/console/assets?action=diagnose', assets && can('assets:test')]
   ] as const;
   const done = steps.filter(([, value]) => value).length;
@@ -63,7 +63,7 @@ function Checklist({ user, revision }: { user: UserMe; revision?: number }) {
         {key !== 'grant' && value === undefined && <Button size="small" type="link" loading={!!guide.result(key)}
           onClick={() => void guide.retry(key)}
           icon={<ReloadOutlined />}>{t('console.onboarding.unknown')}</Button>}
-        {key === 'grant' && status.has_grant === undefined && <Checkbox checked={guide.grant} disabled={!allowed}
+        {key === 'grant' && status.has_permission_or_acl === undefined && <Checkbox checked={guide.grant} disabled={!allowed}
           onChange={event => guide.manual(event.target.checked)}>{t('console.onboarding.manual')}</Checkbox>}
       </div>)}
     </div>}

@@ -18,7 +18,8 @@ export function CommandPalette({ open, onClose, nav }: { open: boolean; onClose:
   const [recent, remember] = useState<Command[]>([]);
   return <Modal open={open} onCancel={onClose} destroyOnHidden footer={null} closable={false}
     width={mobile ? 'calc(100vw - 24px)' : 600} className="jg-command-modal"
-    aria-label={t('nav.commandPalette.trigger')} afterOpenChange={visible => { if (visible) input.current?.focus(); }}>
+    title={t('nav.commandPalette.trigger')} classNames={{ header: 'jg-visually-hidden' }}
+    afterOpenChange={visible => { if (visible) input.current?.focus(); }}>
     {open && <Results nav={nav} input={input} recent={recent} select={command => {
       remember([command, ...recent.filter(item => item.id !== command.id)].slice(0, 5));
       onClose();

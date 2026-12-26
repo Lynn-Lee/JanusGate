@@ -4,8 +4,12 @@ import { useAuth, type UserMe } from '../../auth/AuthContext';
 import { useApiData, useApiMessage } from '../pageUtils';
 import type { OnboardingStatus } from '../types';
 
-const base = '/api/v1/console/onboarding/';
+const statusPath = '/api/v1/console/onboarding/status';
 const unavailable = (error: unknown) => [404, 501].includes((error as ApiError)?.status);
+
+export function canUseOnboarding(can: (permission: string) => boolean) {
+  return can('assets:read') && (can('assets:write') || can('accounts:write'));
+}
 
 export function guideKeys(user: UserMe) {
   const suffix = '.' + (user.tenant_id ?? 'default') + '.' + user.id;
@@ -18,16 +22,17 @@ export function guideKeys(user: UserMe) {
 
 export async function saveDismissed(api: ApiClient, user: UserMe, dismissed: boolean) {
   const keys = guideKeys(user);
-  localStorage.setItem(keys.dismissed, String(dismissed));
+  try {
+    await api.patch<OnboardingStatus>(statusPath, { dismissed });
+    if (dismissed) localStorage.setItem(keys.dismissed, 'true');
+    else localStorage.removeItem(keys.dismissed);
+  } catch (error) {
+    if (!unavailable(error)) throw error;
+    localStorage.setItem(keys.dismissed, String(dismissed));
+  }
   if (!dismissed) {
     localStorage.removeItem(keys.collapsed);
     localStorage.removeItem(keys.grant);
-  }
-  try {
-    await api.post(base + 'dismiss', { dismissed });
-    if (!dismissed) localStorage.removeItem(keys.dismissed);
-  } catch (error) {
-    if (!unavailable(error)) throw error;
   }
 }
 
@@ -41,7 +46,7 @@ async function probe(api: ApiClient, step: Probe) {
 
 export async function loadOnboarding(api: ApiClient): Promise<OnboardingStatus> {
   try {
-    const status = await api.get<OnboardingStatus>(base + 'status');
+    const status = await api.get<OnboardingStatus>(statusPath);
     if (typeof status?.has_asset === 'boolean') return status;
   } catch (error) {
     if (!unavailable(error)) throw error;
@@ -84,9 +89,9 @@ export function useOnboardingStatus(user: UserMe, revision = 0) {
       localStorage.setItem(keys.grant, String(value));
       check(value);
     },
-    dismiss() {
+    async dismiss() {
+      await saveDismissed(api, user, true);
       hide('true');
-      void saveDismissed(api, user, true).catch(message.error);
     }
   };
 }

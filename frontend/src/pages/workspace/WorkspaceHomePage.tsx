@@ -1,4 +1,4 @@
-import { guideKeys } from '../console/useOnboardingStatus';
+import { canUseOnboarding, guideKeys } from '../console/useOnboardingStatus';
 import { assetPage, useAssetsById } from '../assets/assetQueries';
 import { Overlay } from '../../ui/Overlay';
 import { CloudServerOutlined, FileProtectOutlined } from '@ant-design/icons';
@@ -19,7 +19,7 @@ import type { Asset, JitGrant, ListResponse, Platform, SessionRecord, WorkflowRe
 export default function WorkspaceHomePage() {
   const { user, api } = useAuth();
   const { menu, can } = useAccess();
-  const admin = !!user && (can('assets:write') || can('accounts:write')) &&
+  const admin = !!user && canUseOnboarding(can) &&
     localStorage.getItem(guideKeys(user).dismissed) !== 'true';
   const available = useResource<ListResponse<Asset> | Asset[]>(admin && menu('assets') && '/api/v1/assets/?active=true&limit=1');
   const { t } = useI18n();

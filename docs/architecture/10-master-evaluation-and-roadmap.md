@@ -42,7 +42,7 @@
 
 ## 2. 阶段状态
 
-Wave 6 后端契约（API-W6-01 至 06、S11、S12）基于 `dev` `bdec96c53`，代码与本地测试在工作区，未提交。API-W6-04 已补齐组织域名、三类实体配额和团队状态，目标环境未验收，见第 3.20 节。
+Wave 6 后端契约（API-W6-01 至 06、S11、S12）已合入 `dev` `057df1e87`。API-W6-04 已补齐组织域名、三类实体配额和团队状态。Batch 2 前端分支已对齐引导和批量操作契约，目标环境未验收，见第 3.20、3.21 节。
 
 Wave 6 W6-01 原生 SSH 代理网关对齐 `dev` `ecac3aaa6`，代码与本地验证已落地，默认关闭，目标环境未验收，见第 3.18 节。
 
@@ -338,13 +338,13 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 
 ### 3.20 Wave 6 后端契约与扩展性（2026-12-25）
 
-基于 `dev` `bdec96c53`，未提交。接口说明见 [API 文档](../site/api.md)。测试：`tests/test_wave6_backend_contracts.py`、`tests/test_wave6_jwt_keyring_and_session_signal.py`。
+后端已合入 `dev` `057df1e87`。接口说明见 [API 文档](../site/api.md)。测试：`tests/test_wave6_backend_contracts.py`、`tests/test_wave6_jwt_keyring_and_session_signal.py`。
 
 | 任务 | 状态 | 代码 | 未做与未验收 |
 | --- | --- | --- | --- |
 | API-W6-01 资产诊断 | 工作区回归通过 | `app/services/asset_diagnose.py` 对私网和回环地址跳过网络与端口探测，跳过项不影响总体状态 | 诊断请求内不经网关探测或在线认证 |
-| API-W6-02 引导状态 | 工作区回归通过 | `app/api/console.py` 首次写入冲突后回滚并更新同一用户的引导偏好 | 前端未接入 |
-| API-W6-03 批量操作 | 代码在工作区 | `app/api/batch.py` | 前端未接入 |
+| API-W6-02 引导状态 | 后端已合入，前端分支已接入 | `app/api/console.py` 首次写入冲突后回滚并更新同一用户的引导偏好 | 真实前后端联调待验收 |
+| API-W6-03 批量操作 | 后端已合入，前端分支已接入 | `app/api/batch.py` 逐项返回结果，前端按 ID 匹配 | 真实前后端联调待验收 |
 | API-W6-04 租户修改与 slug | 代码在工作区，本地验证通过 | `app/api/tenancy/`、`app/models/tenancy.py`、迁移 `w6a1a2b3c4d5`。三类实体支持名称、配额、状态及停用审计，组织支持域名。PostgreSQL 16 已验证升级、模型一致性和回退 | 团队和项目状态未参与授权判定，配额未强制执行，目标环境未验收 |
 | API-W6-05 审计筛选 | 代码在工作区 | `app/api/audits/routes.py` | 无 |
 | API-W6-06 回放风险元数据 | 工作区回归通过 | `app/api/session_recordings.py` 按租户批量查询录像协议，两种检索路径均用 `app/services/command_risk.py` 分级 | 读取时推导，未落库，未接真实 Elasticsearch 验收 |
@@ -353,12 +353,12 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 
 ### 3.21 Wave 6 Batch 2（2026-12-25）
 
-对齐 `dev` `5353ea8f0`，分支 `feat/wave6-batch2-efficiency-onboarding`，未合入。前端切片，功能域等价口径（第 2、5 节）不变。
+对齐 `dev` `057df1e87`，分支 `feat/wave6-batch2-efficiency-onboarding`，未合入。PR #94 修正在工作区，前端测试使用接口夹具，功能域等价口径（第 2、5 节）不变。
 
 | 任务 | 状态 | 代码和测试 | 未验收项与偏差 |
 | --- | --- | --- | --- |
-| W6-02 首日接入 | 部分实现 | `useOnboardingStatus`、`OnboardingChecklistCard`、工作台提示与偏好重置。汇总接口缺失时并发只读探测，授权可手动确认。Vitest 和 `wave6-batch2.spec.ts` 覆盖引导与重置 | 诊断入口使用现有连通性测试。五步诊断留待 Batch 3，服务端进度和偏好未联调 |
-| W6-03 高频效率 | 分支前端已实现 | `BatchActionBar`、`CommandPalette`、`TerminalWorkspace` 和 `TerminalTabBar`。Vitest 和 `wave6-batch2.spec.ts` 覆盖批量确认、并发降级、键盘、标签、双栏与移动单栏 | 批量接口按约定适配，404 或只读路由返回 405 时并发上限为 4。服务端批量审计、真实多会话连接与真机触控未验收 |
+| W6-02 首日接入 | 部分实现 | `useOnboardingStatus` 与 `OnboardingChecklistCard` 读取 `has_permission_or_acl`，关闭和重置用 PATCH。清单、工作台提示与偏好入口统一权限。Vitest 和 `wave6-batch2.spec.ts` 覆盖正常响应、只读探测与本地降级 | 诊断入口使用现有连通性测试。五步诊断留待 Batch 3，服务端进度和偏好未联调 |
+| W6-03 高频效率 | 部分实现 | `runBatch` 按 `results` 逐项报告，仅 404/405 降级，最多并发 4 项。`useBatchActions` 按已加载的筛选结果裁剪选择，`BatchActionBar` 超过 100 个可执行项禁用操作。Vitest 和 `wave6-batch2.spec.ts` 覆盖批量确认、命令面板名称和弹窗避让、资产列省略、分屏关闭和错误标记 | 批量批准的授权时长、主机密钥变更或未知时的二次确认、分屏地标与标签关闭按钮语义、缺少会话菜单时的新建连接仍待处理。服务端批量审计、真实多会话连接与真机触控未验收 |
 | PR #92 界面修正 | 分支已实现 | 回放标记支持悬停、聚焦与点击，扩大热区。统一卡片标题与总览辅助字号、筛选关闭图标、顶栏偏移。见 `theme/batch2.test.tsx` | 未建立新的像素截图基线 |
 
 ## 4. 还没做的工作
@@ -499,7 +499,7 @@ Batch 2A 仍需在目标 Kubernetes、外部 Vault 与真实 S3 环境验证。O
 
 ## 5. 功能等价
 
-Wave 6 后端契约（第 3.20 节）补齐控制台所需接口，含 API-W6-04 租户字段修改与停用审计。前端未接入、未现场验收，不改变任何功能域的等价结论。
+Wave 6 后端契约（第 3.20 节）补齐控制台所需接口，含 API-W6-04 租户字段修改与停用审计。Batch 2 前端分支已接入引导状态和批量操作，未现场验收，不改变任何功能域的等价结论。
 
 W6-01 增加原生 `ssh`/`scp`/`sftp` 接入（默认关闭，现场未验收）；kubectl 与数据库原生客户端仍缺，会话域保持部分实现。
 

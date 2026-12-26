@@ -2,6 +2,7 @@ export default {
   'common.batch.selectedCount': "已选 {{count}} 项",
   'common.batch.clear': "取消选择",
   'common.batch.eligibleHint': "{{eligible}} 项可执行，跳过 {{skipped}} 项",
+  'common.batch.overLimit': "每批最多处理 {{limit}} 项，请减少可执行项的选择数量。",
   'common.batch.unavailable': "当前状态或权限不允许此操作",
   'common.batch.partialFailed': "批量操作结果",
   'common.batch.succeededCount': "成功 {{count}} 项",

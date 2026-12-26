@@ -23,6 +23,12 @@ export type InventoryProps = { nodes: AssetNode[]; node?: AssetNode; revision: n
   onWhoCanConnect?: (id: number) => void; onUngroup?: (id: number) => void;
   action?: string; assetId?: string; change: (action?: string, id?: number) => void };
 
+function assetAddress(asset: Asset) {
+  return <div className="jg-mono jg-asset-address" title={asset.address + ':' + asset.port}>
+    <span className="jg-ellipsis">{asset.address}</span><span>:{asset.port}</span>
+  </div>;
+}
+
 function Details({ item, edit, test, nodes, zones }: {
   item: InventoryAsset; edit: () => void; test: () => void; nodes: AssetNode[]; zones: Zone[]
 }) {
@@ -148,12 +154,13 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
           <EntityRef kind="asset" id={a.id} name={a.name} copyable={false} onClick={() => change('detail', a.id)} />
           {action === 'diagnose' && can('assets:test') && <Button size="small" data-testid={'asset-diagnose-trigger-' + a.id}
             onClick={() => void test(a)}>{t('console.assets.testConnection')}</Button>}
-          {stackAddress && <div className="jg-mono">{a.address}:{a.port}</div>}
+          {stackAddress && assetAddress(a)}
           {mobile && <StatusBadge domain="account" status={a.is_active} />}</> },
-        { title: t('workspace.assets.address'), hidden: stackAddress, width: 122, render: (_, a) => <span className="jg-mono">{a.address}:{a.port}</span> },
+        { title: t('workspace.assets.address'), hidden: stackAddress, width: 122, render: (_, a) => assetAddress(a) },
         { title: t('workspace.assets.platform'), hidden: mobile, width: 90,
           render: (_, a) => <EntityRef kind="platform" id={a.platform_id} name={a.platform?.name} copyable={false} /> },
-        { priority: 'optional', title: t('console.assets.folder'), hidden: mobile, width: 74, render: (_, a) => nodes.find(n => n.id === a.node_id)?.name ?? t('workspace.assets.ungrouped') },
+        { priority: 'optional', title: t('console.assets.folder'), hidden: mobile, width: 74, ellipsis: true,
+          render: (_, a) => nodes.find(n => n.id === a.node_id)?.name ?? t('workspace.assets.ungrouped') },
         { priority: 'secondary', title: t('console.assets.zone'), hidden: mobile, width: 72, render: (_, a) => a.zone_id ? zones.data?.items.find(z => z.id === a.zone_id)?.name ??
           t('console.assets.zoneId', { id: a.zone_id }) : t('console.assets.directConnection') },
         { priority: 'secondary', title: t('workspace.assets.labels'), hidden: mobile, width: 68, render: (_, a) => <Labels items={a.labels} /> },

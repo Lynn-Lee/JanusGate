@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import { onboardingStatus } from '../src/test/onboarding';
 
 // E-1（基线 Q-03）：确定性 API 契约夹具。所有 /api 与 /health 请求由 page.route
 // 拦截并按后端真实契约（ErrorResponse、列表 {items,total}、HttpOnly refresh cookie）
@@ -204,6 +205,7 @@ async function fulfillJson(route: Route, status: number, body: unknown, setCooki
 }
 
 export async function installApiFixtures(page: Page, user: FixtureUser = ADMIN_USER): Promise<ApiMockState> {
+  let dismissed = false;
   const state: ApiMockState = {
     loggedIn: false,
     accessToken: null,
@@ -311,6 +313,12 @@ export async function installApiFixtures(page: Page, user: FixtureUser = ADMIN_U
         menu_permissions: user.menu_permissions
       });
       return;
+    }
+
+    if (path === '/api/v1/console/onboarding/status') {
+      if (method === 'PATCH') dismissed = request.postDataJSON().dismissed;
+      else if (method !== 'GET') return route.fulfill({ status: 405 });
+      return fulfillJson(route, 200, onboardingStatus(dismissed));
     }
 
     if (method !== 'GET') {

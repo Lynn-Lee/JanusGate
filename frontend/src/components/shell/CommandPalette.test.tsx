@@ -28,6 +28,20 @@ it.each(['input', 'textarea', '[contenteditable]', '.xterm', '.jg-term-stage', '
     expect(result.current.open).toBe(true);
   });
 
+it.each(['ant-modal-wrap', 'ant-modal-wrap ant-modal-confirm-wrap', 'ant-drawer ant-drawer-open'])(
+  'keeps the shortcut inactive while %s is open', className => {
+    const { result } = renderHook(useCommandPalette);
+    const view = render(<div className={className}><button>Cancel</button></div>);
+    const button = screen.getByRole('button');
+    button.focus();
+    fireEvent.keyDown(button, { key: 'k', metaKey: true });
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(result.current.open).toBe(false);
+    view.rerender(<div className={className} style={{ display: 'none' }} />);
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(result.current.open).toBe(true);
+  });
+
 it('debounces searches and ignores late responses for earlier queries', async () => {
   vi.useFakeTimers();
   let resolve!: (value: unknown) => void;
@@ -48,6 +62,7 @@ it('filters unavailable routes and wraps keyboard navigation without asset permi
   const close = vi.fn();
   render(<MemoryRouter><CommandPalette open onClose={close} nav={navigation(auth.user, [])} /></MemoryRouter>);
   const input = await screen.findByTestId('command-palette-input');
+  expect(screen.getByRole('dialog', { name: '搜索资产和命令' })).toHaveAttribute('aria-labelledby');
   expect(screen.queryByText('新建资产')).toBeNull();
   const options = screen.getAllByRole('option');
   fireEvent.keyDown(input, { key: 'ArrowUp' });

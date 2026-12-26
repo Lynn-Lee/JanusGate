@@ -10,6 +10,7 @@
   padding-inline: 8px; font-size: 13px;
 }
 .jg-asset-table .jg-entity > :nth-child(2) { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.jg-asset-address { display: flex; white-space: nowrap; }
 .jg-asset-table .ant-table-tbody > tr.ant-table-row > td { padding-block: 4px; }
 .jg-asset-table .ant-tag { max-width: 100%; margin-inline-end: 0; white-space: normal; overflow-wrap: anywhere; }
 .jg-asset-table td:last-child .jg-row { flex-wrap: nowrap; gap: 4px; }

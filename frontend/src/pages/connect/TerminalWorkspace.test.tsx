@@ -77,5 +77,10 @@ it('keeps inactive panels mounted, isolates observe mode and enforces the eight 
   expect(auth.api.post).toHaveBeenCalledTimes(8);
   fireEvent.click(screen.getByRole('button', { name: '关闭标签 host-7' }));
   expect(screen.queryByTestId('terminal-tab-s7')).toBeNull();
+  expect(screen.queryByTestId('terminal-pane-1')).toBeNull();
+  expect(screen.getByTestId('terminal-pane-0')).toBe(original);
+  fireEvent.click(screen.getByTestId('terminal-split-toggle'));
+  expect(screen.getByTestId('terminal-pane-1')).toBeVisible();
+  expect(screen.getByTestId('terminal-tab-s0')).toHaveAttribute('aria-selected', 'true');
   expect(button()).toBeEnabled();
 });

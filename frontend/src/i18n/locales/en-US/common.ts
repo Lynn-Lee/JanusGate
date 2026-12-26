@@ -2,6 +2,7 @@ export default {
   'common.batch.selectedCount': "{{count}} selected",
   'common.batch.clear': "Clear",
   'common.batch.eligibleHint': "{{eligible}} eligible, {{skipped}} skipped",
+  'common.batch.overLimit': "Select at most {{limit}} eligible items per batch.",
   'common.batch.unavailable': "Unavailable for this status or permission",
   'common.batch.partialFailed': "Batch results",
   'common.batch.succeededCount': "{{count}} succeeded",

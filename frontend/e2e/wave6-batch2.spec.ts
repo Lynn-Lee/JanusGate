@@ -15,8 +15,37 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
+const onboarding = '/api/v1/console/onboarding/status';
+
+test('server checklist saves dismissal and reset with PATCH', async ({ page }) => {
+  await page.goto('/console/overview');
+  const card = page.getByTestId('onboarding-checklist-card');
+  await expect(card).toContainText('1 / 4');
+  await expect(card.getByRole('checkbox')).toHaveCount(0);
+  for (const dismissed of [true, false]) {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === onboarding && r.request().method() === 'PATCH');
+    if (dismissed) {
+      await page.getByTestId('onboarding-dismiss-btn').click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
+    } else {
+      await page.getByRole('button', { name: 'Reset onboarding guide' }).click();
+    }
+    const saved = await response;
+    expect(saved.request().postDataJSON()).toEqual({ dismissed });
+    expect(await saved.json()).toMatchObject({ dismissed, has_permission_or_acl: false });
+    if (dismissed) {
+      await expect(card).toHaveCount(0);
+      await page.goto('/workspace/profile');
+    } else {
+      await expect(page.locator('.ant-message')).toContainText('Onboarding guide reset');
+      await page.goto('/console/overview');
+      await expect(card).toContainText('1 / 4');
+    }
+  }
+});
+
 test('checklist probes, deep links, collapse, dismiss and reset', async ({ page }) => {
-  await page.route('**/console/onboarding/*', route => route.fulfill({ status: 404, json: {} }));
+  await page.route('**' + onboarding, route => route.fulfill({ status: 404, json: {} }));
   await page.route('**/admin/assets/?limit=1', route => route.fulfill({ json: { total: 0, items: [] } }));
   await page.route('**/v1/assets/?active=true&limit=1', route => route.fulfill({ json: [] }));
   await page.goto('/workspace/home');
@@ -40,6 +69,7 @@ test('checklist probes, deep links, collapse, dismiss and reset', async ({ page 
   await expect(card).toHaveCount(0);
   await page.goto('/workspace/profile');
   await page.getByRole('button', { name: 'Reset onboarding guide' }).click();
+  await expect(page.locator('.ant-message')).toContainText('Onboarding guide reset');
   await page.goto('/console/overview');
   await expect(card).toContainText('0 / 4');
 });
@@ -54,6 +84,9 @@ test('mobile guide and bulk confirmation require an explicit DELETE for ten asse
   await page.goto('/console/assets');
   await page.locator('tbody tr[data-row-key] input[type=checkbox]').first().check();
   await expect(page.getByTestId('batch-action-bar')).toBeVisible();
+  const first = page.locator('tr[data-row-key="1"]');
+  const name = (await first.locator('.jg-entity').boundingBox())!;
+  expect((await first.locator('.jg-mono').boundingBox())!.y).toBeGreaterThanOrEqual(name.y + name.height);
   await page.screenshot({ path: test.info().outputPath('batch-mobile.png') });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('checkbox', { name: 'Select all' }).check();
@@ -64,6 +97,9 @@ test('mobile guide and bulk confirmation require an explicit DELETE for ten asse
   await expect(submit).toBeDisabled();
   await dialog.locator('input').fill('DELETE');
   await expect(submit).toBeEnabled();
+  await submit.focus();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByTestId('command-palette-input')).toHaveCount(0);
 });
 
 async function confirmBatch(page: Page, action: string) {
@@ -108,6 +144,30 @@ test('bulk move and connection tests reuse audited per-asset calls', async ({ pa
   expect(moves.sort()).toEqual([101, 102]);
 });
 
+test('inventory keeps addresses and folders on one line and reports individual delete failures', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.route('**/admin/assets/batch-delete', r => r.fulfill({ json: {
+    total: 2, succeeded_count: 1, failed_count: 1, results: [
+      { id: 101, ok: true, status: 'deleted', error: null },
+      { id: 102, ok: false, status: 'failed', error: 'ASSET_IN_USE' }
+    ]
+  } }));
+  await page.goto('/console/assets');
+  const row = page.locator('tr[data-row-key="101"]');
+  await expect(row.locator('.jg-mono')).toHaveCSS('white-space', 'nowrap');
+  const port = row.getByText(':22', { exact: true });
+  await expect(port).toBeVisible();
+  const cell = (await row.locator('.jg-mono').boundingBox())!;
+  const suffix = (await port.boundingBox())!;
+  expect(suffix.x + suffix.width).toBeLessThanOrEqual(cell.x + cell.width);
+  await expect(row.getByText('Ungrouped')).toHaveCSS('white-space', 'nowrap');
+  await page.screenshot({ path: test.info().outputPath('inventory-1280.png') });
+  await confirmBatch(page, 'delete');
+  await expect(page.locator('.jg-batch-results')).toContainText('102 · ASSET_IN_USE');
+  await expect(page.getByTestId('batch-action-bar')).toContainText('1 selected');
+  await expect(page.locator('tr[data-row-key="102"] input[type=checkbox]')).toBeChecked();
+});
+
 test('batch delete sends the reason to each fallback and retains only failures', async ({ page }) => {
   const headers: string[] = [];
   await page.route('**/admin/assets/batch-delete', r => r.fulfill({ status: 404, json: {} }));
@@ -124,6 +184,33 @@ test('batch delete sends the reason to each fallback and retains only failures',
   await expect(page.locator('tbody tr[data-row-key] input:checked')).toHaveCount(1);
 });
 
+test('session selection spans local pages, respects the cap and prunes filtered rows', async ({ page }) => {
+  const items = Array.from({ length: 101 }, (_, i) => ({ ...sessions[0], id: 's' + i, asset_name: 'server-' + i }));
+  await page.route('**/audits/online-sessions', r => r.fulfill({ json: { items, total: items.length } }));
+  await page.goto('/console/sessions?size=100');
+  const all = page.getByRole('checkbox', { name: 'Select all' });
+  const bar = page.getByTestId('batch-action-bar');
+  await all.check();
+  await expect(bar).toContainText('100 selected');
+  await expect(page.getByTestId('batch-action-terminate')).toBeEnabled();
+  await page.locator('.ant-pagination-item-2').click();
+  await all.check();
+  await expect(bar).toContainText('101 selected');
+  await expect(bar.getByRole('alert')).toContainText('100');
+  await expect(page.getByTestId('batch-action-terminate')).toBeDisabled();
+  const search = page.locator('.jg-table-tools input.ant-input');
+  await search.fill('server-100');
+  await expect(bar).toContainText('1 selected');
+  await search.clear();
+  await expect(page.locator('tbody tr[data-row-key]')).toHaveCount(100);
+  await expect(bar).toContainText('1 selected');
+  await page.getByRole('tab').last().click();
+  await expect(bar).toHaveCount(0);
+  await page.getByRole('tab').first().click();
+  await expect(page.locator('tbody tr[data-row-key]')).toHaveCount(100);
+  await expect(bar).toHaveCount(0);
+});
+
 for (const action of ['terminate', 'approve', 'reject']) {
   test('audited ' + action + ' uses the batch endpoint', async ({ page }) => {
     const monitor = action === 'terminate';
@@ -132,7 +219,9 @@ for (const action of ['terminate', 'approve', 'reject']) {
     await page.route(monitor ? '**/audits/online-sessions' : '**/workflows/requests',
       r => r.fulfill({ json: { items, total: 2 } }));
     const endpoint = monitor ? '/admin/sessions/batch-close' : '/workflows/requests/batch-decision';
-    await page.route('**' + endpoint, r => r.fulfill({ json: { succeeded: ['s1', 's2'], failed: [] } }));
+    const status = monitor ? 'closed' : action === 'approve' ? 'approved' : 'rejected';
+    await page.route('**' + endpoint, r => r.fulfill({ json: { total: 2, succeeded_count: 2, failed_count: 0,
+      results: items.map(({ id }) => ({ id, ok: true, status, error: null })) } }));
     await page.goto(monitor ? '/console/sessions' : '/console/approvals');
     const request = page.waitForRequest('**' + endpoint);
     await confirmBatch(page, action);
@@ -154,6 +243,7 @@ test('palette shortcuts, debounce, keyboard and mobile trigger', async ({ page }
   await page.keyboard.press('Control+k');
   const input = page.getByTestId('command-palette-input');
   await expect(input).toBeFocused();
+  await expect(page.locator('.ant-modal[role="dialog"]')).toHaveAccessibleName('Search assets and commands');
   await input.pressSequentially('prod');
   await expect(page.getByRole('option', { name: /prod-01/ })).toBeVisible();
   expect(queries).toEqual(['prod']);
@@ -191,6 +281,22 @@ test('new terminal connection uses the asset drawer and stays in the workspace',
   await page.getByRole('button', { name: 'Close tab edge-2' }).click();
   await expect(page.getByTestId('terminal-tab-bar')).toBeHidden();
   await expect(page.locator('.jg-term-bar')).toContainText('edge');
+});
+
+test('failed split tab shows a centered error indicator and closes cleanly', async ({ page }) => {
+  await page.route('**/api/v1/sessions/', r => r.fulfill({ json: { items: sessions } }));
+  await page.route('**/sessions/s2/ws-ticket', r => r.fulfill({ status: 403, json: {} }));
+  await page.goto('/connect/s1');
+  await page.getByTestId('terminal-split-toggle').click();
+  await page.getByTestId('terminal-tab-add').click();
+  await page.getByRole('button', { name: /edge-2/ }).click();
+  const dot = page.getByTestId('terminal-tab-s2').locator('.jg-tab-dot[data-state=unauthorized]');
+  await expect(dot).toHaveCSS('width', '12px');
+  await expect(dot).toHaveCSS('height', '12px');
+  await expect(dot).toHaveCSS('place-items', 'center');
+  await page.getByRole('button', { name: 'Close tab edge-2' }).click();
+  await expect(page.getByTestId('terminal-pane-1')).toHaveCount(0);
+  await expect(page.getByTestId('terminal-pane-0')).toHaveAttribute('data-active', 'true');
 });
 
 test('terminal preserves sockets, focused toolbar and split layout across resize', async ({ page }) => {

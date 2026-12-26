@@ -103,7 +103,10 @@ export default function TerminalWorkspace(initial: ConnectionProps) {
     const remaining = tabs.filter(tab => tab.session.id !== id);
     setTabs(remaining);
     if (id === current) focus(visible.find(other => other !== id) ?? remaining[0].session.id);
-    if (panes.includes(id)) setLayout('single');
+    if (panes.includes(id)) {
+      setPanes([]);
+      setLayout('single');
+    }
   };
   const next = !split ? 'horizontal' : layout === 'horizontal' ? 'vertical' : 'single';
   const toggle = () => {

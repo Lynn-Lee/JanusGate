@@ -14,7 +14,7 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 ### 资产诊断与控制台引导
 
 - `POST /assets/{asset_id}/diagnose`（`assets:test`）固定返回 `network`、`dns`、`port`、`auth`、`permission` 五步，每步含 `status`（ok、warn、fail、skipped）、`duration_ms`、`detail`、`fix_hint`。停用资产与 `test-connection` 一致返回 404。为防范 SSRF，只要目标包含私网或回环地址，控制面就不发起 TCP 连接，`network` 和 `port` 均为 `skipped`。总体状态只取已执行步骤中最严重的结果。`auth` 只读账号校验记录，实际连通性需通过网关或连接器执行账号校验。DNS 3 秒、TCP 5 秒、整体 10 秒超时。
-- `GET /console/onboarding/status`（`assets:read`）返回 `has_asset`、`has_account`、`has_permission_or_acl`、`has_session`、`steps`、`completed_count`、`total_steps`、`dismissed`。前四项按当前租户与可见范围计算。`PATCH` 同一路径提交 `{"dismissed": true}`，按租户和用户保存，需要登录会话。
+- `GET /console/onboarding/status`（`assets:read`）返回 `has_asset`、`has_account`、`has_permission_or_acl`、`has_session`、`steps`、`completed_count`、`total_steps`、`dismissed`。前四项按当前租户与可见范围计算。`PATCH` 同一路径提交 `{"dismissed": true}` 关闭引导，提交 `{"dismissed": false}` 重置引导。写入需要登录会话和 `assets:read` 权限，按租户和用户保存，返回与 GET 相同的状态结构。
 
 ### 批量操作
 

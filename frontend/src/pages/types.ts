@@ -1,8 +1,11 @@
 export type OnboardingStatus = {
   has_asset?: boolean;
   has_account?: boolean;
-  has_grant?: boolean;
+  has_permission_or_acl?: boolean;
   has_session?: boolean;
+  steps?: { key: string; completed: boolean }[];
+  completed_count?: number;
+  total_steps?: number;
   dismissed?: boolean;
 };
 

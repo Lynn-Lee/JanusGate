@@ -1,5 +1,5 @@
 import { useAccess } from '../queries';
-import { saveDismissed } from '../console/useOnboardingStatus';
+import { canUseOnboarding, saveDismissed } from '../console/useOnboardingStatus';
 import { Button, Card, Form, Select } from 'antd';
 import { useEffect, useRef } from 'react';
 import { useAuth } from '../../auth/AuthContext';
@@ -60,7 +60,7 @@ export function PreferencesCard() {
             options={[...new Set([zone, ...zones])].map(value => ({ value, label: value }))}
             onChange={value => { setTimezone(value); save('timezone', value); }} />
         </Form.Item>
-        {user && (can('assets:write') || can('accounts:write')) && <Button onClick={() =>
+        {user && canUseOnboarding(can) && <Button onClick={() =>
           void saveDismissed(api, user, false).then(() => messages.success(t('console.onboarding.resetDone')), messages.error)}>
           {t('console.onboarding.resetInProfile')}
         </Button>}
