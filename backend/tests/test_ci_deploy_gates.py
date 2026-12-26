@@ -685,7 +685,7 @@ def test_c4_field_encryption_keyring_config_and_rotation_wiring() -> None:
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"w5a1a2b3c4d5"}
+    assert revisions - children == {"w6a1a2b3c4d5"}
 
 
 def test_c5_compliance_guardrails_helm_exposure_and_outbox_transaction_boundary() -> None:
@@ -785,7 +785,7 @@ def test_c5_compliance_guardrails_helm_exposure_and_outbox_transaction_boundary(
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"w5a1a2b3c4d5"}
+    assert revisions - children == {"w6a1a2b3c4d5"}
 
 
 def test_c6_connector_enrollment_trust_model_security_constraints() -> None:
@@ -2197,7 +2197,7 @@ def test_e4c_rls_assessment_invariants() -> None:
     """E-4c（Q-04/多租户）：RLS 仅评估不实施的不变式 + ADR 表清单事实核对。
 
     结构化门禁：运行时/迁移链不得出现 RLS 实施 DDL/GUC 注入（本期仅评估）、
-    迁移唯一 head 保持单一（Wave 5 Batch 3 后为 w5a1a2b3c4d5）、ADR 的有/无 tenant_id 表计数与名单和
+    迁移唯一 head 保持单一（Wave 6 后为 w6a1a2b3c4d5）、ADR 的有/无 tenant_id 表计数与名单和
     模型定义动态一致（不硬编码统计）。反向注入（迁移/运行时加 RLS、篡改表数）应失败。
     """
     app_root = REPO_ROOT / "backend" / "app"
@@ -2234,7 +2234,7 @@ def test_e4c_rls_assessment_invariants() -> None:
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
     assert revisions, "未解析到任何 alembic revision"
-    assert revisions - children == {"w5a1a2b3c4d5"}, "Wave 5 协作与 Windows 迁移必须是唯一 head"
+    assert revisions - children == {"w6a1a2b3c4d5"}, "Wave 6 租户字段迁移必须是唯一 head"
 
     # ADR 表清单事实核对：动态解析模型 __tablename__ 与 tenant_id 列。
     models_dir = app_root / "models"
@@ -2302,7 +2302,7 @@ def test_e5a_notification_template_and_report_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"w5a1a2b3c4d5"}
+    assert revisions - children == {"w6a1a2b3c4d5"}
     script = (REPO_ROOT / "scripts/check-migrations.sh").read_text()
     assert "notification_templates" in script
     assert "uq_notification_templates_tenant_name" in script
@@ -2447,7 +2447,7 @@ def test_e5b_sql_report_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"w5a1a2b3c4d5"}
+    assert revisions - children == {"w6a1a2b3c4d5"}
     script = (REPO_ROOT / "scripts/check-migrations.sh").read_text()
     assert "sql_text" in script and "report_definitions" in script
 
@@ -2523,7 +2523,7 @@ def test_e5c_resource_label_invariants() -> None:
     assert "asset_ids: list[int]" in schemas
     assert "class LabelResourceBindingUpdate(BaseModel)" in schemas
 
-    # E-5c 本身不新增迁移（绑定表已通用）；唯一 head 动态解析，Wave 5 Batch 3 后为 w5a1a2b3c4d5。
+    # E-5c 本身不新增迁移（绑定表已通用）；唯一 head 动态解析，Wave 6 后为 w6a1a2b3c4d5。
     model = (app_root / "models" / "governance.py").read_text()
     assert "resource_type: Mapped[str]" in model and "resource_id: Mapped[str]" in model
     revisions: set[str] = set()
@@ -2536,7 +2536,7 @@ def test_e5c_resource_label_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"w5a1a2b3c4d5"}, "Wave 5 协作与 Windows 迁移必须是唯一 head"
+    assert revisions - children == {"w6a1a2b3c4d5"}, "Wave 6 租户字段迁移必须是唯一 head"
 
     # 路由登记：通用绑定写路由走写库依赖。
     routing = (REPO_ROOT / "backend" / "tests" / "test_database_routing.py").read_text()
@@ -2588,7 +2588,7 @@ def test_e5d_organization_switch_invariants() -> None:
             revisions.add(rev.group(1))
         if down:
             children.update(re.findall(r"['\"]([^'\"]+)['\"]", down.group(1)))
-    assert revisions - children == {"w5a1a2b3c4d5"}
+    assert revisions - children == {"w6a1a2b3c4d5"}
 
     # 组织上下文服务：可访问集合（active/同租户/组织绑定/system_admin/superuser）与激活组织解析。
     service = (app_root / "services" / "organization_context.py").read_text()

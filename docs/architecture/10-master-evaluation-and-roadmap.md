@@ -42,6 +42,8 @@
 
 ## 2. 阶段状态
 
+Wave 6 后端契约（API-W6-01 至 06、S11、S12）基于 `dev` `bdec96c53`，代码与本地测试在工作区，未提交。API-W6-04 已补齐组织域名、三类实体配额和团队状态，目标环境未验收，见第 3.19 节。
+
 Wave 6 W6-01 原生 SSH 代理网关对齐 `dev` `ecac3aaa6`，代码与本地验证已落地，默认关闭，目标环境未验收，见第 3.18 节。
 
 Wave 5 Batch 3 对齐 `dev` `ecac3aaa6`，主题、响应式、协作、水印与 Windows 安全项已在工作区实现，未提交。现场验收仍待完成，功能域保持部分实现。
@@ -325,6 +327,21 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 | --- | --- | --- | --- |
 | W6-01 F11 | 代码已合入分支，目标环境未验收 | `app/ssh_gateway/`：用户名目标解析、口令/TOTP 认证、常驻授权与 JIT、shell/exec/SFTP/`scp -O`、租约、录像 fail-closed、审计、强制终止。`test_ssh_proxy_gateway.py` 用系统 `ssh`/`scp` 对回环目标；`e2e_targets/test_real_openssh_proxy_gateway.py` 对 OpenSSH 容器。Helm、Compose 配置 | SSH 公钥登录、WebAuthn/短信/邮件二次验证、PROXY protocol、端口转发未做。kubectl 与数据库原生接入（F11 的后续扩展）未做。Windows 客户端、真实集群多副本、负载均衡后的客户端 IP 未验收 |
 
+### 3.19 Wave 6 后端契约与扩展性（2026-12-25）
+
+基于 `dev` `bdec96c53`，未提交。接口说明见 [API 文档](../site/api.md)。测试：`tests/test_wave6_backend_contracts.py`、`tests/test_wave6_jwt_keyring_and_session_signal.py`。
+
+| 任务 | 状态 | 代码 | 未做与未验收 |
+| --- | --- | --- | --- |
+| API-W6-01 资产诊断 | 代码在工作区 | `app/services/asset_diagnose.py` | 私网资产只报告拦截，不经网关探测；不做在线认证 |
+| API-W6-02 引导状态 | 代码在工作区 | `app/api/console.py` | 前端未接入 |
+| API-W6-03 批量操作 | 代码在工作区 | `app/api/batch.py` | 前端未接入 |
+| API-W6-04 租户修改与 slug | 代码在工作区，本地验证通过 | `app/api/tenancy/`、`app/models/tenancy.py`、迁移 `w6a1a2b3c4d5`。三类实体支持名称、配额、状态及停用审计，组织支持域名。PostgreSQL 16 已验证升级、模型一致性和回退 | 团队和项目状态未参与授权判定，配额未强制执行，目标环境未验收 |
+| API-W6-05 审计筛选 | 代码在工作区 | `app/api/audits/routes.py` | 无 |
+| API-W6-06 回放风险元数据 | 代码在工作区 | `app/services/command_risk.py` | 读取时推导，未落库 |
+| S11 JWT 密钥环 | 代码在工作区 | `app/core/security.py` | Compose、Helm 未透传新变量 |
+| S12 会话状态监听 | 代码在工作区，目标环境未验收 | `app/services/session_events.py` | 未做多副本 Redis 现场与 QPS 压测 |
+
 ## 4. 还没做的工作
 
 Batch 2A 仍需在目标 Kubernetes、外部 Vault 与真实 S3 环境验证。OpenSSH、Keycloak 和 PostgreSQL 的本机容器结果不代替客户现场验收。
@@ -462,6 +479,8 @@ Batch 2A 仍需在目标 Kubernetes、外部 Vault 与真实 S3 环境验证。O
 69. Apache-2.0 开源口径落地与 #t58 商业授权下线（E-6b）——**已实现（产品负责人 2026-12-18 书面决策：项目直接开源、不走商业版/双许可、许可证改用 Apache-2.0、下线 #t58 Edition/License 商业授权功能；代码/测试/文档已落地在工作区，已通过独立审核 PASS，已提交 dev `65135833b`）**。根 LICENSE 替换为 Apache-2.0 完整标准文本（与官方文本逐字节一致）、新增 NOTICE（版权行占位口径待法务确认）、`backend/pyproject.toml`/`frontend/package.json` 补 SPDX license 字段、Helm Chart.yaml 按 annotations 惯例声明；后端移除 `app/core/license.py`/`app/api/admin.py`/`app/models/admin.py`、`JANUSGATE_EDITION`/`JANUSGATE_LICENSE_*` 配置、`license:manage` 权限与 `admin.license_config.updated` 审计，迁移 `e6b1a2b3c4d5` 删 `license_configurations`（51 versions）；前端移除 LicenseSummaryCard 与激活表单；OpenAPI 重导出（移除 license 两路径），docs/site（license-compliance 重写、README/delivery-status/index/admin/api/api-contract/install/runbooks/rbac/admin-screenshots/testing/platform-governance）、deploy/README 与 RLS ADR 表清单（80/73/7）同步，E-6a docs/ci 门禁改写为 E-6b 口径。**未完成法务事项（不虚构已确认）**：第三方依赖许可兼容性与 SBOM 法务审查、JumpServer 历史/名称/商标与资产披露、CLA/DCO/版权归属、NOTICE 版权行最终措辞、SPDX 文件头统一、历史 GPLv3 代码重新许可的版权基础与 GPL 触发面评估，见 `docs/site/license-compliance.md`。见第 3.5 节 E-6b 行与第 3.9 节。
 
 ## 5. 功能等价
+
+Wave 6 后端契约（第 3.19 节）补齐控制台所需接口，含 API-W6-04 租户字段修改与停用审计。前端未接入、未现场验收，不改变任何功能域的等价结论。
 
 W6-01 增加原生 `ssh`/`scp`/`sftp` 接入（默认关闭，现场未验收）；kubectl 与数据库原生客户端仍缺，会话域保持部分实现。
 

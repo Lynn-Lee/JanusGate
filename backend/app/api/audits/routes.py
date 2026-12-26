@@ -100,8 +100,9 @@ async def list_operate_logs(
     user: Annotated[dict[str, Any], Depends(current_user)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    severity: AuditSeverity | None = None,
 ) -> AuditEventList:
-    return await _list_typed_logs(user, filters=filters, kind="operate", limit=limit, offset=offset)
+    return await _list_typed_logs(user, filters=filters, kind="operate", severity=severity, limit=limit, offset=offset)
 
 
 @router.get("/activity-logs", response_model=AuditEventList)
@@ -110,11 +111,12 @@ async def list_activity_logs(
     user: Annotated[dict[str, Any], Depends(current_user)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    severity: AuditSeverity | None = None,
 ) -> AuditEventList:
     """活动日志按 ``sequence_number`` 降序分页。其它分类列表和合规报表仍升序。"""
 
     return await _list_typed_logs(
-        user, filters=filters, kind="activity", limit=limit, offset=offset, newest_first=True
+        user, filters=filters, kind="activity", severity=severity, limit=limit, offset=offset, newest_first=True
     )
 
 
@@ -124,9 +126,10 @@ async def list_file_transfers(
     user: Annotated[dict[str, Any], Depends(current_user)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    severity: AuditSeverity | None = None,
 ) -> AuditEventList:
     return await _list_typed_logs(
-        user, filters=filters, kind="file_transfer", limit=limit, offset=offset
+        user, filters=filters, kind="file_transfer", severity=severity, limit=limit, offset=offset
     )
 
 
@@ -136,9 +139,10 @@ async def list_password_changes(
     user: Annotated[dict[str, Any], Depends(current_user)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    severity: AuditSeverity | None = None,
 ) -> AuditEventList:
     return await _list_typed_logs(
-        user, filters=filters, kind="password_change", limit=limit, offset=offset
+        user, filters=filters, kind="password_change", severity=severity, limit=limit, offset=offset
     )
 
 
@@ -148,8 +152,9 @@ async def list_job_logs(
     user: Annotated[dict[str, Any], Depends(current_user)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    severity: AuditSeverity | None = None,
 ) -> AuditEventList:
-    return await _list_typed_logs(user, filters=filters, kind="job", limit=limit, offset=offset)
+    return await _list_typed_logs(user, filters=filters, kind="job", severity=severity, limit=limit, offset=offset)
 
 
 @router.get("/online-sessions", response_model=OnlineSessionList)
@@ -284,6 +289,7 @@ async def _list_typed_logs(
     *,
     filters: Filters,
     kind: str,
+    severity: AuditSeverity | None,
     limit: int,
     offset: int,
     newest_first: bool = False,
@@ -293,7 +299,7 @@ async def _list_typed_logs(
         tenant_id=str(user["tenant_id"]),
         event_type=None,
         filters=filters.where(user),
-        severity=None,
+        severity=severity,
         categories=list(TYPED_LIST_CATEGORIES[kind]),
         limit=limit,
         offset=offset,

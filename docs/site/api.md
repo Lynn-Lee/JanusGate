@@ -7,6 +7,31 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 - 默认输出：`docs/site/openapi.json`
 - 静态发布包：`scripts/build-docs-site.sh dist/docs-site`
 
+## Wave 6 后端契约
+
+以下路径均使用 `/api/v1` 前缀。跨租户与不存在的对象返回同样的结果。
+
+### 资产诊断与控制台引导
+
+- `POST /assets/{asset_id}/diagnose`（`assets:test`）固定返回 `network`、`dns`、`port`、`auth`、`permission` 五步，每步含 `status`（ok、warn、fail、skipped）、`duration_ms`、`detail`、`fix_hint`。停用资产与 `test-connection` 一致返回 404。解析到私网或回环地址时 `network` 为 fail，不发起连接。`auth` 只读账号校验记录，不在请求内登录目标。DNS 3 秒、TCP 5 秒、整体 10 秒超时。
+- `GET /console/onboarding/status`（`assets:read`）返回 `has_asset`、`has_account`、`has_permission_or_acl`、`has_session`、`steps`、`completed_count`、`total_steps`、`dismissed`。前四项按当前租户与可见范围计算。`PATCH` 同一路径提交 `{"dismissed": true}`，按租户和用户保存，需要登录会话。
+
+### 批量操作
+
+`POST /admin/assets/batch-delete`、`POST /admin/sessions/batch-close`、`POST /workflows/requests/batch-decision`。请求体为 `ids`（1 至 100）和非空 `reason`（会话最长 200，其余 500）；审批另需 `decision`（approve、reject），可选 `grant_ttl_seconds`。权限与单条接口相同。逐项独立执行，返回 `total`、`succeeded_count`、`failed_count`、`results[{id, ok, status, error}]`，重复 id 只处理一次。整批写一条 high 级审计，含理由与成功、失败 id。
+
+### 租户实体修改
+
+- `PATCH /tenancy/organizations/{organization_id}`、`/tenancy/teams/{team_id}`、`/tenancy/projects/{project_id}` 需要 `tenancy:write`。三者均可更新 `name`、`quotas`、`status`，仅组织可更新 `domain`。省略的字段保留原值。未知字段或无修改项返回 422，重名返回 409。
+- `domain` 去除首尾空白后最长 255 个字符。各段以点分隔，每段 1 至 63 个英文字母、数字或连字符，首尾不能为连字符。`quotas` 整体替换，最多 20 项，键长 1 至 64 个字符且不含空白，值为非负整数，例如 `{"users":10,"assets":0}`。`domain` 和 `quotas` 均可传 `null` 清空，未配置时返回 `null`。
+- `status` 取值为 `active`、`disabled`、`suspended`、`archived`。设置为非 `active` 时必须提供去除首尾空白后非空的 `audit_reason`，否则返回 422。成功时记录 high 级审计，含变更字段、原状态、新状态及理由。存量团队默认 `active`。团队和项目状态不参与授权判定，配额仅保存和返回。
+- `GET /tenancy/check-slug?scope=organization|team|project&slug=`（`tenancy:write`，可附 `organization_id`、`team_id`）返回 `normalized_slug`、`available`、`reason`（INVALID、TAKEN）。slug 即实体 id，全局唯一。
+
+### 审计筛选与回放元数据
+
+- 操作、活动、文件传输、改密、作业五个日志列表统一支持 `q`、`actor`、`severity`、`result`、`start_time`、`end_time`。
+- 命令事件增加 `risk_level`（low、medium、high）与 `blocked`；图形回放 `audit_marks` 增加 `label`、`kind`、`severity`、`summary`。均在读取时按命令推导。经 `/commands` 上报时被拒绝的命令不落库，只能在审计事件中查到。
+
 ## Wave 4 临时授权
 
 创建或发布新版本的 `/api/v1/workflows/approval-policies` 策略时，可设置 `approval_max_uses`。缺省或 null 允许在授权有效期内多次连接，正整数限定成功建连次数。例如为生产资产的 `resource_selector.asset_id` 和管理员账号的 `resource_selector.account_id` 配置 1。签发时取匹配策略中最小的有限次数，策略变更不改写已签发的授权。
@@ -167,6 +192,20 @@ scripts/build-docs-site.sh dist/docs-site
 - **前端已接入（B-2）**（C-7 改 cookie）：控制台请求返回 401 时自动以 HttpOnly cookie 调用本接口（`credentials: 'include'`、空 JSON body），成功后把新 access token 存入内存并重试原请求一次；refresh token 由后端重写 cookie，前端不读取也不保存。并发 401 共享同一次刷新（single-flight），避免良性并发刷新触发重用检测吊销整个令牌族。登录、2FA、SSO 换票、安全密钥/通行密钥登录、refresh 与 logout 自身的 401 不触发刷新。刷新失败时清理内存会话并回到登录页，不会递归刷新。页面加载时先尝试一次 cookie 刷新恢复会话（restoring 期间不跳登录页）。access token 只存内存，令牌不落 localStorage/sessionStorage（基线 S-08 已收口，评审见[认证安全](auth-security.md)）。
 - **失败清 cookie**：refresh 任何 ≥400 响应（含 401/422/503）都由服务端统一清除 refresh cookie（Max-Age=0），避免残留可续期凭据。
 
+## JWT 密钥环轮换
+
+默认用 `SECRET_KEY` 签发不带 `kid` 的令牌。需要轮换时设置：
+
+- `JWT_SIGNING_KEYS`：`kid:secret,kid2:secret2`，密钥至少 32 字符。
+- `JWT_ACTIVE_KID`：签发使用的 kid，必须在密钥环内。
+- `JWT_ACCEPT_LEGACY_TOKENS`：默认 true，仍接受无 `kid` 的旧令牌。
+
+轮换步骤：先在所有副本的密钥环中加入新密钥，再切换 `JWT_ACTIVE_KID`，待旧 refresh token 全部过期（`REFRESH_TOKEN_EXPIRE_DAYS`）后移除旧密钥。移除后其签发的令牌立即失效。首次启用后，等同样时长再把 `JWT_ACCEPT_LEGACY_TOKENS` 设为 false，否则持有 `SECRET_KEY` 仍可签出有效令牌。这些变量需自行注入部署环境，现有 Compose 与 Helm 模板未透传。
+
+## 会话状态监听
+
+终端、原生 SSH、图形通道和会话分享在关闭、终止、撤销提交后经观察 broker 收到通知并立即复查（多副本用 Redis pub/sub）。丢失通知时由兜底轮询发现，间隔 `SESSION_STATUS_POLL_INTERVAL_SECONDS`（默认 20 秒，最大 60）。订阅不可用时退回 1 秒轮询。绕过应用直接改库的撤销最多延迟一个兜底间隔。
+
 ## 登出与会话吊销
 
 `POST /api/v1/auth/logout` 吊销当前登录会话：该 `sid` 的 access 与 refresh 一并失效（沿用 `jwt:revoked-sid:{sid}`），覆盖轮换后新签发的 refresh。
@@ -267,7 +306,7 @@ X-API-Key: <key_id>:<secret>
 
 当前租户内组织切换（轻量归属模型，不新增成员表）。可访问集合 = 用户归属组织 ∪ 组织范围角色绑定（本人或启用用户组）对应的 active 组织；superuser/内置 `system_admin` 系统范围有效绑定可见当前租户全部 active 组织；跨租户永不可见。有效激活组织解析：`users.active_organization_id`（仍可访问）→ 归属组织（可访问）→ null。
 
-- `GET /api/v1/tenancy/organizations/accessible`：任意已认证用户（读库），返回 `{items:[{id,tenant_id,name,status}], active_organization_id, total}`，仅当前租户 active 可访问组织，稳定排序。
+- `GET /api/v1/tenancy/organizations/accessible`：任意已认证用户（读库），返回 `{items:[{id,tenant_id,name,status,domain,quotas}], active_organization_id, total}`，仅当前租户 active 可访问组织，稳定排序。
 - `POST /api/v1/tenancy/active-organization`：仅 JWT 登录会话（API Key 403，写库），body `{organization_id}`。目标不存在/跨租户/不可访问/非 active 统一 404 `ORGANIZATION_NOT_FOUND`（不泄漏存在性）。成功切换同事务写 `active_organization_id` + 递增 `permissions_version` 并写审计 `tenancy.organization.switched`（metadata 仅 `from_organization_id`/`to_organization_id`）；同激活组织重复切换幂等 200。响应含 `active_organization_id`、`organization`、`permissions`、`menu_permissions`（按新激活组织解析）。
 - `GET /api/v1/auth/me`：新增 `active_organization_id: string|null` 与 `organizations: [{id,name,status}]`；`permissions`/`menu_permissions` 按激活组织解析。
 

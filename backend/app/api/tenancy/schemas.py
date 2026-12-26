@@ -1,5 +1,8 @@
 """Phase 4 tenancy API schemas."""
-from pydantic import BaseModel, Field
+from typing import Annotated, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic_core import PydanticCustomError
 
 
 class OrganizationCreate(BaseModel):
@@ -13,6 +16,8 @@ class OrganizationResponse(BaseModel):
     tenant_id: str
     name: str
     status: str
+    domain: str | None = None
+    quotas: dict[str, int] | None = None
 
 
 class OrganizationListResponse(BaseModel):
@@ -52,6 +57,8 @@ class TeamResponse(BaseModel):
     tenant_id: str
     organization_id: str
     name: str
+    status: str = "active"
+    quotas: dict[str, int] | None = None
 
 
 class TeamListResponse(BaseModel):
@@ -74,8 +81,62 @@ class ProjectResponse(BaseModel):
     team_id: str | None
     name: str
     status: str
+    quotas: dict[str, int] | None = None
 
 
 class ProjectListResponse(BaseModel):
     items: list[ProjectResponse]
     total: int
+
+
+TenantEntityStatus = Literal["active", "disabled", "suspended", "archived"]
+EntityName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+QuotaKey = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^\S+$")]
+QuotaValue = Annotated[int, Field(strict=True, ge=0)]
+Quotas = Annotated[dict[QuotaKey, QuotaValue], Field(max_length=20)]
+_DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+OrganizationDomain = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, max_length=255, pattern=rf"^{_DOMAIN_LABEL}(?:\.{_DOMAIN_LABEL})*$"
+    ),
+]
+
+
+class TenantEntityUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: EntityName | None = None
+    quotas: Quotas | None = None
+    status: TenantEntityStatus | None = None
+    audit_reason: str | None = Field(default=None, max_length=500)
+
+    def changes(self) -> dict[str, object]:
+        # 仅可空列允许显式传 null 清空，未提交的字段保持不变。
+        return {
+            key: value
+            for key, value in self.model_dump(exclude_unset=True, exclude={"audit_reason"}).items()
+            if value is not None or key in {"domain", "quotas"}
+        }
+
+    @model_validator(mode="after")
+    def validate_update(self) -> Self:
+        if not self.changes():
+            raise PydanticCustomError("no_changes", "NO_CHANGES")
+        if self.audit_reason is not None:
+            self.audit_reason = self.audit_reason.strip()
+        if self.status not in (None, "active") and not self.audit_reason:
+            raise PydanticCustomError("audit_reason_required", "AUDIT_REASON_REQUIRED")
+        return self
+
+
+class OrganizationUpdate(TenantEntityUpdate):
+    domain: OrganizationDomain | None = None
+
+
+class SlugAvailability(BaseModel):
+    scope: Literal["organization", "team", "project"]
+    slug: str
+    normalized_slug: str
+    available: bool
+    reason: Literal["INVALID", "TAKEN"] | None = None

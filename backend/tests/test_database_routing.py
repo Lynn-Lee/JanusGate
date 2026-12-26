@@ -15,6 +15,7 @@ from app.api.auth import router as auth_router
 from app.api.automation import router as automation_router
 from app.api.cas import router as cas_router
 from app.api.connectors import router as connectors_router
+from app.api.console import router as console_router
 from app.api.endpoints import router as endpoints_router
 from app.api.governance import router as governance_router
 from app.api.job_center import router as job_center_router
@@ -108,6 +109,8 @@ DB_BACKED_GET_ROUTE_ROUTING_INVENTORY = {
     ("GET", "/ssh-certificates/"),
     ("GET", "/tenancy/organizations"),
     ("GET", "/tenancy/organizations/accessible"),
+    ("GET", "/tenancy/check-slug"),
+    ("GET", "/console/onboarding/status"),
     ("GET", "/tenancy/projects"),
     ("GET", "/tenancy/teams"),
     ("GET", "/webhook-endpoints/"),
@@ -177,6 +180,7 @@ ROUTERS_WITH_GET_ROUTES = [
     saml_router,
     automation_router,
     connectors_router,
+    console_router,
     endpoints_router,
     governance_router,
     job_center_router,

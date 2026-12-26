@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import AuditEventRepository, AuditService, SiemDeliveryClient
 from app.models.session import SessionModel
+from app.services.session_events import notify_session_changed
 
 _CLOSED_STATUSES = frozenset({"closed", "failed", "expired"})
 
@@ -65,6 +66,8 @@ async def sync_graphical_session(
         if status in _CLOSED_STATUSES:
             model.closed_at = now
         await db.commit()
+    if status in _CLOSED_STATUSES:
+        await notify_session_changed(session_id)
     audit = AuditService(
         AuditEventRepository(),
         SiemDeliveryClient(),

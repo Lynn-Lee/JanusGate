@@ -40,6 +40,7 @@ from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.models.user import User
 from app.services.gateway_coordination import AttachmentConflictError, GatewayRuntime
 from app.services.gateway_terminal import activate_session, close_owned_terminal
+from app.services.session_events import session_signal
 from app.services.session_observation import SessionObservationBroker
 from app.services.terminal_recording import RecordingError, TerminalRecording, command_bytes
 
@@ -186,25 +187,27 @@ async def _watch(
         action="terminal",
         expires_at=datetime.now(UTC),
     )
-    while True:
-        await asyncio.sleep(1)
-        current = await valid(monitor, token, live.clock)
-        active = await monitor.scalar(select(User.is_active).where(User.id == int(row.subject_id)))
-        await monitor.commit()
-        if not active:
-            return "USER_DISABLED"
-        if current is None:
-            return "AUTHORIZATION_REVOKED"
-        if current.closed_at or current.status != "active":
-            return (
-                "ADMIN_TERMINATED"
-                if current.failure_reason == "ADMIN_TERMINATED"
-                else "SESSION_CLOSED"
-            )
-        if event := live.clock.tick():
-            if event["type"] == "terminated":
-                return str(event["reason"])
-            notice(f"idle timeout in {event['remaining_seconds']} seconds")
+    async with session_signal(row.id, live.broker) as signal:
+        await signal.wait(1.0)
+        while True:
+            current = await valid(monitor, token, live.clock)
+            active = await monitor.scalar(select(User.is_active).where(User.id == int(row.subject_id)))
+            await monitor.commit()
+            if not active:
+                return "USER_DISABLED"
+            if current is None:
+                return "AUTHORIZATION_REVOKED"
+            if current.closed_at or current.status != "active":
+                return (
+                    "ADMIN_TERMINATED"
+                    if current.failure_reason == "ADMIN_TERMINATED"
+                    else "SESSION_CLOSED"
+                )
+            if event := live.clock.tick():
+                if event["type"] == "terminated":
+                    return str(event["reason"])
+                notice(f"idle timeout in {event['remaining_seconds']} seconds")
+            await signal.wait(live.clock.seconds_until_event())
 
 
 async def run_session[T](

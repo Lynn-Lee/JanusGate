@@ -81,6 +81,16 @@ class GraphicalRecordingHandle:
 
 
 @dataclass(frozen=True)
+class GraphicalCommandMark:
+    """重放时间轴上的一条命令事件，尚未脱敏分级。"""
+
+    offset_ms: int
+    command: str
+    output_excerpt: str
+    exit_code: int | None
+
+
+@dataclass(frozen=True)
 class GraphicalPlaybackSession:
     """控制台重放所需的脱敏会话元数据 + 已校验 manifest。"""
 
@@ -98,6 +108,7 @@ class GraphicalPlaybackSession:
     account_id: str
     protocol: str
     audit_marks_ms: tuple[int, ...] = ()
+    command_marks: tuple[GraphicalCommandMark, ...] = ()
 
 
 class LocalGraphicalRecordingStore:
@@ -444,7 +455,7 @@ class GraphicalRecordingCoordinator:
         manifest = await self.get_playback_manifest(recording_id, tenant_id=tenant_id)
         async with self._session_factory() as session:
             recording = await self._load(session, recording_id, tenant_id)
-            marks = await self._audit_marks_ms(session, recording)
+            marks = await self._audit_marks(session, recording)
         return GraphicalPlaybackSession(
             recording_id=manifest.recording_id,
             tenant_id=manifest.tenant_id,
@@ -459,7 +470,8 @@ class GraphicalRecordingCoordinator:
             asset_id=recording.asset_id,
             account_id=recording.account_id,
             protocol=recording.protocol,
-            audit_marks_ms=marks,
+            audit_marks_ms=tuple(mark.offset_ms for mark in marks),
+            command_marks=marks,
         )
 
     async def find_replayable_by_session(
@@ -516,9 +528,9 @@ class GraphicalRecordingCoordinator:
             return mapping
 
     @staticmethod
-    async def _audit_marks_ms(
+    async def _audit_marks(
         session: AsyncSession, recording: SessionRecording
-    ) -> tuple[int, ...]:
+    ) -> tuple[GraphicalCommandMark, ...]:
         """审核/命令标记相对录像开始的毫秒偏移；无标记则空。"""
 
         if recording.started_at is None:
@@ -529,14 +541,19 @@ class GraphicalRecordingCoordinator:
             .where(SessionCommandEvent.recording_id == recording.id)
             .order_by(SessionCommandEvent.sequence.asc(), SessionCommandEvent.id.asc())
         )
-        marks: list[int] = []
+        marks: list[GraphicalCommandMark] = []
         start = recording.started_at
         for event in result.scalars().all():
             if event.occurred_at is None:
                 continue
             delta = int((event.occurred_at - start).total_seconds() * 1000)
             if delta >= 0:
-                marks.append(delta)
+                marks.append(GraphicalCommandMark(
+                    offset_ms=delta,
+                    command=event.command,
+                    output_excerpt=event.output_excerpt,
+                    exit_code=event.exit_code,
+                ))
         return tuple(marks)
 
 

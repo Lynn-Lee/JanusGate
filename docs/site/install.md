@@ -470,7 +470,11 @@ Helm：密钥材料只进 Secret（`secret.fieldEncryptionKeys` / `secret.fieldE
 解密失败一律 fail-closed：抛 `FieldDecryptionError`（消息只有稳定码），不再把密文当
 明文返回。各调用点的对外口径见[管理员手册](admin.md)「字段加密密钥与 fail-closed（C-4）」。
 
-## Wave 5 Batch 3 升级（共 57 versions，唯一 head `w5a1a2b3c4d5`）
+## Wave 6 升级（共 58 versions，唯一 head `w6a1a2b3c4d5`）
+
+迁移 `w6a1a2b3c4d5` 为组织增加域名，为团队增加状态（默认 `active`），并为组织、团队和项目增加配额字段。域名和配额允许为空，可直接 `alembic upgrade head`。回退执行 `alembic downgrade w5a1a2b3c4d5`，会丢弃这些字段。
+
+## Wave 5 Batch 3 升级
 
 迁移 `w5a1a2b3c4d5` 为会话分享增加权限、账号增加 Windows 域、资产增加 RDP 证书模式与剪贴板策略；均带默认值，可直接 `alembic upgrade head`。回退执行 `alembic downgrade w4d1a2b3c4d5`，会丢弃这些字段。
 

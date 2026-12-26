@@ -318,6 +318,8 @@ async def env(tmp_path, audit_schema_template, monkeypatch):
     monkeypatch.setattr(audit_service, "_session_factory", factory)
     monkeypatch.setattr(audit_service, "_read_session_factory", factory)
     monkeypatch.setattr(settings, "GRAPHICAL_RECORDING_ROOT", str(tmp_path / "recordings"))
+    # 本文件直接改库模拟撤销，不经通知路径，靠兜底轮询发现。
+    monkeypatch.setattr(settings, "SESSION_STATUS_POLL_INTERVAL_SECONDS", 1.0)
 
     root = tmp_path / "target-root"
     root.mkdir()

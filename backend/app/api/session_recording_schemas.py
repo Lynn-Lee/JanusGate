@@ -5,6 +5,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.services.command_risk import RiskLevel
+
 
 class SessionRecordingCreate(BaseModel):
     asset_id: str = Field(min_length=1, max_length=120)
@@ -58,6 +60,8 @@ class SessionCommandEventResponse(BaseModel):
     exit_code: int | None
     output_excerpt: str
     occurred_at: datetime | None
+    risk_level: RiskLevel = "low"
+    blocked: bool = False
 
 
 class SessionCommandEventListResponse(BaseModel):
@@ -67,6 +71,10 @@ class SessionCommandEventListResponse(BaseModel):
 
 class GraphicalAuditMark(BaseModel):
     offset_ms: int = Field(ge=0)
+    label: str = ""
+    kind: str = "command"
+    severity: RiskLevel = "low"
+    summary: str = ""
 
 
 class GraphicalPlaybackSessionResponse(BaseModel):
