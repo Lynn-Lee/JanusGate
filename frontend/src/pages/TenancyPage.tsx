@@ -24,6 +24,11 @@ type SlugAvailability = {
 type EditValues = { name: string; domain?: string; quotas: string; status: TenantEntityStatus };
 type Changes = Partial<Pick<EditValues, 'name' | 'status'>> & { domain?: string | null; quotas?: Organization['quotas'] };
 
+function availableSlug(check: SlugAvailability | null, id: string) {
+  return check?.available === true && check.slug === id && typeof check.normalized_slug === 'string'
+    ? check.normalized_slug : '';
+}
+
 function parseQuotas(value: string): Organization['quotas'] {
   if (!value.trim()) return null;
   const quotas = JSON.parse(value);
@@ -82,7 +87,7 @@ export function TenancyPage() {
   const { confirmAudited } = useConfirm();
   const message = useApiMessage();
   const [available, setAvailable] = useState('');
-  const slugCheck = useRef<Promise<SlugAvailability> | null>(null);
+  const slugCheck = useRef<Promise<SlugAvailability | null> | null>(null);
   const clearSlug = () => {
     slugCheck.current = null;
     setAvailable('');
@@ -160,8 +165,8 @@ export function TenancyPage() {
       }}
       onSave={async values => {
         const checked = await slugCheck.current;
-        if (!checked?.available || checked.slug !== values.id) return false;
-        await api.post(path + key, { ...values, id: checked.normalized_slug });
+        if (checked?.available === false) return false;
+        await api.post(path + key, { ...values, id: availableSlug(checked, values.id) || values.id });
         queries[key].reload();
       }}>
       <Form.Item name="id" label="ID" dependencies={['organization_id', 'team_id']} hasFeedback validateFirst validateDebounce={350}
@@ -172,12 +177,15 @@ export function TenancyPage() {
             const id = form.getFieldValue(field);
             if (id) params.set(field, id);
           }
-          const check = api.get<SlugAvailability>(path + 'check-slug?' + params);
+          // 预检不可用时由创建接口校验原始 ID。
+          const check = api.request<SlugAvailability>(path + 'check-slug?' + params, {
+            signal: AbortSignal.timeout(5000)
+          }).catch(() => null);
           slugCheck.current = check;
           const result = await check;
           if (check !== slugCheck.current) return;
-          setAvailable(result.available ? result.normalized_slug : '');
-          if (!result.available) throw new Error(t(result.reason === 'TAKEN' ? 'console.tenancy.taken' : 'console.tenancy.invalid'));
+          setAvailable(availableSlug(result, value));
+          if (result?.available === false) throw new Error(t(result.reason === 'TAKEN' ? 'console.tenancy.taken' : 'console.tenancy.invalid'));
         } })]}><Input maxLength={64} /></Form.Item>
       <Form.Item name="name" label={t('common.table.name')} rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       {key !== 'organizations' && <Form.Item name="organization_id" label={labels.organizations} rules={[{ required: true }]}>

@@ -40,7 +40,8 @@ function mount(path: string, overrides: Record<string, unknown> = {}) {
     const url = input.replace('/api/v1', '').split('?')[0];
     const name = (init?.method ?? 'GET') + ' ' + url;
     calls.push({ url: name, body: init?.body ? JSON.parse(String(init.body)) : null });
-    return Response.json(fixtures[name] ?? fixtures[url] ?? list());
+    const fixture = fixtures[name] ?? fixtures[url] ?? list();
+    return fixture instanceof Response ? fixture.clone() : Response.json(fixture);
   }));
   history.pushState(null, '', path);
   render(<App />);
@@ -172,6 +173,17 @@ it('previews YAML and edits a playbook', async () => {
   await field('Filename', 'next.yml');
   await click('Save');
   await waitFor(() => expect(calls.some(call => call.url === 'PATCH /job-center/playbooks/1')).toBe(true));
+});
+
+it('submits the original organization ID when slug checking is unavailable', async () => {
+  const calls = mount('/console/tenancy', { '/tenancy/check-slug': new Response(null, { status: 404 }) });
+  await click('New Organization');
+  await field('ID', 'East');
+  await field('Name', 'East office');
+  await click('Save');
+  await waitFor(() => expect(calls).toContainEqual({ url: 'POST /tenancy/organizations',
+    body: { id: 'East', name: 'East office' } }));
+  expect(calls.some(call => call.url === 'GET /tenancy/check-slug')).toBe(true);
 });
 
 it('selects an organization and team before creating a project', async () => {

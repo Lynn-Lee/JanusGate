@@ -26,11 +26,13 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 - `domain` 去除首尾空白后最长 255 个字符。各段以点分隔，每段 1 至 63 个英文字母、数字或连字符，首尾不能为连字符。`quotas` 整体替换，最多 20 项，键长 1 至 64 个字符且不含空白，值为非负整数，例如 `{"users":10,"assets":0}`。`domain` 和 `quotas` 均可传 `null` 清空，未配置时返回 `null`。
 - `status` 取值为 `active`、`disabled`、`suspended`、`archived`。设置为非 `active` 时必须提供去除首尾空白后非空的 `audit_reason`，否则返回 422。成功时记录 high 级审计，含变更字段、原状态、新状态及理由。存量团队默认 `active`。团队和项目状态不参与授权判定，配额仅保存和返回。
 - `GET /tenancy/check-slug?scope=organization|team|project&slug=`（`tenancy:write`，可附 `organization_id`、`team_id`）返回 `normalized_slug`、`available`、`reason`（INVALID、TAKEN）。slug 即实体 id，全局唯一。
+- 创建组织、团队或项目时，控制台仅在预检明确返回 `available: false` 时因预检拒绝提交。预检通过后使用当前 ID 对应的 `normalized_slug`。预检出错、超过 5 秒或缺少有效结果时，控制台提交原始 ID，由创建接口校验。
 
 ### 审计筛选与回放元数据
 
 - 操作、活动、文件传输、改密、作业五个日志列表统一支持 `q`、`actor`、`severity`、`result`、`start_time`、`end_time`。
 - 命令事件增加 `risk_level`（low、medium、high）与 `blocked`。图形回放 `audit_marks` 增加 `label`、`kind`、`severity`、`summary`。数据库与 Elasticsearch 检索均按同租户录像的协议分析命令，数据库协议使用 SQL 规则。经 `/commands` 上报时被拒绝的命令不落库，只能在审计事件中查到。
+- 回放时间轴列表只突出中危、高危和已拦截事件。普通和低危命令的风险等级仍可在进度条标记的弹窗中查看。
 
 ## Wave 4 临时授权
 

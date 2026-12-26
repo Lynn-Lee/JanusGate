@@ -18,11 +18,13 @@ export function useMarkerLabel() {
   return (marker: Marker) => marker.label.trim() || marker.summary?.trim() || t('replay.markers.unnamed', { time: clock(marker.ms) });
 }
 
-export function MarkerBadges({ marker }: { marker: Marker }) {
+export function MarkerBadges({ marker, compact = false }: { marker: Marker; compact?: boolean }) {
   const { t } = useI18n();
-  const risk = riskBadge[riskOf(marker)];
+  const level = riskOf(marker);
+  const risk = riskBadge[level];
+  const showRisk = !compact || (level !== 'normal' && level !== 'low');
   return <>
-    <StatusBadge domain="audit_severity" status={risk.status} label={t(risk.key)} />
+    {showRisk && <StatusBadge domain="audit_severity" status={risk.status} label={t(risk.key)} />}
     {marker.blocked && <StatusBadge domain="audit_severity" status="critical" label={t('replay.markers.critical')} />}
     {!marker.label.trim() && !marker.summary && <DegradedBadge />}
   </>;

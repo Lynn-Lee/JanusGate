@@ -179,7 +179,7 @@ function Player({ media, id }: { media: Playback; id: string }) {
             >
               <time>{clock(m.ms)}</time>
               <span title={label}>{label}</span>
-              <MarkerBadges marker={m} />
+              <MarkerBadges marker={m} compact />
               {m.code != null && <b>{m.code}</b>}
             </button>
           )
