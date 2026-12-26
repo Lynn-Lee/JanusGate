@@ -84,11 +84,10 @@ async def probe_dns(steps: dict[StepName, DiagnoseStep], address: str, port: int
 async def probe_tcp(steps: dict[StepName, DiagnoseStep], targets: list[str], port: int) -> None:
     started = monotonic()
     if any(_is_private_ip(ip) for ip in targets):
-        steps["network"] = step(
-            "network", "fail", "SSRF protection: private/internal IP blocked",
-            "控制面不直接探测私网或回环地址，请通过连接器或网关账号校验", started=started,
-        )
-        steps["port"] = step("port", "skipped", "未发起连接")
+        detail = "为防范 SSRF，控制面跳过对私网或回环地址的直接探测"
+        hint = "请通过网关或连接器执行账号校验，验证实际连通性"
+        steps["network"] = step("network", "skipped", detail, hint, started=started)
+        steps["port"] = step("port", "skipped", detail, hint)
         return
     refused = False
     for ip in targets[:_MAX_TARGETS]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -105,5 +105,7 @@ async def session_signal(
         yield SessionSignal(subscription)
     finally:
         if subscription is not None:
-            with suppress(Exception):
+            try:
                 await subscription.aclose()
+            except Exception as exc:
+                logger.warning("session status subscription cleanup failed: %s", type(exc).__name__)

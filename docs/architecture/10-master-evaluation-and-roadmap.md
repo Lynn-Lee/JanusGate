@@ -333,14 +333,14 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 
 | 任务 | 状态 | 代码 | 未做与未验收 |
 | --- | --- | --- | --- |
-| API-W6-01 资产诊断 | 代码在工作区 | `app/services/asset_diagnose.py` | 私网资产只报告拦截，不经网关探测；不做在线认证 |
-| API-W6-02 引导状态 | 代码在工作区 | `app/api/console.py` | 前端未接入 |
+| API-W6-01 资产诊断 | 工作区回归通过 | `app/services/asset_diagnose.py` 对私网和回环地址跳过网络与端口探测，跳过项不影响总体状态 | 诊断请求内不经网关探测或在线认证 |
+| API-W6-02 引导状态 | 工作区回归通过 | `app/api/console.py` 首次写入冲突后回滚并更新同一用户的引导偏好 | 前端未接入 |
 | API-W6-03 批量操作 | 代码在工作区 | `app/api/batch.py` | 前端未接入 |
 | API-W6-04 租户修改与 slug | 代码在工作区，本地验证通过 | `app/api/tenancy/`、`app/models/tenancy.py`、迁移 `w6a1a2b3c4d5`。三类实体支持名称、配额、状态及停用审计，组织支持域名。PostgreSQL 16 已验证升级、模型一致性和回退 | 团队和项目状态未参与授权判定，配额未强制执行，目标环境未验收 |
 | API-W6-05 审计筛选 | 代码在工作区 | `app/api/audits/routes.py` | 无 |
-| API-W6-06 回放风险元数据 | 代码在工作区 | `app/services/command_risk.py` | 读取时推导，未落库 |
+| API-W6-06 回放风险元数据 | 工作区回归通过 | `app/api/session_recordings.py` 按租户批量查询录像协议，两种检索路径均用 `app/services/command_risk.py` 分级 | 读取时推导，未落库，未接真实 Elasticsearch 验收 |
 | S11 JWT 密钥环 | 代码在工作区 | `app/core/security.py` | Compose、Helm 未透传新变量 |
-| S12 会话状态监听 | 代码在工作区，目标环境未验收 | `app/services/session_events.py` | 未做多副本 Redis 现场与 QPS 压测 |
+| S12 会话状态监听 | 工作区回归通过，目标环境未验收 | `app/services/session_events.py`、`app/services/session_observation.py` 在 Redis 退订失败时仍尝试关闭 Pub/Sub 连接 | 未做多副本 Redis 现场与 QPS 压测 |
 
 ## 4. 还没做的工作
 

@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import ColumnElement, exists, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db, get_read_db
@@ -67,7 +68,18 @@ async def update_onboarding_status(
         ))
     else:
         row.value_json = value
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if row is not None:
+            raise
+        # 另一请求先创建了同一用户的引导偏好。
+        row = await db.scalar(_preference(scope))
+        if row is None:
+            raise
+        row.value_json = value
+        await db.commit()
     return await _status(db, scope)
 
 

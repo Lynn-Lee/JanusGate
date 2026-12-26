@@ -13,7 +13,7 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 
 ### 资产诊断与控制台引导
 
-- `POST /assets/{asset_id}/diagnose`（`assets:test`）固定返回 `network`、`dns`、`port`、`auth`、`permission` 五步，每步含 `status`（ok、warn、fail、skipped）、`duration_ms`、`detail`、`fix_hint`。停用资产与 `test-connection` 一致返回 404。解析到私网或回环地址时 `network` 为 fail，不发起连接。`auth` 只读账号校验记录，不在请求内登录目标。DNS 3 秒、TCP 5 秒、整体 10 秒超时。
+- `POST /assets/{asset_id}/diagnose`（`assets:test`）固定返回 `network`、`dns`、`port`、`auth`、`permission` 五步，每步含 `status`（ok、warn、fail、skipped）、`duration_ms`、`detail`、`fix_hint`。停用资产与 `test-connection` 一致返回 404。为防范 SSRF，只要目标包含私网或回环地址，控制面就不发起 TCP 连接，`network` 和 `port` 均为 `skipped`。总体状态只取已执行步骤中最严重的结果。`auth` 只读账号校验记录，实际连通性需通过网关或连接器执行账号校验。DNS 3 秒、TCP 5 秒、整体 10 秒超时。
 - `GET /console/onboarding/status`（`assets:read`）返回 `has_asset`、`has_account`、`has_permission_or_acl`、`has_session`、`steps`、`completed_count`、`total_steps`、`dismissed`。前四项按当前租户与可见范围计算。`PATCH` 同一路径提交 `{"dismissed": true}`，按租户和用户保存，需要登录会话。
 
 ### 批量操作
@@ -30,7 +30,7 @@ API 文档由稳定契约和自动导出的 OpenAPI 共同组成：
 ### 审计筛选与回放元数据
 
 - 操作、活动、文件传输、改密、作业五个日志列表统一支持 `q`、`actor`、`severity`、`result`、`start_time`、`end_time`。
-- 命令事件增加 `risk_level`（low、medium、high）与 `blocked`；图形回放 `audit_marks` 增加 `label`、`kind`、`severity`、`summary`。均在读取时按命令推导。经 `/commands` 上报时被拒绝的命令不落库，只能在审计事件中查到。
+- 命令事件增加 `risk_level`（low、medium、high）与 `blocked`。图形回放 `audit_marks` 增加 `label`、`kind`、`severity`、`summary`。数据库与 Elasticsearch 检索均按同租户录像的协议分析命令，数据库协议使用 SQL 规则。经 `/commands` 上报时被拒绝的命令不落库，只能在审计事件中查到。
 
 ## Wave 4 临时授权
 

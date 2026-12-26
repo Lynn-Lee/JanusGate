@@ -280,6 +280,15 @@ async def search_session_commands(
                 status_code=503,
                 detail=logged_client_error(logger, "command search failed", exc),
             ) from exc
+        protocols: dict[int, str] = {}
+        if search_result.items:
+            recording_ids = {hit.recording_id for hit in search_result.items}
+            protocol_rows = await db.execute(
+                select(SessionRecording.id, SessionRecording.protocol).where(
+                    *recording_scope(user), SessionRecording.id.in_(recording_ids)
+                )
+            )
+            protocols = dict(protocol_rows.tuples().all())
         items = [
             SessionCommandEventResponse(
                 id=hit.id,
@@ -291,7 +300,9 @@ async def search_session_commands(
                 exit_code=hit.exit_code,
                 output_excerpt=hit.output_excerpt,
                 occurred_at=hit.occurred_at,
-                **_risk_fields(hit.command, hit.output_excerpt, hit.exit_code),
+                **_risk_fields(
+                    hit.command, hit.output_excerpt, hit.exit_code, protocols.get(hit.recording_id, "")
+                ),
             )
             for hit in search_result.items
         ]
@@ -622,7 +633,7 @@ class _RiskFields(TypedDict):
 
 
 def _risk_fields(
-    command: str, output_excerpt: str, exit_code: int | None, protocol: str = ""
+    command: str, output_excerpt: str, exit_code: int | None, protocol: str
 ) -> _RiskFields:
     blocked = is_blocked(command, output_excerpt, exit_code)
     return {"risk_level": risk_level(command, blocked=blocked, protocol=protocol), "blocked": blocked}

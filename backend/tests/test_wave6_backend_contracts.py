@@ -22,6 +22,7 @@ from app.models.account import Account
 from app.models.asset import Asset, Platform
 from app.models.asset_tree import AssetPermissionModel
 from app.models.audit import AuditEventModel
+from app.models.governance import UserPreference
 from app.models.session import SessionModel
 from app.models.session_recording import SessionCommandEvent, SessionRecording
 from app.models.tenancy import Organization, Project, Team
@@ -124,16 +125,20 @@ def test_diagnose_reports_five_steps(api: TestClient, probes: list[tuple[str, in
     assert probes == [(PUBLIC_IP, 22)]
 
 
-async def test_diagnose_passes_auth_and_permission(
-    api: TestClient, store: Any, audit_db: Any, probes: list[tuple[str, int]]
-) -> None:
+async def _grant_verified_access(store: Any, asset_id: int) -> None:
     async with store.begin() as db:
-        db.add(Account(tenant_id="tenant-a", asset_id=1, username="root", secret_id="s",
+        db.add(Account(tenant_id="tenant-a", asset_id=asset_id, username="root", secret_id="s",
                        verify_status="success"))
         db.add(AssetPermissionModel(
             id="p1", tenant_id="tenant-a", subject_type="user", subject_id="1",
-            resource_type="asset", resource_id="1", action="connect", protocol="*",
+            resource_type="asset", resource_id=str(asset_id), action="connect", protocol="*",
         ))
+
+
+async def test_diagnose_passes_auth_and_permission(
+    api: TestClient, store: Any, audit_db: Any, probes: list[tuple[str, int]]
+) -> None:
+    await _grant_verified_access(store, 1)
     body = api.post("/api/v1/assets/1/diagnose").json()
     assert body["status"] == "ok", body
 
@@ -147,8 +152,25 @@ def test_diagnose_hides_other_tenants_without_probing(
 
 
 def test_diagnose_blocks_private_targets(api: TestClient, probes: list[tuple[str, int]]) -> None:
-    steps = by_step(api.post("/api/v1/assets/3/diagnose").json())
-    assert steps["network"]["status"] == "fail" and steps["port"]["status"] == "skipped"
+    body = api.post("/api/v1/assets/3/diagnose").json()
+    steps = by_step(body)
+    for name in ("network", "port"):
+        assert steps[name]["status"] == "skipped"
+        assert "SSRF" in steps[name]["detail"]
+        assert "网关" in steps[name]["fix_hint"] and "连接器" in steps[name]["fix_hint"]
+    assert steps["auth"]["status"] == steps["permission"]["status"] == body["status"] == "fail"
+    assert probes == []
+
+
+async def test_diagnose_verified_private_asset(
+    api: TestClient, store: Any, probes: list[tuple[str, int]]
+) -> None:
+    await _grant_verified_access(store, 3)
+    body = api.post("/api/v1/assets/3/diagnose").json()
+    steps = by_step(body)
+    assert steps["network"]["status"] == steps["port"]["status"] == "skipped"
+    assert all(steps[name]["status"] == "ok" for name in ("dns", "auth", "permission"))
+    assert body["status"] == "ok"
     assert probes == []
 
 
@@ -199,6 +221,31 @@ async def test_onboarding_progress_and_dismiss(api: TestClient, store: Any, audi
     preferences = api.get("/api/v1/preferences")
     if preferences.status_code == 200:
         assert "onboarding_dismissed" not in preferences.text
+
+
+def test_onboarding_concurrent_first_dismiss(api: TestClient, store: Any) -> None:
+    async def racing_session() -> AsyncIterator[Any]:
+        async with store() as db:
+            commit = db.commit
+
+            async def insert_before_commit() -> None:
+                db.commit = commit
+                async with store.begin() as other:
+                    other.add(UserPreference(
+                        tenant_id="tenant-a", user_id="1", key="onboarding_dismissed",
+                        value_json="false",
+                    ))
+                await commit()
+
+            db.commit = insert_before_commit
+            yield db
+
+    app.dependency_overrides[get_db] = racing_session
+    path = "/api/v1/console/onboarding/status"
+    response = api.patch(path, json={"dismissed": True})
+    assert response.status_code == 200
+    assert response.json()["dismissed"] is True
+    assert api.get(path).json()["dismissed"] is True
 
 
 # ── API-W6-03 ──
