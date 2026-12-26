@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { PLATFORM_FIXTURES, ASSET_FIXTURES } from './fixtures';
-import { wave6Fixtures } from './wave6-fixtures';
+import { setWave6Preferences, wave6Fixtures } from './wave6-fixtures';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -100,7 +100,7 @@ for (const theme of ['light', 'dark']) {
   test(`watermark, section titles and drawer footer in ${theme}`, async ({ page }) => {
     const state = await wave6Fixtures(page);
     state.loggedIn = true;
-    await page.addInitScript(theme => localStorage.setItem('jg.theme', theme), theme);
+    await setWave6Preferences(page, theme);
     await page.goto('/console/settings?section=general');
     await page.getByTestId('watermark-switch').click();
     await page.getByRole('button', { name: '保存系统配置' }).click();

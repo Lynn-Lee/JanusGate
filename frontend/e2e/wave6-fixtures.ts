@@ -4,6 +4,13 @@ import { ADMIN_USER, installApiFixtures } from './fixtures';
 const session = { id: 's1', asset_id: '101', asset_name: 'edge', protocol: 'ssh', subject_id: '1', account_id: 'ops',
   status: 'active', created_at: '2026-12-19T00:00:00Z', recording_ids: [1] };
 
+export async function setWave6Preferences(page: Page, theme: string, locale?: string) {
+  await page.addInitScript(({ theme, locale }) => {
+    if (locale) localStorage.setItem('jg.locale', locale);
+    localStorage.setItem('jg.theme', theme);
+  }, { theme, locale });
+}
+
 export async function wave6Fixtures(page: Page) {
   const state = await installApiFixtures(page, { ...ADMIN_USER, display_name: 'Admin' });
   await page.route('**/api/v1/sessions/s1', r => r.fulfill({ json: session }));

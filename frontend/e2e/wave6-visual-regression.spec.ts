@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { wave6Fixtures } from './wave6-fixtures';
+import { setWave6Preferences, wave6Fixtures } from './wave6-fixtures';
 
 // W6-G17。布局/主题断言在所有平台执行；像素比对的基线与平台相关（darwin/linux 字体渲染不同），
 // 仅在 JG_VISUAL_SNAPSHOTS=1 时启用。
@@ -15,13 +15,6 @@ const routes: [name: string, path: string, marker: string][] = [
   ['terminal', '/connect/s1', '.jg-terminal .xterm'],
   ['replay', '/replay/1', '.jg-mark']
 ];
-
-async function preferences(page: Page, locale: string, theme: string) {
-  await page.addInitScript(({ locale, theme }) => {
-    localStorage.setItem('jg.locale', locale);
-    localStorage.setItem('jg.theme', theme);
-  }, { locale, theme });
-}
 
 const overflow = (page: Page) =>
   page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
@@ -48,7 +41,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         // 水印与相对时间固定，像素基线才可复现。
         await page.clock.setFixedTime(new Date('2026-12-25T00:00:00Z'));
         const state = await wave6Fixtures(page);
-        await preferences(page, locale, theme);
+        await setWave6Preferences(page, theme, locale);
         for (const [name, path, marker] of routes) {
           state.loggedIn = name !== 'login';
           await page.goto(path);
@@ -77,7 +70,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
 for (const theme of ['light', 'dark']) {
   test(`theme-init applies ${theme} before the app bundle runs`, async ({ page }) => {
-    await preferences(page, 'zh-CN', theme);
+    await setWave6Preferences(page, theme, 'zh-CN');
     // 拦掉应用脚本：此时 data-theme 只能来自 <head> 里的 theme-init.js。
     await page.route('**/assets/*.js', route => route.abort());
     await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
