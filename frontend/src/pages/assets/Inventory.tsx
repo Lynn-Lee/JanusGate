@@ -1,5 +1,6 @@
 import { Overlay, DetailDrawer } from '../../ui';
-import { Button, Descriptions, Select, Tabs, Tag } from 'antd';
+import { useBatchActions } from '../../hooks/useBatchActions';
+import { Alert, Button, Descriptions, Select, Tabs, Tag } from 'antd';
 import { useState } from 'react';
 import { MoveAssetModal } from './MoveAssetModal';
 import { useUrlFilters } from '../../hooks/useUrlFilters';
@@ -17,7 +18,7 @@ import type { Account, Asset, AssetGrant, AssetNode, ListResponse, Platform, Zon
 import { Labels, type Label } from './AssetCard';
 import { AssetEditor } from './AssetEditor';
 
-type InventoryAsset = Asset & { node_id: string | null; platform: Platform | null; labels: Label[] };
+type InventoryAsset = Asset & { read_only?: boolean; node_id: string | null; platform: Platform | null; labels: Label[] };
 export type InventoryProps = { nodes: AssetNode[]; node?: AssetNode; revision: number; reload: () => void;
   onWhoCanConnect?: (id: number) => void; onUngroup?: (id: number) => void;
   action?: string; assetId?: string; change: (action?: string, id?: number) => void };
@@ -89,6 +90,36 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
   const query = useResource<ListResponse<InventoryAsset>>('/api/v1/admin/assets/?' + params, revision);
   const zones = useResource<ListResponse<Zone>>('/api/v1/zones/');
   const detail = useResource<InventoryAsset>(!!assetId && '/api/v1/admin/assets/' + assetId);
+  const [target, setTarget] = useState<string>();
+  const destinations = nodes.filter(n => !n.is_root);
+  const destination = destinations.find(n => n.id === target);
+  const batch = useBatchActions<InventoryAsset>({
+    rows: query.data?.items ?? [], reload, name: a => a.name, eligible: a => a.read_only !== true,
+    controls: busy => can('assets:write') && !!destinations.length &&
+      <Select aria-label={t('console.assets.moveTarget')} placeholder={t('console.assets.moveTarget')}
+        value={destination?.id} disabled={busy} onChange={setTarget}
+        options={destinations.map(n => ({ label: n.name, value: n.id }))} />,
+    actions: [
+      ...(can('assets:write') && destinations.length ? [{
+        key: 'move' as const, description: t('console.assets.moveTarget') + ' · ' + destination?.name,
+        disabled: !destination,
+        single: (a: InventoryAsset, reason: string) =>
+          api.post('/api/v1/asset-nodes/' + encodeURIComponent(destination!.id) + '/assets', { asset_id: a.id }, reason)
+      }] : []),
+      ...(can('assets:test') ? [{
+        key: 'test' as const, description: t('console.assets.testConnection'),
+        single: async (a: InventoryAsset, reason: string) => {
+          const result = await api.post<{ reachable: boolean }>('/api/v1/assets/test-connection?asset_id=' + a.id, undefined, reason);
+          if (!result.reachable) throw new Error(t('console.assets.unreachable'));
+        }
+      }] : []),
+      ...(can('assets:write') ? [{
+        key: 'delete' as const, danger: true, description: t('console.assets.deleteImpact') + ' ' + t('console.assets.grantImpact'),
+        endpoint: '/api/v1/admin/assets/batch-delete',
+        single: (a: InventoryAsset, reason: string) => api.delete('/api/v1/assets/' + a.id, reason)
+      }] : [])
+    ]
+  });
   const item = detail.data?.id === Number(assetId) ? detail.data : null;
   const close = () => change();
   const test = async (a: Asset) => {
@@ -99,7 +130,9 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
     } catch (e) { message.error(e); }
   };
   return <>
-    <DataTable rowKey="id" {...tableState(query)} dataSource={query.data?.items}
+    {action === 'diagnose' && can('assets:test') && <Alert type="info" showIcon closable onClose={close}
+      message={t('console.onboarding.diagnose')} action={<Link to="/workspace/assets">{t('nav.menu.assets')}</Link>} />}
+    <DataTable rowKey="id" {...batch} {...tableState(query)} dataSource={query.data?.items}
       className="jg-asset-table" tableLayout="fixed" scroll={{ x: mobile ? '100%' : compact ? 570 : 650 }}
       pagination={{ ...pagination, total: query.data?.total }}
       search={{ value: term, onChange: filter('q') }}
@@ -113,6 +146,8 @@ export function Inventory({ nodes, node, revision, reload, action, assetId, chan
       columns={[
         { priority: 'essential', title: t('common.table.asset'), render: (_, a) => <>
           <EntityRef kind="asset" id={a.id} name={a.name} copyable={false} onClick={() => change('detail', a.id)} />
+          {action === 'diagnose' && can('assets:test') && <Button size="small" data-testid={'asset-diagnose-trigger-' + a.id}
+            onClick={() => void test(a)}>{t('console.assets.testConnection')}</Button>}
           {stackAddress && <div className="jg-mono">{a.address}:{a.port}</div>}
           {mobile && <StatusBadge domain="account" status={a.is_active} />}</> },
         { title: t('workspace.assets.address'), hidden: stackAddress, width: 122, render: (_, a) => <span className="jg-mono">{a.address}:{a.port}</span> },

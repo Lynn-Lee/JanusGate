@@ -1,5 +1,5 @@
 import { theme as antdTheme, type ThemeConfig } from 'antd';
-import { FONT_FAMILY_MONO, FONT_FAMILY_SANS, RADIUS, SPACING_SCALE, getThemeTokens, type ThemeMode, type DensityMode } from './tokens';
+import { FONT_FAMILY_MONO, FONT_FAMILY_SANS, RADIUS, FONT_SCALE, SPACING_SCALE, getThemeTokens, type ThemeMode, type DensityMode } from './tokens';
 
 export function buildAntdTheme(mode: ThemeMode, density: DensityMode = 'default'): ThemeConfig {
   const t = getThemeTokens(mode);
@@ -137,7 +137,7 @@ export function buildAntdTheme(mode: ThemeMode, density: DensityMode = 'default'
       Card: {
         borderRadiusLG: RADIUS.md,
         headerBg: 'transparent',
-        headerFontSize: 15,
+        headerFontSize: FONT_SCALE.lg.size,
         headerHeight: 48,
         bodyPadding: density === 'compact' ? SPACING_SCALE[3] : SPACING_SCALE[4]
       },

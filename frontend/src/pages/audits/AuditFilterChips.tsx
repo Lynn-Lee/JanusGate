@@ -9,7 +9,7 @@ export function AuditFilterChips({ chips, onClearAll }: { chips: FilterChip[]; o
   return <div className="jg-row jg-filter-chips" data-testid="audit-filter-chips" role="group"
     aria-label={t('console.audit.activeFilters')}>
     {chips.map(chip => <Tag key={chip.key} closable onClose={event => { event.preventDefault(); chip.onRemove(); }}
-      closeIcon={<span role="img" aria-label={t('console.audit.removeFilter', { name: chip.label })}>×</span>}>
+      closeIcon={<span className="jg-chip-close" role="img" aria-label={t('console.audit.removeFilter', { name: chip.label })}>×</span>}>
       {chip.label}
     </Tag>)}
     <Button type="link" size="small" data-testid="audit-filter-clear-all" onClick={onClearAll}>

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { cloneElement, useState, type ReactElement } from 'react';
 import { Button, Popover } from 'antd';
 import { useI18n } from '../../i18n';
 import { StatusBadge } from '../../ui';
@@ -22,13 +22,13 @@ export function DegradedBadge() {
 }
 
 export function TimelineMarkerPopover({ marker, onJump, children }: {
-  marker: Marker; onJump: () => void; children: ReactNode
+  marker: Marker; onJump: () => void; children: ReactElement<{ onClick?: () => void }>
 }) {
   const { t } = useI18n();
   const label = useMarkerLabel();
   const [open, setOpen] = useState(false);
   const risk = riskBadge[riskOf(marker)];
-  return <Popover trigger="click" open={open} onOpenChange={setOpen}
+  return <Popover trigger={['hover', 'focus', 'click']} open={open} onOpenChange={setOpen}
     getPopupContainer={node => node.closest<HTMLElement>('.jg-stage') ?? document.body}
     content={<div className="jg-marker-popover" data-testid="replay-marker-popover">
       <div className="jg-row">
@@ -38,8 +38,9 @@ export function TimelineMarkerPopover({ marker, onJump, children }: {
       </div>
       <div className="jg-marker-summary">{label(marker)}</div>
       {!!marker.code && <div>{t('replay.markers.exitCode', { code: marker.code })}</div>}
-      <Button size="small" type="primary" onClick={() => { setOpen(false); onJump(); }}>{t('replay.markers.jump')}</Button>
+      <Button size="small" type="primary" onMouseDown={event => event.preventDefault()} onClick={() => { setOpen(false); onJump(); }}>{t('replay.markers.jump')}</Button>
     </div>}>
-    {children}
+    {/* A pointer click follows focus, which may already have opened the preview. */}
+    {cloneElement(children, { onClick: () => setOpen(true) })}
   </Popover>;
 }

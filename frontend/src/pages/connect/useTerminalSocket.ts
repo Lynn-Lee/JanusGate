@@ -117,7 +117,7 @@ export function useTerminalSocket(id: string, observe: boolean, term: React.RefO
           setState('connected');
           if (!observe) activity();
           resize();
-          term.current?.focus();
+          if (!term.current?.element?.closest('[data-active="false"]')) term.current?.focus();
           let pending = false;
           const ping = () => {
             if (pending) setRtt(Infinity);

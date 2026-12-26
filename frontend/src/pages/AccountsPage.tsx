@@ -44,6 +44,11 @@ export function AccountsPage() {
   );
   const selected = source.data?.items?.find((a) => a.id === detail);
   const write = can('accounts:write');
+  const create = write && params.get('action') === 'create';
+  const closeEditor = () => {
+    setEdit(undefined);
+    if (create) update({ action: null });
+  };
   function operations(a: Account) {
     const submit = async (path: string, reason?: string) => {
       const result = await api.post<{ job_id?: string }>('/api/v1/accounts/' + a.id + '/' + path, reason ? { reason } : {});
@@ -222,12 +227,12 @@ export function AccountsPage() {
           reload={() => refresh((v) => v + 1)}
         />
       )}</Overlay>
-      <Overlay value={edit}>{edit => (
+      <Overlay value={create ? null : edit}>{edit => (
         <AccountFormDrawer
           account={edit}
-          close={() => setEdit(undefined)}
+          close={closeEditor}
           saved={() => {
-            setEdit(undefined);
+            closeEditor();
             refresh((v) => v + 1);
           }}
         />

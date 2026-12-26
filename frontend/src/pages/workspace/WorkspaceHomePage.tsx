@@ -1,7 +1,8 @@
+import { guideKeys } from '../console/useOnboardingStatus';
 import { assetPage, useAssetsById } from '../assets/assetQueries';
 import { Overlay } from '../../ui/Overlay';
 import { CloudServerOutlined, FileProtectOutlined } from '@ant-design/icons';
-import { Button, Card, Segmented, Tabs } from 'antd';
+import { Alert, Button, Card, Segmented, Tabs } from 'antd';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
@@ -17,7 +18,10 @@ import type { Asset, JitGrant, ListResponse, Platform, SessionRecord, WorkflowRe
 
 export default function WorkspaceHomePage() {
   const { user, api } = useAuth();
-  const { menu } = useAccess();
+  const { menu, can } = useAccess();
+  const admin = !!user && (can('assets:write') || can('accounts:write')) &&
+    localStorage.getItem(guideKeys(user).dismissed) !== 'true';
+  const available = useResource<ListResponse<Asset> | Asset[]>(admin && menu('assets') && '/api/v1/assets/?active=true&limit=1');
   const { t } = useI18n();
   const notify = useApiMessage();
   const navigate = useNavigate();
@@ -69,6 +73,9 @@ export default function WorkspaceHomePage() {
         {menu('assets') && <Button type="primary" icon={<CloudServerOutlined />} onClick={() => navigate(myAssets)}>{t('workspace.home.browse')}</Button>}
         {menu('workflows') && <Button icon={<FileProtectOutlined />} onClick={() => navigate(myRequests)}>{t('workspace.assets.request')}</Button>}
       </>} />
+    {admin && available.data && !available.error && assetPage(available.data).total === 0 &&
+      <Alert type="info" showIcon message={t('console.onboarding.empty')}
+        action={<Link to="/console/overview#onboarding">{t('console.onboarding.title')}</Link>} />}
     <div className="jg-home-stats">{metrics.filter(m => m.show).map(m => <QueryBlock key={m.label} query={m.query} rows={1}>
       <Link className="jg-stat" to={m.path}><span>{m.label}</span><strong className="jg-tabular">{m.count}</strong></Link>
     </QueryBlock>)}</div>

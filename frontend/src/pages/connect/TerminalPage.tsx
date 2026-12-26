@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { GrantCountdownPill, Renewal, useRemaining } from './GrantCountdownPill';
 import { IdleTimeoutAlert } from './IdleTimeoutAlert';
@@ -39,11 +40,18 @@ import { CollaboratorsBadge } from './CollaboratorsBadge';
 const risky = /\brm\s+-\w*[rf]\w*\s|\b(mkfs|shutdown|reboot)\b|dd\s+if=|:\(\)\s*\{|curl.*\|\s*(?:ba)?sh/i;
 const sizeKey = 'jg.terminal.fontSize';
 
-export default function TerminalPage({ session: s, observe }: ConnectionProps) {
+type PanelProps = ConnectionProps & {
+  focused?: boolean; header?: HTMLElement | null; controls?: React.ReactNode;
+  onStatus?: (id: string, status: string, label: string) => void;
+  onClose?: () => void;
+};
+
+export default function TerminalPage({ session: s, observe, focused = true, header, controls, onStatus, onClose }: PanelProps) {
   const { t } = useI18n();
   const { api, user } = useAuth();
   const { confirm } = useConfirm();
   const { blocked, closeTab } = useCloseTab();
+  const close = onClose ?? closeTab;
   const [sharing, setSharing] = useState(false);
   const clipboard = s.clipboard_policy ?? 'bidirectional';
   const canPaste = clipboard === 'bidirectional' || clipboard === 'paste_only';
@@ -122,6 +130,12 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
     observe,
     term, s.idle_timeout_seconds
   );
+  useEffect(() => {
+    if (focused) {
+      fit.current?.resize();
+      term.current?.focus();
+    }
+  }, [focused]);
   const [files, setFiles] = useState(false);
   const until = expiry === undefined ? s.grant_expires_at : expiry;
   const remaining = useRemaining(until);
@@ -177,9 +191,9 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       severity: 'danger',
       reasonMode: observe ? 'none' : 'optional',
       onConfirm: async ({ reason }) => {
-        if (!observe) await api.post('/api/v1/sessions/' + s.id + '/close', reason ? { reason } : {});
+        if (!observe) await api.post('/api/v1/sessions/' + encodeURIComponent(s.id) + '/close', reason ? { reason } : {});
         stop();
-        closeTab();
+        close();
       }
     });
   const tools = (label: string, icon: React.ReactNode, onClick: () => void, disabled = false, className?: string) => (
@@ -204,8 +218,10 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
               : state === 'unauthorized'
                 ? t(hostKeyMismatch ? 'connect.fallback.hostKeyMismatch' : 'connect.state.unauthorized')
                 : t('workspace.sessions.disconnected');
-  return (
-    <main data-theme="dark" className="jg-stage">
+  useEffect(() => {
+    onStatus?.(s.id, ended ? 'terminated' : state, expired ? t('connect.countdown.grantExpired') : status);
+  }, [onStatus, s.id, ended, state, expired, status, t]);
+  const toolbar = (
       <header ref={bar} className="jg-term-bar">
         <a href="/workspace/home" target="_blank" rel="noopener">
           <BrandLogo size={20} variant="mark" />
@@ -245,6 +261,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
         {!ended && <GrantCountdownPill remaining={remaining} expiry={until} />}
         <span className="jg-term-duration jg-mono">{clock(time - Date.parse(s.created_at), true)}</span>
         <div className="jg-term-tools">
+          {controls}
           {s.protocol === 'ssh' && <Tooltip title={t(observe ? 'connect.sftp.readonlyDisabled' : 'connect.sftp.title')}>
             <button data-testid="terminal-sftp-btn" aria-label={t('connect.sftp.title')} disabled={observe || ended || state !== 'connected'}
               onClick={() => setFiles(true)}><FolderOpenOutlined /></button>
@@ -288,6 +305,11 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
           {tools(t('connect.chrome.disconnect'), <PoweroffOutlined className="jg-term-danger" />, () => void disconnect(), false, 'jg-key-action')}
         </div>
       </header>
+  );
+  return (
+    <main className="jg-terminal-body">
+      {focused && (header ? createPortal(toolbar, header) : toolbar)}
+      {state === 'connecting' && <div className="jg-shade jg-center" role="status">{status}</div>}
       <span role="status" aria-live="polite" className="jg-visually-hidden">
         {status} · {font}px
       </span>
@@ -302,7 +324,7 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
       )}
       <SftpDrawer key={s.id} sessionId={s.id} open={files} onClose={() => setFiles(false)}
         connected={!observe && !ended && state === 'connected'} />
-      {!ended && state === 'connected' && <>
+      {focused && !ended && state === 'connected' && <>
         <Renewal key={until} session={s} remaining={remaining} />
         <IdleTimeoutAlert deadline={deadline} keepAlive={sendKeepalive} />
       </>}
@@ -311,14 +333,14 @@ export default function TerminalPage({ session: s, observe }: ConnectionProps) {
           {expired ? t('connect.countdown.grantExpired') : reason === 'IDLE_TIMEOUT' ? t('connect.idle.idleDisconnected') : status}
           {expired && <Renewal session={s} expired />} {requestId && <RequestId value={requestId} />}{' '}
           <Link to={'/sessions/' + encodeURIComponent(s.id)}>{t('sessions.detail.title')}</Link>{' '}
-          <button onClick={closeTab}>{t('connect.chrome.closeTab')}</button>
+          <button onClick={close}>{t('connect.chrome.closeTab')}</button>
         </div>
       )}
       <div className="jg-terminal" ref={host} onClick={() => term.current?.focus()} />
       <WatermarkOverlay sessionId={s.id} />
       <SharePopoverModal sessionId={s.id} open={sharing} onClose={() => { setSharing(false); focus(); }}
         interactive={terminalMode === 'raw_pty'} />
-      {show && (
+      {focused && show && (
         <section
           className="jg-term-search"
           onKeyDown={(e) => {

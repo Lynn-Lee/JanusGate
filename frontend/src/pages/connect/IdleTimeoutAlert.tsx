@@ -14,7 +14,7 @@ export function IdleTimeoutAlert({ deadline, keepAlive }: { deadline?: number; k
   const sec = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
   if (sec > 120) return null;
   return <div className="jg-idle" data-testid="idle-timeout-banner" role="status">
-    {t('connect.idle.idleBanner', { sec })}
+    <span title={t('connect.idle.idleBanner', { sec })}>{t('connect.idle.short', { sec })}</span>
     <Button type="primary" size="small" data-testid="idle-keepalive-btn" onClick={keepAlive}>{t('connect.idle.keepAlive')}</Button>
   </div>;
 }

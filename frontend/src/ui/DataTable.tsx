@@ -16,6 +16,7 @@ export interface DataTableProps<T extends object>
   extends Omit<TableProps<T>, 'title' | 'loading' | 'columns'> {
   columns?: JanusColumnType<T>[];
   /** <=767px 的卡片内容；缺省按列生成「标题: 值」卡片 */
+  batchBar?: ReactNode;
   mobileCardRender?: (record: T, index: number) => ReactNode;
   loading?: boolean;
   error?: string | null;
@@ -84,7 +85,7 @@ function fallbackCard<T extends object>(columns: JanusColumnType<T>[], record: T
 }
 
 export function DataTable<T extends object>({
-  columns, mobileCardRender,
+  columns, mobileCardRender, batchBar,
   loading, error, errorRequestId, onRefresh, onRetry, search, filters, toolbarExtra, empty,
   showDensityToggle = true, pagination, scroll, locale, ...props
 }: DataTableProps<T>) {
@@ -106,7 +107,7 @@ export function DataTable<T extends object>({
     </div>
   }] : undefined;
   return (
-    <div className="jg-table">
+    <div className="jg-table" data-selected={!!props.rowSelection?.selectedRowKeys?.length}>
       {(search || filters || refresh || showDensityToggle || toolbarExtra) && (
         <div className="jg-table-tools jg-row">
           {search && <Input.Search allowClear aria-label={search.placeholder ?? t('common.actions.search')}
@@ -133,6 +134,7 @@ export function DataTable<T extends object>({
               defaultPageSize: 20, pageSizeOptions: [20, 50, 100], showSizeChanger: true, simple: mobile,
               showTotal: total => t('common.pagination.total', { total }), ...pagination
             }} />}
+      {!error && !!props.rowSelection?.selectedRowKeys?.length && batchBar}
     </div>
   );
 }

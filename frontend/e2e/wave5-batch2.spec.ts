@@ -126,14 +126,16 @@ for (const theme of ['light','dark']) {
       await expect(page.getByRole('dialog', { name: 'Request Details' })).toContainText('prod-db-01');
       await page.keyboard.press('Escape');
       await expect(page).toHaveURL(/\/console\/approvals$/);
-      await expect(page.locator('.jg-workflows thead th')).toHaveCount(7);
+      const businessColumns = page.locator('.jg-workflows thead th:not(.ant-table-selection-column)');
+      await expect(page.locator('.jg-workflows thead .ant-table-selection-column')).toHaveCount(1);
+      await expect(businessColumns).toHaveCount(7);
       await expect(page.locator('.jg-workflows tbody')).toContainText('prod-db-01');
       const approve = page.getByTestId('workflow-row-approve-req-1');
       const reject = page.getByTestId('workflow-row-reject-req-1');
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         // 列裁剪与卡片切换会重新挂载单元格，等布局稳定再取节点
-        await expect(page.locator('.jg-workflows thead th')).toHaveCount(width >= 1280 ? 7 : width >= 768 ? 6 : 0);
+        await expect(businessColumns).toHaveCount(width >= 1280 ? 7 : width >= 768 ? 6 : 0);
         await expect(page.getByTestId('datatable-mobile-card')).toHaveCount(width < 768 ? 1 : 0);
         await aa(approve);
         await aa(reject);

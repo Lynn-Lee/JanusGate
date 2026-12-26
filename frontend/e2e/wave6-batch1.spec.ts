@@ -42,7 +42,7 @@ test('replay deep link seeks, marks risk by shape and copies the timestamp', asy
     const mark = page.getByTestId('replay-marker-' + index);
     await expect(mark).toHaveAttribute('data-risk', risk);
     const box = (await mark.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(14);
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
   }
   const shapes = await page.locator('.jg-mark').evaluateAll(marks => marks.map(mark => {
     const style = getComputedStyle(mark, '::before');
@@ -52,15 +52,19 @@ test('replay deep link seeks, marks risk by shape and copies the timestamp', asy
   await page.getByTestId('replay-copy-deeplink-btn').click();
   await expect(page.getByText('已复制 00:19 时间点链接')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(new URL('/replay/1?t=19', page.url()).href);
-  await page.getByTestId('replay-marker-2').click();
+  const marker = page.getByTestId('replay-marker-2');
   const popover = page.getByTestId('replay-marker-popover');
+  await marker.hover();
+  await expect(popover).toBeVisible();
+  await marker.click();
+  await expect(popover).toBeVisible();
   await expect(popover).toContainText('00:41');
   await expect(popover).toContainText('已拦截');
   await popover.getByRole('button', { name: '跳转到此处' }).click();
   await expect(page.getByRole('slider')).toHaveValue('41000');
   await page.setViewportSize({ width: 390, height: 844 });
   const box = (await page.getByTestId('replay-marker-0').boundingBox())!;
-  expect([box.width, box.height]).toEqual([16, 16]);
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
   await page.goto('/replay/1?t=9999');
   await expect(page.getByRole('slider')).toHaveValue('60000');
 });

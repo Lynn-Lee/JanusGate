@@ -18,7 +18,7 @@ import { isWiredConnectProtocol, isK8sProtocol, k8sConnectBlockedCopy } from './
 
 type Candidate = { access_mode?: Asset['access_mode']; username: string; account_id: string; protocol: string; verify_status: string };
 type Pod = { name: string; containers: string[] };
-type Props = { initialError?: ApiError; initialReady?: Ready; asset: Asset; grant?: JitGrant; onClose: () => void; onRequested?: () => void };
+type Props = { onTerminal?: (sessionId: string) => void; initialError?: ApiError; initialReady?: Ready; asset: Asset; grant?: JitGrant; onClose: () => void; onRequested?: () => void };
 
 function reviewRequired(e?: Partial<ApiError>) {
   const detail = e?.detail as { code?: string } | undefined;
@@ -35,14 +35,15 @@ function usage(g: JitGrant, now: number) {
   return { max, remaining, ms, exhausted, available, last: max > 1 && remaining === 1, soon: ms <= 900000 };
 }
 
-export function ConnectDrawer({ initialError, initialReady, asset, grant: initial, onClose, onRequested }: Props) {
+export function ConnectDrawer({ onTerminal, initialError, initialReady, asset, grant: initial, onClose, onRequested }: Props) {
   const { t, locale } = useI18n();
   const { api, user } = useAuth();
   const navigate = useNavigate();
   const mobile = useMedia('(max-width: 767px)');
   const accounts = useResource<{ items: Candidate[]; access_mode?: Asset['access_mode']; default_account_id?: string }>('/api/v1/assets/' + asset.id + '/connectable-accounts');
   const grants = useResource<ListResponse<JitGrant>>('/api/v1/workflows/grants/active?include_recent_inactive=true');
-  const protocols = [...new Set([...(asset.connect_protocols ?? []), ...(accounts.data?.items ?? []).map(a => a.protocol)])];
+  const protocols = [...new Set([...(asset.connect_protocols ?? []), ...(accounts.data?.items ?? []).map(a => a.protocol)])]
+    .filter(p => !onTerminal || ['ssh', 'k8s', 'kubernetes'].includes(p));
   const [selected, setSelected] = useState(initial?.protocol);
   const protocol = selected ?? protocols.find(isWiredConnectProtocol) ?? protocols[0] ?? '';
   const candidates = accounts.data?.items?.filter(a => a.protocol === protocol) ?? [];
@@ -100,10 +101,11 @@ export function ConnectDrawer({ initialError, initialReady, asset, grant: initia
     setBusy(true);
     setError(undefined);
     const target = { asset_id: String(asset.id), account_id: accountId, protocol };
-    const tab = autoOpen && canOpen && available && !review ? window.open('about:blank', '_blank') : null;
+    const tab = !onTerminal && autoOpen && canOpen && available && !review ? window.open('about:blank', '_blank') : null;
     if (tab) tab.opener = null;
     const finish = (result: Ready) => {
       setReady(result);
+      if (result.sessionId && canOpen) onTerminal?.(result.sessionId);
       if (tab && !tab.closed) {
         if (result.sessionId) tab.location.replace(connectUri(result.sessionId, protocol));
         else tab.close();
@@ -245,7 +247,7 @@ export function ConnectDrawer({ initialError, initialReady, asset, grant: initia
             </>}
           {!permanent && <small>{t('workspace.connect.jitBadge')}</small>}
           </div>
-          {available && !review && canOpen && <Checkbox data-testid="connect-drawer-auto-open" checked={autoOpen}
+          {!onTerminal && available && !review && canOpen && <Checkbox data-testid="connect-drawer-auto-open" checked={autoOpen}
             onChange={({ target }) => { setAutoOpen(target.checked); localStorage.setItem(autoOpenKey, String(target.checked)); }}>
             {t('connect.chrome.autoOpen')}</Checkbox>}
         </Form>}

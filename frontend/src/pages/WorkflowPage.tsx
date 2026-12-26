@@ -13,7 +13,8 @@ import { CreateRequestDrawer } from './workflow/CreateRequestDrawer';
 import { RequestDetailDrawer } from './workflow/RequestDetailDrawer';
 import { ConnectDrawer } from './assets/ConnectDrawer';
 import type { JitGrant, ListResponse, WorkflowRequest } from './types';
-import { useDecisions } from './workflow/useDecisions';
+import { useBatchActions } from '../hooks/useBatchActions';
+import { decisionBody, useDecisions } from './workflow/useDecisions';
 import {
   hasTicketFlow,
   hostKeyMeta,
@@ -55,7 +56,7 @@ function FlowProgress({ request }: { request: WorkflowRequest }) {
 }
 
 export function WorkflowPage() {
-  const { user } = useAuth(),
+  const { user, api } = useAuth(),
     { t } = useI18n(),
     { can } = useAccess(),
     msg = useApiMessage(),
@@ -121,6 +122,17 @@ export function WorkflowPage() {
     grants.reload();
     if (requestId) setDetail(undefined);
   };
+  const batch = useBatchActions<WorkflowRequest>({
+    rows: visible, reload: refresh, eligible: r => r.status === 'pending' && authorized(r),
+    name: r => [r.requester_name || r.requester_username, r.asset_name || r.asset_id,
+      r.target_account_name || r.account_id, hostKeyMeta(r)?.fingerprint, r.id].filter(Boolean).join(' · '),
+    actions: approvals && tab === 'first' && pending.length ? (['approve', 'reject'] as const).map(key => ({
+      key, danger: key === 'reject', description: t(key === 'approve' ? 'console.approvals.review' : 'console.approvals.reject'),
+      endpoint: '/api/v1/workflows/requests/batch-decision',
+      single: (r, reason) => api.post('/api/v1/workflows/requests/' + encodeURIComponent(r.id) + '/' + key,
+        decisionBody(r, key, reason))
+    })) : []
+  });
   const { decide, revoke } = useDecisions(refresh);
   const grantsList = (grants.data?.items ?? []).filter((g) => g.subject_id === mine && g.status === 'active');
   const assetFor = (id: string) => inventory.find((a) => String(a.id) === id);
@@ -240,6 +252,7 @@ export function WorkflowPage() {
       ) : (
         <DataTable<WorkflowRequest>
           {...tableState(requests)}
+          {...batch}
           className="jg-workflows" tableLayout="fixed" scroll={{ x: '100%' }}
           pagination={pagination}
           dataSource={visible}

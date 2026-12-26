@@ -98,7 +98,8 @@ test.each(['/connect/id1', '/replay/11'])('fits only a mounted, measurable termi
   const fit = vi.spyOn(FitAddon.prototype, 'fit').mockImplementationOnce(() => {
     throw new TypeError("Cannot read properties of undefined (reading 'dimensions')");
   });
-  const frame = () => new Promise(requestAnimationFrame);
+  // Wait beyond the 120 ms resize debounce before checking each independent measurement.
+  const frame = () => new Promise(resolve => setTimeout(resolve, 150));
   const view = open(path);
   await waitFor(() => expect(resize).toBeDefined());
   await frame();

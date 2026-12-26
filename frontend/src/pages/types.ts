@@ -1,3 +1,11 @@
+export type OnboardingStatus = {
+  has_asset?: boolean;
+  has_account?: boolean;
+  has_grant?: boolean;
+  has_session?: boolean;
+  dismissed?: boolean;
+};
+
 export type Asset = {
   access_mode?: 'permanent' | 'jit_required';
   default_account_id?: string | null;

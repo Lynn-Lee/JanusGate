@@ -334,6 +334,16 @@ PR #86 复审修正（对齐 `dev` `e5ae6fc7b`，已纳入 Batch 2B 基线）沿
 | W6-04 视觉系统收口 | 分支已实现 | 字号、间距、版宽 token；`theme-init.js`；领域 CSS 取代 `wave*.css`；`SectionTitle`；护栏 W6-G13~G16（`w6-guardrails.mjs` 及自测）；`wave6-visual-regression.spec.ts`（W6-G17） | 像素基线需设 `JG_VISUAL_SNAPSHOTS=1`，未提交基线图片，CI 只跑布局与主题断言。设计走查 |
 | W6-05 前端项 | 分支已实现 | 分享令牌经 `sessionStorage`；水印确认文案；`MoveAssetModal`；审计筛选标签与快捷时间；回放风险标记与 `?t=`（秒）；Vitest 与 `wave6-batch1.spec.ts` | 移动预览只有失去访问清单，新增访问需后端接口。真实录像与真机触控未验收 |
 
+### 3.20 Wave 6 Batch 2（2026-12-25）
+
+对齐 `dev` `5353ea8f0`，分支 `feat/wave6-batch2-efficiency-onboarding`，未合入。前端切片，功能域等价口径（第 2、5 节）不变。
+
+| 任务 | 状态 | 代码和测试 | 未验收项与偏差 |
+| --- | --- | --- | --- |
+| W6-02 首日接入 | 部分实现 | `useOnboardingStatus`、`OnboardingChecklistCard`、工作台提示与偏好重置。汇总接口缺失时并发只读探测，授权可手动确认。Vitest 和 `wave6-batch2.spec.ts` 覆盖引导与重置 | 诊断入口使用现有连通性测试。五步诊断留待 Batch 3，服务端进度和偏好未联调 |
+| W6-03 高频效率 | 分支前端已实现 | `BatchActionBar`、`CommandPalette`、`TerminalWorkspace` 和 `TerminalTabBar`。Vitest 和 `wave6-batch2.spec.ts` 覆盖批量确认、并发降级、键盘、标签、双栏与移动单栏 | 批量接口按约定适配，404 或只读路由返回 405 时并发上限为 4。服务端批量审计、真实多会话连接与真机触控未验收 |
+| PR #92 界面修正 | 分支已实现 | 回放标记支持悬停、聚焦与点击，扩大热区。统一卡片标题与总览辅助字号、筛选关闭图标、顶栏偏移。见 `theme/batch2.test.tsx` | 未建立新的像素截图基线 |
+
 ## 4. 还没做的工作
 
 Batch 2A 仍需在目标 Kubernetes、外部 Vault 与真实 S3 环境验证。OpenSSH、Keycloak 和 PostgreSQL 的本机容器结果不代替客户现场验收。
