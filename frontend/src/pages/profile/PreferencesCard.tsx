@@ -1,4 +1,6 @@
-import { Card, Form, Select } from 'antd';
+import { useAccess } from '../queries';
+import { canUseOnboarding, saveDismissed } from '../console/useOnboardingStatus';
+import { Button, Card, Form, Select } from 'antd';
 import { useEffect, useRef } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useI18n } from '../../i18n';
@@ -13,6 +15,7 @@ export function PreferencesCard() {
   const { theme, setTheme, density, setDensity, timezone, setTimezone } = usePreferences();
   const { api, user } = useAuth();
   const messages = useApiMessage();
+  const { can } = useAccess();
   const path = '/api/v1/governance/preferences';
   const preferences = useApiData(() => api.get<SettingList>(path), []);
   const changed = useRef(new Set<string>());
@@ -57,6 +60,10 @@ export function PreferencesCard() {
             options={[...new Set([zone, ...zones])].map(value => ({ value, label: value }))}
             onChange={value => { setTimezone(value); save('timezone', value); }} />
         </Form.Item>
+        {user && canUseOnboarding(can) && <Button onClick={() =>
+          void saveDismissed(api, user, false).then(() => messages.success(t('console.onboarding.resetDone')), messages.error)}>
+          {t('console.onboarding.resetInProfile')}
+        </Button>}
       </Form>
     </Card>
   );

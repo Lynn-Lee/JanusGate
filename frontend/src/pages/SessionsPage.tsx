@@ -1,3 +1,5 @@
+import { useAuth } from '../auth/AuthContext';
+import { useBatchActions } from '../hooks/useBatchActions';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import { useAssetsById } from './assets/assetQueries';
 import { Overlay } from '../ui/Overlay';
@@ -69,6 +71,16 @@ export function SessionsPage() {
             .toLowerCase()
             .includes(q.toLowerCase()))
     );
+  const { api } = useAuth();
+  const batch = useBatchActions<SessionRecord>({
+    rows: filtered, eligible: active, reload: source.reload,
+    name: s => [s.asset_name || s.asset_id, s.subject_username || s.subject_id, s.id].join(' · '),
+    actions: monitor && !history && canStop ? [{
+      key: 'terminate', danger: true, description: t('sessions.actions.stop'),
+      endpoint: '/api/v1/admin/sessions/batch-close',
+      single: (s, reason) => api.post('/api/v1/sessions/' + encodeURIComponent(s.id) + '/terminate', { reason })
+    }] : []
+  });
   function actions(s: SessionRecord, omit: string[] = []) {
     const detail = '/sessions/' + encodeURIComponent(s.id) + '?space=' + (monitor ? 'console' : 'workspace');
     const rid = playback.data?.items[s.id] || s.recording_ids?.[0] || s.graphical_recording_id;
@@ -146,6 +158,7 @@ export function SessionsPage() {
       />
       <DataTable<SessionRecord>
         {...tableState(source)}
+        {...batch}
         dataSource={filtered}
         rowKey="id"
         tableLayout="fixed" scroll={{ x: '100%' }}

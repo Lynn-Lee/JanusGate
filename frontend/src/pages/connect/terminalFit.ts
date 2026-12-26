@@ -6,11 +6,11 @@ export function openFittedTerminal(term: Terminal, host: HTMLElement) {
   term.loadAddon(addon);
   term.open(host);
   let disposed = false;
-  let frame: number | undefined;
+  let timer: number | undefined;
   const fit = () => {
-    frame = undefined;
+    timer = undefined;
     if (disposed || !host.isConnected || term.element?.parentElement !== host) return;
-    if (!(host.clientWidth > 0 && host.clientHeight > 0)) return;
+    if (host.clientWidth < 240 || host.clientHeight < 160) return;
     try {
       // xterm 5's FitAddon reads dimensions even when the renderer has been detached.
       const { _core } = term as Terminal & { _core?: { _renderService?: { hasRenderer(): boolean } } };
@@ -20,17 +20,19 @@ export function openFittedTerminal(term: Terminal, host: HTMLElement) {
     }
   };
   const resize = () => {
-    if (!disposed && frame === undefined) frame = requestAnimationFrame(fit);
+    if (disposed) return;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(fit, 120);
   };
   const observer = new ResizeObserver(resize);
   observer.observe(host);
-  resize();
+  fit();
   return {
     resize,
     dispose() {
       disposed = true;
       observer.disconnect();
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
       term.dispose();
     }
   };

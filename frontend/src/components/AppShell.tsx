@@ -9,6 +9,8 @@ import { useMedia } from '../theme/Preferences';
 import { legacyRoutes, navigation } from './shell/navConfig';
 import { rememberRoute } from './shell/spaceMemory';
 import { Sidebar } from './shell/Sidebar';
+import { CommandPalette } from './shell/CommandPalette';
+import { useCommandPalette } from './shell/useCommandPalette';
 import { Topbar } from './shell/Topbar';
 
 export function RestoringSession() {
@@ -32,6 +34,7 @@ function Shell({ user }: { user: UserMe }) {
   const [drawer, setDrawer] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('jg.siderCollapsed') === 'true');
+  const palette = useCommandPalette();
   const nav = navigation(user, user.permissions ?? tokenPermissions(token));
   const path = pathname.replace(/\/+$/, '') || '/';
   const detail = /^\/sessions\/[^/]+$/.test(path);
@@ -83,7 +86,9 @@ function Shell({ user }: { user: UserMe }) {
         }
       }} />}
       <div className="jg-frame">
-        <Topbar space={nav.consoleHome ? space : 'workspace'} user={user} current={current && `nav.menu.${current[1]}`}
+        <CommandPalette key={[user.tenant_id, user.id, user.active_organization_id].join(':')}
+          nav={nav} open={palette.open} onClose={palette.close} />
+        <Topbar onCommand={palette.show} space={nav.consoleHome ? space : 'workspace'} user={user} current={current && `nav.menu.${current[1]}`}
           onOpen={mobile ? () => setDrawer(true) : undefined} />
         <main id="jg-main-content" className="jg-content" tabIndex={-1}>
           {showEmpty ? <StatusPage code="empty" /> : denied ? <StatusPage code="403" /> : <Outlet key={user.active_organization_id ?? 'no-org'} />}

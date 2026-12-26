@@ -9,7 +9,7 @@ import type { SessionRecord } from '../types';
 import { active, webProtocols } from './transport';
 import '../../theme/terminal.css';
 import { takeShareToken } from './invitation';
-const TerminalPage = lazy(() => import('./TerminalPage'));
+const TerminalWorkspace = lazy(() => import('./TerminalWorkspace'));
 const GraphicalLivePage = lazy(() => import('./GraphicalLivePage'));
 
 const SharedTerminalPage = lazy(() => import('./SharedTerminalPage'));
@@ -45,7 +45,7 @@ function Connection() {
     return ['rdp', 'vnc'].includes(s.protocol) ? (
       <GraphicalLivePage key={s.id} session={s} observe={observe} />
     ) : (
-      <TerminalPage key={s.id} session={s} observe={observe} />
+      <TerminalWorkspace key={s.id + ':' + observe} session={s} observe={observe} />
     );
   }
   return (

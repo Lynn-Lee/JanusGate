@@ -6,6 +6,14 @@ import { useApiMessage } from '../pageUtils';
 import { hasTicketFlow, hostKeyMeta, isCommandReview, isLoginRequest, isAssetLoginReview } from './requestTypes';
 import type { WorkflowRequest } from '../types';
 
+export function decisionBody(request: WorkflowRequest, action: 'approve' | 'reject', reason: string,
+  minutes = Math.max(1, Math.ceil(request.requested_ttl_seconds / 60))) {
+  if (action === 'reject') return { decision_reason: reason };
+  const ttl = isCommandReview(request) ? 600 :
+    isLoginRequest(request) || isAssetLoginReview(request) ? 28800 : minutes * 60;
+  return { decision_reason: reason, grant_ttl_seconds: ttl };
+}
+
 export function useDecisions(refresh: () => void) {
   const { api } = useAuth(),
     { t } = useI18n(),
@@ -65,16 +73,7 @@ export function useDecisions(refresh: () => void) {
       onConfirm: async ({ reason }) => {
         const updated = await api.post<WorkflowRequest>(
           `/api/v1/workflows/requests/${request.id}/${action}`,
-          action === 'approve'
-            ? {
-                decision_reason: reason,
-                grant_ttl_seconds: isCommandReview(request)
-                  ? 600
-                  : isLoginRequest(request) || isAssetLoginReview(request)
-                    ? 28800
-                    : minutes * 60
-              }
-            : { decision_reason: reason }
+          decisionBody(request, action, reason, minutes)
         );
         if (action === 'approve') {
           if (updated.status === 'pending' && hasTicketFlow(request)) {

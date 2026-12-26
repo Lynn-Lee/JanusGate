@@ -7,6 +7,8 @@ import { DataState, DataTable, EntityRef, PageHeader, RequestId, StatusBadge, Ti
 import { QueryBlock } from '../QueryBlock';
 import { useAccess, useResource, type QueryState } from '../queries';
 import type { AuditEvent, AuditReportSummary, ListResponse, OnlineSession, TreeAsset, WorkflowRequest } from '../types';
+import { OnboardingChecklistCard } from './OnboardingChecklistCard';
+import './console.css';
 
 function Metric({ query, label, value, to, icon, tone, children }: {
   query: QueryState; label: string; value?: number; to?: string; icon: ReactNode; tone: string; children?: ReactNode
@@ -65,11 +67,12 @@ export default function ConsoleOverviewPage() {
   ] as const;
   return <section className="jg-page">
     <PageHeader title={t('nav.menu.overview')} subtitle={t('console.overview.subtitle')} actions={<>
-      <small>{t('console.overview.updated')} <TimeText value={time} mode="relative" /></small>
+      <small className="jg-overview-updated">{t('console.overview.updated')} <TimeText value={time} mode="relative" /></small>
       <Switch checked={auto} aria-label={t('console.overview.autoRefresh')} onChange={setAuto} />{t('console.overview.autoRefresh')}
       <Button loading={queries.some(q => q.loading)} icon={<ReloadOutlined />} onClick={() => setTime(Date.now())}>{t('common.actions.refresh')}</Button>
     </>} />
     {!audit && !flows && !read && <DataState variant="empty" title={t('nav.space.empty')} description={t('nav.space.contact')} />}
+    <OnboardingChecklistCard revision={time} />
     <div className="jg-kpis">
       {audit && <Metric query={sessions} label={t('console.overview.kpiOnlineSessions')} value={sessions.data?.total}
         icon={<DesktopOutlined />} tone="success" to={monitor} />}

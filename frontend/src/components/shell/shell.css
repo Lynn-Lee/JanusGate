@@ -46,6 +46,27 @@
 .jg-top-controls > button.ant-btn { padding-inline: 8px; border-color: transparent; box-shadow: none; }
 .jg-org.ant-select { width: clamp(140px, 14vw, 200px); }
 .jg-top-controls .jg-user { height: 40px; }
+.jg-top-controls > button.jg-command-trigger { border: 1px solid var(--jg-border-default); border-radius: var(--jg-radius-pill); }
+.jg-command-modal kbd, .jg-command-trigger kbd {
+  font-size: var(--jg-text-xs); color: var(--jg-text-secondary); padding: 0 4px;
+  background: var(--jg-bg-subtle); border: 1px solid var(--jg-border-default); border-radius: var(--jg-radius-xs);
+}
+.jg-command-input { height: 48px; }
+#jg-commands { max-height: min(420px, 62dvh); overflow-y: auto; }
+#jg-commands strong, .jg-command-hints { display: block; padding: 12px 0 4px; font-size: var(--jg-text-xs); color: var(--jg-text-secondary); }
+#jg-commands button[role=option] {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 12px;
+  cursor: pointer; border: none; border-inline-start: 3px solid transparent; color: var(--jg-text-primary);
+  text-align: start; font: inherit; background: transparent;
+}
+#jg-commands button[aria-selected=true] { background: var(--jg-brand-soft-bg); border-color: var(--jg-brand-primary); }
+#jg-commands .jg-mono { margin-left: auto; color: var(--jg-text-secondary); }
+@media (max-width: 767px) {
+  .jg-top-controls > button.jg-command-trigger { width: 44px; height: 44px; border: none; }
+  .jg-topbar .jg-top-controls { gap: 4px; }
+  .ant-modal.jg-command-modal { top: 16px; max-width: calc(100vw - 24px); margin: 0 auto; }
+  #jg-commands button[role=option] { min-height: 48px; }
+}
 .jg-user .ant-avatar { background: var(--jg-brand-soft-bg); color: var(--jg-brand-text); font-weight: 600; }
 .jg-user-name { max-width: 140px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .jg-user-info { color: var(--jg-text-secondary); max-width: 260px; overflow-wrap: anywhere; }

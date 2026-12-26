@@ -6,6 +6,7 @@ export * from './StatusBadge';
 export * from './TimeText';
 export * from './EntityRef';
 export * from './DataTable';
+export * from './BatchActionBar';
 export * from './ConfirmAction';
 export { DetailDrawer, Overlay } from './Overlay';
 export { CopyId } from './CopyId';
