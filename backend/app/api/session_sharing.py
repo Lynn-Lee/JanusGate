@@ -64,6 +64,7 @@ from app.services.pty_fanout import (
     output_channel,
     send_bounded,
 )
+from app.services.session_events import notify_session_changed, session_signal
 from app.services.session_observation import SubscriptionOverflowError, session_observation_broker
 from app.tenancy.scope import actor_scope_from_user, scoped_select
 
@@ -289,6 +290,7 @@ async def revoke_session_share(
         join.status = "revoked"
         join.left_at = now
     await db.commit()
+    await notify_session_changed(share.session_id)
     await _emit_audit(
         user=user,
         event_type="session.share.revoked",
@@ -438,6 +440,7 @@ async def leave_shared_session(
         join.status = "left"
         join.left_at = datetime.now(UTC)
         await db.commit()
+        await notify_session_changed(join.session_id)
         await _emit_audit(
             user=user,
             event_type="session.join.left",
@@ -549,16 +552,23 @@ async def observe_shared_session(
             asyncio.create_task(events.wait_overflow()),
             asyncio.create_task(output.wait_overflow()),
         }
+        changed: asyncio.Task[bool] | None = None
         try:
-            while True:
-                done, _ = await asyncio.wait(overflows, timeout=1.0, return_when=asyncio.FIRST_COMPLETED)
-                if done:
-                    return SLOW_OBSERVER_CLOSE_CODE
-                if code := await denial():
-                    return code
+            async with session_signal(join.session_id, broker) as signal:
+                while True:
+                    if code := await denial():
+                        return code
+                    until_expiry = (_utc(share.expires_at) - datetime.now(UTC)).total_seconds()
+                    changed = asyncio.create_task(signal.wait(until_expiry))
+                    done, _ = await asyncio.wait(
+                        {*overflows, changed}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if done & overflows:
+                        return SLOW_OBSERVER_CLOSE_CODE
         finally:
-            for waiter in overflows:
-                waiter.cancel()
+            for waiter in (*overflows, changed):
+                if waiter:
+                    waiter.cancel()
 
     async def relay_events() -> int:
         heartbeat = monotonic() + 30

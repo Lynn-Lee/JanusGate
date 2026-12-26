@@ -11,6 +11,7 @@ from starlette.websockets import WebSocket
 from test_w5b3_collab_windows import join
 from test_wave2b import BASE, SESSION, client  # noqa: F401
 
+from app.core.config import settings
 from app.models.asset import Asset
 from app.models.audit import AuditEventModel
 from app.models.governance import TenantSettingRevision
@@ -126,6 +127,8 @@ def test_stalled_observer_is_disconnected_without_affecting_owner(
     client, audit_db, monkeypatch, stalled_observer, cause, code  # noqa: F811
 ):
     c, who = client
+    # "expired" 直接改库，不经通知路径，靠兜底轮询发现。
+    monkeypatch.setattr(settings, "SESSION_STATUS_POLL_INTERVAL_SECONDS", 1.0)
     monkeypatch.setattr(pty_fanout, "SEND_TIMEOUT_SECONDS", 0.2 if cause == "timeout" else 60)
     if cause == "overflow":
         monkeypatch.setattr(session_observation, "SUBSCRIBER_QUEUE_SIZE", 4)

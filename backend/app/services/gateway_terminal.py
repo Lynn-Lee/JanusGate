@@ -19,6 +19,7 @@ from app.connectors.ssh_channel import SshChannelError
 from app.connectors.ssh_interactive import SshInteractiveSession
 from app.models.session import SessionModel as Session
 from app.services.gateway_coordination import AttachmentConflictError
+from app.services.session_events import notify_session_changed
 from app.services.session_lease import LeaseToken
 from app.workflows.audit import record_grant_use_after_commit
 
@@ -112,6 +113,8 @@ async def close_owned_terminal(
         await db.refresh(row, attribute_names=["audit_event_ids"])
         row.audit_event_ids = [*row.audit_event_ids, event.id]
     await db.commit()
+    if row:
+        await notify_session_changed(sid)
 
 
 @asynccontextmanager

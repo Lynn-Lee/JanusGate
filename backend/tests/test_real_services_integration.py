@@ -542,7 +542,7 @@ async def test_real_pg_migrated_schema_has_key_objects(real_env: SimpleNamespace
             ).scalar_one()
             assert anchor_unique == 1
             head = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-            assert head == "w5a1a2b3c4d5"
+            assert head == "w6a1a2b3c4d5"
             sql_text_nullable = (
                 await conn.execute(
                     text(
@@ -943,7 +943,7 @@ async def _field_rotation_scenario(
     assert stored_oidc.startswith("v1:beta:")
     assert decrypt_field(stored_oidc) == provider_secret
     # Wave 4 迁移仍保持单一 head。
-    assert head == "w5a1a2b3c4d5"
+    assert head == "w6a1a2b3c4d5"
 
     again = await rotate_field_encryption(factory, batch_size=1)
     assert again.total_rotated == 0

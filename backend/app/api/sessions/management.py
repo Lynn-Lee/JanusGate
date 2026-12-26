@@ -8,8 +8,10 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import String, and_, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audits.reason import audit_body_reason
 from app.api.audits.schemas import AuditCategory, AuditEventCreate, AuditSeverity
 from app.api.audits.service import audit_service
+from app.api.batch import MAX_BATCH_SIZE, BatchReason, BatchResult, run_batch
 from app.api.sessions.access import ISSUES, OPEN, READ, TERMINATE, load_session, visible
 from app.api.sessions.routes import app_service
 from app.api.sessions.service import SessionGatewayService, _session_to_record
@@ -24,6 +26,7 @@ from app.models.session_recording import SessionRecording
 from app.models.user import User
 from app.policy.schemas import TerminalMode
 from app.rbac.permissions import require_any_permission_or_403
+from app.services.session_events import notify_session_changed
 
 router = APIRouter(tags=["sessions"])
 MAX_OFFSET = 1_000_000
@@ -73,6 +76,11 @@ class Page(BaseModel):
 
 
 class Terminate(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class BatchClose(BatchReason):
+    ids: Annotated[list[str], Field(min_length=1, max_length=MAX_BATCH_SIZE)]
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
@@ -257,6 +265,32 @@ async def terminate_session(
     service: SessionGatewayService = Depends(app_service),
 ) -> Summary:
     require_any_permission_or_403(user, *TERMINATE)
+    return summary(await _terminate(db, service, user, session_id, data.reason), None, None, None)
+
+
+@router.post("/admin/sessions/batch-close", dependencies=[Depends(audit_body_reason, scope="function")])
+async def batch_close_sessions(
+    data: BatchClose,
+    user: dict[str, Any] = Depends(current_login_user),
+    db: AsyncSession = Depends(get_db),
+    service: SessionGatewayService = Depends(app_service),
+) -> BatchResult[str]:
+    require_any_permission_or_403(user, *TERMINATE)
+
+    async def close(session_id: str) -> str:
+        return (await _terminate(db, service, user, session_id, data.reason)).status
+
+    return await run_batch(
+        db, user, data.ids, close,
+        action="session.batch_close", resource_type="session", reason=data.reason,
+    )
+
+
+async def _terminate(
+    db: AsyncSession, service: SessionGatewayService, user: dict[str, Any], session_id: str, reason: str
+) -> Session:
+    """单条与批量终止共用：同一可见范围、状态校验、级联关闭与审计。"""
+
     s = await load_session(db, user, session_id, lock=True)
     if s.status not in OPEN or s.closed_at:
         raise HTTPException(409, "SESSION_ALREADY_CLOSED")
@@ -289,11 +323,12 @@ async def terminate_session(
             resource_id=s.id,
             session_id=s.id,
             severity=AuditSeverity.high,
-            metadata={"reason": data.reason, "subject_id": s.subject_id, "asset_id": s.asset_id},
+            metadata={"reason": reason, "subject_id": s.subject_id, "asset_id": s.asset_id},
         ),
         user,
     )
     s.audit_event_ids = [*s.audit_event_ids, event.id]
     await db.commit()
+    await notify_session_changed(s.id)
     await service._release_connector(_session_to_record(s))
-    return summary(s, None, None, None)
+    return s

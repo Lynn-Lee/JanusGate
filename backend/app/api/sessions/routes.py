@@ -83,6 +83,7 @@ from app.rbac.permissions import has_permission, require_permission_or_403
 from app.services.endpoint_router import SqlAlchemyEndpointRouter
 from app.services.gateway_coordination import AttachmentConflictError
 from app.services.safe_exception import log_redacted_exception
+from app.services.session_events import notify_session_changed, session_signal
 from app.services.session_public_error import SESSION_LOG_ALLOWLIST, session_public_error
 from app.workflows.audit import WorkflowAuditSink
 
@@ -545,34 +546,43 @@ async def graphical_websocket(
                 on_server_data=on_server_data,
             )
         )
+        changed: asyncio.Task[bool] | None = None
         try:
-            while True:
-                done, _ = await asyncio.wait(
-                    {stream, renewal} if renewal else {stream}, timeout=1,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if renewal in done:
-                    raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID")
-                if done:
-                    await stream
-                    break
-                if activated and clock and (frame := clock.tick()):
-                    await websocket.send_json(frame)
-                    if frame["type"] == "terminated":
-                        await websocket.close(code=4409)
-                        from app.services.gateway_terminal import close_owned_terminal
-
-                        async with lease_service.session_factory() as db:
-                            await close_owned_terminal(db, lease.session_id, attachment, str(frame["reason"]))
+            broker = getattr(websocket.app.state, "observation_broker", None) if clock else None
+            async with session_signal(lease.session_id, broker) as signal:
+                while True:
+                    changed = asyncio.create_task(
+                        signal.wait(
+                            None if not clock else clock.seconds_until_event() if activated else 1.0
+                        )
+                    )
+                    done, _ = await asyncio.wait(
+                        {stream, changed, renewal} if renewal else {stream, changed},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if renewal in done:
+                        raise GraphicalLeaseError("GRAPHICAL_LEASE_STATE_INVALID")
+                    if stream in done:
+                        await stream
                         break
-                current = await lease_service.get(lease_id, tenant_id=lease.tenant_id)
-                if current.closed_at:
-                    await websocket.close(code=4410)
-                    break
+                    if activated and clock and (frame := clock.tick()):
+                        await websocket.send_json(frame)
+                        if frame["type"] == "terminated":
+                            await websocket.close(code=4409)
+                            from app.services.gateway_terminal import close_owned_terminal
+
+                            async with lease_service.session_factory() as db:
+                                await close_owned_terminal(db, lease.session_id, attachment, str(frame["reason"]))
+                            break
+                    current = await lease_service.get(lease_id, tenant_id=lease.tenant_id)
+                    if current.closed_at:
+                        await websocket.close(code=4410)
+                        break
         finally:
-            if not stream.done():
-                stream.cancel()
-            await asyncio.gather(stream, return_exceptions=True)
+            for task in (stream, changed):
+                if task and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(t for t in (stream, changed) if t), return_exceptions=True)
         if activated:
             if recording_id is not None and recording_handle is not None:
                 recording_error = True
@@ -800,6 +810,8 @@ async def close_session(
                 .values(status="closed", closed_at=datetime.now(UTC))
             )
             await db.commit()
+            # 图形监听看租约行，须在租约提交之后再通知一次。
+            await notify_session_changed(session.id)
     except PermissionError as exc:
         log_redacted_exception(logger, "session close rejected", exc, allowlist=SESSION_LOG_ALLOWLIST)
         raise HTTPException(status_code=403, detail=session_public_error(exc)) from exc

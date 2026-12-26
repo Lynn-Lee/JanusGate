@@ -3,11 +3,19 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.assets import _asset_response, _platform_response, subtree_ids
-from app.core.database import get_read_db
+from app.api.assets import (
+    _asset_response,
+    _platform_response,
+    delete_owned_asset,
+    subtree_ids,
+)
+from app.api.audits.reason import audit_body_reason
+from app.api.batch import MAX_BATCH_SIZE, BatchReason, BatchResult, run_batch
+from app.core.database import get_db, get_read_db
 from app.core.deps import require_permission
 from app.models.asset import Asset, Platform
 from app.models.asset_tree import NodeModel
@@ -102,6 +110,26 @@ async def list_inventory(
         total=total or 0,
         limit=limit,
         offset=offset,
+    )
+
+
+class BatchDelete(BatchReason):
+    ids: list[int] = Field(min_length=1, max_length=MAX_BATCH_SIZE)
+
+
+@router.post("/batch-delete", dependencies=[Depends(audit_body_reason, scope="function")])
+async def batch_delete_assets(
+    data: BatchDelete,
+    db: AsyncSession = Depends(get_db),
+    user: dict[str, Any] = Depends(require_permission("assets:write")),
+) -> BatchResult[int]:
+    async def delete(asset_id: int) -> str:
+        await delete_owned_asset(db, user, asset_id)
+        return "deleted"
+
+    return await run_batch(
+        db, user, data.ids, delete,
+        action="asset.batch_delete", resource_type="asset", reason=data.reason,
     )
 
 

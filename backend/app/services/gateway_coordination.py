@@ -19,6 +19,7 @@ from app.core.redis import create_redis_client
 from app.models.graphical import GraphicalSessionLease
 from app.models.session import SessionModel as Session
 from app.models.session_recording import SessionRecording
+from app.services.session_events import notify_session_changed
 from app.services.session_lease import (
     GatewayInstanceRegistry,
     LeaseToken,
@@ -139,7 +140,8 @@ class ZombieSessionReaper:
                 {"id": "gateway-reaper", "tenant_id": row.tenant_id},
             )
             winner.audit_event_ids = [*winner.audit_event_ids, event.id]
-            return True
+        await notify_session_changed(row.id)
+        return True
 
 
 async def _periodic(interval: int, operation: Callable[[], Awaitable[object]]) -> None:

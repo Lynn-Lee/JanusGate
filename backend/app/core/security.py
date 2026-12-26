@@ -11,7 +11,7 @@ from typing import Any
 import bcrypt
 import jwt
 
-from app.core.config import settings
+from app.core.config import parse_jwt_keyring, settings
 from app.core.field_encryption import decrypt_field as decrypt_field
 from app.core.field_encryption import encrypt_field as encrypt_field
 
@@ -51,6 +51,30 @@ def password_policy_violations(password: str, min_length: int | None = None) -> 
 
 # ── JWT ──
 
+def _sign(payload: dict[str, Any]) -> str:
+    keyring = parse_jwt_keyring(settings.JWT_SIGNING_KEYS)
+    if not keyring:
+        return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    kid = settings.JWT_ACTIVE_KID
+    return jwt.encode(
+        payload, keyring[kid], algorithm=settings.JWT_ALGORITHM, headers={"kid": kid}
+    )
+
+
+def _verification_key(token: str) -> str:
+    """按 ``kid`` 选验签密钥。未知或已移除的 kid 直接拒绝，不回退到其它密钥。"""
+
+    header = jwt.get_unverified_header(token)
+    if "kid" not in header:
+        if settings.JWT_ACCEPT_LEGACY_TOKENS:
+            return settings.SECRET_KEY
+        raise jwt.InvalidTokenError("JWT_KID_REQUIRED")
+    key = parse_jwt_keyring(settings.JWT_SIGNING_KEYS).get(str(header["kid"]))
+    if key is None:
+        raise jwt.InvalidTokenError("JWT_KID_UNKNOWN")
+    return key
+
+
 def create_access_token(data: dict[str, Any]) -> str:
     payload = data.copy()
     payload.update({
@@ -59,7 +83,7 @@ def create_access_token(data: dict[str, Any]) -> str:
         "jti": uuid.uuid4().hex,
         "type": "access",
     })
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return _sign(payload)
 
 
 def create_refresh_token(data: dict[str, Any]) -> str:
@@ -70,7 +94,7 @@ def create_refresh_token(data: dict[str, Any]) -> str:
         "jti": uuid.uuid4().hex,
         "type": "refresh",
     })
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return _sign(payload)
 
 
 def bind_login_session(data: dict[str, Any]) -> dict[str, Any]:
@@ -98,11 +122,11 @@ def create_mfa_token(data: dict[str, Any]) -> str:
         "type": "mfa",
         "requires_2fa": True,
     })
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return _sign(payload)
 
 
 def decode_token(token: str) -> dict[str, Any]:
-    return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    return jwt.decode(token, _verification_key(token), algorithms=[settings.JWT_ALGORITHM])
 
 
 def decode_token_allow_expired(token: str) -> dict[str, Any]:
@@ -114,7 +138,7 @@ def decode_token_allow_expired(token: str) -> dict[str, Any]:
 
     return jwt.decode(
         token,
-        settings.SECRET_KEY,
+        _verification_key(token),
         algorithms=[settings.JWT_ALGORITHM],
         options={"verify_exp": False},
     )

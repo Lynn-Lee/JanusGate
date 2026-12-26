@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.graphical.failure_reason import coerce_graphical_failure_reason
 from app.models.graphical import GraphicalSessionLease
 from app.models.session import SessionModel
+from app.services.session_events import notify_session_changed
 from app.workflows.audit import record_grant_use_after_commit
 
 GRAPHICAL_PROTOCOLS = frozenset({"rdp", "vnc"})
@@ -252,6 +253,7 @@ class GraphicalSessionLeaseService:
             if row and row.tenant_id == tenant_id and row.closed_at is None:
                 row.status = "closed"
                 row.closed_at = row.updated_at = lease.closed_at
+        await notify_session_changed(lease.session_id)
         return lease
 
     async def fail(
@@ -275,6 +277,7 @@ class GraphicalSessionLeaseService:
             lease.status = GraphicalLeaseStatus.FAILED.value
             lease.failure_reason = stored
             lease.closed_at = self._now()
+        await notify_session_changed(lease.session_id)
         return lease
 
     async def attach_recording(

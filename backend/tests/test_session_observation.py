@@ -7,6 +7,7 @@ import hashlib
 import json
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,6 +18,7 @@ from app.core.database import Base, get_db
 from app.main import app
 from app.models.session import SessionModel
 from app.models.session_sharing import SessionJoinRecord, SessionShare
+from app.services.session_events import session_signal
 from app.services.session_observation import (
     InMemorySessionObservationBroker,
     RedisSessionObservationBroker,
@@ -111,6 +113,20 @@ async def test_redis_observation_broker_publishes_json_and_reads_messages() -> N
     assert await subscription.receive(timeout=0.1) == event
     await subscription.aclose()
     assert redis.pubsub_client.closed is True
+
+
+@pytest.mark.asyncio
+async def test_session_signal_closes_pubsub_when_unsubscribe_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    redis = FakeRedis()
+    broker = RedisSessionObservationBroker(redis, channel_prefix="test")
+    unsubscribe = AsyncMock(side_effect=ConnectionError)
+    monkeypatch.setattr(redis.pubsub_client, "unsubscribe", unsubscribe)
+    async with session_signal("session-a", broker):
+        assert not redis.pubsub_client.closed
+    unsubscribe.assert_awaited_once()
+    assert redis.pubsub_client.closed
 
 
 @pytest.mark.asyncio

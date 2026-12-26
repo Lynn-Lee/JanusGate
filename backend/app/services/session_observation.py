@@ -169,8 +169,10 @@ class _RedisSubscription:
         if self._closed:
             return
         self._closed = True
-        await self._pubsub.unsubscribe(self._channel)
-        await self._pubsub.aclose()
+        try:
+            await self._pubsub.unsubscribe(self._channel)
+        finally:
+            await self._pubsub.aclose()
 
 
 session_observation_broker = build_session_observation_broker()

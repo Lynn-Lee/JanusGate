@@ -46,6 +46,16 @@ class SessionClock:
             "idle_timeout_seconds": self.idle_timeout_seconds,
         }
 
+    def seconds_until_event(self) -> float:
+        """距下一次空闲告警、空闲超时或授权到期的秒数，监听循环据此提前醒来。"""
+
+        warn = 0 if self.warned else min(120, self.idle_timeout_seconds // 2)
+        remaining = self.idle_timeout_seconds - warn - (monotonic() - self.last_input)
+        if self.grant_expires_at:
+            expiry = datetime.fromisoformat(self.grant_expires_at) - datetime.now(UTC)
+            remaining = min(remaining, expiry.total_seconds())
+        return remaining
+
     def tick(self) -> dict[str, str | int] | None:
         if self.grant_expires_at and datetime.fromisoformat(self.grant_expires_at) <= datetime.now(
             UTC

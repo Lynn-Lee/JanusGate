@@ -3,6 +3,7 @@ JanusGate 应用配置 — pydantic-settings，类型安全，fail-closed 默认
 """
 import base64
 import hashlib
+import re
 import tempfile
 from pathlib import Path
 from typing import Final, Literal
@@ -25,6 +26,23 @@ DEVELOPMENT_AUDIT_CHAIN_HMAC_SECRET = "janusgate-dev-audit-chain-hmac-secret-000
 
 
 _REDIS_STORE: Final = "redis"
+
+
+_JWT_KID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def parse_jwt_keyring(raw: str) -> dict[str, str]:
+    """解析 ``kid:secret`` 列表。错误信息只含固定文本，不回显密钥。"""
+
+    keyring: dict[str, str] = {}
+    for entry in filter(None, (item.strip() for item in raw.split(","))):
+        kid, _, secret = entry.partition(":")
+        if not _JWT_KID_PATTERN.fullmatch(kid) or len(secret) < 32 or kid in keyring:
+            raise ValueError(
+                "JWT_SIGNING_KEYS entries must be unique kid:secret pairs with secrets of 32+ characters"
+            )
+        keyring[kid] = secret
+    return keyring
 
 
 class Settings(BaseSettings):
@@ -183,9 +201,15 @@ class Settings(BaseSettings):
 
     # ── Security ──
     SECRET_KEY: str = ""
+    SESSION_STATUS_POLL_INTERVAL_SECONDS: float = Field(default=20.0, gt=0, le=60)
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # JWT 密钥环，格式 ``kid:secret,kid2:secret2``。留空时沿用 SECRET_KEY 签发且不带 kid。
+    JWT_SIGNING_KEYS: str = ""
+    JWT_ACTIVE_KID: str = ""
+    # 是否仍接受无 kid、由 SECRET_KEY 签发的令牌；轮换完成后可关闭。
+    JWT_ACCEPT_LEGACY_TOKENS: bool = True
 
     # ── Field encryption keyring（C-4）──
     # 字段加密（TOTP/OIDC/OAuth2/RADIUS/通知渠道凭据）专用密钥环，独立于 SECRET_KEY。
@@ -356,6 +380,11 @@ class Settings(BaseSettings):
                 "SECRET_KEY 必须设置且长度不少于 32 字符。"
                 "生成命令: python -c 'import secrets; print(secrets.token_hex(32))'"
             )
+        keyring = parse_jwt_keyring(self.JWT_SIGNING_KEYS)
+        if keyring and self.JWT_ACTIVE_KID not in keyring:
+            raise ValueError("JWT_ACTIVE_KID must name a key in JWT_SIGNING_KEYS")
+        if not keyring and (self.JWT_ACTIVE_KID or not self.JWT_ACCEPT_LEGACY_TOKENS):
+            raise ValueError("JWT_SIGNING_KEYS must be set to use a kid or reject legacy tokens")
         if self.APP_ENV == "production":
             if not self.AUDIT_CHAIN_HMAC_SECRET or len(self.AUDIT_CHAIN_HMAC_SECRET) < 32:
                 raise ValueError(
